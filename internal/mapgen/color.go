@@ -31,11 +31,11 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 	waterY := m.WaterY
 	snowLine := waterY + p.MountainHeight*0.78
 
-	cDry := rgb{0.729, 0.788, 0.345}   // #bac955 sunlit dry grass
-	cLight := rgb{0.627, 0.769, 0.322} // #a0c452
-	cMid := rgb{0.494, 0.686, 0.267}   // #7eaf44
-	cLush := rgb{0.392, 0.604, 0.227}  // #649a3a
-	cDeep := rgb{0.337, 0.541, 0.212}  // #568a36
+	cDry := rgb{0.631, 0.761, 0.310}   // #a1c24f sunlit dry grass
+	cLight := rgb{0.553, 0.745, 0.271} // #8dbe45
+	cMid := rgb{0.435, 0.663, 0.235}   // #6fa93c
+	cLush := rgb{0.345, 0.584, 0.227}  // #58953a
+	cDeep := rgb{0.290, 0.522, 0.204}  // #4a8534
 
 	cSand := rgb{0.851, 0.796, 0.588} // #d9cb96
 	cWetSand := rgb{0.741, 0.686, 0.502}
@@ -57,9 +57,10 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 	cSnow := rgb{0.965, 0.957, 0.929}
 	cSnowShade := rgb{0.831, 0.843, 0.847}
 
-	// Per-pixel loop with a few bilinear grid samples and value noise. Rows
-	// are independent, so the painting runs on a handful of goroutines; the
-	// output is identical regardless of scheduling.
+	// Per-pixel base pass: grass / underwater / shore / rock / snow. Rows are
+	// independent, so painting runs on a handful of goroutines with identical
+	// output regardless of scheduling. Fields and trails are painted in later
+	// passes so this hot loop only computes the ground itself.
 	workers := runtime.NumCPU()
 	if workers > 16 {
 		workers = 16
@@ -84,22 +85,17 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 					moisture := m.SampleGrid(m.Moisture, x, z)
 					rim := m.SampleGrid(m.Rim, x, z)
 
-					// Noise at several scales: macro patches, meso foliage variation,
-					// fine ground grain.
 					nMacro := fbm(x*0.028+7.1, z*0.028+2.3, seed^0x101, 3)
 					nMeso := fbm(x*0.11+1.9, z*0.11+5.7, seed^0x202, 3)
 					nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
 					grain := (nFine - 0.5) * 0.10
 
 					var col rgb
-
 					if h < waterY {
-						// Underwater bed; mostly covered by the water surface.
 						t := clamp01((waterY-h)/1.8 + 0.2*(nMeso-0.5))
 						col = mixRGB(cUnder, cWetSand, (1-t)*0.35)
 					} else {
-						// Grass gradient: moisture and macro patches decide the tone.
-						t := clamp01(0.52*moisture + 0.42*nMacro + 0.16*(nMeso-0.5))
+						t := clamp01(0.12 + 0.52*moisture + 0.42*nMacro + 0.16*(nMeso-0.5))
 						switch {
 						case t < 0.3:
 							col = mixRGB(cDry, cLight, t/0.3)
@@ -110,7 +106,6 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 						default:
 							col = mixRGB(cLush, cDeep, (t-0.78)/0.22)
 						}
-						// Gentle warm/cool drift from medium noise.
 						col.r += (nMeso - 0.5) * 0.055
 						col.g += (nMeso - 0.5) * 0.04
 						col.b += (nMacro - 0.5) * 0.02
@@ -119,68 +114,6 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 						col.b += grain * 0.5
 					}
 
-					// Crop fields over the meadow.
-					if h > waterY+0.12 && len(m.Fields) > 0 {
-						for fi := range m.Fields {
-							f := &m.Fields[fi]
-							dx := x - f.Center.X
-							dz := z - f.Center.Z
-							cs := float32(math.Cos(float64(f.Rot)))
-							sn := float32(math.Sin(float64(f.Rot)))
-							lx := dx*cs + dz*sn
-							lz := -dx*sn + dz*cs
-							qx := abs32(lx) / f.HalfW
-							qz := abs32(lz) / f.HalfH
-							edge := max32(qx, qz)
-							if edge >= 1.0 {
-								continue
-							}
-							fade := 1 - smoothstep(0.93, 1.0, edge)
-							if fade <= 0 {
-								continue
-							}
-							var fc rgb
-							switch f.Kind {
-							case 0: // wheat rows
-								s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.1+lz*0.35)*3.4)))
-								fc = mixRGB(cFieldWheat, cFieldWheat2, s*0.8+0.1*(nFine-0.5))
-								// Thin darker furrow lines.
-								furrow := float32(math.Abs(math.Sin(float64((lx*1.1 + lz*0.35) * 5.2))))
-								if furrow < 0.22 {
-									fc = rgb{fc.r * 0.88, fc.g * 0.86, fc.b * 0.80}
-								}
-							case 1: // green crop rows
-								s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.4+lz*0.3)*3.1)))
-								fc = mixRGB(cFieldCrop, cFieldCrop2, s)
-								furrow := float32(math.Abs(math.Sin(float64((lx*1.4 + lz*0.3) * 5.6))))
-								if furrow < 0.25 {
-									fc = rgb{fc.r * 0.86, fc.g * 0.88, fc.b * 0.82}
-								}
-							default: // fallow / tilled
-								s := fbm(x*0.4+3.1, z*0.4+7.7, f.Seed, 2)
-								fc = mixRGB(cFieldFallow, cFieldFallow2, s)
-								row := float32(math.Sin(float64(lx*4.2+lz*1.1))) * 0.5
-								fc.r += row * 0.025
-								fc.g += row * 0.025
-							}
-							col = mixRGB(col, fc, fade*0.93)
-						}
-					}
-
-					// Dirt trails over grass and fields, only above water and off cliffs.
-					if h > waterY+0.15 && slope < 1.2 {
-						if mask := m.pathMaskAt(x, z); mask > 0 {
-							pn := fbm(x*0.5+2.2, z*0.5+9.4, seed^0x404, 2)
-							pc := mixRGB(cPath, cPathLight, smoothstep(0.35, 0.75, pn))
-							// Worn darker edges and pebbles.
-							pc.r += grain * 0.8
-							pc.g += grain * 0.8
-							pc.b += grain * 0.5
-							col = mixRGB(col, pc, mask*0.90)
-						}
-					}
-
-					// Sandy shore near the water line.
 					if h >= waterY {
 						shoreNoise := (nMeso - 0.5) * 0.45
 						sand := 1 - smoothstep(0.05, 0.72, h-waterY+shoreNoise)
@@ -192,12 +125,10 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 						}
 					}
 
-					// Mountain rock and pale peaks.
 					mountainAmt := smoothstep(0.24, 0.58, rim+(nMeso-0.5)*0.18)
 					cliffAmt := smoothstep(0.58, 1.10, slope+(nMeso-0.5)*0.22)
 					rockAmt := max32(mountainAmt, cliffAmt)
 					if rockAmt > 0 {
-						// Strata bands and fracture noise give the rock some layering.
 						band := fbm(x*0.07+1.3, z*0.07+4.9, seed^0x505, 3)
 						strata := 0.5 + 0.5*float32(math.Sin(float64(h*0.55+band*5.5+x*0.015)))
 						rc := mixRGB(cRockDark, cRockMid, smoothstep(0.1, 0.75, strata))
@@ -209,7 +140,6 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 					}
 					if h > snowLine-1.5 && rim > 0.35 {
 						snowAmt := smoothstep(snowLine-2.0, snowLine+2.5, h+(nMeso-0.5)*1.5)
-						// Steep faces keep exposed rock beneath the snow cap.
 						snowAmt *= 1 - 0.58*smoothstep(0.95, 1.65, slope)
 						if snowAmt > 0 {
 							sn := mixRGB(cSnowShade, cSnow, smoothstep(0.35, 0.85, nFine*0.5+nMeso*0.5))
@@ -217,10 +147,7 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 						}
 					}
 
-					// Slight overall valley depth shading: darker toward the outer wall
-					// foot so the bowl reads clearly.
 					shade := 1 - 0.10*smoothstep(0.35, 0.85, rim)
-					// Large-scale light patches and cloud-like variation.
 					shade += 0.055 * (fbm(x*0.017+4.4, z*0.017+1.8, seed^0x606, 2) - 0.5)
 					col.r *= shade
 					col.g *= shade
@@ -237,6 +164,119 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 	}
 	wg.Wait()
 
+	// Crop fields: stamp each field's rotated rectangle directly instead of
+	// checking every field for every pixel.
+	for fi := range m.Fields {
+		f := &m.Fields[fi]
+		cs := float32(math.Cos(float64(f.Rot)))
+		sn := float32(math.Sin(float64(f.Rot)))
+		ex := abs32(cs)*f.HalfW + abs32(sn)*f.HalfH
+		ez := abs32(sn)*f.HalfW + abs32(cs)*f.HalfH
+		px0 := int((f.Center.X-ex+WorldHalf)/WorldSize*float32(size)) - 1
+		px1 := int((f.Center.X+ex+WorldHalf)/WorldSize*float32(size)) + 1
+		pz0 := int((f.Center.Z-ez+WorldHalf)/WorldSize*float32(size)) - 1
+		pz1 := int((f.Center.Z+ez+WorldHalf)/WorldSize*float32(size)) + 1
+		if px0 < 0 {
+			px0 = 0
+		}
+		if pz0 < 0 {
+			pz0 = 0
+		}
+		if px1 >= size {
+			px1 = size - 1
+		}
+		if pz1 >= size {
+			pz1 = size - 1
+		}
+		for py := pz0; py <= pz1; py++ {
+			v := (float32(py)+0.5)/float32(size)*2 - 1
+			z := v * WorldHalf
+			for px := px0; px <= px1; px++ {
+				u := (float32(px)+0.5)/float32(size)*2 - 1
+				x := u * WorldHalf
+				if m.HeightAt(x, z) <= waterY+0.12 {
+					continue
+				}
+				dx := x - f.Center.X
+				dz := z - f.Center.Z
+				lx := dx*cs + dz*sn
+				lz := -dx*sn + dz*cs
+				qx := abs32(lx) / f.HalfW
+				qz := abs32(lz) / f.HalfH
+				edge := max32(qx, qz)
+				if edge >= 1.0 {
+					continue
+				}
+				fade := 1 - smoothstep(0.95, 1.0, edge)
+				if fade <= 0 {
+					continue
+				}
+				var fc rgb
+				switch f.Kind {
+				case 0: // wheat rows
+					nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
+					s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.1+lz*0.35)*3.4)))
+					fc = mixRGB(cFieldWheat, cFieldWheat2, s*0.8+0.1*(nFine-0.5))
+					furrow := float32(math.Abs(math.Sin(float64((lx*1.1 + lz*0.35) * 5.2))))
+					if furrow < 0.22 {
+						fc = rgb{fc.r * 0.88, fc.g * 0.86, fc.b * 0.80}
+					}
+				case 1: // green crop rows
+					s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.4+lz*0.3)*3.1)))
+					fc = mixRGB(cFieldCrop, cFieldCrop2, s)
+					furrow := float32(math.Abs(math.Sin(float64((lx*1.4 + lz*0.3) * 5.6))))
+					if furrow < 0.25 {
+						fc = rgb{fc.r * 0.86, fc.g * 0.88, fc.b * 0.82}
+					}
+				default: // fallow / tilled
+					s := fbm(x*0.4+3.1, z*0.4+7.7, f.Seed, 2)
+					fc = mixRGB(cFieldFallow, cFieldFallow2, s)
+					row := float32(math.Sin(float64(lx*4.2+lz*1.1))) * 0.5
+					fc.r += row * 0.025
+					fc.g += row * 0.025
+				}
+				i := (py*size + px) * 4
+				base := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}
+				out := mixRGB(base, fc, fade*0.93)
+				albedo[i] = colorByte(out.r)
+				albedo[i+1] = colorByte(out.g)
+				albedo[i+2] = colorByte(out.b)
+			}
+		}
+	}
+
+	// Dirt trails: stamp the mask once, then blend only touched pixels.
+	pathMask, pathTouched := m.buildPathMask(size)
+	for _, pi := range pathTouched {
+		px := int(pi) % size
+		py := int(pi) / size
+		u := (float32(px)+0.5)/float32(size)*2 - 1
+		v := (float32(py)+0.5)/float32(size)*2 - 1
+		x := u * WorldHalf
+		z := v * WorldHalf
+		h := m.HeightAt(x, z)
+		slope := m.SampleGrid(m.Slope, x, z)
+		if h <= waterY+0.15 || slope >= 1.2 {
+			continue
+		}
+		mask := float32(pathMask[pi]) / 255
+		if mask <= 0 {
+			continue
+		}
+		pn := fbm(x*0.5+2.2, z*0.5+9.4, seed^0x404, 2)
+		pc := mixRGB(cPath, cPathLight, smoothstep(0.35, 0.75, pn))
+		grain := (valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303) - 0.5) * 0.10
+		pc.r += grain * 0.8
+		pc.g += grain * 0.8
+		pc.b += grain * 0.5
+		i := int(pi) * 4
+		base := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}
+		out := mixRGB(base, pc, mask*0.90)
+		albedo[i] = colorByte(out.r)
+		albedo[i+1] = colorByte(out.g)
+		albedo[i+2] = colorByte(out.b)
+	}
+
 	// Bake soft ground shadows from trees, bushes and rocks.
 	for i := range m.Trees {
 		t := &m.Trees[i]
@@ -251,7 +291,6 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 			strength = 0.34
 		}
 		paintSoftShadow(albedo, size, t.Pos.X+dx, t.Pos.Z+dz, rad*1.35, rad*1.15, t.RotY, strength)
-		// Contact occlusion at the trunk.
 		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, rad*0.62, rad*0.62, 0, 0.18)
 	}
 	for i := range m.Bushes {
@@ -266,11 +305,63 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 		dx, dz := shadowOffsetWorld(0.45 * r.Scale)
 		paintSoftShadow(albedo, size, r.Pos.X+dx, r.Pos.Z+dz, rad*1.25, rad*1.0, r.RotY, 0.22)
 	}
-	// Reinforce lake shore dark line slightly (wet edge).
 	_ = lake
 	_ = lakeR
 
 	m.Albedo = albedo
+}
+
+// buildPathMask rasterizes every trail segment's bounding box into a per-pixel
+// mask (0..255), returning the touched pixel indices for the bright color pass.
+func (m *Map) buildPathMask(size int) ([]uint8, []int32) {
+	mask := make([]uint8, size*size)
+	var touched []int32
+	seed := m.Params.Seed
+	for _, path := range m.Paths {
+		for i := 0; i+1 < len(path.Points); i++ {
+			a, b := path.Points[i], path.Points[i+1]
+			pad := path.Width + 0.45
+			px0 := int((min32(a.X, b.X)-pad+WorldHalf)/WorldSize*float32(size)) - 1
+			px1 := int((max32(a.X, b.X)+pad+WorldHalf)/WorldSize*float32(size)) + 1
+			pz0 := int((min32(a.Z, b.Z)-pad+WorldHalf)/WorldSize*float32(size)) - 1
+			pz1 := int((max32(a.Z, b.Z)+pad+WorldHalf)/WorldSize*float32(size)) + 1
+			if px0 < 0 {
+				px0 = 0
+			}
+			if pz0 < 0 {
+				pz0 = 0
+			}
+			if px1 >= size {
+				px1 = size - 1
+			}
+			if pz1 >= size {
+				pz1 = size - 1
+			}
+			for py := pz0; py <= pz1; py++ {
+				v := (float32(py)+0.5)/float32(size)*2 - 1
+				z := v * WorldHalf
+				for px := px0; px <= px1; px++ {
+					u := (float32(px)+0.5)/float32(size)*2 - 1
+					x := u * WorldHalf
+					d := pointSegmentDistance(x, z, a.X, a.Z, b.X, b.Z)
+					d += (valueNoise(x*0.8+1.7, z*0.8+4.1, seed^0x909) - 0.5) * 0.35
+					mk := 1 - smoothstep(path.Width*0.35, path.Width, d)
+					if mk <= 0 {
+						continue
+					}
+					idx := py*size + px
+					v8 := clampByte(mk * 255)
+					if v8 > mask[idx] {
+						if mask[idx] == 0 {
+							touched = append(touched, int32(idx))
+						}
+						mask[idx] = v8
+					}
+				}
+			}
+		}
+	}
+	return mask, touched
 }
 
 func (m *Map) pathMaskAt(x, z float32) float32 {

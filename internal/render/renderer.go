@@ -509,7 +509,7 @@ func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) 
 	put4(16, 1.0, 0.94, 0.82, 0)    // warm sunlight color (linear)
 	put4(32, 1.0, 0.97, 0.93, 0.47) // warm ambient color + intensity
 	sky := assets.SRGBLinear([3]float32{0.78, 0.87, 0.86})
-	put4(48, sky.X, sky.Y, sky.Z, 0.0022) // sky/fog color + fog rate
+	put4(48, sky.X, sky.Y, sky.Z, 0.0019) // sky/fog color + fog rate
 	put4(64, elapsed, waterY, 0, 0)
 	dev.WriteBuffer(r.sceneBuf, 0, buf[:])
 }

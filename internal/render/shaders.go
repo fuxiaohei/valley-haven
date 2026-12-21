@@ -71,7 +71,7 @@ fn value_noise2(p: vec2<f32>) -> f32 {
 fn sky_distance_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
 	let to_eye = camera.eye.xyz - world_pos * camera.eye.w;
 	let dist = length(to_eye);
-	let fog = clamp((dist - 118.0) * scene.sky.a, 0.0, 0.24);
+	let fog = clamp((dist - 130.0) * scene.sky.a, 0.0, 0.25);
 	return mix(lit, scene.sky.rgb, fog);
 }
 

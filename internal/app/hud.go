@@ -177,7 +177,7 @@ func (a *valleyApp) controlPanel() core.Node {
 			func() float32 { return a.params.ValleySize },
 			func(p *mapgen.Params, v float32) { p.ValleySize = v },
 			func(v float32) string { return fmt.Sprintf("%.2f", v) }),
-		slider("mountain-height", "label.mountainHeight", 12, 36,
+		slider("mountain-height", "label.mountainHeight", 14, 44,
 			func() float32 { return a.params.MountainHeight },
 			func(p *mapgen.Params, v float32) { p.MountainHeight = v },
 			func(v float32) string { return fmt.Sprintf("%.0f m", v) }),

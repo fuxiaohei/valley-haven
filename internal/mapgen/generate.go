@@ -226,8 +226,10 @@ func Generate(params Params) *Map {
 	// running toward the nearest rim.
 	valleyScale := p.ValleySize
 	ang := structRNG.rangeFloat(0, 2*math.Pi)
-	lakeR := structRNG.rangeFloat(0.15, 0.22) * float32(math.Sqrt(float64(valleyScale)))
-	lakeDist := structRNG.rangeFloat(0.05, 0.16) * valleyScale
+	// The lake keeps a roughly fixed world size (~10-15 m radius) as the map
+	// grows, so it stays a feature inside the valley instead of swallowing it.
+	lakeR := structRNG.rangeFloat(0.055, 0.085) * float32(math.Sqrt(float64(valleyScale)))
+	lakeDist := structRNG.rangeFloat(0.05, 0.18) * valleyScale
 	lake := Vec2{X: float32(math.Cos(float64(ang))) * lakeDist, Z: float32(math.Sin(float64(ang))) * lakeDist}
 	streamAngle := ang + structRNG.rangeFloat(0.7, 1.8)
 	streamDir := Vec2{X: float32(math.Cos(float64(streamAngle))), Z: float32(math.Sin(float64(streamAngle)))}
@@ -254,7 +256,7 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 	m.Lake = make([]float32, g*g)
 	m.Slope = make([]float32, g*g)
 
-	inner := clampRange(0.36*p.ValleySize, 0.20, 0.50)
+	inner := clampRange(0.44*p.ValleySize, 0.24, 0.62)
 	waterY := m.WaterY
 	lakeLen := float32(math.Sqrt(float64(lake.X*lake.X + lake.Z*lake.Z)))
 
@@ -276,7 +278,7 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 			warp += (fbm(u*4.1+2.1, v*4.1+9.2, seed^0xb22, 2) - 0.5) * 0.07
 			metric = clamp01(metric + warp*(0.35+0.65*metric))
 
-			rim := smoothstep(inner, 0.80, metric)
+			rim := smoothstep(inner, 0.74, metric)
 			rim = float32(math.Pow(float64(rim), 1.10))
 
 			// Gentle rolling valley floor.
@@ -317,12 +319,12 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 				if along > 0 {
 					perp := px*streamDir.Z - pz*streamDir.X
 					// Bend the channel gently so it looks like a stream, not a canal.
-					wave := float32(math.Sin(float64(along)*0.12+float64(p.Seed%17))) * 2.0
+					wave := float32(math.Sin(float64(along)*0.09+float64(p.Seed%17))) * 3.0
 					perp -= wave * smoothstep(0, 14, along)
 					d := abs32(perp)
-					streamMask := 1 - smoothstep(1.0, 2.8, d)
+					streamMask := 1 - smoothstep(1.1, 3.2, d)
 					if streamMask > 0 {
-						bed := waterY - 0.62
+						bed := waterY - 0.72
 						h = lerp(h, min32(h, bed), streamMask*0.98)
 					}
 				}
@@ -375,17 +377,17 @@ func buildPaths(p Params, r rng) []Path {
 	// Trail 1: west-to-east with rolling curves, offset north or south.
 	baseZ := r.rangeFloat(-0.16, 0.16) * WorldHalf
 	phase := r.rangeFloat(0, 6.28)
-	pts1 := make([]Vec2, 0, 11)
-	for i := 0; i <= 10; i++ {
-		t := float32(i) / 10
-		x := lerp(-0.60*WorldHalf*scale, 0.60*WorldHalf*scale, t)
+	pts1 := make([]Vec2, 0, 17)
+	for i := 0; i <= 16; i++ {
+		t := float32(i) / 16
+		x := lerp(-0.62*WorldHalf*scale, 0.62*WorldHalf*scale, t)
 		u := x / WorldHalf
-		curvy := float32(math.Sin(float64(t*7.0+phase)))*3.2 + (fbm(u*2.4+6.2, 1.7, seed^0x77aa, 2)-0.5)*9
+		curvy := float32(math.Sin(float64(t*8.5+phase)))*5.5 + (fbm(u*2.4+6.2, 1.7, seed^0x77aa, 3)-0.5)*18
 		z := baseZ + curvy
-		z = clampRange(z, -0.42*WorldHalf*scale, 0.42*WorldHalf*scale)
+		z = clampRange(z, -0.46*WorldHalf*scale, 0.46*WorldHalf*scale)
 		pts1 = append(pts1, Vec2{X: x, Z: z})
 	}
-	paths = append(paths, Path{Points: pts1, Width: 0.85})
+	paths = append(paths, Path{Points: pts1, Width: 1.25})
 
 	// Trail 2: a diagonal branch crossing the first near the middle.
 	dir := r.rangeFloat(0, 1)
@@ -394,16 +396,16 @@ func buildPaths(p Params, r rng) []Path {
 		startSide = -1
 	}
 	phase2 := r.rangeFloat(0, 6.28)
-	pts2 := make([]Vec2, 0, 9)
-	for i := 0; i <= 8; i++ {
-		t := float32(i) / 8
-		x := lerp(-0.42*WorldHalf*scale*startSide, 0.42*WorldHalf*scale*startSide, t)
+	pts2 := make([]Vec2, 0, 13)
+	for i := 0; i <= 12; i++ {
+		t := float32(i) / 12
+		x := lerp(-0.46*WorldHalf*scale*startSide, 0.46*WorldHalf*scale*startSide, t)
 		u := x / WorldHalf
-		z := lerp(-0.36*WorldHalf*scale, 0.36*WorldHalf*scale, t) + float32(math.Sin(float64(t*5.5+phase2)))*2.2 + (fbm(u*2.8+3.1, t*3.0+2.2, seed^0x88bb, 2)-0.5)*7
-		z = clampRange(z, -0.42*WorldHalf*scale, 0.42*WorldHalf*scale)
+		z := lerp(-0.40*WorldHalf*scale, 0.40*WorldHalf*scale, t) + float32(math.Sin(float64(t*6.5+phase2)))*4.0 + (fbm(u*2.8+3.1, t*3.0+2.2, seed^0x88bb, 3)-0.5)*14
+		z = clampRange(z, -0.46*WorldHalf*scale, 0.46*WorldHalf*scale)
 		pts2 = append(pts2, Vec2{X: x, Z: z})
 	}
-	paths = append(paths, Path{Points: pts2, Width: 0.72})
+	paths = append(paths, Path{Points: pts2, Width: 1.05})
 	return paths
 }
 
@@ -439,14 +441,14 @@ func pointSegmentDistance(px, pz, ax, az, bx, bz float32) float32 {
 // generateFields scatters rectangular crop patches across flat valley floor.
 func (m *Map) generateFields(p Params, r rng) {
 	scale := p.ValleySize
-	tryLimit := 900
-	for tries := 0; tries < tryLimit && len(m.Fields) < 11; tries++ {
+	tryLimit := 2600
+	for tries := 0; tries < tryLimit && len(m.Fields) < 22; tries++ {
 		ang := r.rangeFloat(0, 2*math.Pi)
-		rad := r.rangeFloat(0.06, 0.32) * scale
+		rad := r.rangeFloat(0.05, 0.40) * scale
 		cx := float32(math.Cos(float64(ang))) * rad * WorldHalf
 		cz := float32(math.Sin(float64(ang))) * rad * WorldHalf
-		halfW := r.rangeFloat(2.7, 5.2) * clampRange(scale, 0.8, 1.15)
-		halfH := r.rangeFloat(2.3, 4.4) * clampRange(scale, 0.8, 1.15)
+		halfW := r.rangeFloat(3.0, 6.0) * clampRange(scale, 0.8, 1.15)
+		halfH := r.rangeFloat(2.6, 5.0) * clampRange(scale, 0.8, 1.15)
 		rot := r.rangeFloat(-0.55, 0.55)
 		if r.intn(3) == 0 {
 			rot += math.Pi / 2
@@ -469,7 +471,7 @@ func (m *Map) generateFields(p Params, r rng) {
 		for _, f := range m.Fields {
 			dx := f.Center.X - cx
 			dz := f.Center.Z - cz
-			if float32(math.Sqrt(float64(dx*dx+dz*dz))) < (halfW+halfH)*0.34 {
+			if float32(math.Sqrt(float64(dx*dx+dz*dz))) < (halfW+halfH)*0.40 {
 				ok = false
 				break
 			}
@@ -477,9 +479,14 @@ func (m *Map) generateFields(p Params, r rng) {
 		if !ok {
 			continue
 		}
-		kind := r.intn(3)
-		if kind == 2 && r.float() < 0.45 {
-			kind = 0
+		kind := 0
+		switch r.intn(5) {
+		case 0, 1:
+			kind = 0 // wheat
+		case 2, 3:
+			kind = 1 // green crop
+		default:
+			kind = 2 // fallow
 		}
 		m.Fields = append(m.Fields, Field{
 			Center: Vec2{X: cx, Z: cz},
@@ -605,14 +612,14 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				moist := m.SampleGrid(m.Moisture, x, z)
 				// Dense wooded patches with clearings; forests prefer the valley
 				// floor and lower slopes.
-				cluster := smoothstep(0.36, 0.62, forest+0.12*(moist-0.5))
-				prob := (0.20 + 0.80*cluster) * (0.55 + 0.30*moist)
-				// Keep the valley floor open around the lake and fields; the
-				// forest thickens toward the lower slopes.
+				cluster := smoothstep(0.32, 0.60, forest+0.12*(moist-0.5))
+				prob := (0.28 + 0.72*cluster) * (0.55 + 0.30*moist)
+				// Keep the valley floor slightly more open than the slopes, but
+				// still scatter groves across the meadows.
 				open := smoothstep(0.015, 0.30, rim)
-				prob *= 0.34 + 0.66*open
+				prob *= 0.60 + 0.40*open
 				prob *= clampRange(p.ForestDensity, 0.2, 1.6)
-				if !r.chance(prob * 0.98) {
+				if !r.chance(prob * 0.88) {
 					continue
 				}
 				if m.PathDistance(x, z) < 1.15 {
@@ -692,7 +699,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
-				if len(m.Bushes) >= 900 {
+				if len(m.Bushes) >= 1800 {
 					break
 				}
 				h := m.HeightAt(x, z)
@@ -738,7 +745,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
-				if len(m.Tufts) >= 5200 {
+				if len(m.Tufts) >= 9000 {
 					break
 				}
 				h := m.HeightAt(x, z)
@@ -799,7 +806,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.08, 0.92))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.08, 0.92))*step
-				if len(m.Rocks) >= 260 {
+				if len(m.Rocks) >= 700 {
 					break
 				}
 				h := m.HeightAt(x, z)

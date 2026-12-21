@@ -4,14 +4,14 @@ package mapgen
 // the height grid has (GridResolution+1)^2 vertices. WorldHalf is half the
 // world extent in meters: the map spans [-WorldHalf, WorldHalf] on X and Z.
 const (
-	GridResolution = 192
-	WorldHalf      = 60.0
+	GridResolution = 256
+	WorldHalf      = 120.0
 	WorldSize      = WorldHalf * 2
 
-	AlbedoSize    = 2048
-	WaterMapSize  = 512
+	AlbedoSize    = 3072
+	WaterMapSize  = 1024
 	DefaultSeed   = 20261221
-	MaxTreeChecks = 40000
+	MaxTreeChecks = 60000
 )
 
 // Seasons select the tree and ground palette.
@@ -37,7 +37,7 @@ func DefaultParams() Params {
 	return Params{
 		Seed:           DefaultSeed,
 		ValleySize:     1.0,
-		MountainHeight: 24,
+		MountainHeight: 28,
 		WaterLevel:     0.5,
 		ForestDensity:  1.0,
 		Season:         SeasonEarly,
@@ -58,7 +58,7 @@ func (p Params) Normalize() Params {
 	if p.MountainHeight == 0 {
 		p.MountainHeight = d.MountainHeight
 	}
-	p.MountainHeight = clampRange(p.MountainHeight, 12, 36)
+	p.MountainHeight = clampRange(p.MountainHeight, 14, 44)
 	if p.WaterLevel == 0 {
 		p.WaterLevel = d.WaterLevel
 	}

@@ -13,13 +13,18 @@ import (
 const (
 	camDefaultYaw   = float32(-0.62)
 	camDefaultPitch = float32(0.92)
-	camDefaultDist  = float32(126)
-	camFOV          = float32(0.56) // ~32 degrees
-	camNear         = float32(0.5)
-	camFar          = float32(420)
+	camDefaultDist  = float32(96)
+	// Default framing looks toward the forested side of the valley rather than
+	// dead centre (which tends to be open fields and lake), showing a mix of
+	// woods, cropland, trails and the stream in the opening view.
+	camDefaultTargetX = float32(-0.25) * float32(mapgen.WorldHalf)
+	camDefaultTargetZ = float32(0.20) * float32(mapgen.WorldHalf)
+	camFOV            = float32(0.56) // ~32 degrees
+	camNear           = float32(0.5)
+	camFar            = float32(900)
 
-	camMinDist  = float32(42)
-	camMaxDist  = float32(190)
+	camMinDist  = float32(28)
+	camMaxDist  = float32(330)
 	camMinPitch = float32(0.42)
 	camMaxPitch = float32(1.32)
 )
@@ -44,11 +49,9 @@ type Camera struct {
 
 // NewCamera returns the default framing of a generated valley.
 func NewCamera() *Camera {
-	return &Camera{
-		Yaw:   camDefaultYaw,
-		Pitch: camDefaultPitch,
-		Dist:  camDefaultDist,
-	}
+	c := &Camera{}
+	c.Reset()
+	return c
 }
 
 // Reset returns to the default framing.
@@ -56,8 +59,8 @@ func (c *Camera) Reset() {
 	c.Yaw = camDefaultYaw
 	c.Pitch = camDefaultPitch
 	c.Dist = camDefaultDist
-	c.TargetX = 0
-	c.TargetZ = 0
+	c.TargetX = camDefaultTargetX
+	c.TargetZ = camDefaultTargetZ
 }
 
 // SetViewSize records the logical view size in points for pan scaling.
@@ -97,7 +100,7 @@ func (c *Camera) Pan(dx, dy float32) {
 
 // Clamp keeps the target, pitch and distance inside sensible bounds.
 func (c *Camera) Clamp() {
-	lim := float32(mapgen.WorldHalf * 0.62)
+	lim := float32(mapgen.WorldHalf * 0.70)
 	c.TargetX = clampF32(c.TargetX, -lim, lim)
 	c.TargetZ = clampF32(c.TargetZ, -lim, lim)
 	c.Pitch = clampF32(c.Pitch, camMinPitch, camMaxPitch)
