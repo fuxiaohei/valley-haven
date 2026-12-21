@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"image/png"
@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/nsgo-dev/nsgo" // register the NSGo test host for -target runs
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/mapgen"
@@ -17,7 +18,7 @@ func startValley(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *valleyA
 	t.Helper()
 	var a *valleyApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return root(cx, func(v *valleyApp) { a = v })
+		return root(cx, Config{}, func(v *valleyApp) { a = v })
 	}, opts...)
 	if a == nil {
 		t.Fatal("the app did not start")
@@ -152,4 +153,14 @@ func TestHudToggleAndSettings(t *testing.T) {
 	app.Press("id:open-settings")
 	app.Advance(32 * time.Millisecond)
 	app.Find("id:settings-menu")
+}
+
+func TestRootTitlesTheWindow(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	want := "Valleyhaven Test Window"
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return root(cx, Config{Title: want}, nil) })
+	if app.Title != want {
+		t.Fatalf("window title = %q, want %q", app.Title, want)
+	}
 }

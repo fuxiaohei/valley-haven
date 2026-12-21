@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"slices"
@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/save"
 	"github.com/nsgo-dev/nsgo-game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
+	"valleyhaven/internal/render"
 )
 
 // settingsKey is where the player's settings live in the app's storage.
@@ -73,10 +74,9 @@ func (g *valleyApp) initSettings(cx *core.Scope) {
 	g.captions = a11y.NewCaptionTrack(cx)
 	g.settingsOpen = core.NewSignal(cx, false)
 	g.settingsTick = core.NewSignal(cx, uint64(0))
-	w, h := Project.WindowSize()
 	g.video = &screen.Video{
 		Loop:             g.loop,
-		NativeWindowSize: core.Size{Width: w, Height: h},
+		NativeWindowSize: core.Size{Width: g.cfg.WindowWidth, Height: g.cfg.WindowHeight},
 		OnWindowChanged: func(d save.DisplaySettings) {
 			s := g.settingsMenu.Settings()
 			s.Display.Fullscreen = d.Fullscreen
@@ -207,7 +207,7 @@ func (g *valleyApp) settingsView() core.Node {
 				TestID:    "settings-menu",
 				Ref:       &ref,
 				Focusable: func() bool { return true },
-				Style:     core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Background: core.RGBA(firstFrameBackground, 0.92), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
+				Style:     core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Background: core.RGBA(render.BackgroundColor, 0.92), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
 				OnLayout: func(core.Bounds) {
 					if !focused {
 						focused = true

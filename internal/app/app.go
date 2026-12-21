@@ -1,0 +1,548 @@
+// Package app wires Valleyhaven's application loop, input, camera, GPU view and
+// interface together. Map generation lives in internal/mapgen, GPU rendering
+// in internal/render, procedural meshes in internal/assets, and reusable UI
+// pieces in internal/ui.
+package app
+
+import (
+	"embed"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/nsgo-game/pkg/a11y"
+	"github.com/nsgo-dev/nsgo-game/pkg/gameloop"
+	"github.com/nsgo-dev/nsgo-game/pkg/gameui"
+	"github.com/nsgo-dev/nsgo-game/pkg/input"
+	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
+	"github.com/nsgo-dev/nsgo-game/pkg/mcp"
+	"github.com/nsgo-dev/nsgo-game/pkg/quality"
+	"github.com/nsgo-dev/nsgo-game/pkg/save"
+	"github.com/nsgo-dev/nsgo-game/pkg/screen"
+	"github.com/nsgo-dev/nsgo-game/pkg/tooling/gamedebug"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/gamepad"
+	"github.com/nsgo-dev/nsgo/gpu"
+	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render"
+	"valleyhaven/internal/ui"
+)
+
+const (
+	actionRegenerate  = "regenerate"
+	actionResetCamera = "reset_camera"
+	actionSettings    = "settings"
+	actionHud         = "hud"
+	captionTime       = 2 * time.Second
+)
+
+var (
+	//go:embed strings/en.yaml strings/zh-Hans.yaml
+	valleyStrings embed.FS
+	valleyCatalog = loadValleyCatalog()
+)
+
+// Config is the application identity and window binding passed from cmd/main.
+// Zero fields fall back to Valleyhaven's defaults, which lets tests and
+// embedded uses call Root(Config{}) without repeating project metadata.
+type Config struct {
+	Title        string
+	Name         string
+	Version      string
+	WindowWidth  core.Points
+	WindowHeight core.Points
+	// BindInput binds game.yaml's input actions; main passes Project.BindInput.
+	// When nil, the built-in defaults matching game.yaml are installed.
+	BindInput func(*input.Actions)
+}
+
+func (c Config) normalized() Config {
+	if c.Title == "" {
+		c.Title = "Valleyhaven"
+	}
+	if c.Name == "" {
+		c.Name = "Valleyhaven"
+	}
+	if c.Version == "" {
+		c.Version = "0.1.0"
+	}
+	if c.WindowWidth <= 0 {
+		c.WindowWidth = 1440
+	}
+	if c.WindowHeight <= 0 {
+		c.WindowHeight = 900
+	}
+	return c
+}
+
+// Root returns the NSGo root component factory for cfg.
+func Root(cfg Config) func(*core.Scope) core.Node {
+	cfg = cfg.normalized()
+	return func(cx *core.Scope) core.Node { return root(cx, cfg, nil) }
+}
+
+func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
+	cfg = cfg.normalized()
+	if _, err := mcp.Attach(cx, mcp.Config{}); err != nil {
+		panic(err)
+	}
+	desktop.SetTitle(cx, cfg.Title)
+
+	a := newValleyApp(cfg)
+	a.cx = cx
+	a.frame = core.NewSignal(cx, uint64(0))
+	a.hudVisible = core.NewSignal(cx, true)
+	a.locale = core.NewSignal(cx, valleyLocale(cx.Env().Locale()))
+	a.gpuStatus = core.NewSignal(cx, "")
+	a.paramsTick = core.NewSignal(cx, uint64(0))
+	a.mapTick = core.NewSignal(cx, uint64(0))
+	a.seedInput = core.NewSignal(cx, strconv.FormatUint(a.params.Seed, 10))
+	a.seedFocused = core.NewSignal(cx, false)
+
+	a.actions = input.NewActions()
+	if cfg.BindInput != nil {
+		cfg.BindInput(a.actions)
+	} else {
+		bindDefaultInputs(a.actions)
+	}
+	a.actions.WatchKeys(cx)
+	a.actions.WatchGamepads(cx)
+	a.actions.WatchLifecycle(cx)
+
+	qcfg := quality.DefaultConfig()
+	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
+	qual, err := quality.NewSelector(qcfg, quality.DeviceFromEnv(cx.Env()))
+	if err != nil {
+		panic(err)
+	}
+	a.quality = qual
+
+	a.loop = &gameloop.Loop{
+		Rate:      60,
+		Update:    a.stepLoop,
+		FrameTime: func(dt time.Duration) { qual.Observe(dt) },
+		Draw: func(alpha float64) {
+			a.alpha = alpha
+			a.frame.Update(func(n uint64) uint64 { return n + 1 })
+		},
+	}
+	a.initSettings(cx)
+
+	debug := gamedebug.New(gamedebug.Options{})
+	debug.WrapLoop(a.loop)
+	a.loop.Run(cx)
+
+	node := a.view(cx, debug)
+	if ready != nil {
+		ready(a)
+	}
+	return node
+}
+
+// bindDefaultInputs mirrors the bindings in game.yaml for tests and embedders
+// that do not pass Project.BindInput.
+func bindDefaultInputs(a *input.Actions) {
+	a.Bind(actionRegenerate, input.Key("r"), input.Key("space"), input.GamepadButton(gamepad.ButtonSouth))
+	a.Bind(actionResetCamera, input.Key("f"), input.GamepadButton(gamepad.ButtonNorth))
+	a.Bind(actionHud, input.Key("h"), input.GamepadButton(gamepad.ButtonRightStick))
+	a.Bind(actionSettings, input.Key("o"), input.GamepadButton(gamepad.ButtonBack))
+}
+
+type valleyApp struct {
+	cx     *core.Scope
+	cfg    Config
+	render render.Renderer
+	cam    *render.Camera
+
+	// Map state.
+	params      mapgen.Params
+	mapData     *mapgen.Map
+	mapRev      uint64
+	mapDuration time.Duration
+
+	// View and input state.
+	viewW         float32
+	viewH         float32
+	dragging      bool
+	dragButton    core.MouseButton
+	dragModifiers core.Modifiers
+	lastMouse     core.Point
+	prevKeys      map[string]bool
+	uiHover       map[string]bool
+
+	// Render / UI signals.
+	elapsed     time.Duration
+	alpha       float64
+	frame       *core.Signal[uint64]
+	hudVisible  *core.Signal[bool]
+	locale      *core.Signal[string]
+	gpuStatus   *core.Signal[string]
+	paramsTick  *core.Signal[uint64]
+	mapTick     *core.Signal[uint64]
+	seedInput   *core.Signal[string]
+	seedFocused *core.Signal[bool]
+	seedReplace bool
+
+	// Settings / accessibility plumbing kept from the NSGo template.
+	actions         *input.Actions
+	loop            *gameloop.Loop
+	quality         *quality.Selector
+	settingsStore   *save.DefaultSettingsStore
+	settingsMenu    *gameui.SettingsMenu
+	firstLaunch     *gameui.FirstLaunchSettings
+	assist          *a11y.Assist
+	captions        *a11y.CaptionTrack
+	video           *screen.Video
+	firstLaunchOpen *core.Signal[bool]
+	settingsOpen    *core.Signal[bool]
+	settingsTick    *core.Signal[uint64]
+}
+
+func newValleyApp(cfg Config) *valleyApp {
+	params := mapgen.DefaultParams()
+	// Optional environment overrides make reproducible screenshots and
+	// command-line runs easy without touching the UI.
+	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SEED")); v != "" {
+		if seed, err := strconv.ParseUint(v, 10, 64); err == nil && seed != 0 {
+			params.Seed = seed
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SEASON")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= mapgen.SeasonSummer && n <= mapgen.SeasonLate {
+			params.Season = n
+		}
+	}
+	a := &valleyApp{
+		cfg:      cfg,
+		cam:      render.NewCamera(),
+		prevKeys: map[string]bool{},
+		uiHover:  map[string]bool{},
+	}
+	a.mapData = mapgen.Generate(params)
+	a.params = a.mapData.Params
+	a.mapDuration = a.mapData.Stats.Duration
+	a.mapRev = 1
+	return a
+}
+
+func (a *valleyApp) t(key string, args ...l10n.Arg) string {
+	loc := "en"
+	if a.locale != nil {
+		loc = a.locale.Get()
+	}
+	return valleyCatalog.T(loc, key, args...)
+}
+
+// regenerate rebuilds the map for the current params. A generation takes a
+// few hundred milliseconds, so sliders call it once on release.
+func (a *valleyApp) regenerate() {
+	start := time.Now()
+	m := mapgen.Generate(a.params)
+	a.mapData = m
+	a.params = m.Params
+	a.mapRev++
+	a.mapDuration = time.Since(start)
+	if a.mapTick != nil {
+		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+}
+
+func (a *valleyApp) randomizeSeed() {
+	// Mix wall-clock time so repeated presses give different maps; the seed is
+	// still a normal deterministic map seed once chosen. Keep it within ten
+	// decimal digits so it fits the seed field without wrapping.
+	next := uint64(time.Now().UnixNano()) ^ uint64(len(a.mapData.Trees))*0x9e3779b1
+	next ^= next >> 33
+	next = next%9_999_999_999 + 1
+	a.params.Seed = next
+	if a.seedInput != nil {
+		a.seedInput.Set(strconv.FormatUint(next, 10))
+	}
+	a.regenerate()
+	if a.paramsTick != nil {
+		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+}
+
+func (a *valleyApp) applySeedInput() {
+	text := strings.TrimSpace(a.seedInput.GetUntracked())
+	seed, err := strconv.ParseUint(text, 10, 64)
+	if err != nil || seed == 0 {
+		a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
+		return
+	}
+	a.params.Seed = seed
+	a.regenerate()
+	if a.paramsTick != nil {
+		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+}
+
+func (a *valleyApp) setParam(fn func(*mapgen.Params)) {
+	fn(&a.params)
+	a.params = a.params.Normalize()
+	if a.paramsTick != nil {
+		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+}
+
+func (a *valleyApp) stepLoop(dt time.Duration) {
+	a.elapsed += dt
+	if a.actions != nil {
+		a.actions.Step()
+	}
+	if a.settingsOpen.GetUntracked() {
+		if a.settingsMenu.StepGamepad(a.actions.Gamepads()) {
+			a.bumpSettings()
+		}
+		return
+	}
+	if a.firstLaunchOpen.GetUntracked() {
+		switch {
+		case a.actions.JustPressed(actionSettings):
+			if a.completeFirstLaunch() {
+				a.openSettingsTab(gameui.SettingsTabAccessibility)
+			}
+		case a.actions.JustPressed(actionRegenerate):
+			a.completeFirstLaunch()
+		}
+		return
+	}
+
+	// Raw key presses for seed editing and shortcuts that do not pass through
+	// the action map while a text field is focused.
+	keys := core.KeysDown(a.cx)
+	pressed := make([]string, 0, 4)
+	for _, k := range keys {
+		if !a.prevKeys[k] {
+			pressed = append(pressed, k)
+		}
+	}
+	nextHeld := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		nextHeld[k] = true
+	}
+	a.prevKeys = nextHeld
+
+	if a.seedFocused.GetUntracked() {
+		a.handleSeedKeys(pressed)
+	} else {
+		if a.actions.JustPressed(actionSettings) {
+			a.openSettings()
+			return
+		}
+		if a.actions.JustPressed(actionHud) {
+			a.hudVisible.Update(func(v bool) bool { return !v })
+		}
+		if a.actions.JustPressed(actionRegenerate) {
+			a.randomizeSeed()
+		}
+		if a.actions.JustPressed(actionResetCamera) {
+			a.resetCamera()
+		}
+	}
+
+	// Continuous camera keyboard panning / rotation when not typing.
+	if !a.seedFocused.GetUntracked() {
+		dtSec := float32(dt.Seconds())
+		var dx, dy float32
+		if nextHeld["w"] || nextHeld["up"] {
+			dy++
+		}
+		if nextHeld["s"] || nextHeld["down"] {
+			dy--
+		}
+		if nextHeld["a"] || nextHeld["left"] {
+			dx--
+		}
+		if nextHeld["d"] || nextHeld["right"] {
+			dx++
+		}
+		if dx != 0 || dy != 0 {
+			const panSpeed = float32(560) // screen points per second
+			a.cam.Pan(dx*panSpeed*dtSec, dy*panSpeed*dtSec)
+		}
+		if nextHeld["q"] {
+			a.cam.Yaw -= dtSec * 1.2
+			a.cam.Clamp()
+		}
+		if nextHeld["e"] {
+			a.cam.Yaw += dtSec * 1.2
+			a.cam.Clamp()
+		}
+		if nextHeld["="] || nextHeld["+"] {
+			a.cam.Zoom(-dtSec * 1.4)
+		}
+		if nextHeld["-"] {
+			a.cam.Zoom(dtSec * 1.4)
+		}
+	}
+
+	if a.captions != nil {
+		a.captions.Update(dt)
+	}
+}
+
+func (a *valleyApp) handleSeedKeys(pressed []string) {
+	const maxLen = 10
+	buf := a.seedInput.GetUntracked()
+	for _, k := range pressed {
+		switch {
+		case k == "escape":
+			a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
+			a.seedFocused.Set(false)
+			return
+		case k == "enter":
+			a.seedFocused.Set(false)
+			a.applySeedInput()
+			return
+		case k == "backspace":
+			if a.seedReplace {
+				buf = ""
+				a.seedReplace = false
+			} else if len(buf) > 0 {
+				buf = buf[:len(buf)-1]
+			}
+		case len(k) == 1 && k[0] >= '0' && k[0] <= '9':
+			if a.seedReplace {
+				buf = ""
+				a.seedReplace = false
+			}
+			if len(buf) < maxLen {
+				buf += k
+			}
+		}
+	}
+	a.seedInput.Set(buf)
+}
+
+func (a *valleyApp) resetCamera() {
+	a.cam.Reset()
+}
+
+// ---- view -----------------------------------------------------------------
+
+// disableRenderForTest replaces the GPU view with a plain background in logic
+// tests, so headless runs do not spend minutes in the software rasterizer.
+var disableRenderForTest bool
+
+func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
+	root := core.View{
+		TestID: "valley-root",
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(render.BackgroundColor), Overflow: core.Hidden},
+		OnLayout: func(b core.Bounds) {
+			a.viewW = float32(b.Size.Width)
+			a.viewH = float32(b.Size.Height)
+			a.cam.SetViewSize(a.viewW, a.viewH)
+		},
+		OnMouseDown: a.onMouseDown,
+		OnMouseMove: a.onMouseMove,
+		OnMouseUp:   a.onMouseUp,
+		OnWheel:     a.onWheel,
+		Children: []core.Node{
+			a.gpuNode(cx),
+			core.Show{When: func() bool { return !a.firstLaunchOpen.Get() && a.hudVisible.Get() }, Then: func(*core.Scope) core.Node { return a.hudView() }},
+			a.captionsView(cx),
+			a.settingsView(),
+			a.firstLaunch.View(cx),
+			debug.View(cx),
+		},
+	}
+	return root
+}
+
+func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
+	if disableRenderForTest {
+		return core.View{TestID: "valley-gpu-disabled", Style: ui.Fill()}
+	}
+	return gpu.View(cx, gpu.ViewProps{
+		TestID:          "valley-gpu",
+		DepthFormat:     render.DepthFormat,
+		RetainResources: true,
+		Style:           ui.Fill(),
+		OnReady: func(dev *gpu.Device) {
+			w, h := dev.SurfaceSize()
+			if err := a.render.Setup(cx, dev, w, h); err != nil {
+				a.gpuStatus.Set(fmt.Sprintf("GPU setup: %v", err))
+				return
+			}
+			a.gpuStatus.Set("")
+		},
+		OnFrame: func(frame *gpu.Frame) {
+			w, h := frame.Size()
+			if w <= 0 || h <= 0 {
+				return
+			}
+			cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
+			if err := a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds())); err != nil {
+				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))
+			}
+		},
+		OnError: func(err gpu.Error) {
+			if err.Code == gpu.ErrUnsupported {
+				a.gpuStatus.Set(a.t("gpu.unsupported"))
+				return
+			}
+			a.gpuStatus.Set(fmt.Sprintf("GPU: %v", err))
+		},
+	})
+}
+
+// ---- pointer and wheel input ---------------------------------------------
+
+func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
+	if a.isUIHovered() {
+		return
+	}
+	if a.seedFocused.GetUntracked() {
+		a.seedFocused.Set(false)
+		a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
+		return
+	}
+	a.dragging = true
+	a.dragButton = ev.Button
+	a.dragModifiers = ev.Modifiers
+	a.lastMouse = ev.Position
+}
+
+func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
+	if !a.dragging {
+		return
+	}
+	if ev.PressedButton == core.MouseButtonNone {
+		a.dragging = false
+		return
+	}
+	dx := float32(ev.Position.X - a.lastMouse.X)
+	dy := float32(ev.Position.Y - a.lastMouse.Y)
+	a.lastMouse = ev.Position
+	if dx == 0 && dy == 0 {
+		return
+	}
+	orbit := a.dragButton == core.MouseButtonRight || a.dragButton == core.MouseButtonMiddle || (a.dragButton == core.MouseButtonLeft && ev.Modifiers.Shift)
+	if orbit {
+		a.cam.Orbit(dx, dy)
+	} else {
+		a.cam.Pan(dx, dy)
+	}
+}
+
+func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
+	if ev.Button == a.dragButton {
+		a.dragging = false
+	}
+}
+
+func (a *valleyApp) onWheel(ev core.WheelEvent) {
+	if a.isUIHovered() {
+		return
+	}
+	if ev.Touchpad {
+		a.cam.Pan(float32(ev.Delta.X), float32(ev.Delta.Y))
+		return
+	}
+	a.cam.Zoom(float32(ev.Delta.Y))
+}

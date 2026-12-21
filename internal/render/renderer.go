@@ -1,4 +1,5 @@
-package main
+// Package render owns the GPU renderer, custom WGSL shaders, terrain/water mesh construction and the orbit camera for Valleyhaven.
+package render
 
 import (
 	"encoding/binary"
@@ -11,10 +12,12 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"valleyhaven/internal/assets"
 	"valleyhaven/internal/mapgen"
 )
 
-const depthFormat = gpu.FormatDepth24Plus
+// DepthFormat is the depth attachment format shared by the app view and pipelines.
+const DepthFormat = gpu.FormatDepth24Plus
 
 // uploadedPropMesh is one procedural prop mesh uploaded to the GPU.
 type uploadedPropMesh struct {
@@ -41,8 +44,8 @@ type propLayouts struct {
 // gpu.View OnReady callback (and again after device loss); uploadMap() rebuilds
 // the map-dependent mesh, textures and instance buffers when a new map is
 // generated.
-type renderer struct {
-	cx *core.Scope
+type Renderer struct {
+	cx  *core.Scope
 	dev *gpu.Device
 
 	width, height int
@@ -77,7 +80,7 @@ type renderer struct {
 	lastErr     error
 }
 
-func (r *renderer) closeMapResources() {
+func (r *Renderer) closeMapResources() {
 	if r.terrainMesh != nil {
 		_ = r.terrainMesh.Close()
 		r.terrainMesh = nil
@@ -105,7 +108,7 @@ func (r *renderer) closeMapResources() {
 	r.waterBG = nil
 }
 
-func (r *renderer) closeAll() {
+func (r *Renderer) closeAll() {
 	r.closeMapResources()
 	if r.terrainPipe != nil {
 		_ = r.terrainPipe.Close()
@@ -149,7 +152,7 @@ func (r *renderer) closeAll() {
 // setup prepares the device-level resources: layouts, shaders, pipelines,
 // static prop meshes, and the sampler. It is safe to call again after device
 // loss; everything is rebuilt from scratch.
-func (r *renderer) setup(cx *core.Scope, dev *gpu.Device, width, height int) error {
+func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) error {
 	if dev == nil {
 		return errors.New("nil gpu device")
 	}
@@ -222,7 +225,7 @@ func (r *renderer) setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	}
 
 	targets := []gpu.ColorTargetState{{Format: dev.SurfaceFormat()}}
-	depth := &gpu.DepthStencilState{Format: depthFormat, DepthWrite: true, DepthCompare: gpu.CompareLess}
+	depth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: true, DepthCompare: gpu.CompareLess}
 
 	r.terrainPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
 		Label:         "valley.terrain",
@@ -258,7 +261,7 @@ func (r *renderer) setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Fragment: gpu.ShaderStage{Module: propsMod, EntryPoint: "fs_main"},
 		Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
 		VertexBuffers: []gpu.VertexBufferLayout{
-			propVertexLayout(),
+			assets.PropVertexLayout(),
 			render3d.InstancedMeshLayout(),
 		},
 		Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
@@ -279,15 +282,15 @@ func (r *renderer) setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	return nil
 }
 
-func (r *renderer) uploadPropMeshes() error {
-	broadleaf := buildBroadleafVariants()
-	conifer := buildConiferVariants()
-	bushed := buildBushVariants()
-	rocks := buildRockVariants()
-	grass := buildGrassTuftMesh()
-	flower := buildFlowerMesh()
+func (r *Renderer) uploadPropMeshes() error {
+	broadleaf := assets.BroadleafVariants()
+	conifer := assets.ConiferVariants()
+	bushed := assets.BushVariants()
+	rocks := assets.RockVariants()
+	grass := assets.GrassTuftMesh()
+	flower := assets.FlowerMesh()
 
-	all := make([]*propMeshCPU, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+2)
+	all := make([]*assets.PropMesh, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+2)
 	l := propLayouts{}
 	l.broadleafStart = len(all)
 	all = append(all, broadleaf...)
@@ -310,7 +313,7 @@ func (r *renderer) uploadPropMeshes() error {
 
 	r.propMeshes = make([]uploadedPropMesh, len(all))
 	for i, mesh := range all {
-		vbBytes, ibBytes := mesh.pack()
+		vbBytes, ibBytes := mesh.Pack()
 		vb, err := r.dev.CreateBuffer(r.cx, gpu.BufferDesc{
 			Label:    fmt.Sprintf("valley.prop%d.vb", i),
 			Data:     vbBytes,
@@ -337,7 +340,7 @@ func (r *renderer) uploadPropMeshes() error {
 
 // uploadMap uploads the heightfield mesh, terrain/water textures and all prop
 // instance buffers for m. It replaces resources from a previous map.
-func (r *renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
+func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if !r.ready || dev == nil || m == nil {
 		return
 	}
@@ -404,7 +407,7 @@ func (r *renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
 		tf := math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, math3d.Vec3{X: scale, Y: scale, Z: scale})
 		lists[idx].transforms = append(lists[idx].transforms, tf)
-		lists[idx].colors = append(lists[idx].colors, linearInstanceColor(color))
+		lists[idx].colors = append(lists[idx].colors, assets.LinearInstanceColor(color))
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -490,7 +493,7 @@ func pickVariantHash(x, z float32) float64 {
 	return float64(h>>40) / float64(1<<24)
 }
 
-func (r *renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) {
+func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) {
 	var buf [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
 		binary.LittleEndian.PutUint32(buf[off+0:], math.Float32bits(x))
@@ -502,10 +505,10 @@ func (r *renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) 
 	sx, sy, sz := mapgen.SunDir[0], mapgen.SunDir[1], mapgen.SunDir[2]
 	l := float32(math.Sqrt(float64(sx*sx + sy*sy + sz*sz)))
 	sx, sy, sz = sx/l, sy/l, sz/l
-	put4(0, sx, sy, sz, 0.74) // sun_dir.w = sun intensity
-	put4(16, 1.0, 0.94, 0.82, 0) // warm sunlight color (linear)
+	put4(0, sx, sy, sz, 0.74)       // sun_dir.w = sun intensity
+	put4(16, 1.0, 0.94, 0.82, 0)    // warm sunlight color (linear)
 	put4(32, 1.0, 0.97, 0.93, 0.47) // warm ambient color + intensity
-	sky := srgbLinear([3]float32{0.78, 0.87, 0.86})
+	sky := assets.SRGBLinear([3]float32{0.78, 0.87, 0.86})
 	put4(48, sky.X, sky.Y, sky.Z, 0.0022) // sky/fog color + fog rate
 	put4(64, elapsed, waterY, 0, 0)
 	dev.WriteBuffer(r.sceneBuf, 0, buf[:])
@@ -514,7 +517,7 @@ func (r *renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) 
 // draw renders one frame of the valley. elapsed is the animation clock and m
 // is the current generated map; rev lets the renderer avoid re-uploading the
 // same map twice.
-func (r *renderer) draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32) error {
+func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32) error {
 	if r == nil || !r.ready || r.dev == nil || frame == nil || cam == nil || m == nil {
 		return nil
 	}
@@ -538,7 +541,7 @@ func (r *renderer) draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	if pass == nil {
 		return errors.New("valley: begin render pass failed")
 	}
-	pass.ClearColor(core.RGB(firstFrameBackground))
+	pass.ClearColor(core.RGB(BackgroundColor))
 	pass.ClearDepth(1)
 
 	// Terrain (opaque, writes depth).

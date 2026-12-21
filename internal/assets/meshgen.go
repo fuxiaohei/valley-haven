@@ -1,20 +1,19 @@
-package main
+// Package assets builds Valleyhaven's original low-poly prop meshes (trees, bushes, rocks, grass tufts and flowers) in code and packs them for instanced GPU drawing.
+package assets
 
 import (
 	"encoding/binary"
 	"math"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
-	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
-	"valleyhaven/internal/mapgen"
 )
 
-// propVertexLayout is the vertex layout for procedural low-poly props:
+// PropVertexLayout is the vertex layout for procedural low-poly props:
 // location 0 position, 1 normal, 2 linear RGBA color whose alpha is the
 // instance-tint weight.
-func propVertexLayout() gpu.VertexBufferLayout {
+func PropVertexLayout() gpu.VertexBufferLayout {
 	return gpu.VertexBufferLayout{
 		Stride:   40,
 		StepMode: gpu.StepVertex,
@@ -26,20 +25,20 @@ func propVertexLayout() gpu.VertexBufferLayout {
 	}
 }
 
-// propVertex is one vertex of a procedural prop mesh. Color is linear RGBA.
-type propVertex struct {
+// PropVertex is one vertex of a procedural prop mesh. Color is linear RGBA.
+type PropVertex struct {
 	Pos    math3d.Vec3
 	Normal math3d.Vec3
 	Color  math3d.Vec4
 }
 
-// propMeshCPU is a CPU-side indexed prop mesh plus its packed GPU bytes.
-type propMeshCPU struct {
-	Vertices []propVertex
+// PropMesh is a CPU-side indexed prop mesh plus its packed GPU bytes.
+type PropMesh struct {
+	Vertices []PropVertex
 	Indices  []uint32
 }
 
-func (m *propMeshCPU) pack() (vertexBytes, indexBytes []byte) {
+func (m *PropMesh) Pack() (vertexBytes, indexBytes []byte) {
 	vertexBytes = make([]byte, len(m.Vertices)*40)
 	for i, v := range m.Vertices {
 		b := vertexBytes[i*40:]
@@ -73,87 +72,26 @@ func linearChannel(c float32) float32 {
 	return float32(math.Pow(float64((c+0.055)/1.055), 2.4))
 }
 
-func srgbLinear(c [3]float32) math3d.Vec3 {
+func SRGBLinear(c [3]float32) math3d.Vec3 {
 	return math3d.Vec3{X: linearChannel(c[0]), Y: linearChannel(c[1]), Z: linearChannel(c[2])}
 }
 
-func hexLinear(hex uint32) math3d.Vec3 {
-	return srgbLinear([3]float32{
+func HexLinear(hex uint32) math3d.Vec3 {
+	return SRGBLinear([3]float32{
 		float32((hex>>16)&0xff) / 255,
 		float32((hex>>8)&0xff) / 255,
 		float32(hex&0xff) / 255,
 	})
 }
 
-// linearInstanceColor packs a linear RGB color into core.Color bytes so the
+// LinearInstanceColor packs a linear RGB color into core.Color bytes so the
 // shader receives linear values (the instance color attribute is UNORM8).
-func linearInstanceColor(c [3]float32) core.Color {
-	lin := srgbLinear(c)
+func LinearInstanceColor(c [3]float32) core.Color {
+	lin := SRGBLinear(c)
 	r := uint32(clamp01(lin.X)*255 + 0.5)
 	g := uint32(clamp01(lin.Y)*255 + 0.5)
 	b := uint32(clamp01(lin.Z)*255 + 0.5)
 	return core.Color(r<<24 | g<<16 | b<<8 | 0xff)
-}
-
-// ---- terrain and water meshes --------------------------------------------
-
-func buildTerrainMesh(m *mapgen.Map) render3d.Mesh {
-	n := mapgen.GridResolution
-	g := n + 1
-	count := g * g
-	pos := make([]math3d.Vec3, count)
-	normals := make([]math3d.Vec3, count)
-	uvs := make([]math3d.Vec2, count)
-	cell := mapgen.WorldSize / float32(n)
-	for iz := 0; iz < g; iz++ {
-		z := -mapgen.WorldHalf + float32(iz)*cell
-		for ix := 0; ix < g; ix++ {
-			x := -mapgen.WorldHalf + float32(ix)*cell
-			i := iz*g + ix
-			pos[i] = math3d.Vec3{X: x, Y: m.Heights[i], Z: z}
-			nrm := m.NormalAt(x, z)
-			normals[i] = math3d.Vec3{X: nrm.X, Y: nrm.Y, Z: nrm.Z}
-			uvs[i] = math3d.Vec2{X: (x + mapgen.WorldHalf) / mapgen.WorldSize, Y: (z + mapgen.WorldHalf) / mapgen.WorldSize}
-		}
-	}
-	indices := make([]uint32, 0, n*n*6)
-	for iz := 0; iz < n; iz++ {
-		for ix := 0; ix < n; ix++ {
-			i00 := uint32(iz*g + ix)
-			i10 := i00 + 1
-			i01 := i00 + uint32(g)
-			i11 := i01 + 1
-			// CCW seen from above (+Y normal).
-			indices = append(indices, i00, i01, i10, i10, i01, i11)
-		}
-	}
-	return render3d.Mesh{Positions: pos, Normals: normals, UVs: uvs, Indices: indices}
-}
-
-func waterPlaneMesh(waterY float32) render3d.Mesh {
-	h := float32(mapgen.WorldHalf)
-	y := waterY + 0.015
-	pos := []math3d.Vec3{
-		{X: -h, Y: y, Z: -h},
-		{X: -h, Y: y, Z: h},
-		{X: h, Y: y, Z: -h},
-		{X: h, Y: y, Z: h},
-	}
-	normals := []math3d.Vec3{
-		{X: 0, Y: 1, Z: 0},
-		{X: 0, Y: 1, Z: 0},
-		{X: 0, Y: 1, Z: 0},
-		{X: 0, Y: 1, Z: 0},
-	}
-	uvs := []math3d.Vec2{
-		{X: 0, Y: 0},
-		{X: 0, Y: 1},
-		{X: 1, Y: 0},
-		{X: 1, Y: 1},
-	}
-	// CCW from above.
-	indices := []uint32{0, 1, 2, 2, 1, 3}
-	return render3d.Mesh{Positions: pos, Normals: normals, UVs: uvs, Indices: indices}
 }
 
 // ---- primitive builders ---------------------------------------------------
@@ -201,7 +139,7 @@ func icosphere(subdiv int) ([]math3d.Vec3, []uint32) {
 }
 
 // appendTrunk adds a tapered low-poly cylinder trunk between y0 and y1.
-func appendTrunk(b *propMeshCPU, r0, r1, y0, y1 float32, sides int, baseColor math3d.Vec3) {
+func appendTrunk(b *PropMesh, r0, r1, y0, y1 float32, sides int, baseColor math3d.Vec3) {
 	base := uint32(len(b.Vertices))
 	for i := 0; i <= sides; i++ {
 		a := float32(i) / float32(sides) * 2 * math.Pi
@@ -209,8 +147,8 @@ func appendTrunk(b *propMeshCPU, r0, r1, y0, y1 float32, sides int, baseColor ma
 		// Ring at the bottom (slightly underground) and the top.
 		n := math3d.Vec3{X: cs, Y: 0, Z: sn}
 		b.Vertices = append(b.Vertices,
-			propVertex{Pos: math3d.Vec3{X: cs * r0, Y: y0, Z: sn * r0}, Normal: n, Color: math3d.Vec4{X: baseColor.X * 0.72, Y: baseColor.Y * 0.72, Z: baseColor.Z * 0.72, W: 0}},
-			propVertex{Pos: math3d.Vec3{X: cs * r1, Y: y1, Z: sn * r1}, Normal: n, Color: math3d.Vec4{X: baseColor.X, Y: baseColor.Y, Z: baseColor.Z, W: 0}},
+			PropVertex{Pos: math3d.Vec3{X: cs * r0, Y: y0, Z: sn * r0}, Normal: n, Color: math3d.Vec4{X: baseColor.X * 0.72, Y: baseColor.Y * 0.72, Z: baseColor.Z * 0.72, W: 0}},
+			PropVertex{Pos: math3d.Vec3{X: cs * r1, Y: y1, Z: sn * r1}, Normal: n, Color: math3d.Vec4{X: baseColor.X, Y: baseColor.Y, Z: baseColor.Z, W: 0}},
 		)
 	}
 	for i := 0; i < sides; i++ {
@@ -224,7 +162,7 @@ func appendTrunk(b *propMeshCPU, r0, r1, y0, y1 float32, sides int, baseColor ma
 
 // appendSmoothBlob adds a lumpy ellipsoid blob with smooth normals and a baked
 // vertical grayscale gradient (alpha 1 = foliage tinted by instance color).
-func appendSmoothBlob(b *propMeshCPU, center math3d.Vec3, rad math3d.Vec3, subdiv int, jitter, shadeMin, shadeMax float32, seed uint64, alpha float32) {
+func appendSmoothBlob(b *PropMesh, center math3d.Vec3, rad math3d.Vec3, subdiv int, jitter, shadeMin, shadeMax float32, seed uint64, alpha float32) {
 	verts, indices := icosphere(subdiv)
 	base := uint32(len(b.Vertices))
 	for i, d := range verts {
@@ -237,7 +175,7 @@ func appendSmoothBlob(b *propMeshCPU, center math3d.Vec3, rad math3d.Vec3, subdi
 		shade := shadeMin + (shadeMax-shadeMin)*t
 		// A little side-to-side variation breaks the perfectly smooth gradient.
 		shade *= 0.97 + 0.06*float32(mapgenHash(seed+uint64(i)*104729+17))
-		b.Vertices = append(b.Vertices, propVertex{
+		b.Vertices = append(b.Vertices, PropVertex{
 			Pos:    pos,
 			Normal: nrm,
 			Color:  math3d.Vec4{X: shade, Y: shade, Z: shade, W: alpha},
@@ -260,7 +198,7 @@ func mapgenHash(x uint64) float32 {
 // appendConeTier adds one flat-shaded low-poly cone skirt with baked vertical
 // shading. Normals are per-face; winding does not matter because the prop
 // pipeline renders without back-face culling.
-func appendConeTier(b *propMeshCPU, baseY, apexY, radius float32, sides int, shadeBottom, shadeTop float32, seed uint64) {
+func appendConeTier(b *PropMesh, baseY, apexY, radius float32, sides int, shadeBottom, shadeTop float32, seed uint64) {
 	apex := math3d.Vec3{X: 0, Y: apexY, Z: 0}
 	// Per-side jitter of radius and angle makes the silhouettes less regular.
 	ring := make([]math3d.Vec3, sides)
@@ -288,19 +226,19 @@ func appendConeTier(b *propMeshCPU, baseY, apexY, radius float32, sides int, sha
 		ct := shadeTop * sideShade
 		base := uint32(len(b.Vertices))
 		b.Vertices = append(b.Vertices,
-			propVertex{Pos: p0, Normal: n, Color: math3d.Vec4{X: cb, Y: cb, Z: cb, W: 1}},
-			propVertex{Pos: p1, Normal: n, Color: math3d.Vec4{X: cb, Y: cb, Z: cb, W: 1}},
-			propVertex{Pos: apex, Normal: n, Color: math3d.Vec4{X: ct, Y: ct, Z: ct, W: 1}},
+			PropVertex{Pos: p0, Normal: n, Color: math3d.Vec4{X: cb, Y: cb, Z: cb, W: 1}},
+			PropVertex{Pos: p1, Normal: n, Color: math3d.Vec4{X: cb, Y: cb, Z: cb, W: 1}},
+			PropVertex{Pos: apex, Normal: n, Color: math3d.Vec4{X: ct, Y: ct, Z: ct, W: 1}},
 		)
 		b.Indices = append(b.Indices, base, base+1, base+2)
 	}
 }
 
-// buildBroadleafVariants creates three round-canopy tree meshes differing in
+// BroadleafVariants creates three round-canopy tree meshes differing in
 // blob layout. Base height ~3.5 m, width ~3.6 m at scale 1.
-func buildBroadleafVariants() []*propMeshCPU {
-	trunk := hexLinear(0x7b5334)
-	out := make([]*propMeshCPU, 0, 3)
+func BroadleafVariants() []*PropMesh {
+	trunk := HexLinear(0x7b5334)
+	out := make([]*PropMesh, 0, 3)
 	layouts := []struct {
 		seed   uint64
 		height float32
@@ -312,7 +250,7 @@ func buildBroadleafVariants() []*propMeshCPU {
 		{seed: 0x33c4, height: 3.25, spread: 1.12, blobs: 6},
 	}
 	for _, l := range layouts {
-		mesh := &propMeshCPU{}
+		mesh := &PropMesh{}
 		trunkH := l.height * 0.42
 		appendTrunk(mesh, 0.22, 0.14, -0.12, trunkH+0.25, 6, trunk)
 
@@ -346,10 +284,10 @@ func buildBroadleafVariants() []*propMeshCPU {
 	return out
 }
 
-// buildConiferVariants creates two stacked-tier pine meshes. Base height ~4.3 m.
-func buildConiferVariants() []*propMeshCPU {
-	trunk := hexLinear(0x6b4a30)
-	out := make([]*propMeshCPU, 0, 2)
+// ConiferVariants creates two stacked-tier pine meshes. Base height ~4.3 m.
+func ConiferVariants() []*PropMesh {
+	trunk := HexLinear(0x6b4a30)
+	out := make([]*PropMesh, 0, 2)
 	configs := []struct {
 		seed   uint64
 		height float32
@@ -360,7 +298,7 @@ func buildConiferVariants() []*propMeshCPU {
 		{seed: 0x9202, height: 4.9, tiers: 5, rad: 1.10},
 	}
 	for _, c := range configs {
-		mesh := &propMeshCPU{}
+		mesh := &PropMesh{}
 		trunkH := c.height * 0.26
 		appendTrunk(mesh, 0.18, 0.10, -0.12, trunkH+0.25, 6, trunk)
 		top := c.height
@@ -383,9 +321,9 @@ func buildConiferVariants() []*propMeshCPU {
 	return out
 }
 
-// buildBushVariants creates two low shrub meshes (base height ~0.9 m).
-func buildBushVariants() []*propMeshCPU {
-	out := make([]*propMeshCPU, 0, 2)
+// BushVariants creates two low shrub meshes (base height ~0.9 m).
+func BushVariants() []*PropMesh {
+	out := make([]*PropMesh, 0, 2)
 	specs := []struct {
 		seed  uint64
 		blobs int
@@ -395,7 +333,7 @@ func buildBushVariants() []*propMeshCPU {
 		{seed: 0x7722, blobs: 4, r: 0.46},
 	}
 	for _, s := range specs {
-		mesh := &propMeshCPU{}
+		mesh := &PropMesh{}
 		rng := mapgenRand{state: s.seed}
 		for i := 0; i < s.blobs; i++ {
 			ang := float32(i)/float32(s.blobs)*2*math.Pi + rng.rangeFloat(-0.3, 0.3)
@@ -412,10 +350,10 @@ func buildBushVariants() []*propMeshCPU {
 	return out
 }
 
-// buildRockVariants creates three angular boulder meshes centered on the
+// RockVariants creates three angular boulder meshes centered on the
 // ground with base radius ~0.85 m.
-func buildRockVariants() []*propMeshCPU {
-	out := make([]*propMeshCPU, 0, 3)
+func RockVariants() []*PropMesh {
+	out := make([]*PropMesh, 0, 3)
 	specs := []struct {
 		seed uint64
 		rad  math3d.Vec3
@@ -426,12 +364,12 @@ func buildRockVariants() []*propMeshCPU {
 		{seed: 0x3303, rad: math3d.Vec3{X: 0.78, Y: 1.05, Z: 0.82}, flat: 0.0},
 	}
 	for _, s := range specs {
-		mesh := &propMeshCPU{}
+		mesh := &PropMesh{}
 		verts, indices := icosphere(1)
 		// Deform the unit sphere into a chunky faceted boulder.
 		deformed := make([]math3d.Vec3, len(verts))
 		for i, d := range verts {
-			h := float32(mapgenHash(s.seed+uint64(i)*997+3))
+			h := float32(mapgenHash(s.seed + uint64(i)*997 + 3))
 			j := 0.82 + 0.38*h
 			p := math3d.Vec3{X: d.X * s.rad.X * j, Y: d.Y * s.rad.Y * j, Z: d.Z * s.rad.Z * j}
 			// Flatten the bottom so it sits on the terrain.
@@ -449,16 +387,16 @@ func buildRockVariants() []*propMeshCPU {
 			if n.Y < 0 {
 				n = n.Neg()
 			}
-			h := float32(mapgenHash(s.seed+uint64(i/3)*761+19))
+			h := float32(mapgenHash(s.seed + uint64(i/3)*761 + 19))
 			shade := 0.74 + 0.26*h
 			// Faces pointing up are a little lighter than the sides.
 			shade *= 0.88 + 0.18*clamp01(n.Y)
 			col := math3d.Vec4{X: rockBase.X * shade, Y: rockBase.Y * shade, Z: rockBase.Z * shade, W: 1}
 			base := uint32(len(mesh.Vertices))
 			mesh.Vertices = append(mesh.Vertices,
-				propVertex{Pos: a, Normal: n, Color: col},
-				propVertex{Pos: b, Normal: n, Color: col},
-				propVertex{Pos: c, Normal: n, Color: col},
+				PropVertex{Pos: a, Normal: n, Color: col},
+				PropVertex{Pos: b, Normal: n, Color: col},
+				PropVertex{Pos: c, Normal: n, Color: col},
 			)
 			mesh.Indices = append(mesh.Indices, base, base+1, base+2)
 		}
@@ -467,12 +405,12 @@ func buildRockVariants() []*propMeshCPU {
 	return out
 }
 
-// buildGrassTuftMesh creates a small clump of crossed grass blades.
-func buildGrassTuftMesh() *propMeshCPU {
-	mesh := &propMeshCPU{}
+// GrassTuftMesh creates a small clump of crossed grass blades.
+func GrassTuftMesh() *PropMesh {
+	mesh := &PropMesh{}
 	const blades = 4
 	for i := 0; i < blades; i++ {
-		ang := float32(i) / blades * math.Pi + 0.25
+		ang := float32(i)/blades*math.Pi + 0.25
 		dx, dz := float32(math.Cos(float64(ang))), float32(math.Sin(float64(ang)))
 		ox, oz := -dz*0.07, dx*0.07
 		h := 0.34 + float32(mapgenHash(uint64(i)*17+5))*0.16
@@ -484,44 +422,44 @@ func buildGrassTuftMesh() *propMeshCPU {
 		colTop := math3d.Vec4{X: 0.98, Y: 0.98, Z: 0.98, W: 1}
 		base := uint32(len(mesh.Vertices))
 		mesh.Vertices = append(mesh.Vertices,
-			propVertex{Pos: bl, Normal: n, Color: colBottom},
-			propVertex{Pos: br, Normal: n, Color: colBottom},
-			propVertex{Pos: tip, Normal: n, Color: colTop},
+			PropVertex{Pos: bl, Normal: n, Color: colBottom},
+			PropVertex{Pos: br, Normal: n, Color: colBottom},
+			PropVertex{Pos: tip, Normal: n, Color: colTop},
 		)
 		mesh.Indices = append(mesh.Indices, base, base+1, base+2)
 		// Back side so the blade is visible from both directions.
 		base2 := uint32(len(mesh.Vertices))
 		mesh.Vertices = append(mesh.Vertices,
-			propVertex{Pos: bl, Normal: n, Color: colBottom},
-			propVertex{Pos: tip, Normal: n, Color: colTop},
-			propVertex{Pos: br, Normal: n, Color: colBottom},
+			PropVertex{Pos: bl, Normal: n, Color: colBottom},
+			PropVertex{Pos: tip, Normal: n, Color: colTop},
+			PropVertex{Pos: br, Normal: n, Color: colBottom},
 		)
 		mesh.Indices = append(mesh.Indices, base2, base2+1, base2+2)
 	}
 	return mesh
 }
 
-// buildFlowerMesh creates a small stem with a white blossom; the stem vertices
+// FlowerMesh creates a small stem with a white blossom; the stem vertices
 // have tint weight 0 and keep baked green, while the blossom is tinted by the
 // instance color (yellow, cream, gold or pink).
-func buildFlowerMesh() *propMeshCPU {
-	mesh := &propMeshCPU{}
-	stem := hexLinear(0x4f8434)
+func FlowerMesh() *PropMesh {
+	mesh := &PropMesh{}
+	stem := HexLinear(0x4f8434)
 	// Two crossed thin stem quads/triangles.
 	for i := 0; i < 2; i++ {
 		ang := float32(i) * math.Pi / 2
 		dx, dz := float32(math.Cos(float64(ang)))*0.025, float32(math.Sin(float64(ang)))*0.025
 		base := uint32(len(mesh.Vertices))
 		mesh.Vertices = append(mesh.Vertices,
-			propVertex{Pos: math3d.Vec3{X: -dx, Y: 0, Z: -dz}, Normal: math3d.Vec3{X: 1, Y: 0, Z: 0}, Color: math3d.Vec4{X: stem.X, Y: stem.Y, Z: stem.Z, W: 0}},
-			propVertex{Pos: math3d.Vec3{X: dx, Y: 0, Z: dz}, Normal: math3d.Vec3{X: 1, Y: 0, Z: 0}, Color: math3d.Vec4{X: stem.X, Y: stem.Y, Z: stem.Z, W: 0}},
-			propVertex{Pos: math3d.Vec3{X: dx * 0.5, Y: 0.32, Z: dz * 0.5}, Normal: math3d.Vec3{X: 1, Y: 0, Z: 0}, Color: math3d.Vec4{X: stem.X, Y: stem.Y, Z: stem.Z, W: 0}},
+			PropVertex{Pos: math3d.Vec3{X: -dx, Y: 0, Z: -dz}, Normal: math3d.Vec3{X: 1, Y: 0, Z: 0}, Color: math3d.Vec4{X: stem.X, Y: stem.Y, Z: stem.Z, W: 0}},
+			PropVertex{Pos: math3d.Vec3{X: dx, Y: 0, Z: dz}, Normal: math3d.Vec3{X: 1, Y: 0, Z: 0}, Color: math3d.Vec4{X: stem.X, Y: stem.Y, Z: stem.Z, W: 0}},
+			PropVertex{Pos: math3d.Vec3{X: dx * 0.5, Y: 0.32, Z: dz * 0.5}, Normal: math3d.Vec3{X: 1, Y: 0, Z: 0}, Color: math3d.Vec4{X: stem.X, Y: stem.Y, Z: stem.Z, W: 0}},
 		)
 		mesh.Indices = append(mesh.Indices, base, base+1, base+2)
 	}
 	// Two crossed petal diamonds at the top.
 	for i := 0; i < 2; i++ {
-		ang := float32(i) * math.Pi / 2 + 0.4
+		ang := float32(i)*math.Pi/2 + 0.4
 		dx, dz := float32(math.Cos(float64(ang))), float32(math.Sin(float64(ang)))
 		ox, oz := -dz*0.12, dx*0.12
 		cy := float32(0.36)
@@ -530,12 +468,12 @@ func buildFlowerMesh() *propMeshCPU {
 		col := math3d.Vec4{X: 1, Y: 1, Z: 1, W: 1}
 		base := uint32(len(mesh.Vertices))
 		mesh.Vertices = append(mesh.Vertices,
-			propVertex{Pos: math3d.Vec3{X: -ox, Y: cy, Z: -oz}, Normal: n, Color: col},
-			propVertex{Pos: math3d.Vec3{X: ox, Y: cy, Z: oz}, Normal: n, Color: col},
-			propVertex{Pos: math3d.Vec3{X: dx * 0.10, Y: y1, Z: dz * 0.10}, Normal: n, Color: col},
-			propVertex{Pos: math3d.Vec3{X: ox, Y: cy, Z: oz}, Normal: n, Color: col},
-			propVertex{Pos: math3d.Vec3{X: -dx * 0.10, Y: y0, Z: -dz * 0.10}, Normal: n, Color: col},
-			propVertex{Pos: math3d.Vec3{X: -ox, Y: cy, Z: -oz}, Normal: n, Color: col},
+			PropVertex{Pos: math3d.Vec3{X: -ox, Y: cy, Z: -oz}, Normal: n, Color: col},
+			PropVertex{Pos: math3d.Vec3{X: ox, Y: cy, Z: oz}, Normal: n, Color: col},
+			PropVertex{Pos: math3d.Vec3{X: dx * 0.10, Y: y1, Z: dz * 0.10}, Normal: n, Color: col},
+			PropVertex{Pos: math3d.Vec3{X: ox, Y: cy, Z: oz}, Normal: n, Color: col},
+			PropVertex{Pos: math3d.Vec3{X: -dx * 0.10, Y: y0, Z: -dz * 0.10}, Normal: n, Color: col},
+			PropVertex{Pos: math3d.Vec3{X: -ox, Y: cy, Z: -oz}, Normal: n, Color: col},
 		)
 		mesh.Indices = append(mesh.Indices, base, base+1, base+2, base+3, base+4, base+5)
 	}

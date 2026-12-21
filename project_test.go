@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/project"
-	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 //go:embed nsgo.yaml
@@ -41,14 +40,5 @@ func TestAutoloadsLoad(t *testing.T) {
 	}
 	if _, err := Project.LoadAutoloads(os.DirFS(".")); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestRootTitlesTheWindowFromTheProject(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
-	app := nsgotest.Start(t, Root)
-	if app.Title != Project.Title() {
-		t.Fatalf("window title = %q, want %q", app.Title, Project.Title())
 	}
 }

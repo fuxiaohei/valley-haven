@@ -1,10 +1,24 @@
-// Command valleyhaven is the Valleyhaven valley map generator built with NSGo and game.
+// Command valleyhaven is the Valleyhaven valley map generator: an NSGo app
+// whose map generation lives in internal/mapgen, rendering in internal/render,
+// procedural assets in internal/assets, reusable UI in internal/ui and app
+// wiring in internal/app.
 package main
 
-import "github.com/nsgo-dev/nsgo"
+import (
+	"github.com/nsgo-dev/nsgo"
+	"valleyhaven/internal/app"
+)
 
 func main() {
-	nsgo.Run(Root,
+	w, h := Project.WindowSize()
+	nsgo.Run(app.Root(app.Config{
+		Title:        Project.Title(),
+		Name:         Project.Name,
+		Version:      Project.AppVersion,
+		WindowWidth:  w,
+		WindowHeight: h,
+		BindInput:    Project.BindInput,
+	}),
 		nsgo.WindowSize(Project.WindowSize()),
 		nsgo.WindowConstraints(Project.WindowConstraints()),
 		nsgo.Appearance(Project.Appearance()),

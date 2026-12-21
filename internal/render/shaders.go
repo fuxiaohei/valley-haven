@@ -1,4 +1,4 @@
-package main
+package render
 
 import "github.com/nsgo-dev/nsgo-game/pkg/render3d"
 

@@ -1,8 +1,40 @@
-# Project agent guide
+# Valleyhaven agent guide
 
-- Keep authored files as plain text. Project and game data use versioned YAML with unknown fields refused.
-- Run checks through the toolchain: `go tool nsgo check`, `go tool nsgo test`, and `go tool game check` from this project. Do not substitute `go vet` or `go test`.
-- `game.yaml` owns the project name, ID and version. After editing it, run `go tool game project sync` to update `nsgo.yaml`.
-- Run `go tool nsgo dev` for the game and `go tool game generate` for generated assets. Run `go tool game doctor` before building or releasing.
-- Run `go tool game mcp install` once to register the editor's MCP server and the running game's `go tool nsgo mcp` server for Claude Code and Codex. The game attaches its tools with `mcp.Attach`; they appear when it runs under `go tool nsgo dev -automation`.
-- The game layer's guides are at https://nsgo.games (https://nsgo.games/llms.txt lists every page), and each format's JSON Schema is under https://nsgo.games/schemas/. Read the matching guide before changing a format.
+Valleyhaven is an NSGo 0.7.0 procedural valley map generator. Keep the flat
+project root minimal (NSGo project files + entry) and grow features inside
+`internal/`.
+
+## Layout and layering
+
+```text
+main.go / project.go / game.yaml / nsgo.yaml   NSGo entry + project metadata
+internal/mapgen/    pure Go generation core (no NSGo imports): params, noise,
+                    heightfield/ecology/paths/fields/props, albedo & water maps
+internal/assets/    procedural CPU meshes (trees, bushes, rocks, tufts, flowers)
+                    with vertex packing and palette conversion
+internal/render/    GPU layer: WGSL shaders, renderer, terrain/water mesh build,
+                    orbit camera; imports mapgen + assets
+internal/ui/        reusable UI tokens/widgets (paper theme, buttons, toggle,
+                    slider); must stay free of app/render/mapgen dependencies
+internal/app/       application wiring: NSGo view, loop, input, seed/slider flow,
+                    HUD/panel, settings, strings (embedded under strings/)
+docs/               PLAN.md, refs/ (mood-board images, never shipped), screenshots/
+```
+
+Rules:
+
+- `internal/mapgen` stays deterministic and pure: the same normalized `Params` produces identical heights, props and textures. Do not import NSGo there.
+- `internal/render` reads `*mapgen.Map` and `internal/assets`; it never reaches into `internal/app`.
+- `internal/ui` widgets take callbacks/values; they do not import app state or mapgen.
+- `internal/app` is the only package that touches NSGo lifecycle, settings, storage and input device plumbing.
+- Keep `game.yaml` canonical and synced (`go tool game project fmt && go tool game project sync`).
+- Runtime art is procedurally generated; if third-party assets are ever added, register them in `CREDITS.md`.
+
+## Commands
+
+- Run dev: `go tool nsgo dev` (or `-target web`).
+- Check: `go tool nsgo check`, `go tool game check`, `go tool game project check`.
+- Tests: `go tool nsgo test ./...` (headless `TestValleyRenders` uses the software rasterizer and runs ~10s; logic tests disable the GPU view via `disableRenderForTest`).
+- Reproducible screenshot: `VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/out.png go tool nsgo test -target macos -run TestValleyRenders ./internal/app`
+- Environment overrides: `VALLEYHAVEN_SEED`, `VALLEYHAVEN_SEASON` (1 summer, 2 early autumn, 3 deep autumn).
+- Commit messages: `type: 一句话描述`; do not push unless asked.

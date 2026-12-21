@@ -49,27 +49,33 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（约 10 秒）�
 - **地形**：`internal/mapgen` 生成 192×192 高度网格（120 m 见方）。中心是开阔谷底，外围由带脊状噪声的高山封闭成盆地；谷底含一个湖泊与一条蜿蜒流出的溪流。
 - **地表绘制**：2048×2048 的 sRGB 地形贴图，逐像素混合草甸、裸露土路、麦田/菜地/休耕地条纹、岸线沙地、岩层与雪盖；树木、灌木和岩石的柔和地面阴影也在 CPU 上烘焙进贴图。
 - **水体**：独立的 512×512 深度/岸线贴图驱动湖面和溪流着色，包含深浅青绿渐变、岸线泡沫、细微波动与太阳高光。水面是一个水平面，高于水面的地形自然遮挡它，形成连续岸线。
-- **植被与岩石**：`meshgen.go` 在代码中生成低多边形网格——三种阔叶树、两种针叶树、两种灌木、三种岩石、草簇与野花。摆放按海拔、坡度、水分、森林分布与距道路/农田的距离过滤；阔叶树与针叶树按体素化网格抖动采样生成，谷底中心保持开阔，近山脚处逐渐成林。
+- **植被与岩石**：`internal/assets` 在代码中生成低多边形网格——三种阔叶树、两种针叶树、两种灌木、三种岩石、草簇与野花。摆放按海拔、坡度、水分、森林分布与距道路/农田的距离过滤；阔叶树与针叶树按体素化网格抖动采样生成，谷底中心保持开阔，近山脚处逐渐成林。
 - **光照与雾**：自定义 WGSL 着色器实现暖色主光 + 半球环境光 + 轻微距离雾；水面另带动态波纹高光。
-- **界面**：暖色纸质面板、统计条（树木/水域/山峰/田地）与参数面板，中英文文案在 `strings/` 中。
+- **界面**：暖色纸质面板、统计条（树木/水域/山峰/田地）与参数面板，中英文文案在 `internal/app/strings/` 中。
 
 ## 目录
 
 ```text
-game.go / renderer.go / shaders.go / meshgen.go   应用、GPU 资源、WGSL 与程序化网格
-internal/mapgen/                                  纯 Go 地图生成（确定性、可测试）
-strings/                                          中英文 UI 文案
-docs/PLAN.md                                      分阶段实施计划与进度
-docs/refs/                                        视觉参考图（不参与构建）
-docs/screenshots/                                 当前效果截图
-game.yaml / nsgo.yaml                             项目配置（NSGo v0.7.0）
+main.go / project.go                 NSGo 入口与 game.yaml 读取（根目录只留项目必需文件）
+internal/mapgen/                     纯 Go 地图生成（确定性、可测试）
+internal/assets/                     程序化低多边形网格素材与打包
+internal/render/                     GPU 渲染器、WGSL 着色器、地形/水面网格、相机
+internal/ui/                         纸质主题 tokens、按钮/切换/滑杆等可复用控件
+internal/app/                        应用装配：循环、输入、种子/滑杆流程、HUD、设置、文案
+  strings/                           中英文 UI 文案（嵌入 app）
+docs/PLAN.md                         分阶段实施计划与进度
+docs/refs/                           视觉参考图（不参与构建）
+docs/screenshots/                    当前效果截图
+game.yaml / nsgo.yaml                项目配置（NSGo v0.7.0）
 ```
+
+分层规则见 `AGENTS.md`：`mapgen` 不依赖 NSGo；`render` 只读 `mapgen` 与 `assets`；`ui` 只提供无状态控件；`app` 负责所有 NSGo 生命周期与设备输入。
 
 ## 可复现截图 / 环境变量
 
 ```sh
 VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/out.png \
-  go tool nsgo test -target macos -run TestValleyRenders .
+  go tool nsgo test -target macos -run TestValleyRenders ./internal/app/internal/app
 ```
 
 - `VALLEYHAVEN_SEED`：覆盖初始种子。

@@ -5,6 +5,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
+	"valleyhaven/internal/render"
 )
 
 // TestLaunchScreenMatchesFirstFrame checks that nsgo.yaml's light and dark launch backgrounds are the color behind the game's first frame, so a cold start on iOS or Android 12 or later does not flash a different color.
@@ -20,7 +21,7 @@ func TestLaunchScreenMatchesFirstFrame(t *testing.T) {
 	if err := yaml.Unmarshal(nsgoYAML, &cfg); err != nil {
 		t.Fatalf("nsgo.yaml: %v", err)
 	}
-	want := core.RGB(firstFrameBackground)
+	want := core.RGB(render.BackgroundColor)
 	for _, c := range []struct {
 		key        string
 		background string
