@@ -280,18 +280,19 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 	// Bake soft ground shadows from trees, bushes and rocks.
 	for i := range m.Trees {
 		t := &m.Trees[i]
-		rad := 1.15 * t.Scale
+		rad := 1.28 * t.Scale
+		h := 2.5 * t.Scale
 		if t.Kind == TreeConifer {
-			rad = 1.35 * t.Scale
+			rad = 1.50 * t.Scale
+			h = 2.7 * t.Scale
 		}
-		h := 2.2 * t.Scale
 		dx, dz := shadowOffsetWorld(h)
-		strength := float32(0.30)
+		strength := float32(0.32)
 		if t.Kind == TreeConifer {
-			strength = 0.34
+			strength = 0.36
 		}
 		paintSoftShadow(albedo, size, t.Pos.X+dx, t.Pos.Z+dz, rad*1.35, rad*1.15, t.RotY, strength)
-		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, rad*0.62, rad*0.62, 0, 0.18)
+		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, rad*0.62, rad*0.62, 0, 0.19)
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
@@ -442,7 +443,7 @@ func (m *Map) renderWaterMap() {
 				pix[i+3] = 255
 				continue
 			}
-			depth := clamp01((waterY - h) / 2.4)
+			depth := clamp01((waterY - h) / 1.7)
 			shore := 1 - smoothstep(0.0, 0.20, depth)
 			pix[i+0] = clampByte(depth * 255)
 			pix[i+1] = clampByte(shore * 255)

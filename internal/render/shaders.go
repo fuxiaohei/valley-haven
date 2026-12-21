@@ -162,42 +162,52 @@ fn vs_main(in: WaterIn) -> WaterOut {
 @fragment
 fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let maps = textureSample(water_tex, water_samp, in.uv);
-	let depth = maps.r;
+	let depth = clamp(maps.r, 0.0, 1.0);
 	let shore = maps.g;
 	let t = scene.misc.x;
 	let wp = in.world_pos.xz;
 
-	let shallow = srgb_to_linear(vec3<f32>(0.36, 0.79, 0.74));
-	let midcol = srgb_to_linear(vec3<f32>(0.15, 0.60, 0.64));
-	let deepcol = srgb_to_linear(vec3<f32>(0.05, 0.34, 0.43));
+	// Reference water: turquoise shallows fading into clear teal-blue depth.
+	let shallow = srgb_to_linear(vec3<f32>(0.34, 0.80, 0.73));
+	let midcol = srgb_to_linear(vec3<f32>(0.035, 0.62, 0.71));
+	let deepcol = srgb_to_linear(vec3<f32>(0.01, 0.40, 0.58));
+	var col = mix(shallow, midcol, smoothstep(0.03, 0.30, depth));
+	col = mix(col, deepcol, smoothstep(0.34, 0.95, depth));
 
-	var col = mix(shallow, midcol, smoothstep(0.0, 0.26, depth));
-	col = mix(col, deepcol, smoothstep(0.22, 0.86, depth));
-
-	// Gentle animated ripple normals for diffuse variation and sun glints.
-	let wx = sin(wp.x * 1.25 + t * 1.15) + sin(wp.x * 0.42 - wp.y * 1.05 + t * 0.7);
-	let wz = cos(wp.y * 1.10 - t * 0.95) + sin(wp.x * 0.85 + wp.y * 0.60 + t * 0.55);
-	let n = normalize(vec3<f32>(wx * 0.075, 1.0, wz * 0.075));
+	// Slow small ripples for diffuse variation and a fine sun glint.
+	let wx = sin(wp.x * 0.95 + t * 0.85) + sin(wp.x * 0.37 - wp.y * 1.13 + t * 0.55) * 0.7;
+	let wz = cos(wp.y * 1.05 - t * 0.72) + sin(wp.x * 0.71 + wp.y * 0.52 + t * 0.43) * 0.7;
+	let n = normalize(vec3<f32>(wx * 0.045, 1.0, wz * 0.045));
 	let l = normalize(scene.sun_dir.xyz);
 	let v = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 	let hvec = normalize(l + v);
-	let spec = pow(max(dot(n, hvec), 0.0), 220.0) * 0.14;
-	let diffuse = 0.80 + 0.17 * max(dot(n, l), 0.0);
+	let spec = pow(max(dot(n, hvec), 0.0), 260.0) * 0.20;
+	let diffuse = 0.92 + 0.08 * max(dot(n, l), 0.0);
 	col = col * diffuse + scene.sun_color.rgb * spec;
 
-	// Light ripple bands across the surface.
-	let ripple = (sin(wp.x * 0.72 + wp.y * 0.36 + t * 0.9) * 0.5 + 0.5) * (sin(wp.y * 1.04 - wp.x * 0.43 - t * 0.6) * 0.5 + 0.5);
-	col = col * (0.95 + 0.10 * ripple);
+	// Subtle shimmering caustic light in the shallows, never on deep water.
+	let c1 = value_noise2(wp * 0.65 + vec2<f32>(t * 0.12, -t * 0.08));
+	let c2 = value_noise2(wp * 1.15 + vec2<f32>(-t * 0.10, t * 0.14));
+	let caustic = smoothstep(0.58, 0.86, c1 * 0.55 + c2 * 0.45);
+	let shallowMask = 1.0 - smoothstep(0.14, 0.58, depth);
+	col += srgb_to_linear(vec3<f32>(0.45, 0.90, 0.84)) * caustic * shallowMask * 0.045;
 
-	// Foam: a thin animated band at the shoreline plus sparse flecks.
-	let foamNoise = value_noise2(wp * 2.1 + vec2<f32>(t * 0.45, -t * 0.3));
-	let band = smoothstep(0.0, 0.015, depth) * (1.0 - smoothstep(0.025, 0.075, depth));
-	let flecks = smoothstep(0.90, 0.98, foamNoise) * shore * 0.30;
-	let foam = clamp((band * 1.1 + flecks) * (0.58 + 0.42 * ripple), 0.0, 1.0);
-	let foamCol = srgb_to_linear(vec3<f32>(0.88, 0.96, 0.93));
-	col = mix(col, foamCol, foam * 0.66);
+	// Faint slow ripple bands across the surface.
+	let ripple = sin(wp.x * 0.52 + wp.y * 0.35 + t * 0.5) * 0.5 + 0.5;
+	let ripple2 = sin(wp.y * 0.83 - wp.x * 0.41 - t * 0.35) * 0.5 + 0.5;
+	col *= 0.965 + 0.045 * ripple + 0.020 * ripple2;
 
-	// Slightly darker where very deep, then distance fog.
+	// Soft aqua shallows and a thin broken foam line right at the waterline.
+	col = mix(col, srgb_to_linear(vec3<f32>(0.55, 0.90, 0.82)), (1.0 - smoothstep(0.0, 0.12, depth)) * 0.10);
+	let foamNoise = value_noise2(wp * 2.4 + vec2<f32>(t * 0.25, -t * 0.18));
+	let band = smoothstep(0.0, 0.012, depth) * (1.0 - smoothstep(0.020, 0.050, depth));
+	let foam = clamp(band * (0.35 + 0.65 * foamNoise), 0.0, 1.0);
+	col = mix(col, srgb_to_linear(vec3<f32>(0.90, 0.97, 0.94)), foam * 0.30);
+
+	// Sparse tiny sparkles near the shore, like the reference's white specks.
+	let sparkle = smoothstep(0.940, 0.988, value_noise2(wp * 2.8 + vec2<f32>(-t * 0.4, t * 0.33)));
+	col += srgb_to_linear(vec3<f32>(0.85, 0.96, 0.93)) * sparkle * 0.10 * shore;
+
 	col = sky_distance_fog(col, in.world_pos);
 	return vec4<f32>(linear_to_srgb(col), 1.0);
 }
@@ -245,12 +255,12 @@ fn vs_main(in: PropIn) -> PropOut {
 @fragment
 fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	var n = normalize(in.normal);
-	var lit = stylized_light(in.color, n, 0.30, 0.02);
+	var lit = stylized_light(in.color, n, 0.22, 0.03);
 	// A gentle warm rim on sun-facing foliage keeps canopies lively.
 	if (in.tint > 0.5) {
 		let l = normalize(scene.sun_dir.xyz);
 		let to_eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
-		let rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0) * 0.10;
+		let rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0) * 0.12;
 		lit += in.color * scene.sun_color.rgb * rim;
 	}
 	lit = sky_distance_fog(lit, in.world_pos);

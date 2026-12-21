@@ -37,6 +37,7 @@ type propLayouts struct {
 	rockCount      int
 	grass          int
 	flower         int
+	stalk          int
 	total          int
 }
 
@@ -289,8 +290,9 @@ func (r *Renderer) uploadPropMeshes() error {
 	rocks := assets.RockVariants()
 	grass := assets.GrassTuftMesh()
 	flower := assets.FlowerMesh()
+	stalk := assets.StalkMesh()
 
-	all := make([]*assets.PropMesh, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+2)
+	all := make([]*assets.PropMesh, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+3)
 	l := propLayouts{}
 	l.broadleafStart = len(all)
 	all = append(all, broadleaf...)
@@ -308,6 +310,8 @@ func (r *Renderer) uploadPropMeshes() error {
 	all = append(all, grass)
 	l.flower = len(all)
 	all = append(all, flower)
+	l.stalk = len(all)
+	all = append(all, stalk)
 	l.total = len(all)
 	r.layouts = l
 
@@ -446,8 +450,11 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	for i := range m.Tufts {
 		tf := &m.Tufts[i]
 		slot := r.layouts.grass
-		if tf.Kind == 1 {
+		switch tf.Kind {
+		case 1:
 			slot = r.layouts.flower
+		case 2:
+			slot = r.layouts.stalk
 		}
 		add(slot, tf.Pos, tf.RotY, tf.Scale, tf.Color)
 	}

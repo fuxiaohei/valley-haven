@@ -14,6 +14,7 @@ func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
 		"rock":      RockVariants,
 		"grass":     func() []*PropMesh { return []*PropMesh{GrassTuftMesh()} },
 		"flower":    func() []*PropMesh { return []*PropMesh{FlowerMesh()} },
+		"stalk":     func() []*PropMesh { return []*PropMesh{StalkMesh()} },
 	}
 	for name, build := range groups {
 		first := build()

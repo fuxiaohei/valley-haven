@@ -55,7 +55,7 @@ type Tuft struct {
 	Pos   Vec3
 	Scale float32
 	RotY  float32
-	Kind  uint8 // 0 grass, 1 flower
+	Kind  uint8 // 0 grass, 1 flower, 2 tall stalk
 	Color [3]float32
 }
 
@@ -521,11 +521,11 @@ func (m *Map) FieldAt(x, z, margin float32) *Field {
 func seasonWeights(season int) (green, gold, red float32) {
 	switch season {
 	case SeasonSummer:
-		return 0.92, 0.06, 0.02
+		return 0.95, 0.04, 0.01
 	case SeasonLate:
-		return 0.42, 0.34, 0.24
+		return 0.50, 0.34, 0.16
 	default:
-		return 0.72, 0.18, 0.10
+		return 0.76, 0.18, 0.06
 	}
 }
 
@@ -535,37 +535,39 @@ func pickBroadleafColor(r *rng, season int, moist float32) [3]float32 {
 	switch {
 	case x < green:
 		return pickRGB(r, [][3]float32{
-			{0.392, 0.604, 0.204}, // #649a34
-			{0.443, 0.659, 0.227}, // #71a83a
-			{0.486, 0.706, 0.251}, // #7cb440
-			{0.545, 0.745, 0.278}, // #8bbe47
-			{0.616, 0.769, 0.310}, // #9dc44f
-			{0.678, 0.792, 0.325}, // #adca53
+			{0.345, 0.553, 0.239}, // #588d3d
+			{0.392, 0.596, 0.259}, // #649842
+			{0.443, 0.643, 0.290}, // #71a44a
+			{0.502, 0.694, 0.322}, // #80b152
+			{0.557, 0.737, 0.353}, // #8ebc5a
+			{0.620, 0.765, 0.384}, // #9ec362
 		}, moist)
 	case x < green+gold:
 		return pickRGB(r, [][3]float32{
-			{0.847, 0.725, 0.267}, // #d8b944
-			{0.878, 0.753, 0.290}, // #e0c04a
-			{0.812, 0.647, 0.247}, // #cfa53f
-			{0.769, 0.580, 0.227}, // #c4943a
+			{0.851, 0.722, 0.259}, // #d9b842
+			{0.886, 0.769, 0.318}, // #e2c451
+			{0.808, 0.647, 0.243}, // #cea53e
+			{0.765, 0.584, 0.231}, // #c3953b
+			{0.902, 0.808, 0.369}, // #e6ce5e
 		}, 0.5)
 	default:
 		return pickRGB(r, [][3]float32{
-			{0.831, 0.478, 0.196}, // #d47a32
-			{0.788, 0.408, 0.176}, // #c9682d
-			{0.722, 0.345, 0.169}, // #b8582b
-			{0.855, 0.553, 0.231}, // #da8d3b
+			{0.812, 0.490, 0.220}, // #cf7d38
+			{0.765, 0.430, 0.204}, // #c36e34
+			{0.702, 0.369, 0.196}, // #b35e32
+			{0.839, 0.573, 0.259}, // #d69242
+			{0.663, 0.345, 0.200}, // #a95833
 		}, 0.5)
 	}
 }
 
 func pickConiferColor(r *rng) [3]float32 {
 	return pickRGB(r, [][3]float32{
-		{0.306, 0.541, 0.294}, // #4e8a4b
-		{0.263, 0.494, 0.278}, // #437e47
-		{0.349, 0.584, 0.325}, // #599553
-		{0.235, 0.451, 0.259}, // #3c7342
-		{0.325, 0.522, 0.369}, // #53855e
+		{0.286, 0.525, 0.420}, // #49866b
+		{0.247, 0.467, 0.384}, // #3f7762
+		{0.341, 0.580, 0.459}, // #579475
+		{0.224, 0.431, 0.361}, // #396e5c
+		{0.373, 0.608, 0.475}, // #5f9b79
 	}, 0.5)
 }
 
@@ -630,14 +632,16 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				}
 				t := Tree{
 					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.72, 1.34),
+					Scale: r.rangeFloat(0.76, 1.28),
 					RotY:  r.rangeFloat(0, 2*math.Pi),
 					Kind:  TreeBroadleaf,
 				}
-				// A few broadleaf trees stand on dry high slopes as pines would.
-				if rim > 0.38 && r.chance(0.55) {
+				// Pines mix into the outer woods and cluster along the lower
+				// slopes instead of only appearing on the high rim.
+				coniferChance := float32(0.05) + 0.30*clamp01((rim-0.12)/0.46)
+				if rim > 0.12 && r.chance(coniferChance) {
 					t.Kind = TreeConifer
-					t.Scale = r.rangeFloat(0.88, 1.45)
+					t.Scale = r.rangeFloat(0.88, 1.34)
 					t.Color = pickConiferColor(&r)
 				} else {
 					t.Color = pickBroadleafColor(&r, p.Season, moist)
@@ -668,11 +672,11 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 					continue
 				}
 				rim := m.SampleGrid(m.Rim, x, z)
-				if rim < 0.34 || rim > 0.8 {
+				if rim < 0.24 || rim > 0.82 {
 					continue
 				}
 				forest := m.SampleGrid(m.Forest, x, z)
-				prob := (0.32 + 0.55*forest) * clampRange(p.ForestDensity, 0.2, 1.6) * 0.78
+				prob := (0.32 + 0.55*forest) * clampRange(p.ForestDensity, 0.2, 1.6) * 0.60
 				if !r.chance(prob) {
 					continue
 				}
@@ -681,7 +685,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				}
 				m.Trees = append(m.Trees, Tree{
 					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.90, 1.50),
+					Scale: r.rangeFloat(0.88, 1.36),
 					RotY:  r.rangeFloat(0, 2*math.Pi),
 					Kind:  TreeConifer,
 					Color: pickConiferColor(&r),
@@ -721,14 +725,14 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 					continue
 				}
 				forest := m.SampleGrid(m.Forest, x, z)
-				prob := (0.10 + 0.28*forest) * clampRange(p.ForestDensity, 0.2, 1.6)
+				prob := (0.04 + 0.36*forest) * clampRange(p.ForestDensity, 0.2, 1.6)
 				if !r.chance(prob) {
 					continue
 				}
 				color := pickBroadleafColor(&r, p.Season, m.SampleGrid(m.Moisture, x, z))
 				m.Bushes = append(m.Bushes, Bush{
 					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.55, 1.05),
+					Scale: r.rangeFloat(0.65, 1.15),
 					RotY:  r.rangeFloat(0, 2*math.Pi),
 					Color: color,
 				})
@@ -766,28 +770,42 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				if m.FieldAt(x, z, 0.0) != nil {
 					continue
 				}
-				if !r.chance(0.30) {
+				if !r.chance(0.34) {
 					continue
 				}
 				color := pickRGB(&r, [][3]float32{
-					{0.478, 0.667, 0.267},
-					{0.584, 0.741, 0.349},
-					{0.678, 0.784, 0.376},
-					{0.427, 0.612, 0.251},
+					{0.529, 0.706, 0.310},
+					{0.616, 0.765, 0.380},
+					{0.706, 0.808, 0.408},
+					{0.478, 0.651, 0.294},
+					{0.749, 0.788, 0.412},
 				}, 0.5)
 				kind := uint8(0)
+				scale := r.rangeFloat(0.58, 1.18)
 				if r.chance(0.055) {
 					kind = 1
+					scale = r.rangeFloat(0.82, 1.30)
 					color = pickRGB(&r, [][3]float32{
 						{0.969, 0.918, 0.612}, // pale yellow
 						{0.980, 0.965, 0.886}, // cream white
 						{0.941, 0.776, 0.322}, // golden
-						{0.918, 0.643, 0.714}, // soft pink
+						{0.918, 0.620, 0.690}, // soft pink
+						{0.886, 0.420, 0.369}, // coral red
+						{0.455, 0.596, 0.851}, // cornflower blue
+					}, 0.5)
+				} else if r.chance(0.060) {
+					kind = 2
+					scale = r.rangeFloat(0.85, 1.38)
+					color = pickRGB(&r, [][3]float32{
+						{0.824, 0.741, 0.361}, // straw gold
+						{0.906, 0.824, 0.420}, // bright grain
+						{0.753, 0.671, 0.322}, // dry ochre
+						{0.863, 0.796, 0.459}, // pale wheat
 					}, 0.5)
 				}
 				m.Tufts = append(m.Tufts, Tuft{
 					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.55, 1.15),
+					Scale: scale,
 					RotY:  r.rangeFloat(0, 2*math.Pi),
 					Kind:  kind,
 					Color: color,
@@ -818,13 +836,13 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				prob := float32(0)
 				switch {
 				case rim > 0.55:
-					prob = 0.20
+					prob = 0.16
 				case slope > 0.9:
-					prob = 0.20
+					prob = 0.17
 				case rim > 0.3:
-					prob = 0.10
+					prob = 0.075
 				case rim < 0.3 && slope < 0.25:
-					prob = 0.02
+					prob = 0.022
 				}
 				if !r.chance(prob) {
 					continue
@@ -835,14 +853,14 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				if h < waterY+0.8 && slope > 0.35 {
 					continue
 				}
-				gray := r.rangeFloat(0.58, 0.74)
-				warm := r.rangeFloat(-0.025, 0.035)
+				gray := r.rangeFloat(0.80, 0.94)
+				warm := r.rangeFloat(-0.022, 0.030)
 				m.Rocks = append(m.Rocks, Rock{
 					Pos:     Vec3{X: x, Y: h, Z: z},
-					Scale:   r.rangeFloat(0.45, 1.55),
+					Scale:   r.rangeFloat(0.42, 1.42),
 					RotY:    r.rangeFloat(0, 2*math.Pi),
-					Variant: uint8(r.intn(3)),
-					Color:   [3]float32{clamp01(gray + warm), clamp01(gray + warm*0.4), clamp01(gray - 0.035)},
+					Variant: uint8(r.intn(4)),
+					Color:   [3]float32{clamp01(gray + warm), clamp01(gray + warm*0.35), clamp01(gray - 0.025)},
 				})
 			}
 		}
