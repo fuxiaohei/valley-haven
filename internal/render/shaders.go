@@ -2,8 +2,8 @@ package render
 
 import "github.com/nsgo-dev/nsgo-game/pkg/render3d"
 
-// sceneUniformSize is the byte size of sceneUniform: five vec4<f32>.
-const sceneUniformSize = 80
+// sceneUniformSize is the byte size of sceneUniform: six vec4<f32>.
+const sceneUniformSize = 96
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -15,6 +15,7 @@ struct SceneUniform {
 	ambient: vec4<f32>,
 	sky: vec4<f32>,
 	misc: vec4<f32>,
+	fade: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -294,6 +295,49 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
+}
+`
+
+// compositeWGSL mixes the previous and current map frames during a season
+// crossfade. scene.fade.x goes from 0 (old map) to 1 (new map).
+const compositeWGSL = `
+struct SceneUniform {
+	sun_dir: vec4<f32>,
+	sun_color: vec4<f32>,
+	ambient: vec4<f32>,
+	sky: vec4<f32>,
+	misc: vec4<f32>,
+	fade: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> scene: SceneUniform;
+@group(1) @binding(0) var old_tex: texture_2d<f32>;
+@group(1) @binding(1) var new_tex: texture_2d<f32>;
+@group(1) @binding(2) var samp: sampler;
+
+struct CompositeIn {
+	@location(0) pos: vec2<f32>,
+	@location(1) uv: vec2<f32>,
+}
+
+struct CompositeOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(in: CompositeIn) -> CompositeOut {
+	var out: CompositeOut;
+	out.clip = vec4<f32>(in.pos, 0.0, 1.0);
+	out.uv = in.uv;
+	return out;
+}
+
+@fragment
+fn fs_main(in: CompositeOut) -> @location(0) vec4<f32> {
+	let old_col = textureSample(old_tex, samp, in.uv);
+	let new_col = textureSample(new_tex, samp, in.uv);
+	return mix(old_col, new_col, clamp(scene.fade.x, 0.0, 1.0));
 }
 `
 

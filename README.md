@@ -84,7 +84,7 @@ go tool nsgo test -target macos -run TestValleyRenders \
 ```
 
 - `VALLEYHAVEN_SEED`：覆盖初始种子。
-- `VALLEYHAVEN_SEASON`：`1` 盛夏、`2` 初秋、`3` 深秋。
+- `VALLEYHAVEN_SEASON`：`1` 盛夏、`2` 初秋、`3` 深秋、`4` 春季。
 - `VALLEYHAVEN_SHOT`：把测试截图写到指定路径（同时启用 1280×720 测试尺寸）。
 
 ## 素材与许可

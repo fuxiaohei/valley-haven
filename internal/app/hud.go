@@ -158,7 +158,13 @@ func (a *valleyApp) statsBar(width core.Points) core.Node {
 func (a *valleyApp) seasonTrigger(showName bool) core.Node {
 	return core.Dynamic(func(*core.Scope) core.Node {
 		_ = a.paramsTick.Get()
-		season := seasons[a.params.Season-1]
+		season := seasons[0]
+		for _, s := range seasons {
+			if s.value == a.params.Season {
+				season = s
+				break
+			}
+		}
 		children := []core.Node{season.icon.Icon(23)}
 		if showName {
 			children = append(children, a.label(season.key, ui.PaperLight, 13))

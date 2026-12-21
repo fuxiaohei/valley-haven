@@ -101,10 +101,43 @@ func TestRandomSeedRegeneratesMap(t *testing.T) {
 
 	app.Press("id:choose-season")
 	app.Advance(16 * time.Millisecond)
+	app.Press("id:season-spring")
+	app.Advance(32 * time.Millisecond)
+	if a.params.Season != mapgen.SeasonSpring {
+		t.Fatalf("season = %d, want spring", a.params.Season)
+	}
+	app.Press("id:choose-season")
+	app.Advance(16 * time.Millisecond)
 	app.Press("id:season-late")
 	app.Advance(32 * time.Millisecond)
 	if a.params.Season != mapgen.SeasonLate {
 		t.Fatalf("season = %d, want late autumn", a.params.Season)
+	}
+}
+
+func TestSeasonSwitchCrossfades(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(640, 480))
+	app.Press("id:choose-season")
+	app.Advance(16 * time.Millisecond)
+	app.Press("id:season-spring")
+	app.Advance(16 * time.Millisecond)
+	if a.params.Season != mapgen.SeasonSpring {
+		t.Fatalf("season = %d, want spring", a.params.Season)
+	}
+	if !a.transitioning {
+		t.Fatal("season switch did not start a transition")
+	}
+	if fade := a.seasonFade(); fade <= 0 || fade >= 1 {
+		t.Fatalf("mid-transition fade = %v, want between 0 and 1", fade)
+	}
+	app.Advance(seasonTransitionTime + 50*time.Millisecond)
+	if a.transitioning {
+		t.Fatal("transition did not finish after seasonTransitionTime")
+	}
+	if fade := a.seasonFade(); fade != 1 {
+		t.Fatalf("finished fade = %v, want 1", fade)
 	}
 }
 

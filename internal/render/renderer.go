@@ -41,6 +41,45 @@ type propLayouts struct {
 	total          int
 }
 
+// mapResources owns the GPU resources built from one generated map. Keeping
+// the previous set alive briefly lets season switches crossfade instead of
+// cutting abruptly.
+type mapResources struct {
+	terrainMesh *render3d.GPUMesh
+	waterMesh   *render3d.GPUMesh
+	albedoTex   *render3d.GPUTexture
+	waterMapTex *render3d.GPUTexture
+	terrainBG   *gpu.BindGroup
+	waterBG     *gpu.BindGroup
+	instances   []*render3d.InstanceBuffer
+	instCounts  []uint32
+	rev         uint64
+	waterY      float32
+	riverX      float32
+	riverZ      float32
+}
+
+func (m *mapResources) close() {
+	if m.terrainMesh != nil {
+		_ = m.terrainMesh.Close()
+	}
+	if m.waterMesh != nil {
+		_ = m.waterMesh.Close()
+	}
+	if m.albedoTex != nil {
+		_ = m.albedoTex.Close()
+	}
+	if m.waterMapTex != nil {
+		_ = m.waterMapTex.Close()
+	}
+	for _, b := range m.instances {
+		if b != nil {
+			_ = b.Close()
+		}
+	}
+	*m = mapResources{}
+}
+
 // renderer owns every GPU resource for the valley view. setup() runs on the
 // gpu.View OnReady callback (and again after device loss); uploadMap() rebuilds
 // the map-dependent mesh, textures and instance buffers when a new map is
@@ -53,64 +92,62 @@ type Renderer struct {
 	frames        int
 	ready         bool
 
-	camBuf      *render3d.CameraBuffer
-	sceneLayout *gpu.BindGroupLayout
-	sceneBuf    *gpu.Buffer
-	sceneGroup  *gpu.BindGroup
-	texLayout   *gpu.BindGroupLayout
-	sampler     *render3d.GPUSampler
+	camBuf         *render3d.CameraBuffer
+	sceneLayout    *gpu.BindGroupLayout
+	sceneBuf       *gpu.Buffer
+	sceneGroup     *gpu.BindGroup
+	prevSceneBuf   *gpu.Buffer
+	prevSceneGroup *gpu.BindGroup
+	texLayout      *gpu.BindGroupLayout
+	sampler        *render3d.GPUSampler
 
-	terrainPipe *gpu.Pipeline
-	waterPipe   *gpu.Pipeline
-	propsPipe   *gpu.Pipeline
+	terrainPipe   *gpu.Pipeline
+	waterPipe     *gpu.Pipeline
+	propsPipe     *gpu.Pipeline
+	compositePipe *gpu.Pipeline
+	compositeLB   *gpu.BindGroupLayout
+	compositeVB   *gpu.Buffer
 
 	propMeshes []uploadedPropMesh
 	layouts    propLayouts
 
-	// Map-dependent resources.
-	terrainMesh *render3d.GPUMesh
-	waterMesh   *render3d.GPUMesh
-	albedoTex   *render3d.GPUTexture
-	waterMapTex *render3d.GPUTexture
-	terrainBG   *gpu.BindGroup
-	waterBG     *gpu.BindGroup
-	instances   []*render3d.InstanceBuffer
-	instCounts  []uint32
-	uploadedRev uint64
-	uploadCount int
-	lastErr     error
+	// Map-dependent resources. previous is populated when a season switch
+	// starts and held until the crossfade finishes.
+	current              mapResources
+	previous             mapResources
+	hasPrevious          bool
+	keepPreviousOnUpload bool
+	uploadedRev          uint64
+	uploadCount          int
+	lastErr              error
+
+	// Offscreen targets for the old/new crossfade composite.
+	transOld *gpu.RenderTarget
+	transNew *gpu.RenderTarget
+	transW   int
+	transH   int
+	transBG  *gpu.BindGroup
 }
 
-func (r *Renderer) closeMapResources() {
-	if r.terrainMesh != nil {
-		_ = r.terrainMesh.Close()
-		r.terrainMesh = nil
+func (r *Renderer) closeTransitionTargets() {
+	if r.transOld != nil {
+		_ = r.transOld.Close()
+		r.transOld = nil
 	}
-	if r.waterMesh != nil {
-		_ = r.waterMesh.Close()
-		r.waterMesh = nil
+	if r.transNew != nil {
+		_ = r.transNew.Close()
+		r.transNew = nil
 	}
-	if r.albedoTex != nil {
-		_ = r.albedoTex.Close()
-		r.albedoTex = nil
-	}
-	if r.waterMapTex != nil {
-		_ = r.waterMapTex.Close()
-		r.waterMapTex = nil
-	}
-	for _, b := range r.instances {
-		if b != nil {
-			_ = b.Close()
-		}
-	}
-	r.instances = nil
-	r.instCounts = nil
-	r.terrainBG = nil
-	r.waterBG = nil
+	r.transBG = nil
+	r.transW, r.transH = 0, 0
 }
 
 func (r *Renderer) closeAll() {
-	r.closeMapResources()
+	r.current.close()
+	r.previous.close()
+	r.hasPrevious = false
+	r.keepPreviousOnUpload = false
+	r.closeTransitionTargets()
 	if r.terrainPipe != nil {
 		_ = r.terrainPipe.Close()
 		r.terrainPipe = nil
@@ -122,6 +159,14 @@ func (r *Renderer) closeAll() {
 	if r.propsPipe != nil {
 		_ = r.propsPipe.Close()
 		r.propsPipe = nil
+	}
+	if r.compositePipe != nil {
+		_ = r.compositePipe.Close()
+		r.compositePipe = nil
+	}
+	if r.compositeVB != nil {
+		_ = r.compositeVB.Close()
+		r.compositeVB = nil
 	}
 	for i := range r.propMeshes {
 		if r.propMeshes[i].vb != nil {
@@ -144,9 +189,17 @@ func (r *Renderer) closeAll() {
 		_ = r.sceneBuf.Close()
 		r.sceneBuf = nil
 	}
+	if r.prevSceneBuf != nil {
+		_ = r.prevSceneBuf.Close()
+		r.prevSceneBuf = nil
+	}
 	r.sceneGroup = nil
+	r.prevSceneGroup = nil
 	r.sceneLayout = nil
+	r.compositeLB = nil
 	r.texLayout = nil
+	r.uploadedRev = 0
+	r.uploadCount = 0
 	r.ready = false
 }
 
@@ -198,6 +251,26 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	})
 	if err != nil {
 		return fmt.Errorf("scene bind group: %w", err)
+	}
+	r.prevSceneBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    "valley.prev_scene_uniform",
+		Size:     sceneUniformSize,
+		Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
+		Retained: true,
+	})
+	if err != nil {
+		return fmt.Errorf("previous scene buffer: %w", err)
+	}
+	r.prevSceneGroup, err = dev.CreateBindGroupDesc(cx, gpu.BindGroupDesc{
+		Label:  "valley.prev_scene_group",
+		Layout: r.sceneLayout,
+		Entries: []gpu.BindGroupEntry{{
+			Binding: 0,
+			Buffer:  r.prevSceneBuf,
+		}},
+	})
+	if err != nil {
+		return fmt.Errorf("previous scene bind group: %w", err)
 	}
 	r.texLayout, err = render3d.TextureBindingLayout(cx, dev)
 	if err != nil {
@@ -274,6 +347,64 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return fmt.Errorf("props pipeline: %w", err)
 	}
 
+	// Crossfade composite: mixes the previous and current map color targets.
+	compMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.composite", Source: compositeWGSL})
+	if err != nil {
+		return fmt.Errorf("composite shader: %w", err)
+	}
+	r.compositeLB, err = dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
+		Label: "valley.composite",
+		Entries: []gpu.BindGroupLayoutEntry{
+			{Binding: 0, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+			{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+			{Binding: 2, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+		},
+		Retained: true,
+	})
+	if err != nil {
+		return fmt.Errorf("composite layout: %w", err)
+	}
+	// Fullscreen triangle with matching texture coordinates.
+	compVerts := make([]byte, 3*16)
+	for i, v := range [][4]float32{
+		{-1, -1, 0, 1},
+		{3, -1, 2, 1},
+		{-1, 3, 0, -1},
+	} {
+		for j, f := range v {
+			binary.LittleEndian.PutUint32(compVerts[i*16+j*4:], math.Float32bits(f))
+		}
+	}
+	r.compositeVB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    "valley.composite_vb",
+		Data:     compVerts,
+		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+		Retained: true,
+	})
+	if err != nil {
+		return fmt.Errorf("composite vertex buffer: %w", err)
+	}
+	r.compositePipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:    "valley.composite",
+		Vertex:   gpu.ShaderStage{Module: compMod, EntryPoint: "vs_main"},
+		Fragment: gpu.ShaderStage{Module: compMod, EntryPoint: "fs_main"},
+		Layouts:  []*gpu.BindGroupLayout{r.sceneLayout, r.compositeLB},
+		VertexBuffers: []gpu.VertexBufferLayout{{
+			Stride:   16,
+			StepMode: gpu.StepVertex,
+			Attributes: []gpu.VertexAttribute{
+				{Format: gpu.VertexFloat32x2, Offset: 0, Location: 0},
+				{Format: gpu.VertexFloat32x2, Offset: 8, Location: 1},
+			},
+		}},
+		Primitive: gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		Targets:   targets,
+		Retained:  true,
+	})
+	if err != nil {
+		return fmt.Errorf("composite pipeline: %w", err)
+	}
+
 	// Static procedural prop meshes.
 	if err := r.uploadPropMeshes(); err != nil {
 		return err
@@ -343,13 +474,18 @@ func (r *Renderer) uploadPropMeshes() error {
 }
 
 // uploadMap uploads the heightfield mesh, terrain/water textures and all prop
-// instance buffers for m. It replaces resources from a previous map.
+// instance buffers for m into r.current. The caller has already closed or moved
+// the previous current resources.
 func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if !r.ready || dev == nil || m == nil {
 		return
 	}
-	r.closeMapResources()
 	r.dev = dev
+	res := &r.current
+	res.rev = rev
+	res.waterY = m.WaterY
+	res.riverX = m.River.Direction.X
+	res.riverZ = m.River.Direction.Z
 	var firstErr error
 	setErr := func(err error) {
 		if err != nil && firstErr == nil {
@@ -361,13 +497,13 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	terrain, err := render3d.UploadMesh(r.cx, dev, buildTerrainMesh(m), render3d.MeshUpload{Label: "valley.terrain", Retained: true})
 	setErr(err)
 	if terrain != nil {
-		r.terrainMesh = terrain
+		res.terrainMesh = terrain
 	}
 	// Lake and sloping stream share the same wet-cell mesh.
 	water, err := render3d.UploadMesh(r.cx, dev, waterPlaneMesh(m), render3d.MeshUpload{Label: "valley.water", Retained: true})
 	setErr(err)
 	if water != nil {
-		r.waterMesh = water
+		res.waterMesh = water
 	}
 	// Albedo texture (sRGB, mipmapped) and water depth map.
 	albedo, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
@@ -378,11 +514,11 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	}, render3d.TextureUpload{Label: "valley.albedo", SRGB: true, Mipmaps: true, Retained: true})
 	setErr(err)
 	if albedo != nil {
-		r.albedoTex = albedo
+		res.albedoTex = albedo
 		group, err := render3d.BindTexture(r.cx, dev, r.texLayout, albedo, r.sampler)
 		setErr(err)
 		if group != nil {
-			r.terrainBG = group
+			res.terrainBG = group
 		}
 	}
 	waterMap, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
@@ -393,11 +529,11 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	}, render3d.TextureUpload{Label: "valley.water_map", SRGB: false, Mipmaps: true, Retained: true})
 	setErr(err)
 	if waterMap != nil {
-		r.waterMapTex = waterMap
+		res.waterMapTex = waterMap
 		group, err := render3d.BindTexture(r.cx, dev, r.texLayout, waterMap, r.sampler)
 		setErr(err)
 		if group != nil {
-			r.waterBG = group
+			res.waterBG = group
 		}
 	}
 
@@ -469,8 +605,8 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		add(slot, tf.Pos, tf.RotY, tf.Scale, tf.Color)
 	}
 
-	r.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
-	r.instCounts = make([]uint32, r.layouts.total)
+	res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
+	res.instCounts = make([]uint32, r.layouts.total)
 	for i := range lists {
 		n := len(lists[i].transforms)
 		if n == 0 {
@@ -490,8 +626,8 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 			_ = buf.Close()
 			continue
 		}
-		r.instances[i] = buf
-		r.instCounts[i] = uint32(n)
+		res.instances[i] = buf
+		res.instCounts[i] = uint32(n)
 	}
 
 	r.uploadedRev = rev
@@ -510,13 +646,13 @@ func pickVariantHash(x, z float32) float64 {
 	return float64(h>>40) / float64(1<<24)
 }
 
-func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, m *mapgen.Map) {
-	var buf [sceneUniformSize]byte
+func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade float32) {
+	var data [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
-		binary.LittleEndian.PutUint32(buf[off+0:], math.Float32bits(x))
-		binary.LittleEndian.PutUint32(buf[off+4:], math.Float32bits(y))
-		binary.LittleEndian.PutUint32(buf[off+8:], math.Float32bits(z))
-		binary.LittleEndian.PutUint32(buf[off+12:], math.Float32bits(w))
+		binary.LittleEndian.PutUint32(data[off+0:], math.Float32bits(x))
+		binary.LittleEndian.PutUint32(data[off+4:], math.Float32bits(y))
+		binary.LittleEndian.PutUint32(data[off+8:], math.Float32bits(z))
+		binary.LittleEndian.PutUint32(data[off+12:], math.Float32bits(w))
 	}
 	// Sun direction toward the sun, normalized.
 	sx, sy, sz := mapgen.SunDir[0], mapgen.SunDir[1], mapgen.SunDir[2]
@@ -527,14 +663,195 @@ func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, m *mapgen.Map) {
 	put4(32, 1.0, 0.97, 0.93, 0.47) // warm ambient color + intensity
 	sky := assets.SRGBLinear([3]float32{0.78, 0.87, 0.86})
 	put4(48, sky.X, sky.Y, sky.Z, 0.00082) // sky/fog color + fog rate
-	put4(64, elapsed, m.WaterY, m.River.Direction.X, m.River.Direction.Z)
-	dev.WriteBuffer(r.sceneBuf, 0, buf[:])
+	put4(64, elapsed, res.waterY, res.riverX, res.riverZ)
+	put4(80, fade, 0, 0, 0) // crossfade progress used by the composite shader
+	dev.WriteBuffer(buf, 0, data[:])
 }
 
-// draw renders one frame of the valley. elapsed is the animation clock and m
+// BeginTransition keeps the currently uploaded map GPU resources alive when
+// the next map revision arrives, so Draw can crossfade from it to the new map.
+func (r *Renderer) BeginTransition() {
+	if r != nil {
+		r.keepPreviousOnUpload = true
+	}
+}
+
+// CancelTransition clears a pending transition request without touching the
+// currently uploaded map.
+func (r *Renderer) CancelTransition() {
+	if r != nil {
+		r.keepPreviousOnUpload = false
+	}
+}
+
+func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup *gpu.BindGroup) {
+	// Terrain (opaque, writes depth).
+	if res.terrainMesh != nil && res.terrainMesh.Valid() && res.terrainBG != nil && res.terrainBG.Valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
+		pass.SetPipeline(r.terrainPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.SetBindGroup(2, res.terrainBG)
+		res.terrainMesh.Draw(pass)
+	}
+	// Water (opaque, depth-tested against the terrain).
+	if res.waterMesh != nil && res.waterMesh.Valid() && res.waterBG != nil && res.waterBG.Valid() && r.waterPipe != nil && r.waterPipe.Valid() {
+		pass.SetPipeline(r.waterPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.SetBindGroup(2, res.waterBG)
+		res.waterMesh.Draw(pass)
+	}
+	// Instanced props.
+	if r.propsPipe != nil && r.propsPipe.Valid() {
+		pass.SetPipeline(r.propsPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		for i := range r.propMeshes {
+			if i >= len(res.instances) || res.instances[i] == nil || res.instCounts[i] == 0 {
+				continue
+			}
+			pm := &r.propMeshes[i]
+			if pm.vb == nil || pm.ib == nil || !pm.vb.Valid() || !pm.ib.Valid() {
+				continue
+			}
+			pass.SetVertexBuffer(0, pm.vb, 0)
+			pass.SetVertexBuffer(1, res.instances[i].Buffer(), 0)
+			pass.SetIndexBuffer(pm.ib, gpu.IndexUint32, 0)
+			pass.DrawIndexedInstanced(pm.indexCount, res.instCounts[i], 0, 0, 0)
+		}
+	}
+}
+
+func (r *Renderer) ensureTransitionTargets(w, h int) error {
+	if r.transW == w && r.transH == h && r.transOld != nil && r.transOld.Valid() && r.transNew != nil && r.transNew.Valid() && r.transBG != nil && r.transBG.Valid() {
+		return nil
+	}
+	r.closeTransitionTargets()
+	oldRT, err := r.dev.CreateRenderTarget(r.cx, gpu.RenderTargetDesc{
+		Label:       "valley.transition.old",
+		Width:       uint32(w),
+		Height:      uint32(h),
+		ColorFormat: r.dev.SurfaceFormat(),
+		DepthFormat: DepthFormat,
+		Retained:    true,
+	})
+	if err != nil {
+		return fmt.Errorf("transition old target: %w", err)
+	}
+	newRT, err := r.dev.CreateRenderTarget(r.cx, gpu.RenderTargetDesc{
+		Label:       "valley.transition.new",
+		Width:       uint32(w),
+		Height:      uint32(h),
+		ColorFormat: r.dev.SurfaceFormat(),
+		DepthFormat: DepthFormat,
+		Retained:    true,
+	})
+	if err != nil {
+		_ = oldRT.Close()
+		return fmt.Errorf("transition new target: %w", err)
+	}
+	bg, err := r.dev.CreateBindGroupDesc(r.cx, gpu.BindGroupDesc{
+		Label:  "valley.transition_bind",
+		Layout: r.compositeLB,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, Texture: oldRT.Color},
+			{Binding: 1, Texture: newRT.Color},
+			{Binding: 2, Sampler: r.sampler.Sampler()},
+		},
+	})
+	if err != nil {
+		_ = oldRT.Close()
+		_ = newRT.Close()
+		return fmt.Errorf("transition bind group: %w", err)
+	}
+	r.transOld = oldRT
+	r.transNew = newRT
+	r.transBG = bg
+	r.transW, r.transH = w, h
+	return nil
+}
+
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32) error {
+	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
+		return errors.New("valley: transition composite pipeline unavailable")
+	}
+	if err := r.ensureTransitionTargets(w, h); err != nil {
+		return err
+	}
+	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1)
+	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade)
+
+	oldPass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		Label: "valley.transition.old",
+		ColorAttachments: []gpu.ColorAttachment{{
+			Texture:    r.transOld.Color,
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: core.RGB(BackgroundColor),
+		}},
+		DepthStencil: &gpu.DepthStencilAttachment{
+			Texture:       r.transOld.Depth,
+			DepthLoadOp:   gpu.LoadClear,
+			DepthStoreOp:  gpu.StoreStore,
+			ClearDepth:    1,
+			StencilLoadOp: gpu.LoadClear,
+		},
+	})
+	if oldPass == nil {
+		return errors.New("valley: begin old transition pass failed")
+	}
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup)
+	oldPass.End()
+
+	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		Label: "valley.transition.new",
+		ColorAttachments: []gpu.ColorAttachment{{
+			Texture:    r.transNew.Color,
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: core.RGB(BackgroundColor),
+		}},
+		DepthStencil: &gpu.DepthStencilAttachment{
+			Texture:       r.transNew.Depth,
+			DepthLoadOp:   gpu.LoadClear,
+			DepthStoreOp:  gpu.StoreStore,
+			ClearDepth:    1,
+			StencilLoadOp: gpu.LoadClear,
+		},
+	})
+	if newPass == nil {
+		return errors.New("valley: begin new transition pass failed")
+	}
+	r.drawScene(newPass, &r.current, r.sceneGroup)
+	newPass.End()
+
+	compPass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		Label: "valley.transition.composite",
+		ColorAttachments: []gpu.ColorAttachment{{
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: core.RGB(BackgroundColor),
+		}},
+	})
+	if compPass == nil {
+		return errors.New("valley: begin composite pass failed")
+	}
+	compPass.SetPipeline(r.compositePipe)
+	compPass.SetBindGroup(0, r.sceneGroup)
+	compPass.SetBindGroup(1, r.transBG)
+	compPass.SetVertexBuffer(0, r.compositeVB, 0)
+	compPass.Draw(3, 0)
+	compPass.End()
+
+	frame.Submit()
+	r.frames++
+	return nil
+}
+
+// Draw renders one frame of the valley. elapsed is the animation clock and m
 // is the current generated map; rev lets the renderer avoid re-uploading the
-// same map twice.
-func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32) error {
+// same map twice. fade < 1 blends from the previously uploaded map to m.
+func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32, fade float32) error {
 	if r == nil || !r.ready || r.dev == nil || frame == nil || cam == nil || m == nil {
 		return nil
 	}
@@ -548,55 +865,44 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	r.width, r.height = w, h
 	if r.uploadedRev != rev {
+		if r.keepPreviousOnUpload && r.uploadedRev != 0 {
+			r.previous.close()
+			r.previous = r.current
+			r.current = mapResources{}
+			r.hasPrevious = true
+		} else {
+			r.previous.close()
+			r.previous = mapResources{}
+			r.hasPrevious = false
+			r.current.close()
+			r.current = mapResources{}
+		}
+		r.keepPreviousOnUpload = false
 		r.uploadMap(dev, m, rev)
+	}
+	if fade >= 1 && r.hasPrevious {
+		r.previous.close()
+		r.hasPrevious = false
 	}
 	cam.SetViewport(float32(w), float32(h))
 	r.camBuf.WriteCamera(cam)
-	r.writeScene(dev, elapsed, m)
 
+	if fade < 1 && r.hasPrevious {
+		if err := r.drawTransition(frame, w, h, elapsed, fade); err == nil {
+			return nil
+		} else {
+			r.lastErr = err
+		}
+	}
+
+	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1)
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{Label: "valley.forward"})
 	if pass == nil {
 		return errors.New("valley: begin render pass failed")
 	}
 	pass.ClearColor(core.RGB(BackgroundColor))
 	pass.ClearDepth(1)
-
-	// Terrain (opaque, writes depth).
-	if r.terrainMesh != nil && r.terrainMesh.Valid() && r.terrainBG != nil && r.terrainBG.Valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
-		pass.SetPipeline(r.terrainPipe)
-		pass.SetBindGroup(0, r.camBuf.BindGroup())
-		pass.SetBindGroup(1, r.sceneGroup)
-		pass.SetBindGroup(2, r.terrainBG)
-		r.terrainMesh.Draw(pass)
-	}
-	// Water (opaque, depth-tested against the terrain).
-	if r.waterMesh != nil && r.waterMesh.Valid() && r.waterBG != nil && r.waterBG.Valid() && r.waterPipe != nil && r.waterPipe.Valid() {
-		pass.SetPipeline(r.waterPipe)
-		pass.SetBindGroup(0, r.camBuf.BindGroup())
-		pass.SetBindGroup(1, r.sceneGroup)
-		pass.SetBindGroup(2, r.waterBG)
-		r.waterMesh.Draw(pass)
-	}
-	// Instanced props.
-	if r.propsPipe != nil && r.propsPipe.Valid() {
-		pass.SetPipeline(r.propsPipe)
-		pass.SetBindGroup(0, r.camBuf.BindGroup())
-		pass.SetBindGroup(1, r.sceneGroup)
-		for i := range r.propMeshes {
-			if i >= len(r.instances) || r.instances[i] == nil || r.instCounts[i] == 0 {
-				continue
-			}
-			pm := &r.propMeshes[i]
-			if pm.vb == nil || pm.ib == nil || !pm.vb.Valid() || !pm.ib.Valid() {
-				continue
-			}
-			pass.SetVertexBuffer(0, pm.vb, 0)
-			pass.SetVertexBuffer(1, r.instances[i].Buffer(), 0)
-			pass.SetIndexBuffer(pm.ib, gpu.IndexUint32, 0)
-			pass.DrawIndexedInstanced(pm.indexCount, r.instCounts[i], 0, 0, 0)
-		}
-	}
-
+	r.drawScene(pass, &r.current, r.sceneGroup)
 	pass.End()
 	frame.Submit()
 	r.frames++

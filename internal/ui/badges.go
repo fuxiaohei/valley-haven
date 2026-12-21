@@ -16,6 +16,7 @@ const (
 	Lake
 	Peaks
 	Wheat
+	LeafSpring
 	LeafSummer
 	LeafEarly
 	LeafLate
@@ -73,10 +74,25 @@ func (b Badge) Icon(size core.Points) core.Node {
 				poly(sun, 8, y, 14, y+3, 16, y+8, 10, y+6)
 				poly(0xffdf83, 24, y, 18, y+3, 16, y+8, 22, y+6)
 			}
-		case LeafSummer, LeafEarly, LeafLate:
-			c := [...]uint32{0x9fd967, 0xffbf4b, 0xff7952}[b-LeafSummer]
+		case LeafSpring, LeafSummer, LeafEarly, LeafLate:
+			var c uint32
+			switch b {
+			case LeafSpring:
+				c = 0x9fe27a
+			case LeafSummer:
+				c = 0x9fd967
+			case LeafEarly:
+				c = 0xffbf4b
+			default:
+				c = 0xff7952
+			}
 			d.SetFillColor(core.RGB(c)).BeginPath().MoveTo(28, 3).QuadTo(30, 29, 8, 25).QuadTo(0, 6, 28, 3).Fill()
-			poly(0xffe8a8, 2, 28, 23, 9, 5, 30)
+			if b == LeafSpring {
+				poly(0xffc6dc, 16, 9, 20, 13, 16, 18, 12, 13)
+				dot(0xfff4cc, 16, 13, 2.4)
+			} else {
+				poly(0xffe8a8, 2, 28, 23, 9, 5, 30)
+			}
 		case Atlas:
 			poly(0x604c31, 1, 6, 11, 2, 21, 6, 31, 2, 31, 26, 21, 30, 11, 26, 1, 30)
 			poly(cream, 3, 8, 11, 5, 21, 9, 29, 6, 29, 24, 21, 27, 11, 23, 3, 27)

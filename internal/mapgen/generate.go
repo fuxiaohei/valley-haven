@@ -553,7 +553,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				if r.chance(coniferChance) {
 					t.Kind = TreeConifer
 					t.Scale = r.rangeFloat(0.78, 1.21)
-					t.Color = pickConiferColor(&r)
+					t.Color = pickConiferColor(&r, p.Season)
 				} else {
 					t.Color = foliageColor(&r, p.Season, valueNoise(x*0.12, z*0.12, seed^0x927))
 				}
@@ -599,7 +599,7 @@ func (m *Map) placeProps(p Params, r rng) {
 					Scale: r.rangeFloat(0.88, 1.36),
 					RotY:  r.rangeFloat(0, 2*math.Pi),
 					Kind:  TreeConifer,
-					Color: pickConiferColor(&r),
+					Color: pickConiferColor(&r, p.Season),
 				})
 			}
 		}

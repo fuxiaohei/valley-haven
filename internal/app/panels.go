@@ -37,6 +37,7 @@ var seasons = [...]struct {
 	value   int
 	icon    ui.Badge
 }{
+	{"season-spring", "season.spring", mapgen.SeasonSpring, ui.LeafSpring},
 	{"season-summer", "season.summer", mapgen.SeasonSummer, ui.LeafSummer},
 	{"season-early", "season.early", mapgen.SeasonEarly, ui.LeafEarly},
 	{"season-late", "season.late", mapgen.SeasonLate, ui.LeafLate},
@@ -50,10 +51,7 @@ func (a *valleyApp) seasonPanel() core.Node {
 			Selected: func() bool { _ = a.paramsTick.Get(); return a.params.Season == s.value },
 			OnPress: func() {
 				a.showPanel(panelNone)
-				if a.params.Season != s.value {
-					a.setParam(func(p *mapgen.Params) { p.Season = s.value })
-					a.regenerate()
-				}
+				a.switchSeason(s.value)
 			},
 		}))
 	}

@@ -185,4 +185,38 @@ func TestParamsNormalize(t *testing.T) {
 	if got.WaterWorldY() <= 0 {
 		t.Fatal("default water level is not above zero")
 	}
+	p.Season = SeasonSpring
+	if p.Normalize().Season != SeasonSpring {
+		t.Fatal("spring season was not preserved by Normalize")
+	}
+}
+
+func TestSpringAddsBlossomsAndMoreFlowers(t *testing.T) {
+	autumn := DefaultParams()
+	spring := autumn
+	spring.Season = SeasonSpring
+	m := Generate(spring)
+	if m.Params.Season != SeasonSpring {
+		t.Fatalf("spring normalized to %d", m.Params.Season)
+	}
+	flowers := 0
+	for _, tu := range m.Tufts {
+		if tu.Kind == 1 {
+			flowers++
+		}
+	}
+	if flowers < 1000 {
+		t.Fatalf("spring has only %d flower clusters", flowers)
+	}
+	// Spring blossoms are pale pink/cream; at least some broadleaf trees should
+	// pick them up, proving the spring palette is wired into foliageColor.
+	blossoms := 0
+	for _, tr := range m.Trees {
+		if tr.Kind == TreeBroadleaf && tr.Color[0] > 0.9 && tr.Color[2] > 0.7 {
+			blossoms++
+		}
+	}
+	if blossoms < 50 {
+		t.Fatalf("spring has only %d blossom trees", blossoms)
+	}
 }

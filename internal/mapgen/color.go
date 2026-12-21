@@ -36,7 +36,13 @@ func (m *Map) renderAlbedo(p Params) {
 	cMid := rgb{0.577, 0.731, 0.315}
 	cLush := rgb{0.441, 0.672, 0.293}
 	cDeep := rgb{0.346, 0.582, 0.259}
-	if p.Season == SeasonLate {
+	if p.Season == SeasonSpring {
+		cDry = rgb{0.760, 0.842, 0.431}
+		cLight = rgb{0.682, 0.828, 0.392}
+		cMid = rgb{0.561, 0.773, 0.341}
+		cLush = rgb{0.396, 0.686, 0.298}
+		cDeep = rgb{0.302, 0.592, 0.267}
+	} else if p.Season == SeasonLate {
 		cLight = rgb{0.754, 0.750, 0.367}
 		cMid = rgb{0.646, 0.707, 0.314}
 	} else if p.Season == SeasonSummer {

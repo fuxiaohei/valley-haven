@@ -7,6 +7,7 @@ package app
 import (
 	"embed"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"slices"
@@ -34,12 +35,13 @@ import (
 )
 
 const (
-	actionRegenerate  = "regenerate"
-	actionResetCamera = "reset_camera"
-	actionSettings    = "settings"
-	actionHud         = "hud"
-	captionTime       = 2 * time.Second
-	keyZoomRate       = 0.05 // exponential zoom rate per second for +/- keys
+	actionRegenerate     = "regenerate"
+	actionResetCamera    = "reset_camera"
+	actionSettings       = "settings"
+	actionHud            = "hud"
+	captionTime          = 2 * time.Second
+	seasonTransitionTime = 750 * time.Millisecond
+	keyZoomRate          = 0.05 // exponential zoom rate per second for +/- keys
 	// A mouse wheel can rock back slightly when released, sending a small
 	// opposite delta. Ignore such reversals briefly unless they add up to a
 	// clear deliberate scroll (half a 40-point notch).
@@ -172,6 +174,15 @@ type valleyApp struct {
 	mapRev      uint64
 	mapDuration time.Duration
 
+	// Season crossfade state. Generation happens synchronously; rendering
+	// blends from the previous map to the new one over seasonTransitionTime.
+	transitioning     bool
+	transitionStart   time.Duration
+	transitionWall    time.Time
+	transitionGenTime time.Duration
+	transitionFrom    int
+	transitionTo      int
+
 	// View and input state.
 	viewW         float32
 	viewH         float32
@@ -225,7 +236,7 @@ func newValleyApp(cfg Config) *valleyApp {
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SEASON")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= mapgen.SeasonSummer && n <= mapgen.SeasonLate {
+		if n, err := strconv.Atoi(v); err == nil && n >= mapgen.SeasonSummer && n <= mapgen.SeasonSpring {
 			params.Season = n
 		}
 	}
@@ -253,6 +264,8 @@ func (a *valleyApp) t(key string, args ...l10n.Arg) string {
 // regenerate rebuilds the map for the current params. A generation takes a
 // few hundred milliseconds, so sliders call it once on release.
 func (a *valleyApp) regenerate() {
+	a.transitioning = false
+	a.render.CancelTransition()
 	start := time.Now()
 	m := mapgen.Generate(a.params)
 	a.mapData = m
@@ -262,6 +275,92 @@ func (a *valleyApp) regenerate() {
 	if a.mapTick != nil {
 		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
+}
+
+// switchSeason regenerates with a new season and crossfades from the old map
+// instead of cutting to the new palette. The log line reports both the
+// synchronous generation cost and the full visual transition duration.
+func (a *valleyApp) switchSeason(value int) {
+	if a.params.Season == value {
+		return
+	}
+	from := a.params.Season
+	a.setParam(func(p *mapgen.Params) { p.Season = value })
+	if a.transitioning {
+		a.finishSeasonTransition("interrupted")
+	}
+	a.render.BeginTransition()
+	wallStart := time.Now()
+	start := time.Now()
+	m := mapgen.Generate(a.params)
+	genTime := time.Since(start)
+	a.mapData = m
+	a.params = m.Params
+	a.mapRev++
+	a.mapDuration = genTime
+	if a.mapTick != nil {
+		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+	a.transitioning = true
+	a.transitionStart = a.elapsed
+	a.transitionWall = wallStart
+	a.transitionGenTime = genTime
+	a.transitionFrom = from
+	a.transitionTo = a.params.Season
+}
+
+func seasonName(season int) string {
+	switch season {
+	case mapgen.SeasonSpring:
+		return "spring"
+	case mapgen.SeasonSummer:
+		return "summer"
+	case mapgen.SeasonEarly:
+		return "early-autumn"
+	case mapgen.SeasonLate:
+		return "late-autumn"
+	default:
+		return strconv.Itoa(season)
+	}
+}
+
+func (a *valleyApp) advanceSeasonTransition() {
+	if !a.transitioning {
+		return
+	}
+	if a.elapsed-a.transitionStart >= seasonTransitionTime {
+		a.finishSeasonTransition("")
+	}
+}
+
+func (a *valleyApp) finishSeasonTransition(suffix string) {
+	if !a.transitioning {
+		return
+	}
+	transition := a.elapsed - a.transitionStart
+	total := time.Since(a.transitionWall)
+	a.transitioning = false
+	tag := ""
+	if suffix != "" {
+		tag = " (" + suffix + ")"
+	}
+	log.Printf("season switch %s -> %s: generate=%s transition=%s total=%s%s",
+		seasonName(a.transitionFrom), seasonName(a.transitionTo),
+		a.transitionGenTime.Round(time.Millisecond), transition.Round(time.Millisecond), total.Round(time.Millisecond), tag)
+}
+
+func (a *valleyApp) seasonFade() float32 {
+	if !a.transitioning {
+		return 1
+	}
+	t := float32((a.elapsed - a.transitionStart).Seconds() / seasonTransitionTime.Seconds())
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	return t * t * (3 - 2*t)
 }
 
 func (a *valleyApp) randomizeSeed() {
@@ -305,6 +404,7 @@ func (a *valleyApp) setParam(fn func(*mapgen.Params)) {
 
 func (a *valleyApp) stepLoop(dt time.Duration) {
 	a.elapsed += dt
+	a.advanceSeasonTransition()
 	if a.actions != nil {
 		a.actions.Step()
 	}
@@ -496,7 +596,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 				return
 			}
 			cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
-			if err := a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds())); err != nil {
+			if err := a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.seasonFade()); err != nil {
 				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))
 			}
 		},

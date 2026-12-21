@@ -18,6 +18,7 @@ strings:
   button.generate: Generate
   button.resetCamera: Reset View
   button.hideHUD: Hide UI
+  season.spring: Spring
   season.summer: Summer
   season.early: Early Autumn
   season.late: Deep Autumn

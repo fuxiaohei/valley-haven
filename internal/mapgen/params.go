@@ -14,11 +14,13 @@ const (
 	MaxTreeChecks = 60000
 )
 
-// Seasons select the tree and ground palette.
+// Seasons select the tree and ground palette. Spring keeps its own value so
+// existing screenshot/env numeric values for the other seasons stay stable.
 const (
 	SeasonSummer = 1 // lush greens with a few lime tones
 	SeasonEarly  = 2 // greens mixed with golden and orange trees
 	SeasonLate   = 3 // deep autumn: lots of gold, orange and rust
+	SeasonSpring = 4 // fresh greens, scattered blossoms and wildflower drifts
 )
 
 // Params controls one generated map. Zero values are filled in by Normalize,
@@ -29,7 +31,7 @@ type Params struct {
 	MountainHeight float32 `json:"mountainHeight"` // rim peak scale in meters: 12..36
 	WaterLevel     float32 `json:"waterLevel"`     // slider 0..1 mapped to lake height
 	ForestDensity  float32 `json:"forestDensity"`  // 0.2..1.6
-	Season         int     `json:"season"`         // SeasonSummer / SeasonEarly / SeasonLate
+	Season         int     `json:"season"`         // SeasonSpring / SeasonSummer / SeasonEarly / SeasonLate
 }
 
 // DefaultParams returns the tuned valley settings used on first launch.
@@ -67,7 +69,7 @@ func (p Params) Normalize() Params {
 		p.ForestDensity = d.ForestDensity
 	}
 	p.ForestDensity = clampRange(p.ForestDensity, 0.2, 1.6)
-	if p.Season < SeasonSummer || p.Season > SeasonLate {
+	if p.Season < SeasonSummer || p.Season > SeasonSpring {
 		p.Season = d.Season
 	}
 	return p
