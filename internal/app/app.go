@@ -7,6 +7,7 @@ package app
 import (
 	"embed"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -38,6 +39,12 @@ const (
 	actionSettings    = "settings"
 	actionHud         = "hud"
 	captionTime       = 2 * time.Second
+	keyZoomRate       = 0.05 // exponential zoom rate per second for +/- keys
+	// A mouse wheel can rock back slightly when released, sending a small
+	// opposite delta. Ignore such reversals briefly unless they add up to a
+	// clear deliberate scroll (half a 40-point notch).
+	wheelReverseWindow = 250 * time.Millisecond
+	wheelReverseSlop   = float32(20)
 )
 
 var (
@@ -172,6 +179,10 @@ type valleyApp struct {
 	dragButton    core.MouseButton
 	dragModifiers core.Modifiers
 	lastMouse     core.Point
+	pinchScale    float32
+	wheelDir      int
+	wheelPending  float32
+	wheelLast     time.Duration
 	prevKeys      map[string]bool
 	uiHover       map[string]bool
 
@@ -380,10 +391,10 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 			a.cam.Clamp()
 		}
 		if nextHeld["="] || nextHeld["+"] {
-			a.cam.Zoom(-dtSec * 1.4)
+			a.cam.ZoomScale(float32(math.Exp(float64(dtSec * keyZoomRate))))
 		}
 		if nextHeld["-"] {
-			a.cam.Zoom(dtSec * 1.4)
+			a.cam.ZoomScale(float32(math.Exp(float64(-dtSec * keyZoomRate))))
 		}
 	}
 
@@ -448,6 +459,7 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 		OnMouseMove: a.onMouseMove,
 		OnMouseUp:   a.onMouseUp,
 		OnWheel:     a.onWheel,
+		OnPinch:     a.onPinch,
 		Children: []core.Node{
 			a.gpuNode(cx),
 			a.titleBar(),
@@ -547,9 +559,70 @@ func (a *valleyApp) onWheel(ev core.WheelEvent) {
 	if a.isUIHovered() {
 		return
 	}
+	// Some platforms (notably the web and precision touchpads) report a pinch
+	// as a wheel turn with Control held.
+	if ev.Modifiers.Control {
+		if ev.Touchpad {
+			a.cam.Zoom(float32(ev.Delta.Y))
+		} else {
+			a.applyWheelZoom(float32(ev.Delta.Y))
+		}
+		return
+	}
 	if ev.Touchpad {
 		a.cam.Pan(float32(ev.Delta.X), float32(ev.Delta.Y))
 		return
 	}
-	a.cam.Zoom(float32(ev.Delta.Y))
+	a.applyWheelZoom(float32(ev.Delta.Y))
+}
+
+// applyWheelZoom turns mouse-wheel deltas into zoom while filtering the small
+// opposite turn a physical wheel often reports as it settles after release.
+func (a *valleyApp) applyWheelZoom(delta float32) {
+	if delta == 0 {
+		return
+	}
+	if a.wheelDir == 0 || a.elapsed-a.wheelLast > wheelReverseWindow {
+		a.wheelDir = 0
+		a.wheelPending = 0
+	}
+	dir := 1
+	if delta < 0 {
+		dir = -1
+	}
+	if a.wheelDir != 0 && dir != a.wheelDir {
+		a.wheelPending += delta
+		if a.wheelPending*float32(dir) < wheelReverseSlop {
+			return
+		}
+		delta = a.wheelPending
+		a.wheelPending = 0
+	} else {
+		a.wheelPending = 0
+	}
+	a.wheelDir = dir
+	a.wheelLast = a.elapsed
+	a.cam.Zoom(delta)
+}
+
+// onPinch follows a trackpad or touch pinch. GestureEvent.Value is the
+// cumulative scale since the gesture began, so zoom by each step's ratio.
+func (a *valleyApp) onPinch(ev core.GestureEvent) {
+	switch ev.Phase {
+	case core.GestureBegan:
+		if a.isUIHovered() {
+			a.pinchScale = 0
+			return
+		}
+		a.pinchScale = ev.Value
+	case core.GestureChanged:
+		if a.pinchScale <= 0 || ev.Value <= 0 {
+			return
+		}
+		scale := ev.Value / a.pinchScale
+		a.pinchScale = ev.Value
+		a.cam.ZoomScale(scale)
+	case core.GestureEnded, core.GestureCancelled:
+		a.pinchScale = 0
+	}
 }

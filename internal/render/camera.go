@@ -23,6 +23,9 @@ const (
 	camNear           = float32(0.5)
 	camFar            = float32(900)
 
+	// camZoomWheelRate keeps a 40-point wheel notch near a 10% distance step.
+	camZoomWheelRate = float32(0.0025)
+
 	camMinDist  = float32(28)
 	camMaxDist  = float32(330)
 	camMinPitch = float32(0.42)
@@ -81,9 +84,21 @@ func (c *Camera) Orbit(dx, dy float32) {
 	c.Clamp()
 }
 
-// Zoom scales the orbit distance by a wheel delta (negative zooms in).
+// Zoom scales the orbit distance by a wheel delta (negative zooms in). The
+// scale is exponential so one notch is a steady ~10% step rather than a jump.
 func (c *Camera) Zoom(delta float32) {
-	c.Dist = clampF32(c.Dist*(1+delta*0.035), camMinDist, camMaxDist)
+	if delta == 0 {
+		return
+	}
+	c.ZoomScale(float32(math.Exp(float64(-delta * camZoomWheelRate))))
+}
+
+// ZoomScale scales magnification by factor: >1 zooms in, <1 zooms out.
+func (c *Camera) ZoomScale(scale float32) {
+	if !(scale > 0) || math.IsInf(float64(scale), 0) || math.IsNaN(float64(scale)) {
+		return
+	}
+	c.Dist = clampF32(c.Dist/scale, camMinDist, camMaxDist)
 }
 
 // Pan moves the target across the ground so that content follows a drag of

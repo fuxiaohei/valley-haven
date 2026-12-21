@@ -170,3 +170,62 @@ func TestRootTitlesTheWindow(t *testing.T) {
 		t.Fatalf("window title = %q, want %q", app.Title, want)
 	}
 }
+
+func TestWheelAndPinchZoom(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(640, 480))
+
+	base := a.cam.Dist
+	app.Wheel("id:valley-root", core.Point{Y: 40}, core.Modifiers{})
+	app.Advance(16 * time.Millisecond)
+	if a.cam.Dist <= base {
+		t.Fatalf("wheel down did not zoom out: %v -> %v", base, a.cam.Dist)
+	}
+	if a.cam.Dist > base*1.2 {
+		t.Fatalf("wheel zoom too sensitive: %v -> %v", base, a.cam.Dist)
+	}
+
+	beforePinch := a.cam.Dist
+	app.Pinch("id:valley-root", 1, 1.5)
+	app.Advance(16 * time.Millisecond)
+	if a.cam.Dist >= beforePinch {
+		t.Fatalf("pinch out did not zoom in: %v -> %v", beforePinch, a.cam.Dist)
+	}
+}
+
+func TestWheelZoomIgnoresReleaseBounce(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(640, 480))
+
+	app.Wheel("id:valley-root", core.Point{Y: 40}, core.Modifiers{})
+	app.Advance(16 * time.Millisecond)
+	afterForward := a.cam.Dist
+	if afterForward <= 96 {
+		t.Fatalf("wheel down did not zoom out: %v", afterForward)
+	}
+
+	// A small opposite turn right after release is the wheel settling back.
+	app.Wheel("id:valley-root", core.Point{Y: -8}, core.Modifiers{})
+	app.Advance(16 * time.Millisecond)
+	if a.cam.Dist != afterForward {
+		t.Fatalf("release bounce changed zoom: %v -> %v", afterForward, a.cam.Dist)
+	}
+
+	// A full opposite notch is intentional and still reverses direction.
+	app.Wheel("id:valley-root", core.Point{Y: -40}, core.Modifiers{})
+	app.Advance(16 * time.Millisecond)
+	if a.cam.Dist >= afterForward {
+		t.Fatalf("deliberate reverse scroll was blocked: %v -> %v", afterForward, a.cam.Dist)
+	}
+
+	// After a pause even a small reverse scroll counts.
+	app.Advance(400 * time.Millisecond)
+	before := a.cam.Dist
+	app.Wheel("id:valley-root", core.Point{Y: 8}, core.Modifiers{})
+	app.Advance(16 * time.Millisecond)
+	if a.cam.Dist == before {
+		t.Fatalf("small reverse scroll after pause was blocked: %v", before)
+	}
+}

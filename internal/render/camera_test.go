@@ -53,3 +53,24 @@ func TestCameraPanOrbitZoomAndReset(t *testing.T) {
 		t.Fatalf("Reset did not restore defaults: %+v", c)
 	}
 }
+
+func TestCameraWheelAndPinchZoomSensitivity(t *testing.T) {
+	c := NewCamera()
+	base := c.Dist
+	c.Zoom(40)
+	if c.Dist <= base {
+		t.Fatalf("Zoom(+40) did not zoom out: %v -> %v", base, c.Dist)
+	}
+	if ratio := c.Dist / base; ratio > 1.2 {
+		t.Fatalf("one wheel notch zoomed too far: ratio %v", ratio)
+	}
+	c.Reset()
+	c.ZoomScale(1.25)
+	if math.Abs(float64(c.Dist-camDefaultDist/1.25)) > 1e-3 {
+		t.Fatalf("ZoomScale(1.25) dist = %v, want %v", c.Dist, camDefaultDist/1.25)
+	}
+	c.ZoomScale(0)
+	if c.Dist != camDefaultDist/1.25 {
+		t.Fatalf("ZoomScale(0) changed dist to %v", c.Dist)
+	}
+}
