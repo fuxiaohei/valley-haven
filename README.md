@@ -2,9 +2,9 @@
 
 Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个种子和几组参数，生成一张被高山环抱的低多边形谷地地图，带有湖泊与溪流、麦田与耕地、土路、草丛野花、阔叶树与针叶林、岩石及雪线山峰。`docs/refs/` 下的 `lk-*` 和 `foundation-*` 分别用作色彩、轮廓和植被分布参考。
 
-![Valleyhaven 初秋](docs/screenshots/valley.png)
+![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
-[沙盒全景](docs/screenshots/valley-overview.jpg) · [塑造山谷](docs/screenshots/valley-terrain.jpg) · [深秋](docs/screenshots/valley-autumn.png) · [林缘近景](docs/screenshots/valley-forest.jpg) · [湖岸近景](docs/screenshots/valley-lake.jpg) · [山泉跌水](docs/screenshots/valley-spring.jpg) · [山口小径](docs/screenshots/valley-pass.jpg) · [山脊远景](docs/screenshots/valley-ridges.jpg)
+[沙盒全景](docs/screenshots/valley-overview.webp) · [塑造山谷](docs/screenshots/valley-terrain.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [林缘近景](docs/screenshots/valley-forest.webp) · [湖岸近景](docs/screenshots/valley-lake.webp) · [山泉跌水](docs/screenshots/valley-spring.webp) · [山口小径](docs/screenshots/valley-pass.webp) · [山脊远景](docs/screenshots/valley-ridges.webp)
 
 ## 是什么 / 不是什么
 
