@@ -240,9 +240,9 @@ func (m *Map) buildLandform() rng {
 	structRNG := newRNG(p.Seed ^ 0x51ed2701b2a9d3c1)
 	valleyScale := p.ValleySize
 	ang := structRNG.rangeFloat(0, 2*math.Pi)
-	// The lake keeps a roughly fixed world size (~10-15 m radius) as the map
-	// grows, so it stays a feature inside the valley instead of swallowing it.
-	lakeR := structRNG.rangeFloat(0.055, 0.085) * float32(math.Sqrt(float64(valleyScale)))
+	// One broad basin, elongated across the incoming stream. The level slider
+	// moves this shoreline instead of flooding unrelated valley depressions.
+	lakeR := structRNG.rangeFloat(0.134, 0.164) * float32(math.Sqrt(float64(valleyScale))) * (0.86 + 0.28*p.WaterLevel)
 	lakeDist := structRNG.rangeFloat(0.05, 0.18) * valleyScale
 	lake := Vec2{X: float32(math.Cos(float64(ang))) * lakeDist, Z: float32(math.Sin(float64(ang))) * lakeDist}
 	streamAngle := ang + structRNG.rangeFloat(0.7, 1.8)
@@ -278,31 +278,30 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 			floor := 1.25 +
 				0.75*(fbm(u*2.2+5.1, v*2.2+7.9, seed^0xc33, 4)-0.5)*2 +
 				0.28*(fbm(u*5.6+1.4, v*5.6+3.3, seed^0xd44, 3)-0.5)*2
-			floor = max32(floor, 0.55)
-
+			// Preserve relief in low meadows but keep them above the lake datum.
+			// Only the basin and the channel may cut through this dry floor.
+			floor = max(floor, waterY+0.20+0.24*(floor-0.55))
 			h, rim := m.ridgeAt(u, v, floor)
 
-			// Keep the original lake footprint as a field exclusion zone. Vary
-			// the slope inside it to form coves instead of a circular pool.
-			dx := (u - lake.X) / lakeR
-			dz := (v - lake.Z) / lakeR
-			dl := float32(math.Sqrt(float64(dx*dx + dz*dz)))
-			lakeMask := 1 - smoothstep(0.45, 1.05, dl)
-			if lakeMask > 0 {
-				bed := waterY - (0.35 + 0.95*(1-clamp01(dl*dl)))
-				inlet := fbm(dx*1.65+3, dz*1.65+5, seed^0x7ec, 3)
-				bank := dl + (inlet-0.47)*0.52 + 0.092*dx*dz
-				h = lerp(h, min32(h, bed), (1-smoothstep(0.38, 1.0, bank))*(1-smoothstep(0.90, 1.05, dl)))
+			dx, dz := u-lake.X, v-lake.Z
+			across := (dx*streamDir.Z - dz*streamDir.X) / lakeR
+			along := (dx*streamDir.X + dz*streamDir.Z) / (lakeR * 0.77)
+			bank := lakeRadiusRatio(across, along, seed)
+			if bank < 1.22 {
+				// A shallow shelf continues onto dry land before blending into the
+				// hillside. The signed profile crosses the waterline only at 1.
+				bed := waterY + clampRange((bank-1)*2.65, -1.35, 0.45)
+				h = lerp(bed, h, smoothstep(1, 1.22, bank))
+				m.Lake[i] = 1 - smoothstep(0.71, 1.10, bank)
 			}
-			m.Lake[i] = lakeMask
 
 			m.Heights[i] = h
 			m.Rim[i] = rim
 
 			// Moisture: noise, lake proximity, valley floor and altitude.
 			m0 := fbm(u*1.55+3.2, v*1.55+7.1, seed^0x1234, 4)
-			dlWorld := dl * lakeR * WorldHalf
-			lakeBoost := 1 / (1 + (dlWorld/12)*(dlWorld/12))
+			shoreDist := max(0, bank-1) * lakeR * WorldHalf
+			lakeBoost := 1 / (1 + (shoreDist/10)*(shoreDist/10))
 			alt := clamp01((h - 3) / max32(p.MountainHeight*0.6, 1))
 			moist := 0.22 + 0.58*m0 + 0.28*lakeBoost + 0.18*(1-rim) - 0.24*alt
 			moist = clamp01(moist)
@@ -319,7 +318,7 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 		}
 	}
 
-	m.carveRiver(lake, streamDir)
+	m.carveRiver(lake, streamDir, lakeR*WorldHalf)
 
 	// Slope from central differences (clamped at borders).
 	for iz := 0; iz < g; iz++ {

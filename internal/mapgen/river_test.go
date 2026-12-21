@@ -14,6 +14,52 @@ func surfaceSample(g []float32, p Vec2) float32 {
 	return g[i+1]*(1-v) + g[i+gridCount]*(1-u) + g[i+gridCount+1]*(u+v-1)
 }
 
+// Walk the same six edges per interior vertex as the terrain and water meshes.
+// A visually detached puddle is a failure, even if it contains just one vertex.
+func checkSingleLake(t *testing.T, m *Map) {
+	t.Helper()
+	wet := make([]bool, len(m.Heights))
+	start, count, lake := -1, 0, 0
+	for i, h := range m.Heights {
+		if h >= m.WaterSurface[i] {
+			continue
+		}
+		wet[i] = true
+		count++
+		if m.Lake[i] > 0 {
+			start = i
+			lake++
+		}
+	}
+	if start < 0 {
+		t.Fatalf("seed %d: missing lake", m.Params.Seed)
+	}
+	if m.Params == DefaultParams() {
+		area := float32(lake) * cellSize * cellSize
+		t.Logf("default lake area %.0f m²", area)
+		if area < 500 {
+			t.Errorf("expected a broad lake, got %.0f m²", area)
+		}
+	}
+	queue := []int{start}
+	wet[start] = false
+	for head := 0; head < len(queue); head++ {
+		i := queue[head]
+		if i < gridCount || i >= len(wet)-gridCount || i%gridCount == 0 || i%gridCount == gridCount-1 {
+			t.Fatalf("seed %d: water reaches map edge", m.Params.Seed)
+		}
+		for _, j := range [...]int{i - 1, i + 1, i - gridCount, i + gridCount, i - gridCount + 1, i + gridCount - 1} {
+			if wet[j] {
+				wet[j] = false
+				queue = append(queue, j)
+			}
+		}
+	}
+	if len(queue) != count {
+		t.Errorf("seed %d: %d wet vertices disconnected from main lake", m.Params.Seed, count-len(queue))
+	}
+}
+
 func TestMountainStreamsAndPasses(t *testing.T) {
 	cases := []Params{DefaultParams(), {Seed: 427}}
 	for seed := uint64(1); seed <= 96; seed++ {
@@ -23,6 +69,7 @@ func TestMountainStreamsAndPasses(t *testing.T) {
 		p = p.Normalize()
 		m := &Map{Params: p, WaterY: p.WaterWorldY()}
 		m.buildLandform()
+		checkSingleLake(t, m)
 		r := m.River
 		if r.Rise < 3 || r.Foot >= r.Length {
 			t.Fatalf("seed %d: missing spring %+v", p.Seed, r)
