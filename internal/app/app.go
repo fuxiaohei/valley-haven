@@ -8,6 +8,7 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,6 +96,7 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.cx = cx
 	a.frame = core.NewSignal(cx, uint64(0))
 	a.hudVisible = core.NewSignal(cx, true)
+	a.panel = core.NewSignal(cx, panelNone)
 	a.locale = core.NewSignal(cx, valleyLocale(cx.Env().Locale()))
 	a.gpuStatus = core.NewSignal(cx, "")
 	a.paramsTick = core.NewSignal(cx, uint64(0))
@@ -178,6 +180,7 @@ type valleyApp struct {
 	alpha       float64
 	frame       *core.Signal[uint64]
 	hudVisible  *core.Signal[bool]
+	panel       *core.Signal[hudPanel]
 	locale      *core.Signal[string]
 	gpuStatus   *core.Signal[string]
 	paramsTick  *core.Signal[uint64]
@@ -335,7 +338,10 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 			return
 		}
 		if a.actions.JustPressed(actionHud) {
-			a.hudVisible.Update(func(v bool) bool { return !v })
+			a.toggleHUD()
+		}
+		if slices.Contains(pressed, "escape") && a.panel.GetUntracked() != panelNone {
+			a.showPanel(panelNone)
 		}
 		if a.actions.JustPressed(actionRegenerate) {
 			a.randomizeSeed()
@@ -444,7 +450,8 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 		OnWheel:     a.onWheel,
 		Children: []core.Node{
 			a.gpuNode(cx),
-			core.Show{When: func() bool { return !a.firstLaunchOpen.Get() && a.hudVisible.Get() }, Then: func(*core.Scope) core.Node { return a.hudView() }},
+			a.titleBar(),
+			core.Show{When: func() bool { return !a.firstLaunchOpen.Get() && a.hudVisible.Get() }, Then: a.hudView},
 			a.captionsView(cx),
 			a.settingsView(),
 			a.firstLaunch.View(cx),

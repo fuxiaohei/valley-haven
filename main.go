@@ -22,6 +22,6 @@ func main() {
 		nsgo.WindowSize(Project.WindowSize()),
 		nsgo.WindowConstraints(Project.WindowConstraints()),
 		nsgo.Appearance(Project.Appearance()),
-		nsgo.WindowTitleBar(Project.TitleBar(), 0),
+		nsgo.WindowTitleBar(Project.TitleBar(), app.TitleBarHeight),
 	)
 }

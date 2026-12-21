@@ -2,16 +2,19 @@
 version: 1
 locale: zh-Hans
 strings:
-  subtitle: 谷地地图生成器
+  subtitle: 沙盒模式
   settings: 设置
-  panel.title: 地图生成
+  panel.title: 塑造山谷
+  panel.help: 操作指南
+  button.close: 关闭
+  button.showHUD: 显示界面
   label.seed: 种子
   label.valleySize: 山谷开阔度
   label.mountainHeight: 山体高度
   label.waterLevel: 湖泊水位
   label.forestDensity: 森林密度
   label.season: 季节
-  button.random: 随机
+  button.random: 随机山谷
   button.generate: 生成
   button.resetCamera: 重置视角
   button.hideHUD: 隐藏界面
@@ -25,5 +28,7 @@ strings:
   stat.genTime: 生成耗时
   stat.rocks: 岩石
   stat.bushes: 灌木
-  hint.controls: 拖动平移 · 右键 / Shift 拖动旋转 · 滚轮缩放 · R 换种子 · F 重置视角 · H 隐藏界面
+  hint.pan: 拖动或使用 WASD 平移
+  hint.orbit: 右键拖动或按 Q / E 旋转
+  hint.zoom: 滚轮或双指捏合缩放
   gpu.unsupported: 此设备没有可绘制 3D 视图的 GPU。

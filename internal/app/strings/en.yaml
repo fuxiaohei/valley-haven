@@ -2,16 +2,19 @@
 version: 1
 locale: en
 strings:
-  subtitle: Valley map generator
+  subtitle: Sandbox
   settings: Settings
-  panel.title: Map Generator
+  panel.title: Shape Valley
+  panel.help: Controls
+  button.close: Close
+  button.showHUD: Show UI
   label.seed: Seed
   label.valleySize: Valley Width
   label.mountainHeight: Mountain Height
   label.waterLevel: Lake Level
   label.forestDensity: Forest Density
   label.season: Season
-  button.random: Random
+  button.random: New Valley
   button.generate: Generate
   button.resetCamera: Reset View
   button.hideHUD: Hide UI
@@ -25,5 +28,7 @@ strings:
   stat.genTime: Generated in
   stat.rocks: Rocks
   stat.bushes: Bushes
-  hint.controls: Drag to pan · Right-drag / Shift-drag to orbit · Scroll to zoom · R new seed · F reset view · H hide UI
+  hint.pan: Drag or use WASD to pan
+  hint.orbit: Right-drag or use Q / E to orbit
+  hint.zoom: Scroll or pinch to zoom
   gpu.unsupported: This device has no GPU the 3D view can draw with.

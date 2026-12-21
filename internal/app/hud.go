@@ -3,248 +3,240 @@ package app
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
-	"valleyhaven/internal/mapgen"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"valleyhaven/internal/ui"
 )
 
-func (a *valleyApp) onHover(cardID string, over bool) {
+// TitleBarHeight also tells the desktop host where to center native controls.
+const TitleBarHeight core.Points = 48
+
+type hudPanel uint8
+
+const (
+	panelNone hudPanel = iota
+	panelTerrain
+	panelSeason
+	panelHelp
+)
+
+func (a *valleyApp) showPanel(p hudPanel) {
+	if a.panel.GetUntracked() == p {
+		p = panelNone
+	}
+	if a.seedFocused.GetUntracked() {
+		a.seedFocused.Set(false)
+		a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
+	}
+	a.panel.Set(p)
+}
+
+func (a *valleyApp) toggleHUD() {
+	a.showPanel(panelNone)
+	a.hudVisible.Update(func(v bool) bool { return !v })
+}
+
+func (a *valleyApp) onHover(id string, over bool) {
 	if over {
-		a.uiHover[cardID] = true
-		return
+		a.uiHover[id] = true
+	} else {
+		delete(a.uiHover, id)
 	}
-	delete(a.uiHover, cardID)
 }
 
-func (a *valleyApp) isUIHovered() bool {
-	for _, v := range a.uiHover {
-		if v {
-			return true
+func (a *valleyApp) isUIHovered() bool { return len(a.uiHover) > 0 }
+
+func row(gap core.Points) core.Style {
+	return core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: gap}
+}
+
+func divider() core.Node {
+	return core.View{Style: core.Style{Width: core.Pt(1), Height: core.Pt(21), Background: core.RGBA(ui.Mint, 0.26)}}
+}
+
+func (a *valleyApp) label(key string, color uint32, size core.Points) core.Text {
+	return core.Text{ContentFunc: func() string { return a.t(key) }, Style: core.Style{Color: core.RGB(color), FontSize: size, FontWeight: core.FontWeightSemibold}}
+}
+
+// The native insets can change at runtime (including when entering full
+// screen). While the controls are present, keep a draggable strip behind
+// them even with the HUD hidden.
+func (a *valleyApp) titleBar() core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		e := cx.Env()
+		insets := desktop.TitleBar(cx)
+		launch := a.firstLaunchOpen.Get()
+		visible := a.hudVisible.Get() && !launch
+		macWindow := e.OS() == core.OSMacOS && !desktop.FullScreen(cx) && !e.Simulated()
+		if !visible && insets.Top == 0 && !macWindow {
+			return core.View{}
 		}
-	}
-	return false
-}
-
-func (a *valleyApp) hudView() core.Node {
-	return core.View{
-		TestID:        "hud-overlay",
-		PointerEvents: core.PointerEventsBoxNone,
-		Style:         ui.Fill(),
-		Children: []core.Node{
-			a.brandCard(),
-			a.statsBar(),
-			a.controlPanel(),
-			a.hintCard(),
-			a.statusCard(),
-		},
-	}
-}
-
-func (a *valleyApp) brandCard() core.Node {
-	st := ui.PaperCard()
-	st.Position = core.Absolute
-	st.Top = core.Pt(16)
-	st.Left = core.Pt(16)
-	st.Padding = core.Symmetric(10, 16)
-	st.Gap = 0
-	return ui.HoverCard("brand", a.onHover, st,
-		core.Text{Content: "Valleyhaven", Style: core.Style{Color: core.RGB(ui.BrownDeep), FontSize: 25, FontWeight: core.FontWeightBold}},
-		core.Text{ContentFunc: func() string { return a.t("subtitle") }, Style: core.Style{Color: core.RGB(ui.BrownMuted), FontSize: 12, FontWeight: core.FontWeightMedium}},
-	)
-}
-
-func (a *valleyApp) statsBar() core.Node {
-	item := func(color core.Color, labelKey, valueID string, value func() string) core.Node {
-		return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6}, Children: []core.Node{
-			core.View{Style: core.Style{Width: core.Pt(9), Height: core.Pt(9), CornerRadius: 5, Background: color}},
-			core.Text{ContentFunc: func() string { return a.t(labelKey) }, Style: core.Style{Color: core.RGB(ui.BrownMuted), FontSize: 12}},
-			core.Text{TestID: valueID, ContentFunc: value, Style: core.Style{Color: core.RGB(ui.BrownDeep), FontSize: 13, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums}},
-		}}
-	}
-	bar := ui.PaperCard()
-	bar.Direction = core.Row
-	bar.AlignItems = core.AlignCenter
-	bar.Gap = 18
-	bar.Padding = core.Symmetric(8, 18)
-	bar.CornerRadius = 14
-	return core.View{
-		Style:         core.Style{Position: core.Absolute, Top: core.Pt(16), Left: core.Pt(0), Right: core.Pt(0), AlignItems: core.AlignCenter},
-		PointerEvents: core.PointerEventsBoxNone,
-		Children: []core.Node{
-			ui.HoverCard("stats", a.onHover, bar,
-				item(core.RGB(ui.Green), "stat.trees", "stat-trees", func() string {
-					_ = a.mapTick.Get()
-					return strconv.Itoa(a.mapData.Stats.Trees)
-				}),
-				item(core.RGB(ui.Blue), "stat.water", "stat-water", func() string {
-					_ = a.mapTick.Get()
-					return fmt.Sprintf("%.0f%%", a.mapData.Stats.WaterFraction*100)
-				}),
-				item(core.RGB(0xb5a98f), "stat.peak", "stat-peak", func() string {
-					_ = a.mapTick.Get()
-					return fmt.Sprintf("%.0f m", a.mapData.Stats.MaxHeight)
-				}),
-				item(core.RGB(ui.Gold), "stat.fields", "stat-fields", func() string {
-					_ = a.mapTick.Get()
-					return strconv.Itoa(a.mapData.Stats.Fields)
-				}),
-			),
-		},
-	}
-}
-
-func (a *valleyApp) controlPanel() core.Node {
-	st := ui.PaperCard()
-	st.Position = core.Absolute
-	st.Top = core.Pt(16)
-	st.Right = core.Pt(16)
-	st.Width = core.Pt(316)
-	st.Padding = core.All(16)
-	st.Gap = 12
-
-	label := func(key string) core.Node {
-		return core.Text{ContentFunc: func() string { return a.t(key) }, Style: core.Style{Color: core.RGB(ui.Brown), FontSize: 12, FontWeight: core.FontWeightSemibold}}
-	}
-
-	header := core.View{
-		Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-		Children: []core.Node{
-			core.Text{ContentFunc: func() string { return a.t("panel.title") }, Style: core.Style{Color: core.RGB(ui.BrownDeep), FontSize: 18, FontWeight: core.FontWeightBold}},
-			ui.SmallButton("open-settings", func() string { return a.t("settings") }, a.openSettings, false),
-		},
-	}
-
-	seedBox := core.View{
-		TestID: "seed-field",
-		StyleFunc: func() core.Style {
-			border := core.RGB(ui.PanelBorder)
-			if a.seedFocused.Get() {
-				border = core.RGB(0xb98538)
+		cx.Cleanup(func() { delete(a.uiHover, "title-bar") })
+		left, right := insets.Left, insets.Right
+		if macWindow && left == 0 {
+			left = 78 // before the host reports its first traffic-light frame
+		}
+		width := e.Window().Width - left - right
+		st := row(10)
+		st.Position = core.Absolute
+		st.Top, st.Left, st.Right = core.Pt(0), core.Pt(0), core.Pt(0)
+		st.Height = core.Pt(max(TitleBarHeight, insets.Top))
+		st.Padding = core.Edges{Left: left + 14, Right: right + 14}
+		st.Background = core.RGB(ui.Pine)
+		st.ShadowColor, st.ShadowRadius, st.ShadowOffset = core.RGBA(0x16261a, 0.30), 7, core.Point{Y: 3}
+		brand := []core.Node{ui.Valley.Icon(35)}
+		// Budget for the wider English labels. On small desktops prefer
+		// counts and controls over the wordmark and decorative mode tag.
+		showStats := visible && width >= 540
+		if width >= 675 || (!showStats && width >= 390) {
+			brand = append(brand, core.Text{TestID: "brand-name", Content: "Valleyhaven", Style: core.Style{FontSize: 21, Color: core.RGB(ui.PaperLight), FontWeight: core.FontWeightBold}})
+		}
+		if visible && width >= 1050 {
+			brand = append(brand, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), Padding: core.Symmetric(4, 9), CornerRadius: 9}, Children: []core.Node{a.label("subtitle", ui.Mint, 12)}})
+		}
+		items := []core.Node{core.View{TestID: "brand", Style: row(9), Children: brand}}
+		space := func() core.Node { return core.View{Style: core.Style{FlexGrow: 1}} }
+		items = append(items, space())
+		if showStats {
+			items = append(items, a.statsBar(width), space())
+		}
+		var controls []core.Node
+		if visible {
+			if width >= 230 {
+				controls = append(controls, a.seasonTrigger(width >= 780), divider())
 			}
-			return core.Style{Background: core.RGB(ui.PaperLight), BorderWidth: 2, BorderColor: border, CornerRadius: 9, Padding: core.Symmetric(6, 10)}
-		},
-		OnPressDown: func(ev core.PressEvent) {
-			a.seedFocused.Set(true)
-			a.seedReplace = true
-			a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
-		},
-		Children: []core.Node{
-			core.Text{
-				TestID: "seed-text",
-				ContentFunc: func() string {
-					v := a.seedInput.Get()
-					if a.seedFocused.Get() {
-						v += "|"
-					}
-					return v
-				},
-				Style: core.Style{Color: core.RGB(ui.BrownDeep), FontSize: 15, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
-			},
-		},
-	}
-	seedRow := core.View{
-		Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter},
-		Children: []core.Node{
-			core.View{Style: core.Style{FlexGrow: 1, Gap: 4}, Children: []core.Node{label("label.seed"), seedBox}},
-			core.View{Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignEnd, Padding: core.Edges{Bottom: 1}}, Children: []core.Node{
-				ui.SmallButton("random-seed", func() string { return a.t("button.random") }, a.randomizeSeed, false),
-				ui.SmallButton("regenerate", func() string { return a.t("button.generate") }, func() { a.applySeedInput() }, true),
-			}},
-		},
-	}
-
-	slider := func(id, labelKey string, minV, maxV float32, get func() float32, set func(*mapgen.Params, float32), format func(float32) string) core.Node {
-		return ui.Slider(ui.SliderConfig{
-			ID:    id,
-			Label: func() string { return a.t(labelKey) },
-			Min:   minV,
-			Max:   maxV,
-			Value: func() float32 {
-				_ = a.paramsTick.Get()
-				return get()
-			},
-			Format: format,
-			OnChange: func(v float32) {
-				a.setParam(func(p *mapgen.Params) { set(p, v) })
-			},
-			OnCommit: a.regenerate,
-		})
-	}
-
-	sliders := core.View{Style: core.Style{Gap: 6}, Children: []core.Node{
-		slider("valley-size", "label.valleySize", 0.6, 1.3,
-			func() float32 { return a.params.ValleySize },
-			func(p *mapgen.Params, v float32) { p.ValleySize = v },
-			func(v float32) string { return fmt.Sprintf("%.2f", v) }),
-		slider("mountain-height", "label.mountainHeight", 14, 44,
-			func() float32 { return a.params.MountainHeight },
-			func(p *mapgen.Params, v float32) { p.MountainHeight = v },
-			func(v float32) string { return fmt.Sprintf("%.0f m", v) }),
-		slider("water-level", "label.waterLevel", 0, 1,
-			func() float32 { return a.params.WaterLevel },
-			func(p *mapgen.Params, v float32) { p.WaterLevel = v },
-			func(v float32) string { return fmt.Sprintf("%.0f%%", v*100) }),
-		slider("forest-density", "label.forestDensity", 0.2, 1.6,
-			func() float32 { return a.params.ForestDensity },
-			func(p *mapgen.Params, v float32) { p.ForestDensity = v },
-			func(v float32) string { return fmt.Sprintf("%.2fx", v) }),
-	}}
-
-	season := core.View{Style: core.Style{Gap: 5}, Children: []core.Node{
-		label("label.season"),
-		core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
-			a.seasonButton("season-summer", mapgen.SeasonSummer, "season.summer"),
-			a.seasonButton("season-early", mapgen.SeasonEarly, "season.early"),
-			a.seasonButton("season-late", mapgen.SeasonLate, "season.late"),
-		}},
-	}}
-
-	actionsRow := core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: []core.Node{
-		ui.SmallButton("reset-camera", func() string { return a.t("button.resetCamera") }, func() { a.resetCamera() }, false),
-		ui.SmallButton("toggle-hud", func() string { return a.t("button.hideHUD") }, func() { a.hudVisible.Set(false) }, false),
-	}}
-
-	footer := core.View{Style: core.Style{Gap: 3}, Children: []core.Node{
-		core.Text{TestID: "stats-detail", ContentFunc: func() string {
-			_ = a.mapTick.Get()
-			s := a.mapData.Stats
-			return fmt.Sprintf("%s %.2fs  ·  %s %d  ·  %s %d", a.t("stat.genTime"), a.mapDuration.Seconds(), a.t("stat.rocks"), s.Rocks, a.t("stat.bushes"), s.Bushes)
-		}, Style: core.Style{Color: core.RGB(ui.BrownMuted), FontSize: 11, FontVariant: core.FontTabularNums}},
-	}}
-
-	return ui.HoverCard("panel", a.onHover, st, header, seedRow, sliders, season, actionsRow, footer)
-}
-
-func (a *valleyApp) seasonButton(id string, season int, key string) core.Node {
-	return ui.ToggleButton(ui.ToggleButtonConfig{
-		ID:       id,
-		Label:    func() string { return a.t(key) },
-		Selected: func() bool { _ = a.paramsTick.Get(); return a.params.Season == season },
-		OnPress: func() {
-			if a.params.Season == season {
-				return
-			}
-			a.params.Season = season
-			a.regenerate()
-			if a.paramsTick != nil {
-				a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
-			}
-		},
+			controls = append(controls,
+				a.barButton("help", "panel.help", func() { a.showPanel(panelHelp) }, core.Text{Content: "?", Style: core.Style{FontSize: 19, FontWeight: core.FontWeightBold, Color: core.RGB(ui.PaperLight)}}),
+				a.barButton("open-settings", "settings", func() { a.showPanel(panelNone); a.openSettings() }, ui.Gear.Icon(21)))
+		} else if !launch {
+			controls = append(controls, a.barButton("restore-hud", "button.showHUD", a.toggleHUD, ui.Eye.Icon(20), a.label("button.showHUD", ui.PaperLight, 12)))
+		}
+		items = append(items, core.View{TestID: "title-actions", Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff}, Style: row(6), Children: controls})
+		items = append(items, core.View{Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Height: core.Pt(2), Background: core.RGB(ui.Brass)}})
+		bar := ui.HoverCard("title-bar", a.onHover, st, items...)
+		bar.Desktop = core.DesktopViewProps{WindowDrag: core.WindowDragOn}
+		return bar
 	})
 }
 
-func (a *valleyApp) hintCard() core.Node {
+func (a *valleyApp) barButton(id, key string, press func(), children ...core.Node) core.Node {
+	st := row(7)
+	st.Height, st.MinWidth = core.Pt(32), core.Pt(32)
+	st.JustifyContent = core.JustifyCenter
+	st.Padding = core.Symmetric(0, 7)
+	st.CornerRadius = 9
+	st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
+	st.Active = &core.Style{Opacity: core.Alpha(0.75)}
+	return base.Button{TestID: id, LabelFunc: func() string { return a.t(key) }, OnPress: func(core.PressEvent) { press() }, Style: st, Children: children}
+}
+
+func (a *valleyApp) statsBar(width core.Points) core.Node {
+	showNames := width >= 965
+	item := func(icon ui.Badge, name string, value func() string) core.Node {
+		children := []core.Node{icon.Icon(23)}
+		if showNames {
+			children = append(children, a.label("stat."+name, ui.Mint, 12))
+		}
+		children = append(children, core.Text{TestID: "stat-" + name, ContentFunc: func() string { _ = a.mapTick.Get(); return value() }, Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 14, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums}})
+		return core.View{Style: row(5), Children: children}
+	}
+	gap := core.Points(12)
+	if showNames {
+		gap = 24
+	}
+	return core.View{TestID: "stats", Style: row(gap), Children: []core.Node{
+		item(ui.Pines, "trees", func() string { return strconv.Itoa(a.mapData.Stats.Trees) }),
+		item(ui.Lake, "water", func() string { return fmt.Sprintf("%.0f%%", a.mapData.Stats.WaterFraction*100) }),
+		item(ui.Peaks, "peak", func() string { return fmt.Sprintf("%.0f m", a.mapData.Stats.MaxHeight) }),
+		item(ui.Wheat, "fields", func() string { return strconv.Itoa(a.mapData.Stats.Fields) }),
+	}}
+}
+
+func (a *valleyApp) seasonTrigger(showName bool) core.Node {
+	return core.Dynamic(func(*core.Scope) core.Node {
+		_ = a.paramsTick.Get()
+		season := seasons[a.params.Season-1]
+		children := []core.Node{season.icon.Icon(23)}
+		if showName {
+			children = append(children, a.label(season.key, ui.PaperLight, 13))
+		}
+		return a.barButton("choose-season", "label.season", func() { a.showPanel(panelSeason) }, append(children, ui.Down.Icon(11))...)
+	})
+}
+
+func (a *valleyApp) hudView(cx *core.Scope) core.Node {
+	cx.Cleanup(func() { delete(a.uiHover, "dock") })
+	return core.View{TestID: "hud-overlay", PointerEvents: core.PointerEventsBoxNone, Style: ui.Fill(), Children: []core.Node{
+		core.Dynamic(func(cx *core.Scope) core.Node { return a.dock(cx.Env().Window().Width) }),
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			cx.Cleanup(func() { delete(a.uiHover, "tool-panel") })
+			switch a.panel.Get() {
+			case panelTerrain:
+				return a.controlPanel()
+			case panelSeason:
+				return a.seasonPanel()
+			case panelHelp:
+				return a.helpPanel()
+			}
+			return core.View{}
+		}),
+		a.statusCard(),
+	}}
+}
+
+func (a *valleyApp) dock(width core.Points) core.Node {
+	_ = a.settingsOpen.Get() // refresh keycaps after rebinding
+	button := func(id, key, action string, icon ui.Badge, press func()) core.Node {
+		primary := icon == ui.Atlas
+		st := row(8)
+		st.Height, st.CornerRadius = core.Pt(46), 11
+		st.Padding = core.Symmetric(0, 12)
+		st.Active = &core.Style{Opacity: core.Alpha(0.76)}
+		st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
+		color := uint32(ui.PaperLight)
+		if primary {
+			st.Background = core.RGB(ui.Gold)
+			st.Hover = &core.Style{Background: core.RGB(0xffdb84)}
+			color = ui.DarkText
+		}
+		children := []core.Node{icon.Icon(28)}
+		if width >= 600 || primary && width >= 360 {
+			children = append(children, a.label(key, color, 14))
+		}
+		if width >= 710 && action != "" {
+			for _, binding := range a.actions.Bindings(action) {
+				if len(binding.Key) == 1 {
+					children = append(children, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), BorderColor: core.RGBA(ui.Mint, 0.35), BorderWidth: 1, CornerRadius: 5, Padding: core.Symmetric(2, 5)}, Children: []core.Node{core.Text{Content: strings.ToUpper(binding.Key), Style: core.Style{FontSize: 11, Color: core.RGB(ui.Mint), FontWeight: core.FontWeightBold}}}})
+					break
+				}
+			}
+		}
+		btn := base.Button{TestID: id, LabelFunc: func() string { return a.t(key) }, OnPress: func(core.PressEvent) { press() }, Style: st, Children: children}
+		if len(children) == 1 {
+			btn.Tooltip = a.label(key, ui.PaperLight, 12)
+		}
+		if primary {
+			btn.Expanded = func() bool { return a.panel.Get() == panelTerrain }
+		}
+		return btn
+	}
 	st := ui.PaperCard()
-	st.Position = core.Absolute
-	st.Left = core.Pt(16)
-	st.Bottom = core.Pt(16)
-	st.Padding = core.Symmetric(8, 14)
-	st.Gap = 2
-	st.CornerRadius = 12
-	return ui.HoverCard("hint", a.onHover, st,
-		core.Text{TestID: "hint-text", ContentFunc: func() string { return a.t("hint.controls") }, Style: core.Style{Color: core.RGB(ui.Brown), FontSize: 11.5}},
-	)
+	st.Background = core.RGB(ui.Pine)
+	st.Padding, st.Gap, st.Direction, st.AlignItems = core.All(6), 4, core.Row, core.AlignCenter
+	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st,
+		button("edit-terrain", "panel.title", "", ui.Atlas, func() { a.showPanel(panelTerrain) }),
+		button("random-seed", "button.random", actionRegenerate, ui.Die, func() { a.seedFocused.Set(false); a.randomizeSeed() }),
+		divider(),
+		button("reset-camera", "button.resetCamera", actionResetCamera, ui.Compass, a.resetCamera),
+		button("toggle-hud", "button.hideHUD", actionHud, ui.Eye, a.toggleHUD),
+	))
+}
+
+func bottomCenter(offset core.Points, child core.Node) core.Node {
+	return core.View{Style: core.Style{Position: core.Absolute, Bottom: core.Pt(offset), Left: core.Pt(0), Right: core.Pt(0), AlignItems: core.AlignCenter}, PointerEvents: core.PointerEventsBoxNone, Children: []core.Node{child}}
 }
 
 func (a *valleyApp) statusCard() core.Node {
@@ -253,7 +245,7 @@ func (a *valleyApp) statusCard() core.Node {
 		if msg == "" {
 			return core.View{}
 		}
-		st := core.Style{Position: core.Absolute, Bottom: core.Pt(16), Right: core.Pt(16), Background: core.RGBA(0x4b2a22, 0.9), CornerRadius: 10, Padding: core.Symmetric(8, 12)}
+		st := core.Style{Position: core.Absolute, Top: core.Pt(62), Left: core.Pt(16), Background: core.RGBA(0x4b2a22, 0.9), CornerRadius: 10, Padding: core.Symmetric(8, 12)}
 		return core.View{Style: st, Children: []core.Node{core.Text{TestID: "gpu-status", Content: msg, Style: core.Style{Color: core.RGB(0xffe8d6), FontSize: 12}}}}
 	})
 }

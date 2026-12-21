@@ -4,11 +4,11 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个�
 
 ![Valleyhaven 初秋](docs/screenshots/valley.png)
 
-[深秋](docs/screenshots/valley-autumn.png) · [林缘近景](docs/screenshots/valley-forest.jpg) · [湖岸近景](docs/screenshots/valley-lake.jpg) · [山泉跌水](docs/screenshots/valley-spring.jpg) · [山口小径](docs/screenshots/valley-pass.jpg) · [山脊远景](docs/screenshots/valley-ridges.jpg)
+[沙盒全景](docs/screenshots/valley-overview.jpg) · [塑造山谷](docs/screenshots/valley-terrain.jpg) · [深秋](docs/screenshots/valley-autumn.png) · [林缘近景](docs/screenshots/valley-forest.jpg) · [湖岸近景](docs/screenshots/valley-lake.jpg) · [山泉跌水](docs/screenshots/valley-spring.jpg) · [山口小径](docs/screenshots/valley-pass.jpg) · [山脊远景](docs/screenshots/valley-ridges.jpg)
 
 ## 是什么 / 不是什么
 
-- **是**：确定性的程序化地形生成（同一 seed 生成完全一致的地图）、实时 3D 渲染（自定义 WGSL 地形/水面/植被着色器）、暖色纸质风格生成器界面、种子与参数调整、季节切换。
+- **是**：确定性的程序化地形生成（同一 seed 生成完全一致的地图）、实时 3D 渲染（自定义 WGSL 地形/水面/植被着色器）、沙盒风格游戏 HUD、种子与参数调整、季节切换。
 - **不是**：城建经营玩法；不包含建筑、居民、经济或存档模拟。参考图里的建筑没有实现，只保留了地形与自然要素。
 
 ## 运行
@@ -44,7 +44,9 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要�
 | H | 显示/隐藏界面（隐藏后按 H 恢复） |
 | O | 设置菜单 |
 
-右侧面板可以手动点击种子输入数字（Enter 应用、Esc 取消）、点「随机」或「生成」、拖动四个参数滑杆（释放时重新生成地图），并在盛夏 / 初秋 / 深秋三个季节间切换。参数调整会在松开滑杆后触发重建。
+底部工具栏提供「塑造山谷」「随机山谷」「重置视角」「隐藏界面」。点「塑造山谷」打开种子与地形面板：输入数字后按 Enter 或点「生成」，拖动滑杆松开后重建地图。Esc 取消输入或收起面板。点顶栏的叶片切换盛夏、初秋、深秋，问号查看操作指南，齿轮打开设置。
+
+桌面窗口模式下，顶栏为系统窗口按钮留位，拖动空白处可移动窗口。隐藏 HUD 后仍保留原生按钮的衬底和「显示界面」，全屏模式下按 H 可完全隐藏 HUD。
 
 ## 生成内容
 
@@ -53,7 +55,7 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要�
 - **水体**：1024×1024 水体贴图分别存储水深、近岸程度和湖区权重。一条溪流从山坡泉眼出发，经三段跌水和渐宽的入湖口汇入谷底唯一的大湖。水位滑杆改变湖岸范围，湖盆外的低洼草甸保持干燥。水面网格和地形使用相同的三角剖分，坡度控制急流白沫，局部水位决定水深和植被避让。沙岸和岸边高草、碎石按距实际水线的距离生成。
 - **植被与岩石**：`internal/assets` 在代码中生成低多边形网格——四种阔叶树、两种松树、两种灌木、四种岩石，以及草簇、花丛和金色草穗。树冠由边缘起伏的多层枝叶组成，林间留有空地；草叶和同色野花成簇分布，随风轻摆。季节切换会改变树叶和草甸的配色。
 - **光照与雾**：自定义 WGSL 着色器实现暖色主光 + 半球环境光 + 轻微距离雾；水面另带动态波纹高光。
-- **界面**：暖色纸质面板、统计条（树木/水域/山峰/田地）与参数面板，中英文文案在 `internal/app/strings/` 中。
+- **界面**：松绿色状态栏（树木/水域/山峰/田地）、底部工具栏与可收起的纸质面板，图标由 `core.Canvas` 绘制，中英文文案在 `internal/app/strings/` 中。
 
 ## 目录
 

@@ -99,6 +99,8 @@ func TestRandomSeedRegeneratesMap(t *testing.T) {
 	}
 	app.Find("id:stat-trees")
 
+	app.Press("id:choose-season")
+	app.Advance(16 * time.Millisecond)
 	app.Press("id:season-late")
 	app.Advance(32 * time.Millisecond)
 	if a.params.Season != mapgen.SeasonLate {
@@ -110,6 +112,8 @@ func TestSeedFieldTypesAndApplies(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()
 	app, a := startValley(t, nsgotest.Size(640, 480))
+	app.Press("id:edit-terrain")
+	app.Advance(16 * time.Millisecond)
 	app.PressAt("id:seed-field", core.Point{X: 20, Y: 12})
 	app.Advance(16 * time.Millisecond)
 	for _, d := range []string{"4", "2", "7"} {
@@ -128,6 +132,8 @@ func TestSliderDragUpdatesParamAndRegenerates(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()
 	app, a := startValley(t, nsgotest.Size(900, 700))
+	app.Press("id:edit-terrain")
+	app.Advance(16 * time.Millisecond)
 	before := a.params.MountainHeight
 	rev := a.mapRev
 	app.DragAt("id:slider-track-mountain-height", core.Point{X: 30, Y: 12}, core.Point{X: 180, Y: 0})

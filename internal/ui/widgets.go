@@ -6,7 +6,7 @@ import (
 )
 
 // SmallButton builds a compact button in the warm paper theme. accent uses the
-// gold highlight; otherwise the button uses the dark leather brown.
+// gold highlight; otherwise the button uses the forest green.
 func SmallButton(id string, label func() string, onPress func(), accent bool) core.Node {
 	bg := core.RGB(Accent)
 	fg := core.RGB(PaperLight)
@@ -35,11 +35,12 @@ func SmallButton(id string, label func() string, onPress func(), accent bool) co
 type ToggleButtonConfig struct {
 	ID       string
 	Label    func() string
+	Icon     Badge
 	Selected func() bool
 	OnPress  func()
 }
 
-// ToggleButton builds a selectable chip that highlights in gold when selected.
+// ToggleButton builds a selectable illustrated menu option.
 func ToggleButton(cfg ToggleButtonConfig) core.Node {
 	return base.Button{
 		TestID:    cfg.ID,
@@ -50,11 +51,13 @@ func ToggleButton(cfg ToggleButtonConfig) core.Node {
 			bg := core.RGB(PaperLight)
 			border := core.RGB(PanelBorder)
 			if cfg.Selected() {
-				bg = core.RGB(Gold)
-				border = core.RGB(0xa87a2e)
+				bg = core.RGB(PineLight)
+				border = core.RGB(Brass)
 			}
 			return core.Style{
-				FlexGrow:       1,
+				Direction:      core.Row,
+				Gap:            8,
+				MinWidth:       core.Pt(158),
 				Background:     bg,
 				BorderWidth:    1.5,
 				BorderColor:    border,
@@ -64,10 +67,10 @@ func ToggleButton(cfg ToggleButtonConfig) core.Node {
 				JustifyContent: core.JustifyCenter,
 			}
 		},
-		Children: []core.Node{core.Text{ContentFunc: cfg.Label, StyleFunc: func() core.Style {
+		Children: []core.Node{cfg.Icon.Icon(20), core.Text{ContentFunc: cfg.Label, StyleFunc: func() core.Style {
 			fg := core.RGB(Brown)
 			if cfg.Selected() {
-				fg = core.RGB(DarkText)
+				fg = core.RGB(PaperLight)
 			}
 			return core.Style{Color: fg, FontSize: 12, FontWeight: core.FontWeightSemibold}
 		}}},
@@ -171,15 +174,15 @@ func Slider(cfg SliderConfig) core.Node {
 				Children: []core.Node{
 					core.View{
 						PointerEvents: core.PointerEventsBoxNone,
-						Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, FlexGrow: 1, Height: core.Pt(10), Background: core.RGB(Track), CornerRadius: 5},
+						Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, FlexGrow: 1, Height: core.Pt(7), Background: core.RGB(Track), CornerRadius: 5},
 						Children: []core.Node{
 							core.View{
 								PointerEvents: core.PointerEventsBoxNone,
 								StyleFunc: func() core.Style {
-									return core.Style{Direction: core.Row, JustifyContent: core.JustifyEnd, AlignItems: core.AlignCenter, Width: core.Pct(frac() * 100), Height: core.Pt(10), Background: core.RGB(Accent), CornerRadius: 5}
+									return core.Style{Direction: core.Row, JustifyContent: core.JustifyEnd, AlignItems: core.AlignCenter, Width: core.Pct(frac() * 100), Height: core.Pt(7), Background: core.RGB(Accent), CornerRadius: 5}
 								},
 								Children: []core.Node{
-									core.View{Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), CornerRadius: 8, Background: core.RGB(PaperLight), BorderWidth: 2, BorderColor: core.RGB(Accent)}},
+									core.View{Style: core.Style{Position: core.Absolute, Right: core.Pt(-8), Top: core.Pt(-4.5), Width: core.Pt(16), Height: core.Pt(16), CornerRadius: 8, Background: core.RGB(PaperLight), BorderWidth: 2, BorderColor: core.RGB(Accent)}},
 								},
 							},
 						},

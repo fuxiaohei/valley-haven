@@ -14,12 +14,13 @@ const (
 	BrownDeep   = 0x5b3d26
 	Brown       = 0x7a5a3a
 	BrownMuted  = 0x8c6f50
-	Accent      = 0x8a6443
-	Gold        = 0xd5a94b
-	GoldLight   = 0xe9cc80
+	Pine        = 0x203d38
+	PineLight   = 0x34564b
+	Mint        = 0xc1d9bd
+	Accent      = 0x47846a
+	Gold        = 0xf4c665
+	Brass       = 0xc39b54
 	Track       = 0xe2d2b4
-	Green       = 0x7d9b3d
-	Blue        = 0x4fa7a0
 	DarkText    = 0x4a2f1a
 )
 
@@ -32,9 +33,9 @@ func Fill() core.Style {
 // border, rounded corners and a soft drop shadow.
 func PaperCard() core.Style {
 	return core.Style{
-		Background:   core.RGBA(Paper, 0.96),
+		Background:   core.RGB(Paper),
 		BorderWidth:  2,
-		BorderColor:  core.RGB(PanelBorder),
+		BorderColor:  core.RGB(Brass),
 		CornerRadius: 16,
 		Padding:      core.All(14),
 		ShadowColor:  core.RGBA(0x4b3524, 0.24),
@@ -47,6 +48,7 @@ func PaperCard() core.Style {
 // pointer gestures over interface panels from map gestures.
 func HoverCard(id string, onHover func(id string, over bool), style core.Style, children ...core.Node) core.View {
 	return core.View{
+		TestID:       id,
 		Style:        style,
 		Children:     children,
 		OnMouseEnter: func(core.MouseEvent) { onHover(id, true) },

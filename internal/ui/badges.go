@@ -1,0 +1,119 @@
+package ui
+
+import (
+	"math"
+
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+// Badge draws the small enamel illustrations on the dark HUD. All artwork
+// shares a 32-point grid and scales with the window's pixel density.
+type Badge int
+
+const (
+	Valley Badge = iota
+	Pines
+	Lake
+	Peaks
+	Wheat
+	LeafSummer
+	LeafEarly
+	LeafLate
+	Atlas
+	Die
+	Compass
+	Eye
+	Gear
+	Down
+	Close
+)
+
+func (b Badge) Icon(size core.Points) core.Node {
+	return core.Canvas{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size)}, Draw: func(d *core.Drawing, s core.Size) {
+		d.Scale(float32(s.Width)/32, float32(s.Height)/32)
+		poly := func(c uint32, xy ...float32) {
+			d.SetFillColor(core.RGB(c)).BeginPath().MoveTo(xy[0], xy[1])
+			for i := 2; i < len(xy); i += 2 {
+				d.LineTo(xy[i], xy[i+1])
+			}
+			d.ClosePath().Fill()
+		}
+		dot := func(c uint32, x, y, r float32) { d.SetFillColor(core.RGB(c)).BeginPath().Ellipse(x, y, r, r).Fill() }
+		const cream, sun, ink = 0xfff4cc, 0xffc35a, 0x25453e
+		switch b {
+		case Valley, Peaks:
+			if b == Valley {
+				dot(sun, 22, 10, 7)
+			}
+			poly(0x71aaaa, 1, 24, 12, 4, 17, 13, 21, 9, 31, 24)
+			poly(0x467777, 12, 4, 20, 19, 21, 9, 31, 24, 16, 25)
+			poly(cream, 6, 15, 12, 4, 17, 13, 13, 11, 11, 14, 10, 12)
+			poly(0xe5f1e4, 17, 14, 21, 9, 25, 15, 21, 13, 20, 15)
+			if b == Valley {
+				poly(0x9fca61, 0, 19, 9, 20, 21, 25, 16, 30, 5, 26)
+				poly(0x58a37a, 5, 26, 16, 21, 31, 17, 28, 25, 16, 30)
+				poly(cream, 12, 20, 21, 22, 14, 26, 21, 29, 15, 30, 10, 26, 18, 22)
+			} else {
+				poly(0x95bf80, 1, 24, 9, 21, 17, 24, 26, 21, 31, 24, 24, 27, 8, 27)
+			}
+		case Pines:
+			d.SetFillColor(core.RGB(0xe4af73)).FillRect(10, 23, 4, 7).FillRect(22, 22, 3, 6)
+			poly(0x56ad8e, 23, 5, 30, 17, 27, 17, 32, 25, 15, 25, 20, 17, 17, 17)
+			poly(0xaada76, 12, 1, 21, 15, 17, 14, 24, 25, 0, 25, 7, 14, 3, 15)
+			poly(0x71b664, 12, 1, 21, 15, 17, 14, 24, 25, 12, 25)
+		case Lake:
+			d.SetFillColor(core.RGB(0x62d3e5)).BeginPath().MoveTo(16, 1).QuadTo(27, 14, 27, 19).QuadTo(27, 30, 16, 30).QuadTo(5, 30, 5, 19).QuadTo(5, 14, 16, 1).Fill()
+			d.SetFillColor(core.RGB(0x389dcd)).BeginPath().MoveTo(21, 8).QuadTo(37, 31, 13, 29).QuadTo(27, 24, 21, 8).Fill()
+			dot(0xdbfffa, 11, 18, 2.6)
+		case Wheat:
+			d.Translate(16, 16).Rotate(0.57).Translate(-16, -16)
+			d.SetFillColor(core.RGB(0xe2ac57)).FillRect(15, 6, 2, 27)
+			poly(cream, 16, -1, 19, 4, 16, 10, 13, 4)
+			for y := float32(6); y < 21; y += 6 {
+				poly(sun, 8, y, 14, y+3, 16, y+8, 10, y+6)
+				poly(0xffdf83, 24, y, 18, y+3, 16, y+8, 22, y+6)
+			}
+		case LeafSummer, LeafEarly, LeafLate:
+			c := [...]uint32{0x9fd967, 0xffbf4b, 0xff7952}[b-LeafSummer]
+			d.SetFillColor(core.RGB(c)).BeginPath().MoveTo(28, 3).QuadTo(30, 29, 8, 25).QuadTo(0, 6, 28, 3).Fill()
+			poly(0xffe8a8, 2, 28, 23, 9, 5, 30)
+		case Atlas:
+			poly(0x604c31, 1, 6, 11, 2, 21, 6, 31, 2, 31, 26, 21, 30, 11, 26, 1, 30)
+			poly(cream, 3, 8, 11, 5, 21, 9, 29, 6, 29, 24, 21, 27, 11, 23, 3, 27)
+			poly(0x83b479, 3, 15, 11, 9, 21, 18, 29, 12, 29, 24, 21, 27, 11, 23, 3, 27)
+			poly(0x448b87, 3, 23, 11, 16, 21, 20, 29, 15, 29, 18, 21, 24, 11, 19, 3, 26)
+			poly(0xef7542, 17, 12, 23, 10, 21, 17)
+		case Die:
+			poly(cream, 2, 8, 16, 1, 30, 8, 30, 23, 16, 31, 2, 23)
+			poly(0xd79d63, 16, 15, 30, 8, 30, 23, 16, 31)
+			poly(0xffda8b, 2, 8, 16, 15, 16, 31, 2, 23)
+			dot(0xba623e, 16, 8, 2.6)
+			for _, p := range [][2]float32{{6, 15}, {12, 23}, {20, 17}, {26, 14}, {20, 24}, {26, 21}} {
+				dot(ink, p[0], p[1], 1.6)
+			}
+		case Compass:
+			dot(sun, 16, 16, 15)
+			dot(cream, 16, 16, 12)
+			dot(0x437575, 16, 16, 10)
+			poly(0xff8357, 10, 14, 23, 5, 21, 19)
+			poly(cream, 10, 14, 21, 19, 9, 27)
+			dot(ink, 16, 16, 2)
+		case Eye:
+			d.SetFillColor(core.RGB(cream)).BeginPath().MoveTo(0, 16).QuadTo(16, -5, 32, 16).QuadTo(16, 37, 0, 16).Fill()
+			dot(0x5cadab, 16, 16, 8)
+			dot(ink, 16, 16, 4.6)
+			dot(cream, 18, 13, 2)
+		case Gear:
+			d.Translate(16, 16).SetFillColor(core.RGB(cream))
+			for range 8 {
+				d.BeginPath().RoundRect(-2.8, -15, 5.6, 8, 1).Fill().Rotate(math.Pi / 4)
+			}
+			dot(cream, 0, 0, 11.8)
+			dot(ink, 0, 0, 5.6)
+		case Down:
+			poly(cream, 0, 11, 4, 7, 16, 19, 28, 7, 32, 11, 16, 27)
+		case Close:
+			d.Translate(16, 16).Rotate(math.Pi/4).SetFillColor(core.RGB(Brown)).FillRect(-2, -14, 4, 28).FillRect(-14, -2, 28, 4)
+		}
+	}}
+}
