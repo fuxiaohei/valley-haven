@@ -117,7 +117,8 @@ fn vs_main(in: TerrainIn) -> TerrainOut {
 
 @fragment
 fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
-	let painted = textureSample(albedo_tex, albedo_samp, in.uv).rgb;
+	let texel = textureSample(albedo_tex, albedo_samp, in.uv);
+	let painted = texel.rgb;
 	let wp = in.world_pos.xz;
 	let fine = value_noise2(wp * 1.45) * 0.055 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.055;
 	let micro = value_noise2(wp * 4.7 + vec2<f32>(1.3, 9.2)) * 0.035;
@@ -125,6 +126,13 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	// Slight warm/cool drift with macro noise so open ground is never flat.
 	let drift = value_noise2(wp * 0.16 + vec2<f32>(2.4, 5.1)) - 0.5;
 	base = base * vec3<f32>(1.0 + drift * 0.07, 1.0 + drift * 0.04, 1.0 - drift * 0.03);
+	// The albedo alpha marks unpainted grass only. Fine tapered strokes
+	// disappear into the base texture once they become smaller than a pixel.
+	let grassUV = vec2<f32>(wp.x*14.0 + wp.y*4.0, wp.y*5.0 - wp.x*1.5);
+	let fade = 1.0-smoothstep(0.42,1.65,length(fwidth(grassUV)));
+	let blade = value_noise2(grassUV + vec2<f32>(fine*20.0,0.0));
+	let marks = smoothstep(0.53,0.78,blade) - smoothstep(0.58,0.81,1.0-blade);
+	base *= 1.0+texel.a*fade*0.105*marks;
 	var lit = stylized_light(base, in.normal, 0.22, 0.0);
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
@@ -167,46 +175,29 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let t = scene.misc.x;
 	let wp = in.world_pos.xz;
 
-	// Reference water: turquoise shallows fading into clear teal-blue depth.
-	let shallow = srgb_to_linear(vec3<f32>(0.34, 0.80, 0.73));
-	let midcol = srgb_to_linear(vec3<f32>(0.035, 0.62, 0.71));
-	let deepcol = srgb_to_linear(vec3<f32>(0.01, 0.40, 0.58));
-	var col = mix(shallow, midcol, smoothstep(0.03, 0.30, depth));
-	col = mix(col, deepcol, smoothstep(0.34, 0.95, depth));
+	// Depth governs absorption, while distance to the bank gives the shallows
+	// a consistent width on both the steep creek bed and the flat lake floor.
+	let surface = value_noise2(wp * 0.85 + vec2<f32>(0.09*t, -0.13*t));
+	let water = clamp(0.5 * depth + 0.5 * (1.0 - shore) + 0.055 * (surface-0.5), 0.0, 1.0);
+	let pool = mix(vec3<f32>(0.002,0.237,0.326), vec3<f32>(0.001,0.177,0.336), maps.b);
+	var col = mix(vec3<f32>(0.008,0.485,0.366), pool, smoothstep(0.12,0.93,water));
+	col = mix(col, vec3<f32>(0.49,0.77,0.54), (1.0-smoothstep(0.0,0.135,water))*0.51);
 
-	// Slow small ripples for diffuse variation and a fine sun glint.
-	let wx = sin(wp.x * 0.95 + t * 0.85) + sin(wp.x * 0.37 - wp.y * 1.13 + t * 0.55) * 0.7;
-	let wz = cos(wp.y * 1.05 - t * 0.72) + sin(wp.x * 0.71 + wp.y * 0.52 + t * 0.43) * 0.7;
-	let n = normalize(vec3<f32>(wx * 0.045, 1.0, wz * 0.045));
-	let l = normalize(scene.sun_dir.xyz);
+	// Short wind-aligned ripples. Break the glints into dashes with a second,
+	// slower wave instead of a single broad specular spot over the lake.
+	let axis = vec2<f32>(dot(wp,vec2<f32>(0.81,0.59)),dot(wp,vec2<f32>(-0.59,0.81)));
+	let q = axis * vec2<f32>(1.55,7.5) + vec2<f32>(-0.18*t,0.73*t+surface*1.8);
+	let wave = value_noise2(q);
+	let chop = value_noise2(q * 0.51 + vec2<f32>(0.42*t,-0.6*t));
 	let v = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
-	let hvec = normalize(l + v);
-	let spec = pow(max(dot(n, hvec), 0.0), 260.0) * 0.20;
-	let diffuse = 0.92 + 0.08 * max(dot(n, l), 0.0);
-	col = col * diffuse + scene.sun_color.rgb * spec;
-
-	// Subtle shimmering caustic light in the shallows, never on deep water.
-	let c1 = value_noise2(wp * 0.65 + vec2<f32>(t * 0.12, -t * 0.08));
-	let c2 = value_noise2(wp * 1.15 + vec2<f32>(-t * 0.10, t * 0.14));
-	let caustic = smoothstep(0.58, 0.86, c1 * 0.55 + c2 * 0.45);
-	let shallowMask = 1.0 - smoothstep(0.14, 0.58, depth);
-	col += srgb_to_linear(vec3<f32>(0.45, 0.90, 0.84)) * caustic * shallowMask * 0.045;
-
-	// Faint slow ripple bands across the surface.
-	let ripple = sin(wp.x * 0.52 + wp.y * 0.35 + t * 0.5) * 0.5 + 0.5;
-	let ripple2 = sin(wp.y * 0.83 - wp.x * 0.41 - t * 0.35) * 0.5 + 0.5;
-	col *= 0.965 + 0.045 * ripple + 0.020 * ripple2;
-
-	// Soft aqua shallows and a thin broken foam line right at the waterline.
-	col = mix(col, srgb_to_linear(vec3<f32>(0.55, 0.90, 0.82)), (1.0 - smoothstep(0.0, 0.12, depth)) * 0.10);
-	let foamNoise = value_noise2(wp * 2.4 + vec2<f32>(t * 0.25, -t * 0.18));
-	let band = smoothstep(0.0, 0.012, depth) * (1.0 - smoothstep(0.020, 0.050, depth));
-	let foam = clamp(band * (0.35 + 0.65 * foamNoise), 0.0, 1.0);
-	col = mix(col, srgb_to_linear(vec3<f32>(0.90, 0.97, 0.94)), foam * 0.30);
-
-	// Sparse tiny sparkles near the shore, like the reference's white specks.
-	let sparkle = smoothstep(0.940, 0.988, value_noise2(wp * 2.8 + vec2<f32>(-t * 0.4, t * 0.33)));
-	col += srgb_to_linear(vec3<f32>(0.85, 0.96, 0.93)) * sparkle * 0.10 * shore;
+	let fresnel = pow(1.0-clamp(v.y,0.0,1.0),3.0);
+	let glint = smoothstep(0.86,0.97,0.72*wave+0.28*chop);
+	col *= 0.88 + 0.14*surface + 0.11*wave;
+	col = mix(col,scene.sky.rgb,fresnel*(0.32+0.24*chop));
+	col += vec3<f32>(0.76,0.96,1.0) * (0.34*glint + 0.018*smoothstep(0.70,0.94,wave));
+	let wash = abs(depth - 0.047 - 0.038*surface - 0.015*sin(2.0*t+4.0*surface));
+	let foam = (1.0 - smoothstep(0.001,0.021,wash))*smoothstep(0.32,0.76,chop)*shore;
+	col = mix(col, vec3<f32>(0.83,0.98,0.91), foam*0.36);
 
 	col = sky_distance_fog(col, in.world_pos);
 	return vec4<f32>(linear_to_srgb(col), 1.0);
@@ -234,13 +225,18 @@ struct PropOut {
 	@location(0) world_pos: vec3<f32>,
 	@location(1) normal: vec3<f32>,
 	@location(2) color: vec3<f32>,
-	@location(3) tint: f32,
+	@location(3) leaf: f32,
+	@location(4) local: vec3<f32>,
 }
 
 @vertex
 fn vs_main(in: PropIn) -> PropOut {
 	let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
-	let world = model * vec4<f32>(in.pos, 1.0);
+	var world = model * vec4<f32>(in.pos, 1.0);
+	if (in.custom.y > 0.5) {
+		let wind = sin(1.75*scene.misc.x + dot(in.m3.xz,vec2<f32>(0.87,0.45)));
+		world.x += 0.14 * wind * max(in.pos.y,0.0) * in.pos.y;
+	}
 	var out: PropOut;
 	out.world_pos = world.xyz;
 	out.clip = camera.view_proj * world;
@@ -248,20 +244,28 @@ fn vs_main(in: PropIn) -> PropOut {
 	// in.color.rgb is baked linear vertex color; alpha weights how much the
 	// per-instance color tints it.
 	out.color = in.color.rgb * mix(vec3<f32>(1.0), in.inst_color.rgb, in.color.a);
-	out.tint = in.color.a;
+	out.leaf = in.color.a * in.custom.x;
+	out.local = in.pos;
 	return out;
 }
 
 @fragment
 fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
-	var n = normalize(in.normal);
+	let n = normalize(in.normal);
 	var lit = stylized_light(in.color, n, 0.22, 0.03);
-	// A gentle warm rim on sun-facing foliage keeps canopies lively.
-	if (in.tint > 0.5) {
-		let l = normalize(scene.sun_dir.xyz);
-		let to_eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
-		let rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0) * 0.12;
-		lit += in.color * scene.sun_color.rgb * rim;
+	if (in.leaf > 0.5) {
+		// Soft, warm upper leaves over cooler undersides. Pigment marks use
+		// local coordinates so they stay attached when instances rotate.
+		let uv = in.local.xz + vec2<f32>(0.31,-0.66)*in.local.y;
+		let patch = value_noise2(uv*4.2);
+		let dots = value_noise2((in.local.xz + vec2<f32>(-0.64,0.72)*in.local.y)*10.0 + vec2<f32>(patch,0.0));
+		let dabs = smoothstep(0.51,0.69,patch*0.45+dots*0.55);
+		let sun = smoothstep(-0.55,0.91,dot(n,scene.sun_dir.xyz));
+		let shade = mix(vec3<f32>(0.40,0.46,0.60),vec3<f32>(1.18,1.09,0.93),sun);
+		let detail = 0.85 + patch*0.16 + dabs*0.24;
+		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
+		let rim = pow(1.0-clamp(dot(n,eye),0.0,1.0),3.0);
+		lit = in.color * (shade*detail + vec3<f32>(0.24,0.16,0.06)*rim*sun);
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);

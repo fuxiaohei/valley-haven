@@ -364,7 +364,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		r.terrainMesh = terrain
 	}
 	// Water plane at the map's water level.
-	water, err := render3d.UploadMesh(r.cx, dev, waterPlaneMesh(m.WaterY), render3d.MeshUpload{Label: "valley.water", Retained: true})
+	water, err := render3d.UploadMesh(r.cx, dev, waterPlaneMesh(m), render3d.MeshUpload{Label: "valley.water", Retained: true})
 	setErr(err)
 	if water != nil {
 		r.waterMesh = water
@@ -405,6 +405,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	type instList struct {
 		transforms []math3d.Mat4
 		colors     []core.Color
+		material   []math3d.Vec4
 	}
 	lists := make([]instList, r.layouts.total)
 	add := func(idx int, pos mapgen.Vec3, rotY, scale float32, color [3]float32) {
@@ -412,6 +413,15 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		tf := math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, math3d.Vec3{X: scale, Y: scale, Z: scale})
 		lists[idx].transforms = append(lists[idx].transforms, tf)
 		lists[idx].colors = append(lists[idx].colors, assets.LinearInstanceColor(color))
+		// x: leafy crowns and shrubs; y: flexible meadow plants. Stone and
+		// wood must not inherit leaf highlights or wind from their tint.
+		var material math3d.Vec4
+		if idx < r.layouts.rockStart {
+			material.X = 1
+		} else if idx >= r.layouts.grass {
+			material.Y = 1
+		}
+		lists[idx].material = append(lists[idx].material, material)
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -475,7 +485,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 			setErr(err)
 			continue
 		}
-		if err := buf.Write(lists[i].transforms, lists[i].colors, nil); err != nil {
+		if err := buf.Write(lists[i].transforms, lists[i].colors, lists[i].material); err != nil {
 			setErr(err)
 			_ = buf.Close()
 			continue
@@ -516,7 +526,7 @@ func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) 
 	put4(16, 1.0, 0.94, 0.82, 0)    // warm sunlight color (linear)
 	put4(32, 1.0, 0.97, 0.93, 0.47) // warm ambient color + intensity
 	sky := assets.SRGBLinear([3]float32{0.78, 0.87, 0.86})
-	put4(48, sky.X, sky.Y, sky.Z, 0.0019) // sky/fog color + fog rate
+	put4(48, sky.X, sky.Y, sky.Z, 0.00082) // sky/fog color + fog rate
 	put4(64, elapsed, waterY, 0, 0)
 	dev.WriteBuffer(r.sceneBuf, 0, buf[:])
 }

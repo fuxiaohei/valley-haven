@@ -1,8 +1,10 @@
 # Valleyhaven
 
-Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个种子和几组参数，生成一张被高山环抱的低多边形谷地地图，带有湖泊与溪流、麦田与耕地、土路、草丛野花、阔叶树与针叶林、岩石及雪线山峰。它的目标氛围参考 `docs/refs/lk-1.jpg` … `lk-5.jpg`。
+Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个种子和几组参数，生成一张被高山环抱的低多边形谷地地图，带有湖泊与溪流、麦田与耕地、土路、草丛野花、阔叶树与针叶林、岩石及雪线山峰。`docs/refs/` 下的 `lk-*` 和 `foundation-*` 分别用作色彩、轮廓和植被分布参考。
 
-![Valleyhaven screenshot](docs/screenshots/valley.png)
+![Valleyhaven 初秋](docs/screenshots/valley.png)
+
+[深秋](docs/screenshots/valley-autumn.png) · [林缘近景](docs/screenshots/valley-forest.jpg) · [湖岸近景](docs/screenshots/valley-lake.jpg)
 
 ## 是什么 / 不是什么
 
@@ -26,7 +28,7 @@ go tool game check
 go tool nsgo test ./...
 ```
 
-headless 的 `TestValleyRenders` 会用软件光栅器画一帧（约 10 秒），其余逻辑测试不渲染 GPU。
+headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要几十秒），其余逻辑测试不渲染 GPU。
 
 ## 操作
 
@@ -46,10 +48,10 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（约 10 秒）�
 
 ## 生成内容
 
-- **地形**：`internal/mapgen` 生成 192×192 高度网格（120 m 见方）。中心是开阔谷底，外围由带脊状噪声的高山封闭成盆地；谷底含一个湖泊与一条蜿蜒流出的溪流。
-- **地表绘制**：2048×2048 的 sRGB 地形贴图，逐像素混合草甸、裸露土路、麦田/菜地/休耕地条纹、岸线沙地、岩层与雪盖；树木、灌木和岩石的柔和地面阴影也在 CPU 上烘焙进贴图。
-- **水体**：独立的 512×512 深度/岸线贴图驱动湖面和溪流着色，包含深浅青绿渐变、岸线泡沫、细微波动与太阳高光。水面是一个水平面，高于水面的地形自然遮挡它，形成连续岸线。
-- **植被与岩石**：`internal/assets` 在代码中生成低多边形网格——三种阔叶树、两种针叶树、两种灌木、三种岩石、草簇与野花。摆放按海拔、坡度、水分、森林分布与距道路/农田的距离过滤；阔叶树与针叶树按体素化网格抖动采样生成，谷底中心保持开阔，近山脚处逐渐成林。
+- **地形**：`internal/mapgen` 生成 256×256 高度网格（240 m 见方）。中心是开阔谷底，外围由带脊状噪声的高山封闭成盆地；谷底含一个湖泊与一条蜿蜒流出的溪流。
+- **地表绘制**：3072×3072 的 sRGB 地形贴图（Alpha 通道标记需要叠加细草纹理的区域），逐像素混合草甸、裸露土路、麦田/菜地/休耕地条纹、岸线沙地、岩层与雪盖；树木、灌木和岩石的柔和地面阴影也在 CPU 上烘焙进贴图。
+- **水体**：1024×1024 水体贴图分别存储水深、近岸程度和湖区权重。湖泊与溪流共享水位，深水、浅滩、碎浪和随风移动的高光由着色器绘制。沙岸和岸边高草、碎石按距实际水线的距离生成。
+- **植被与岩石**：`internal/assets` 在代码中生成低多边形网格——四种阔叶树、两种松树、两种灌木、四种岩石，以及草簇、花丛和金色草穗。树冠由边缘起伏的多层枝叶组成，林间留有空地；草叶和同色野花成簇分布，随风轻摆。季节切换会改变树叶和草甸的配色。
 - **光照与雾**：自定义 WGSL 着色器实现暖色主光 + 半球环境光 + 轻微距离雾；水面另带动态波纹高光。
 - **界面**：暖色纸质面板、统计条（树木/水域/山峰/田地）与参数面板，中英文文案在 `internal/app/strings/` 中。
 
@@ -74,8 +76,9 @@ game.yaml / nsgo.yaml                项目配置（NSGo v0.7.0）
 ## 可复现截图 / 环境变量
 
 ```sh
-VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/out.png \
-  go tool nsgo test -target macos -run TestValleyRenders ./internal/app/internal/app
+go tool nsgo test -target macos -run TestValleyRenders \
+  -env VALLEYHAVEN_SEED=427 -env VALLEYHAVEN_SEASON=3 \
+  -env VALLEYHAVEN_SHOT=/tmp/out.png ./internal/app
 ```
 
 - `VALLEYHAVEN_SEED`：覆盖初始种子。

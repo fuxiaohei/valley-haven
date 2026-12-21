@@ -42,31 +42,33 @@ func buildTerrainMesh(m *mapgen.Map) render3d.Mesh {
 	return render3d.Mesh{Positions: pos, Normals: normals, UVs: uvs, Indices: indices}
 }
 
-// waterPlaneMesh is a flat quad at the map's water level. The terrain depth
-// buffer hides it wherever the ground is higher, so the true shoreline is the
-// intersection of this plane with the heightfield.
-func waterPlaneMesh(waterY float32) render3d.Mesh {
-	h := float32(mapgen.WorldHalf)
-	y := waterY + 0.015
-	pos := []math3d.Vec3{
-		{X: -h, Y: y, Z: -h},
-		{X: -h, Y: y, Z: h},
-		{X: h, Y: y, Z: -h},
-		{X: h, Y: y, Z: h},
+// waterPlaneMesh covers only rows of wet cells. A full-world quad would peek
+// out from below the mountain rim when zoomed out. One dry vertex on either
+// side lets the depth buffer cut the exact shoreline through the end cells.
+func waterPlaneMesh(m *mapgen.Map) render3d.Mesh {
+	const n = mapgen.GridResolution
+	var mesh render3d.Mesh
+	for z := 0; z < n; z++ {
+		lo, hi := n, 0
+		for x := 0; x <= n; x++ {
+			i := z*(n+1) + x
+			if min(m.Heights[i], m.Heights[i+n+1]) < m.WaterY {
+				lo, hi = min(lo, x-1), max(hi, x+1)
+			}
+		}
+		if hi <= lo {
+			continue
+		}
+		base := uint32(len(mesh.Positions))
+		for _, x := range [...]int{max(0, lo), min(n, hi)} {
+			for _, row := range [...]int{z, z + 1} {
+				u, v := float32(x)/n, float32(row)/n
+				mesh.Positions = append(mesh.Positions, math3d.Vec3{X: (u - 0.5) * mapgen.WorldSize, Y: m.WaterY, Z: (v - 0.5) * mapgen.WorldSize})
+				mesh.Normals = append(mesh.Normals, math3d.Vec3Up())
+				mesh.UVs = append(mesh.UVs, math3d.Vec2{X: u, Y: v})
+			}
+		}
+		mesh.Indices = append(mesh.Indices, base, base+1, base+2, base+2, base+1, base+3)
 	}
-	normals := []math3d.Vec3{
-		{X: 0, Y: 1, Z: 0},
-		{X: 0, Y: 1, Z: 0},
-		{X: 0, Y: 1, Z: 0},
-		{X: 0, Y: 1, Z: 0},
-	}
-	uvs := []math3d.Vec2{
-		{X: 0, Y: 0},
-		{X: 0, Y: 1},
-		{X: 1, Y: 0},
-		{X: 1, Y: 1},
-	}
-	// CCW from above.
-	indices := []uint32{0, 1, 2, 2, 1, 3}
-	return render3d.Mesh{Positions: pos, Normals: normals, UVs: uvs, Indices: indices}
+	return mesh
 }

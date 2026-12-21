@@ -26,15 +26,21 @@ func digestMap(m *Map) [32]byte {
 	for _, t := range m.Trees {
 		writeFloats([]float32{t.Pos.X, t.Pos.Y, t.Pos.Z, t.Scale, t.RotY})
 		writeFloats(t.Color[:])
+		h.Write([]byte{byte(t.Kind)})
 	}
 	for _, r := range m.Rocks {
 		writeFloats([]float32{r.Pos.X, r.Pos.Y, r.Pos.Z, r.Scale, r.RotY})
+		writeFloats(r.Color[:])
+		h.Write([]byte{r.Variant})
 	}
 	for _, b := range m.Bushes {
 		writeFloats([]float32{b.Pos.X, b.Pos.Y, b.Pos.Z, b.Scale, b.RotY})
+		writeFloats(b.Color[:])
 	}
 	for _, tu := range m.Tufts {
 		writeFloats([]float32{tu.Pos.X, tu.Pos.Y, tu.Pos.Z, tu.Scale, tu.RotY})
+		writeFloats(tu.Color[:])
+		h.Write([]byte{tu.Kind})
 	}
 	var out [32]byte
 	copy(out[:], h.Sum(nil))
@@ -121,10 +127,50 @@ func TestMapHasWaterFieldsAndForest(t *testing.T) {
 	if len(m.WaterMap) != WaterMapSize*WaterMapSize*4 {
 		t.Fatalf("water map size = %d", len(m.WaterMap))
 	}
-	// Trees must stand above water and not on the steepest mountain walls.
-	for _, tr := range m.Trees[:min(len(m.Trees), 500)] {
-		if tr.Pos.Y < m.WaterY+0.3 {
+	// A low meadow can support trees, but keep the beach clear.
+	for _, tr := range m.Trees {
+		if tr.Pos.Y <= m.WaterY || m.SampleGrid(m.bankDistance, tr.Pos.X, tr.Pos.Z) < 1.3 {
 			t.Fatalf("tree at (%.1f,%.1f) stands in water: y=%.2f water=%.2f", tr.Pos.X, tr.Pos.Z, tr.Pos.Y, m.WaterY)
+		}
+	}
+}
+
+func TestBankDistanceFollowsWaterline(t *testing.T) {
+	m := &Map{Heights: make([]float32, gridCount*gridCount)}
+	// Low plateau a few centimeters above the water, with a single wet
+	// vertex. The contour crosses at 3/4 of a cell from that vertex.
+	for i := range m.Heights {
+		m.Heights[i] = 0.01
+	}
+	center := gridIndex(100, 100)
+	m.Heights[center] = -0.03
+	m.buildBankDistance()
+	for _, step := range []int{-1, 1, -gridCount, gridCount} {
+		for j := 0; j < 6; j++ {
+			want := abs32(float32(j)-0.75) * cellSize
+			if got := m.bankDistance[center+j*step]; abs32(got-want) > 1e-5 {
+				t.Fatalf("bank distance at offset %d: got %v, want %v", j*step, got, want)
+			}
+		}
+	}
+	if m.bankDistance[0] < 3 {
+		t.Fatal("distant low meadow classified as beach")
+	}
+}
+
+func TestGroundCoverAvoidsCropsAndTrails(t *testing.T) {
+	m := Generate(DefaultParams())
+	var counts [3]int
+	for _, tuft := range m.Tufts {
+		x, z := tuft.Pos.X, tuft.Pos.Z
+		if m.PathDistance(x, z) < 1 || m.FieldAt(x, z, 0.25) != nil {
+			t.Fatalf("plant in trail or crop at %v", tuft.Pos)
+		}
+		counts[tuft.Kind]++
+	}
+	for kind, n := range counts {
+		if n == 0 {
+			t.Errorf("missing ground cover kind %d", kind)
 		}
 	}
 }

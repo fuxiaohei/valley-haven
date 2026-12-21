@@ -24,18 +24,24 @@ func mixRGB(a, b rgb, t float32) rgb {
 	return rgb{a.r + (b.r-a.r)*t, a.g + (b.g-a.g)*t, a.b + (b.b-a.b)*t}
 }
 
-func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
+func (m *Map) renderAlbedo(p Params) {
 	size := AlbedoSize
 	albedo := make([]byte, size*size*4)
 	seed := p.Seed
 	waterY := m.WaterY
 	snowLine := waterY + p.MountainHeight*0.78
 
-	cDry := rgb{0.631, 0.761, 0.310}   // #a1c24f sunlit dry grass
-	cLight := rgb{0.553, 0.745, 0.271} // #8dbe45
-	cMid := rgb{0.435, 0.663, 0.235}   // #6fa93c
-	cLush := rgb{0.345, 0.584, 0.227}  // #58953a
-	cDeep := rgb{0.290, 0.522, 0.204}  // #4a8534
+	cDry := rgb{0.778, 0.806, 0.406}
+	cLight := rgb{0.691, 0.784, 0.354}
+	cMid := rgb{0.577, 0.731, 0.315}
+	cLush := rgb{0.441, 0.672, 0.293}
+	cDeep := rgb{0.346, 0.582, 0.259}
+	if p.Season == SeasonLate {
+		cLight = rgb{0.754, 0.750, 0.367}
+		cMid = rgb{0.646, 0.707, 0.314}
+	} else if p.Season == SeasonSummer {
+		cMid = rgb{0.546, 0.781, 0.301}
+	}
 
 	cSand := rgb{0.851, 0.796, 0.588} // #d9cb96
 	cWetSand := rgb{0.741, 0.686, 0.502}
@@ -91,11 +97,12 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 					grain := (nFine - 0.5) * 0.10
 
 					var col rgb
+					meadow := float32(0)
 					if h < waterY {
 						t := clamp01((waterY-h)/1.8 + 0.2*(nMeso-0.5))
 						col = mixRGB(cUnder, cWetSand, (1-t)*0.35)
 					} else {
-						t := clamp01(0.12 + 0.52*moisture + 0.42*nMacro + 0.16*(nMeso-0.5))
+						t := clamp01(0.52 + 0.37*(moisture-0.71) + 0.72*(nMacro-0.5) + 0.47*(nMeso-0.5) + 0.16*(nFine-0.5))
 						switch {
 						case t < 0.3:
 							col = mixRGB(cDry, cLight, t/0.3)
@@ -109,19 +116,22 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 						col.r += (nMeso - 0.5) * 0.055
 						col.g += (nMeso - 0.5) * 0.04
 						col.b += (nMacro - 0.5) * 0.02
-						col.r += grain
-						col.g += grain
-						col.b += grain * 0.5
-					}
+						// Short oblique brush marks break up the broad meadow washes.
+						stroke := valueNoise(6*x+2*z, 3*z-x, seed^0xdb3)
+						blade := (stroke-0.5)*0.093 + grain*0.38
+						col.r += blade
+						col.g += blade * 0.83
+						col.b += blade * 0.44
 
-					if h >= waterY {
-						shoreNoise := (nMeso - 0.5) * 0.45
-						sand := 1 - smoothstep(0.05, 0.72, h-waterY+shoreNoise)
+						distance := m.SampleGrid(m.bankDistance, x, z)
+						shoreNoise := (nMeso-0.5)*1.6 + (nFine-0.5)*0.77 + (stroke-0.5)*0.24
+						sand := 1 - smoothstep(0.64, 1.98, distance+shoreNoise)
+						meadow = 1 - sand
 						if sand > 0 {
 							sc := mixRGB(cWetSand, cSand, smoothstep(0.0, 0.45, h-waterY))
 							sc.r += grain * 0.6
 							sc.g += grain * 0.6
-							col = mixRGB(col, sc, sand*0.86)
+							col = mixRGB(col, sc, sand)
 						}
 					}
 
@@ -157,7 +167,7 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 					albedo[i+0] = colorByte(col.r)
 					albedo[i+1] = colorByte(col.g)
 					albedo[i+2] = colorByte(col.b)
-					albedo[i+3] = 255
+					albedo[i+3] = colorByte(meadow * (1 - rockAmt))
 				}
 			}
 		}(worker)
@@ -241,6 +251,7 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 				albedo[i] = colorByte(out.r)
 				albedo[i+1] = colorByte(out.g)
 				albedo[i+2] = colorByte(out.b)
+				albedo[i+3] = 0
 			}
 		}
 	}
@@ -275,24 +286,22 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 		albedo[i] = colorByte(out.r)
 		albedo[i+1] = colorByte(out.g)
 		albedo[i+2] = colorByte(out.b)
+		albedo[i+3] = 0
 	}
 
 	// Bake soft ground shadows from trees, bushes and rocks.
+	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
 	for i := range m.Trees {
 		t := &m.Trees[i]
-		rad := 1.28 * t.Scale
-		h := 2.5 * t.Scale
+		rad := 1.48 * t.Scale
 		if t.Kind == TreeConifer {
-			rad = 1.50 * t.Scale
-			h = 2.7 * t.Scale
+			rad = 1.16 * t.Scale
 		}
-		dx, dz := shadowOffsetWorld(h)
-		strength := float32(0.32)
-		if t.Kind == TreeConifer {
-			strength = 0.36
-		}
-		paintSoftShadow(albedo, size, t.Pos.X+dx, t.Pos.Z+dz, rad*1.35, rad*1.15, t.RotY, strength)
-		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, rad*0.62, rad*0.62, 0, 0.19)
+		dx, dz := shadowOffsetWorld(2.92 * t.Scale)
+		// Orient cast shadows with the sun, not the tree's random yaw.
+		paintSoftShadow(albedo, size, t.Pos.X+dx, t.Pos.Z+dz, rad+0.64*t.Scale, rad, shadowAngle, 0.27)
+		paintSoftShadow(albedo, size, t.Pos.X+dx*0.38, t.Pos.Z+dz*0.38, 1.44*t.Scale, 0.55*t.Scale, shadowAngle, 0.14)
+		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, 0.46*t.Scale, 0.46*t.Scale, 0, 0.30)
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
@@ -306,8 +315,10 @@ func (m *Map) renderAlbedo(p Params, lake Vec2, lakeR float32) {
 		dx, dz := shadowOffsetWorld(0.45 * r.Scale)
 		paintSoftShadow(albedo, size, r.Pos.X+dx, r.Pos.Z+dz, rad*1.25, rad*1.0, r.RotY, 0.22)
 	}
-	_ = lake
-	_ = lakeR
+	for _, tuft := range m.Tufts {
+		radius := 0.24 * tuft.Scale
+		paintSoftShadow(albedo, size, tuft.Pos.X-0.07, tuft.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075)
+	}
 
 	m.Albedo = albedo
 }
@@ -417,12 +428,17 @@ func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength floa
 			if q >= 1 {
 				continue
 			}
-			fall := 1 - smoothstep(0.15, 1.0, q)
-			factor := 1 - strength*fall
+			if rx > 1 {
+				q += (valueNoise(x*2.8, z*2.8, 0x5ca) - 0.5) * 0.26
+			}
+			fall := 1 - smoothstep(0.37, 1.0, q)
+			// Retain cool skylight under overlapping crowns instead of
+			// multiplying an already shaded forest floor down to black.
 			i := (py*size + px) * 4
-			albedo[i+0] = clampByte(float32(albedo[i+0]) * factor)
-			albedo[i+1] = clampByte(float32(albedo[i+1]) * factor)
-			albedo[i+2] = clampByte(float32(albedo[i+2]) * (factor*0.98 + 0.02))
+			amt := strength * fall * 1.45
+			albedo[i] = clampByte(lerp(float32(albedo[i]), 52, amt))
+			albedo[i+1] = clampByte(lerp(float32(albedo[i+1]), 78, amt))
+			albedo[i+2] = clampByte(lerp(float32(albedo[i+2]), 48, amt))
 		}
 	}
 }
@@ -439,15 +455,11 @@ func (m *Map) renderWaterMap() {
 			x := u * WorldHalf
 			h := m.HeightAt(x, z)
 			i := (py*size + px) * 4
-			if h >= waterY {
-				pix[i+3] = 255
-				continue
-			}
-			depth := clamp01((waterY - h) / 1.7)
-			shore := 1 - smoothstep(0.0, 0.20, depth)
+			depth := clamp01((waterY - h) / 1.35)
+			shore := 1 - smoothstep(0.25, 2.6, m.SampleGrid(m.bankDistance, x, z))
 			pix[i+0] = clampByte(depth * 255)
 			pix[i+1] = clampByte(shore * 255)
-			pix[i+2] = 0
+			pix[i+2] = colorByte(m.SampleGrid(m.Lake, x, z))
 			pix[i+3] = 255
 		}
 	}

@@ -100,17 +100,18 @@ type Map struct {
 	WaterY float32
 
 	// Grids have (GridResolution+1)^2 samples, row-major over Z then X.
-	Heights  []float32
-	Slope    []float32 // gradient magnitude (rise/run)
-	Moisture []float32
-	Forest   []float32
-	Rim      []float32
-	Lake     []float32
+	Heights      []float32
+	Slope        []float32 // gradient magnitude (rise/run)
+	Moisture     []float32
+	Forest       []float32
+	Rim          []float32
+	Lake         []float32
+	bankDistance []float32 // unsigned distance to nearest waterline, in meters
 
-	// Albedo is an RGBA image (AlbedoSize x AlbedoSize, sRGB bytes).
+	// Albedo stores sRGB paint in RGB, and the linear meadow-detail mask in A.
 	Albedo []byte
 	// WaterMap is an RGBA image (WaterMapSize x WaterMapSize): R = depth 0..1,
-	// G = shore/foam 0..1, B = flow mask 0..1, A = 255.
+	// G = shore proximity, B = lake mask, A = 255.
 	WaterMap []byte
 
 	Trees  []Tree
@@ -237,8 +238,9 @@ func Generate(params Params) *Map {
 	m.Paths = buildPaths(p, structRNG)
 	m.generateHeights(structRNG, lake, lakeR, streamDir)
 	m.generateFields(p, structRNG)
-	m.placeProps(p, structRNG, lake, lakeR)
-	m.renderAlbedo(p, lake, lakeR)
+	m.buildBankDistance()
+	m.placeProps(p, structRNG)
+	m.renderAlbedo(p)
 	m.renderWaterMap()
 	m.computeStats(start)
 	return m
@@ -295,14 +297,17 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 			edgeBoost := smoothstep(0.82, 1.0, metric) * 0.14
 			h := floor + rim*p.MountainHeight*(peak+edgeBoost) + rim*rim*1.2
 
-			// Lake basin: a smooth bowl carved down to waterY - depth.
+			// Keep the original lake footprint as a field exclusion zone. Vary
+			// the slope inside it to form coves instead of a circular pool.
 			dx := (u - lake.X) / lakeR
 			dz := (v - lake.Z) / lakeR
 			dl := float32(math.Sqrt(float64(dx*dx + dz*dz)))
 			lakeMask := 1 - smoothstep(0.45, 1.05, dl)
 			if lakeMask > 0 {
 				bed := waterY - (0.35 + 0.95*(1-clamp01(dl*dl)))
-				h = lerp(h, min32(h, bed), lakeMask)
+				inlet := fbm(dx*1.65+3, dz*1.65+5, seed^0x7ec, 3)
+				bank := dl + (inlet-0.47)*0.52 + 0.092*dx*dz
+				h = lerp(h, min32(h, bed), (1-smoothstep(0.38, 1.0, bank))*(1-smoothstep(0.90, 1.05, dl)))
 			}
 			m.Lake[i] = lakeMask
 
@@ -322,7 +327,8 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 					wave := float32(math.Sin(float64(along)*0.09+float64(p.Seed%17))) * 3.0
 					perp -= wave * smoothstep(0, 14, along)
 					d := abs32(perp)
-					streamMask := 1 - smoothstep(1.1, 3.2, d)
+					width := valueNoise(worldX*0.22, worldZ*0.22, seed^0x675)
+					streamMask := 1 - smoothstep(0.55+width, 2.7+width, d)
 					if streamMask > 0 {
 						bed := waterY - 0.72
 						h = lerp(h, min32(h, bed), streamMask*0.98)
@@ -517,68 +523,8 @@ func (m *Map) FieldAt(x, z, margin float32) *Field {
 	return nil
 }
 
-// seasonWeights returns probabilities of green / golden / orange-red foliage.
-func seasonWeights(season int) (green, gold, red float32) {
-	switch season {
-	case SeasonSummer:
-		return 0.95, 0.04, 0.01
-	case SeasonLate:
-		return 0.50, 0.34, 0.16
-	default:
-		return 0.76, 0.18, 0.06
-	}
-}
-
-func pickBroadleafColor(r *rng, season int, moist float32) [3]float32 {
-	green, gold, _ := seasonWeights(season)
-	x := r.float()
-	switch {
-	case x < green:
-		return pickRGB(r, [][3]float32{
-			{0.345, 0.553, 0.239}, // #588d3d
-			{0.392, 0.596, 0.259}, // #649842
-			{0.443, 0.643, 0.290}, // #71a44a
-			{0.502, 0.694, 0.322}, // #80b152
-			{0.557, 0.737, 0.353}, // #8ebc5a
-			{0.620, 0.765, 0.384}, // #9ec362
-		}, moist)
-	case x < green+gold:
-		return pickRGB(r, [][3]float32{
-			{0.851, 0.722, 0.259}, // #d9b842
-			{0.886, 0.769, 0.318}, // #e2c451
-			{0.808, 0.647, 0.243}, // #cea53e
-			{0.765, 0.584, 0.231}, // #c3953b
-			{0.902, 0.808, 0.369}, // #e6ce5e
-		}, 0.5)
-	default:
-		return pickRGB(r, [][3]float32{
-			{0.812, 0.490, 0.220}, // #cf7d38
-			{0.765, 0.430, 0.204}, // #c36e34
-			{0.702, 0.369, 0.196}, // #b35e32
-			{0.839, 0.573, 0.259}, // #d69242
-			{0.663, 0.345, 0.200}, // #a95833
-		}, 0.5)
-	}
-}
-
-func pickConiferColor(r *rng) [3]float32 {
-	return pickRGB(r, [][3]float32{
-		{0.286, 0.525, 0.420}, // #49866b
-		{0.247, 0.467, 0.384}, // #3f7762
-		{0.341, 0.580, 0.459}, // #579475
-		{0.224, 0.431, 0.361}, // #396e5c
-		{0.373, 0.608, 0.475}, // #5f9b79
-	}, 0.5)
-}
-
-func pickRGB(r *rng, palette [][3]float32, _ float32) [3]float32 {
-	c := palette[r.intn(len(palette))]
-	jitter := r.rangeFloat(-0.045, 0.045)
-	return [3]float32{clamp01(c[0] + jitter), clamp01(c[1] + jitter), clamp01(c[2] + jitter)}
-}
-
 // placeProps scatters trees, rocks, bushes and grass tufts.
-func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
+func (m *Map) placeProps(p Params, r rng) {
 	seed := p.Seed
 	waterY := m.WaterY
 	treeline := waterY + p.MountainHeight*0.52
@@ -599,7 +545,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 					break
 				}
 				h := m.HeightAt(x, z)
-				if h < waterY+0.45 || h > treeline {
+				if h < waterY+0.14 || h > treeline || m.SampleGrid(m.bankDistance, x, z) < 1.3 {
 					continue
 				}
 				slope := m.SampleGrid(m.Slope, x, z)
@@ -619,9 +565,13 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				// Keep the valley floor slightly more open than the slopes, but
 				// still scatter groves across the meadows.
 				open := smoothstep(0.015, 0.30, rim)
-				prob *= 0.60 + 0.40*open
+				prob *= 0.53 + 0.47*open
+				// Low-lying meadows stay open apart from occasional waterside trees.
+				prob *= 0.24 + 0.76*smoothstep(0.28, 0.55, h-waterY)
 				prob *= clampRange(p.ForestDensity, 0.2, 1.6)
-				if !r.chance(prob * 0.88) {
+				// Clearings alternate with groups of trees and younger saplings.
+				grove := fbm(x*0.075, z*0.075, seed^0x958, 2)
+				if !r.chance(prob * (0.07 + 1.12*smoothstep(0.31, 0.61, grove))) {
 					continue
 				}
 				if m.PathDistance(x, z) < 1.15 {
@@ -632,19 +582,20 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				}
 				t := Tree{
 					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.76, 1.28),
+					Scale: r.rangeFloat(0.65, 1.18) * (0.84 + 0.32*grove),
 					RotY:  r.rangeFloat(0, 2*math.Pi),
 					Kind:  TreeBroadleaf,
 				}
 				// Pines mix into the outer woods and cluster along the lower
 				// slopes instead of only appearing on the high rim.
-				coniferChance := float32(0.05) + 0.30*clamp01((rim-0.12)/0.46)
-				if rim > 0.12 && r.chance(coniferChance) {
+				stand := valueNoise(x*0.095, z*0.095, seed^0x297)
+				coniferChance := 0.04 + 0.46*smoothstep(0.56, 0.87, stand) + 0.38*rim
+				if r.chance(coniferChance) {
 					t.Kind = TreeConifer
-					t.Scale = r.rangeFloat(0.88, 1.34)
+					t.Scale = r.rangeFloat(0.78, 1.21)
 					t.Color = pickConiferColor(&r)
 				} else {
-					t.Color = pickBroadleafColor(&r, p.Season, moist)
+					t.Color = foliageColor(&r, p.Season, valueNoise(x*0.12, z*0.12, seed^0x927))
 				}
 				m.Trees = append(m.Trees, t)
 			}
@@ -703,11 +654,8 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
-				if len(m.Bushes) >= 1800 {
-					break
-				}
 				h := m.HeightAt(x, z)
-				if h < waterY+0.35 || h > treeline {
+				if h < waterY+0.10 || h > treeline || m.SampleGrid(m.bankDistance, x, z) < 1.0 {
 					continue
 				}
 				slope := m.SampleGrid(m.Slope, x, z)
@@ -725,14 +673,15 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 					continue
 				}
 				forest := m.SampleGrid(m.Forest, x, z)
-				prob := (0.04 + 0.36*forest) * clampRange(p.ForestDensity, 0.2, 1.6)
+				thicket := smoothstep(0.34, 0.72, valueNoise(x*0.21, z*0.21, seed^0xb531))
+				prob := (0.05 + 0.61*forest*thicket) * p.ForestDensity
 				if !r.chance(prob) {
 					continue
 				}
-				color := pickBroadleafColor(&r, p.Season, m.SampleGrid(m.Moisture, x, z))
+				color := pickColor(&r, 0x77a934, 0x6d9f31, 0x98b93c, 0x82b540, 0x589637)
 				m.Bushes = append(m.Bushes, Bush{
 					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.65, 1.15),
+					Scale: r.rangeFloat(0.64, 1.42),
 					RotY:  r.rangeFloat(0, 2*math.Pi),
 					Color: color,
 				})
@@ -740,79 +689,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 		}
 	}
 
-	// Grass tufts and small wildflowers across the meadows.
-	{
-		step := float32(0.95)
-		half := float32(WorldHalf * 0.88)
-		count := int(2 * half / step)
-		for gz := 0; gz <= count; gz++ {
-			for gx := 0; gx <= count; gx++ {
-				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
-				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
-				if len(m.Tufts) >= 9000 {
-					break
-				}
-				h := m.HeightAt(x, z)
-				if h < waterY+0.3 || h > waterY+5.2 {
-					continue
-				}
-				slope := m.SampleGrid(m.Slope, x, z)
-				if slope > 0.55 {
-					continue
-				}
-				rim := m.SampleGrid(m.Rim, x, z)
-				if rim > 0.42 {
-					continue
-				}
-				if m.PathDistance(x, z) < 0.75 {
-					continue
-				}
-				if m.FieldAt(x, z, 0.0) != nil {
-					continue
-				}
-				if !r.chance(0.34) {
-					continue
-				}
-				color := pickRGB(&r, [][3]float32{
-					{0.529, 0.706, 0.310},
-					{0.616, 0.765, 0.380},
-					{0.706, 0.808, 0.408},
-					{0.478, 0.651, 0.294},
-					{0.749, 0.788, 0.412},
-				}, 0.5)
-				kind := uint8(0)
-				scale := r.rangeFloat(0.58, 1.18)
-				if r.chance(0.055) {
-					kind = 1
-					scale = r.rangeFloat(0.82, 1.30)
-					color = pickRGB(&r, [][3]float32{
-						{0.969, 0.918, 0.612}, // pale yellow
-						{0.980, 0.965, 0.886}, // cream white
-						{0.941, 0.776, 0.322}, // golden
-						{0.918, 0.620, 0.690}, // soft pink
-						{0.886, 0.420, 0.369}, // coral red
-						{0.455, 0.596, 0.851}, // cornflower blue
-					}, 0.5)
-				} else if r.chance(0.060) {
-					kind = 2
-					scale = r.rangeFloat(0.85, 1.38)
-					color = pickRGB(&r, [][3]float32{
-						{0.824, 0.741, 0.361}, // straw gold
-						{0.906, 0.824, 0.420}, // bright grain
-						{0.753, 0.671, 0.322}, // dry ochre
-						{0.863, 0.796, 0.459}, // pale wheat
-					}, 0.5)
-				}
-				m.Tufts = append(m.Tufts, Tuft{
-					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: scale,
-					RotY:  r.rangeFloat(0, 2*math.Pi),
-					Kind:  kind,
-					Color: color,
-				})
-			}
-		}
-	}
+	m.placeGroundCover(p)
 
 	// Rocks: mostly along the mountain rim and steep rock faces, with a few
 	// boulders scattered on the valley floor.
@@ -824,9 +701,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.08, 0.92))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.08, 0.92))*step
-				if len(m.Rocks) >= 700 {
-					break
-				}
+
 				h := m.HeightAt(x, z)
 				if h < waterY+0.35 {
 					continue
@@ -836,7 +711,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				prob := float32(0)
 				switch {
 				case rim > 0.55:
-					prob = 0.16
+					prob = 0.09
 				case slope > 0.9:
 					prob = 0.17
 				case rim > 0.3:
@@ -853,7 +728,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 				if h < waterY+0.8 && slope > 0.35 {
 					continue
 				}
-				gray := r.rangeFloat(0.80, 0.94)
+				gray := r.rangeFloat(0.63, 0.84)
 				warm := r.rangeFloat(-0.022, 0.030)
 				m.Rocks = append(m.Rocks, Rock{
 					Pos:     Vec3{X: x, Y: h, Z: z},
@@ -866,9 +741,7 @@ func (m *Map) placeProps(p Params, r rng, lake Vec2, lakeR float32) {
 		}
 	}
 
-	_ = seed
-	_ = lake
-	_ = lakeR
+	m.dressBanks()
 }
 
 func (m *Map) computeStats(start time.Time) {
