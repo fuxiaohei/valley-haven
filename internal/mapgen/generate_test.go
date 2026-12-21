@@ -17,6 +17,7 @@ func digestMap(m *Map) [32]byte {
 		}
 	}
 	writeFloats(m.Heights)
+	writeFloats(m.WaterSurface)
 	writeFloats(m.Slope)
 	writeFloats(m.Moisture)
 	writeFloats(m.Forest)
@@ -129,14 +130,14 @@ func TestMapHasWaterFieldsAndForest(t *testing.T) {
 	}
 	// A low meadow can support trees, but keep the beach clear.
 	for _, tr := range m.Trees {
-		if tr.Pos.Y <= m.WaterY || m.SampleGrid(m.bankDistance, tr.Pos.X, tr.Pos.Z) < 1.3 {
+		if tr.Pos.Y <= m.WaterAt(tr.Pos.X, tr.Pos.Z) || m.SampleGrid(m.bankDistance, tr.Pos.X, tr.Pos.Z) < 1.3 {
 			t.Fatalf("tree at (%.1f,%.1f) stands in water: y=%.2f water=%.2f", tr.Pos.X, tr.Pos.Z, tr.Pos.Y, m.WaterY)
 		}
 	}
 }
 
 func TestBankDistanceFollowsWaterline(t *testing.T) {
-	m := &Map{Heights: make([]float32, gridCount*gridCount)}
+	m := &Map{Heights: make([]float32, gridCount*gridCount), WaterSurface: make([]float32, gridCount*gridCount)}
 	// Low plateau a few centimeters above the water, with a single wet
 	// vertex. The contour crosses at 3/4 of a cell from that vertex.
 	for i := range m.Heights {

@@ -42,7 +42,7 @@ func (m *Map) placeGroundCover(p Params) {
 	for gz := -half; gz < half; gz += step {
 		for gx := -half; gx < half; gx += step {
 			x, z := gx+r.float()*step, gz+r.float()*step
-			h := m.HeightAt(x, z) - m.WaterY
+			h := m.HeightAt(x, z) - m.WaterAt(x, z)
 			if h < 0.05 || h > 5.2 || m.SampleGrid(m.Slope, x, z) > 0.56 {
 				continue
 			}
@@ -69,7 +69,7 @@ func (m *Map) placeGroundCover(p Params) {
 				d := r.rangeFloat(0.16, 0.39) * float32(math.Sqrt(float64(i)))
 				px, pz := x+d*float32(math.Cos(float64(a))), z+d*float32(math.Sin(float64(a)))
 				y := m.HeightAt(px, pz)
-				if y < m.WaterY+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 || m.PathDistance(px, pz) < 1 || m.FieldAt(px, pz, 0.25) != nil {
+				if y < m.WaterAt(px, pz)+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 || m.PathDistance(px, pz) < 1 || m.FieldAt(px, pz, 0.25) != nil {
 					continue
 				}
 				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{px, y, pz}, Scale: scale * r.rangeFloat(0.64, 1.26), RotY: r.rangeFloat(0, 2*math.Pi), Kind: kind, Color: color})
@@ -83,16 +83,18 @@ func (m *Map) placeGroundCover(p Params) {
 func (m *Map) dressBanks() {
 	r := newRNG(m.Params.Seed ^ 0x7127)
 	for i, dist := range m.bankDistance {
-		if dist > 0.65 || m.Heights[i] < m.WaterY || !r.chance(0.24) {
+		high := m.WaterSurface[i] > m.WaterY+0.05
+		if dist > 0.65 || m.Heights[i] < m.WaterSurface[i] || !r.chance(0.24) && !high {
 			continue
 		}
 		x, z := float32(i%gridCount)*cellSize-WorldHalf, float32(i/gridCount)*cellSize-WorldHalf
-		stones := r.chance(0.48)
+		stones := high || r.chance(0.48)
 		count := 4 + r.intn(6)
 		for j := 0; j < count; j++ {
 			px, pz := x+r.rangeFloat(-0.85, 0.85), z+r.rangeFloat(-0.85, 0.85)
 			y := m.HeightAt(px, pz)
-			if y < m.WaterY-0.12 || y > m.WaterY+0.55 || m.FieldAt(px, pz, 0.35) != nil || m.PathDistance(px, pz) < 1.1 {
+			level := m.WaterAt(px, pz)
+			if y < level-0.12 || y > level+0.55 || m.FieldAt(px, pz, 0.35) != nil || m.PathDistance(px, pz) < 1.1 {
 				continue
 			}
 			angle := r.rangeFloat(0, 2*math.Pi)
@@ -100,6 +102,9 @@ func (m *Map) dressBanks() {
 				s := r.rangeFloat(0.18, 0.43)
 				if j == 0 {
 					s *= 2.3
+				}
+				if high {
+					s *= 1.4
 				}
 				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{px, y, pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0xb8b3a1, 0x9e9d90, 0xd6c7ae)})
 			} else {

@@ -87,6 +87,7 @@ func (m *Map) renderAlbedo(p Params) {
 					x := u * WorldHalf
 
 					h := m.HeightAt(x, z)
+					waterY := m.WaterAt(x, z)
 					slope := m.SampleGrid(m.Slope, x, z)
 					moisture := m.SampleGrid(m.Moisture, x, z)
 					rim := m.SampleGrid(m.Rim, x, z)
@@ -204,7 +205,7 @@ func (m *Map) renderAlbedo(p Params) {
 			for px := px0; px <= px1; px++ {
 				u := (float32(px)+0.5)/float32(size)*2 - 1
 				x := u * WorldHalf
-				if m.HeightAt(x, z) <= waterY+0.12 {
+				if m.HeightAt(x, z) <= m.WaterAt(x, z)+0.12 {
 					continue
 				}
 				dx := x - f.Center.X
@@ -267,7 +268,7 @@ func (m *Map) renderAlbedo(p Params) {
 		z := v * WorldHalf
 		h := m.HeightAt(x, z)
 		slope := m.SampleGrid(m.Slope, x, z)
-		if h <= waterY+0.15 || slope >= 1.2 {
+		if h <= m.WaterAt(x, z)+0.15 || slope >= 1.2 {
 			continue
 		}
 		mask := float32(pathMask[pi]) / 255
@@ -280,6 +281,14 @@ func (m *Map) renderAlbedo(p Params) {
 		pc.r += grain * 0.8
 		pc.g += grain * 0.8
 		pc.b += grain * 0.5
+		// Exposed gravel and a narrower worn center on the outer trails.
+		edge := smoothstep(70, 91, max(abs32(x), abs32(z)))
+		if edge > 0 {
+			chips := valueNoise(x*4.6, z*4.6, seed^0x197)
+			stone := smoothstep(0.55, 0.85, chips)
+			gravel := mixRGB(rgb{0.59, 0.49, 0.34}, rgb{0.92, 0.85, 0.68}, stone)
+			pc = mixRGB(pc, gravel, edge*(0.33+0.54*(1-mask)))
+		}
 		i := int(pi) * 4
 		base := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}
 		out := mixRGB(base, pc, mask*0.90)
@@ -357,7 +366,9 @@ func (m *Map) buildPathMask(size int) ([]uint8, []int32) {
 					x := u * WorldHalf
 					d := pointSegmentDistance(x, z, a.X, a.Z, b.X, b.Z)
 					d += (valueNoise(x*0.8+1.7, z*0.8+4.1, seed^0x909) - 0.5) * 0.35
-					mk := 1 - smoothstep(path.Width*0.35, path.Width, d)
+					edge := smoothstep(70, 91, max(abs32(x), abs32(z)))
+					d += edge * (valueNoise(x*3.2, z*3.2, seed^0x321) - 0.5) * 0.33
+					mk := 1 - smoothstep(path.Width*(0.35+0.22*edge), path.Width, d)
 					if mk <= 0 {
 						continue
 					}
@@ -446,7 +457,6 @@ func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength floa
 func (m *Map) renderWaterMap() {
 	size := WaterMapSize
 	pix := make([]byte, size*size*4)
-	waterY := m.WaterY
 	for py := 0; py < size; py++ {
 		v := (float32(py)+0.5)/float32(size)*2 - 1
 		z := v * WorldHalf
@@ -455,7 +465,7 @@ func (m *Map) renderWaterMap() {
 			x := u * WorldHalf
 			h := m.HeightAt(x, z)
 			i := (py*size + px) * 4
-			depth := clamp01((waterY - h) / 1.35)
+			depth := clamp01((m.WaterAt(x, z) - h) / 1.35)
 			shore := 1 - smoothstep(0.25, 2.6, m.SampleGrid(m.bankDistance, x, z))
 			pix[i+0] = clampByte(depth * 255)
 			pix[i+1] = clampByte(shore * 255)

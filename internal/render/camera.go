@@ -100,7 +100,7 @@ func (c *Camera) Pan(dx, dy float32) {
 
 // Clamp keeps the target, pitch and distance inside sensible bounds.
 func (c *Camera) Clamp() {
-	lim := float32(mapgen.WorldHalf * 0.70)
+	lim := float32(mapgen.WorldHalf * 0.94) // inspect the springs and mountain passes up close
 	c.TargetX = clampF32(c.TargetX, -lim, lim)
 	c.TargetZ = clampF32(c.TargetZ, -lim, lim)
 	c.Pitch = clampF32(c.Pitch, camMinPitch, camMaxPitch)

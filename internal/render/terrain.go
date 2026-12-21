@@ -42,33 +42,34 @@ func buildTerrainMesh(m *mapgen.Map) render3d.Mesh {
 	return render3d.Mesh{Positions: pos, Normals: normals, UVs: uvs, Indices: indices}
 }
 
-// waterPlaneMesh covers only rows of wet cells. A full-world quad would peek
-// out from below the mountain rim when zoomed out. One dry vertex on either
-// side lets the depth buffer cut the exact shoreline through the end cells.
+// Match the terrain triangulation exactly, including the diagonal. This keeps
+// sloping water attached to both banks. Dry cells outside the stream are not
+// drawn, so no horizontal sheet can peek out from under the mountain rim.
 func waterPlaneMesh(m *mapgen.Map) render3d.Mesh {
 	const n = mapgen.GridResolution
 	var mesh render3d.Mesh
+	ids := make([]uint32, len(m.Heights))
+	vertex := func(i int) uint32 {
+		if ids[i] == 0 {
+			u, v := float32(i%(n+1))/n, float32(i/(n+1))/n
+			mesh.Positions = append(mesh.Positions, math3d.Vec3{X: (u - 0.5) * mapgen.WorldSize, Y: m.WaterSurface[i], Z: (v - 0.5) * mapgen.WorldSize})
+			mesh.Normals = append(mesh.Normals, math3d.Vec3Up())
+			mesh.UVs = append(mesh.UVs, math3d.Vec2{X: u, Y: v})
+			ids[i] = uint32(len(mesh.Positions))
+		}
+		return ids[i] - 1
+	}
+	wet := func(i int) bool { return m.Heights[i] < m.WaterSurface[i] }
 	for z := 0; z < n; z++ {
-		lo, hi := n, 0
-		for x := 0; x <= n; x++ {
+		for x := 0; x < n; x++ {
 			i := z*(n+1) + x
-			if min(m.Heights[i], m.Heights[i+n+1]) < m.WaterY {
-				lo, hi = min(lo, x-1), max(hi, x+1)
+			j := i + n + 1
+			if !wet(i) && !wet(i+1) && !wet(j) && !wet(j+1) {
+				continue
 			}
+			a, b, c, d := vertex(i), vertex(j), vertex(i+1), vertex(j+1)
+			mesh.Indices = append(mesh.Indices, a, b, c, c, b, d)
 		}
-		if hi <= lo {
-			continue
-		}
-		base := uint32(len(mesh.Positions))
-		for _, x := range [...]int{max(0, lo), min(n, hi)} {
-			for _, row := range [...]int{z, z + 1} {
-				u, v := float32(x)/n, float32(row)/n
-				mesh.Positions = append(mesh.Positions, math3d.Vec3{X: (u - 0.5) * mapgen.WorldSize, Y: m.WaterY, Z: (v - 0.5) * mapgen.WorldSize})
-				mesh.Normals = append(mesh.Normals, math3d.Vec3Up())
-				mesh.UVs = append(mesh.UVs, math3d.Vec2{X: u, Y: v})
-			}
-		}
-		mesh.Indices = append(mesh.Indices, base, base+1, base+2, base+2, base+1, base+3)
 	}
 	return mesh
 }

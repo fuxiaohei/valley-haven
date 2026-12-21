@@ -43,7 +43,7 @@ func TestCameraPanOrbitZoomAndReset(t *testing.T) {
 		t.Fatal("Pan did not move the camera target")
 	}
 	c.Pan(100000, 100000)
-	lim := float32(120 * 0.70)
+	lim := float32(120 * 0.94)
 	if math.Abs(float64(c.TargetX)) > float64(lim)+1e-4 || math.Abs(float64(c.TargetZ)) > float64(lim)+1e-4 {
 		t.Fatalf("target not clamped: (%v, %v) limit %v", c.TargetX, c.TargetZ, lim)
 	}

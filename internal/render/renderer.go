@@ -363,7 +363,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if terrain != nil {
 		r.terrainMesh = terrain
 	}
-	// Water plane at the map's water level.
+	// Lake and sloping stream share the same wet-cell mesh.
 	water, err := render3d.UploadMesh(r.cx, dev, waterPlaneMesh(m), render3d.MeshUpload{Label: "valley.water", Retained: true})
 	setErr(err)
 	if water != nil {
@@ -510,7 +510,7 @@ func pickVariantHash(x, z float32) float64 {
 	return float64(h>>40) / float64(1<<24)
 }
 
-func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) {
+func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, m *mapgen.Map) {
 	var buf [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
 		binary.LittleEndian.PutUint32(buf[off+0:], math.Float32bits(x))
@@ -527,7 +527,7 @@ func (r *Renderer) writeScene(dev *gpu.Device, elapsed float32, waterY float32) 
 	put4(32, 1.0, 0.97, 0.93, 0.47) // warm ambient color + intensity
 	sky := assets.SRGBLinear([3]float32{0.78, 0.87, 0.86})
 	put4(48, sky.X, sky.Y, sky.Z, 0.00082) // sky/fog color + fog rate
-	put4(64, elapsed, waterY, 0, 0)
+	put4(64, elapsed, m.WaterY, m.River.Direction.X, m.River.Direction.Z)
 	dev.WriteBuffer(r.sceneBuf, 0, buf[:])
 }
 
@@ -552,7 +552,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	cam.SetViewport(float32(w), float32(h))
 	r.camBuf.WriteCamera(cam)
-	r.writeScene(dev, elapsed, m.WaterY)
+	r.writeScene(dev, elapsed, m)
 
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{Label: "valley.forward"})
 	if pass == nil {

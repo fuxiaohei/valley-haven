@@ -11,7 +11,7 @@ func (m *Map) buildBankDistance() {
 		d[i] = 6
 	}
 	cross := func(a, b int) {
-		ha, hb := m.Heights[a]-m.WaterY, m.Heights[b]-m.WaterY
+		ha, hb := m.Heights[a]-m.WaterSurface[a], m.Heights[b]-m.WaterSurface[b]
 		if (ha < 0) == (hb < 0) {
 			return
 		}

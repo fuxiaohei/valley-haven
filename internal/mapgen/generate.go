@@ -96,8 +96,11 @@ type Stats struct {
 // Map is the complete generated map: height grid, derived fields, painted
 // textures, and placed props. All slices are immutable after Generate.
 type Map struct {
-	Params Params
-	WaterY float32
+	Params       Params
+	WaterY       float32   // lake datum
+	WaterSurface []float32 // local water level at each height vertex
+	River        River
+	Passes       []Pass
 
 	// Grids have (GridResolution+1)^2 samples, row-major over Z then X.
 	Heights      []float32
@@ -221,10 +224,20 @@ func Generate(params Params) *Map {
 
 	// Structural random choices come from their own stream so tweaking one
 	// slider doesn't reshuffle unrelated features.
-	structRNG := newRNG(p.Seed ^ 0x51ed2701b2a9d3c1)
+	structRNG := m.buildLandform()
+	m.generateFields(p, structRNG)
+	m.buildBankDistance()
+	m.placeProps(p, structRNG)
+	m.renderAlbedo(p)
+	m.renderWaterMap()
+	m.computeStats(start)
+	return m
+}
 
-	// Lake sits somewhere on the valley floor, with a winding outflow stream
-	// running toward the nearest rim.
+// Select the lake and its tributary before reserving mountain passes.
+func (m *Map) buildLandform() rng {
+	p := m.Params
+	structRNG := newRNG(p.Seed ^ 0x51ed2701b2a9d3c1)
 	valleyScale := p.ValleySize
 	ang := structRNG.rangeFloat(0, 2*math.Pi)
 	// The lake keeps a roughly fixed world size (~10-15 m radius) as the map
@@ -236,17 +249,12 @@ func Generate(params Params) *Map {
 	streamDir := Vec2{X: float32(math.Cos(float64(streamAngle))), Z: float32(math.Sin(float64(streamAngle)))}
 
 	m.Paths = buildPaths(p, structRNG)
-	m.generateHeights(structRNG, lake, lakeR, streamDir)
-	m.generateFields(p, structRNG)
-	m.buildBankDistance()
-	m.placeProps(p, structRNG)
-	m.renderAlbedo(p)
-	m.renderWaterMap()
-	m.computeStats(start)
-	return m
+	m.buildPasses(streamDir)
+	m.generateHeights(lake, lakeR, streamDir)
+	return structRNG
 }
 
-func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
+func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 	p := m.Params
 	seed := p.Seed
 	n := GridResolution
@@ -258,9 +266,7 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 	m.Lake = make([]float32, g*g)
 	m.Slope = make([]float32, g*g)
 
-	inner := clampRange(0.44*p.ValleySize, 0.24, 0.62)
 	waterY := m.WaterY
-	lakeLen := float32(math.Sqrt(float64(lake.X*lake.X + lake.Z*lake.Z)))
 
 	for iz := 0; iz < g; iz++ {
 		v := float32(iz)/float32(n)*2 - 1
@@ -268,34 +274,13 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 			u := float32(ix)/float32(n)*2 - 1
 			i := gridIndex(ix, iz)
 
-			// Combined square/radial metric: 0 at the center, about 0.9 at the
-			// middle of each border and 1 at the corners.
-			radial := float32(math.Sqrt(float64(u*u+v*v))) / 1.41421356
-			square := max32(abs32(u), abs32(v))
-			metric := 0.65*square + 0.35*radial
-
-			// Warp the rim line so the valley outline is organic rather than a
-			// perfect circle/rhombus.
-			warp := (fbm(u*1.9+11.3, v*1.9+3.7, seed^0xa11, 3) - 0.5) * 0.24
-			warp += (fbm(u*4.1+2.1, v*4.1+9.2, seed^0xb22, 2) - 0.5) * 0.07
-			metric = clamp01(metric + warp*(0.35+0.65*metric))
-
-			rim := smoothstep(inner, 0.74, metric)
-			rim = float32(math.Pow(float64(rim), 1.10))
-
 			// Gentle rolling valley floor.
 			floor := 1.25 +
 				0.75*(fbm(u*2.2+5.1, v*2.2+7.9, seed^0xc33, 4)-0.5)*2 +
 				0.28*(fbm(u*5.6+1.4, v*5.6+3.3, seed^0xd44, 3)-0.5)*2
 			floor = max32(floor, 0.55)
 
-			// Mountain wall with ridges and gullies.
-			ridge := ridgedFbm(u*2.9+3.3, v*2.9+8.1, seed^0xe55, 4)
-			detail := fbm(u*6.2+7.7, v*6.2+1.2, seed^0xf66, 3)
-			peak := 0.48 + 0.58*ridge + 0.22*(detail-0.5)
-			peak = clampRange(peak, 0.32, 1.15)
-			edgeBoost := smoothstep(0.82, 1.0, metric) * 0.14
-			h := floor + rim*p.MountainHeight*(peak+edgeBoost) + rim*rim*1.2
+			h, rim := m.ridgeAt(u, v, floor)
 
 			// Keep the original lake footprint as a field exclusion zone. Vary
 			// the slope inside it to form coves instead of a circular pool.
@@ -310,31 +295,6 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 				h = lerp(h, min32(h, bed), (1-smoothstep(0.38, 1.0, bank))*(1-smoothstep(0.90, 1.05, dl)))
 			}
 			m.Lake[i] = lakeMask
-
-			// Outflow stream from the lake toward the rim: a narrow meandering
-			// channel only carved where the valley floor is still low.
-			if rim < 0.42 && lakeLen > 1e-4 {
-				worldX := u * WorldHalf
-				worldZ := v * WorldHalf
-				lx := lake.X * WorldHalf
-				lz := lake.Z * WorldHalf
-				px := worldX - lx
-				pz := worldZ - lz
-				along := px*streamDir.X + pz*streamDir.Z
-				if along > 0 {
-					perp := px*streamDir.Z - pz*streamDir.X
-					// Bend the channel gently so it looks like a stream, not a canal.
-					wave := float32(math.Sin(float64(along)*0.09+float64(p.Seed%17))) * 3.0
-					perp -= wave * smoothstep(0, 14, along)
-					d := abs32(perp)
-					width := valueNoise(worldX*0.22, worldZ*0.22, seed^0x675)
-					streamMask := 1 - smoothstep(0.55+width, 2.7+width, d)
-					if streamMask > 0 {
-						bed := waterY - 0.72
-						h = lerp(h, min32(h, bed), streamMask*0.98)
-					}
-				}
-			}
 
 			m.Heights[i] = h
 			m.Rim[i] = rim
@@ -359,6 +319,8 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 		}
 	}
 
+	m.carveRiver(lake, streamDir)
+
 	// Slope from central differences (clamped at borders).
 	for iz := 0; iz < g; iz++ {
 		for ix := 0; ix < g; ix++ {
@@ -371,7 +333,6 @@ func (m *Map) generateHeights(r rng, lake Vec2, lakeR float32, streamDir Vec2) {
 			m.Slope[gridIndex(ix, iz)] = float32(math.Sqrt(float64(dx*dx + dz*dz)))
 		}
 	}
-	_ = r
 }
 
 // buildPaths creates two meandering dirt trails across the valley floor.
@@ -465,7 +426,7 @@ func (m *Map) generateFields(p Params, r rng) {
 			x := cx + c[0]*float32(math.Cos(float64(rot))) - c[1]*float32(math.Sin(float64(rot)))
 			z := cz + c[0]*float32(math.Sin(float64(rot))) + c[1]*float32(math.Cos(float64(rot)))
 			h := m.HeightAt(x, z)
-			if h < m.WaterY+0.22 || m.SampleGrid(m.Slope, x, z) > 1.05 || m.SampleGrid(m.Rim, x, z) > 0.34 || m.SampleGrid(m.Lake, x, z) > 0.06 {
+			if h < m.WaterAt(x, z)+0.22 || m.SampleGrid(m.Slope, x, z) > 1.05 || m.SampleGrid(m.Rim, x, z) > 0.34 || m.SampleGrid(m.Lake, x, z) > 0.06 {
 				ok = false
 				break
 			}
@@ -545,7 +506,7 @@ func (m *Map) placeProps(p Params, r rng) {
 					break
 				}
 				h := m.HeightAt(x, z)
-				if h < waterY+0.14 || h > treeline || m.SampleGrid(m.bankDistance, x, z) < 1.3 {
+				if h < m.WaterAt(x, z)+0.14 || h > treeline || m.SampleGrid(m.bankDistance, x, z) < 1.3 {
 					continue
 				}
 				slope := m.SampleGrid(m.Slope, x, z)
@@ -574,7 +535,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob * (0.07 + 1.12*smoothstep(0.31, 0.61, grove))) {
 					continue
 				}
-				if m.PathDistance(x, z) < 1.15 {
+				if m.PathDistance(x, z) < canopyClearance(x, z) {
 					continue
 				}
 				if m.FieldAt(x, z, 1.0) != nil {
@@ -615,7 +576,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
 				h := m.HeightAt(x, z)
-				if h < waterY+1.8 || h > treeline+2.6 {
+				if h < m.WaterAt(x, z)+1.8 || h > treeline+2.6 || m.SampleGrid(m.bankDistance, x, z) < 2.3 {
 					continue
 				}
 				slope := m.SampleGrid(m.Slope, x, z)
@@ -631,7 +592,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
-				if m.PathDistance(x, z) < 1.0 || m.FieldAt(x, z, 1.0) != nil {
+				if m.PathDistance(x, z) < canopyClearance(x, z) || m.FieldAt(x, z, 1.0) != nil {
 					continue
 				}
 				m.Trees = append(m.Trees, Tree{
@@ -655,7 +616,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
 				h := m.HeightAt(x, z)
-				if h < waterY+0.10 || h > treeline || m.SampleGrid(m.bankDistance, x, z) < 1.0 {
+				if h < m.WaterAt(x, z)+0.10 || h > treeline || m.SampleGrid(m.bankDistance, x, z) < 1.0 {
 					continue
 				}
 				slope := m.SampleGrid(m.Slope, x, z)
@@ -666,7 +627,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				if rim > 0.5 {
 					continue
 				}
-				if m.PathDistance(x, z) < 0.8 {
+				if m.PathDistance(x, z) < 0.8+1.1*smoothstep(68, 75, max(abs32(x), abs32(z))) {
 					continue
 				}
 				if f := m.FieldAt(x, z, 0.2); f != nil {
@@ -703,7 +664,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				z := -half + (float32(gz)+r.rangeFloat(0.08, 0.92))*step
 
 				h := m.HeightAt(x, z)
-				if h < waterY+0.35 {
+				if h < m.WaterAt(x, z)+0.35 {
 					continue
 				}
 				slope := m.SampleGrid(m.Slope, x, z)
@@ -722,7 +683,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
-				if m.PathDistance(x, z) < 1.0 || m.FieldAt(x, z, 0.4) != nil {
+				if m.PathDistance(x, z) < 1.0+1.2*smoothstep(68, 75, max(abs32(x), abs32(z))) || m.FieldAt(x, z, 0.4) != nil {
 					continue
 				}
 				if h < waterY+0.8 && slope > 0.35 {
@@ -742,6 +703,7 @@ func (m *Map) placeProps(p Params, r rng) {
 	}
 
 	m.dressBanks()
+	m.dressUplands()
 }
 
 func (m *Map) computeStats(start time.Time) {
@@ -772,7 +734,7 @@ func (m *Map) computeStats(start time.Time) {
 			if h > s.MaxHeight {
 				s.MaxHeight = h
 			}
-			if h < m.WaterY {
+			if h < m.WaterSurface[i] {
 				water++
 				continue
 			}

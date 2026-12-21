@@ -133,15 +133,25 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	let blade = value_noise2(grassUV + vec2<f32>(fine*20.0,0.0));
 	let marks = smoothstep(0.53,0.78,blade) - smoothstep(0.58,0.81,1.0-blade);
 	base *= 1.0+texel.a*fade*0.105*marks;
+	// World-height strata continue across steep slopes without stretching
+	// the top-down terrain texture into vertical streaks.
+	let cliff = (1.0-smoothstep(0.62,0.93,in.normal.y))*(1.0-texel.a);
+	if (cliff>0.0) {
+		let rockUV = vec2<f32>(wp.x+wp.y*0.63, in.world_pos.y);
+		let split = value_noise2(rockUV*vec2<f32>(1.5,0.46));
+		let layer = fract(in.world_pos.y*0.66+0.39*split + 0.14*drift+0.075*wp.x);
+		let seam = smoothstep(0.0,0.09,layer)*(1.0-smoothstep(0.12,0.22,layer));
+		let grit = value_noise2(rockUV*vec2<f32>(5.1,7.2));
+		base *= 1.0 + cliff*(0.28*(split-0.5)+0.17*(grit-0.5)-0.26*seam);
+	}
 	var lit = stylized_light(base, in.normal, 0.22, 0.0);
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
 }
 `
 
-// waterWGSL draws the flat water surface at the lake level. Depth and shore
-// come from the generated water map; water only shows where the terrain lies
-// below it because the terrain depth buffer occludes the rest.
+// waterWGSL shades the lake and its sloping tributary. scene.misc.zw points
+// upstream; increasing the phase over time moves the crests toward the lake.
 const waterWGSL = commonWGSL + `
 @group(2) @binding(0) var water_tex: texture_2d<f32>;
 @group(2) @binding(1) var water_samp: sampler;
@@ -198,6 +208,21 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let wash = abs(depth - 0.047 - 0.038*surface - 0.015*sin(2.0*t+4.0*surface));
 	let foam = (1.0 - smoothstep(0.001,0.021,wash))*smoothstep(0.32,0.76,chop)*shore;
 	col = mix(col, vec3<f32>(0.83,0.98,0.91), foam*0.36);
+
+	// The actual mesh slope controls whitewater. Use falling elevation in
+	// the phase as well as plan distance so streaks travel over the lips.
+	let face = normalize(cross(dpdx(in.world_pos),dpdy(in.world_pos)));
+	let rapid = 1.0 - smoothstep(0.57,0.99,abs(face.y));
+	let lift = in.world_pos.y - scene.misc.y;
+	let run = smoothstep(0.0,0.32,lift);
+	let upstream = scene.misc.zw;
+	let along = dot(wp,upstream) + 0.45*lift;
+	let across = dot(wp,vec2<f32>(upstream.y,-upstream.x));
+	let streak = value_noise2(vec2<f32>(across*6.2 + surface,along*0.83+t*1.7));
+	let crest = value_noise2(vec2<f32>(across*2.6,along*3.3+t*4.2) + streak);
+	let spray = smoothstep(0.42,0.79,0.54*streak+0.46*crest);
+	let white = run*(0.035+0.10*spray) + rapid*(0.21+0.65*spray);
+	col = mix(col,vec3<f32>(0.78,0.96,1.0),clamp(white,0.0,0.95));
 
 	col = sky_distance_fog(col, in.world_pos);
 	return vec4<f32>(linear_to_srgb(col), 1.0);
