@@ -1,0 +1,89 @@
+package mapgen
+
+// Map dimensions. GridResolution is the number of height cells per side, so
+// the height grid has (GridResolution+1)^2 vertices. WorldHalf is half the
+// world extent in meters: the map spans [-WorldHalf, WorldHalf] on X and Z.
+const (
+	GridResolution = 192
+	WorldHalf      = 60.0
+	WorldSize      = WorldHalf * 2
+
+	AlbedoSize    = 2048
+	WaterMapSize  = 512
+	DefaultSeed   = 20261221
+	MaxTreeChecks = 40000
+)
+
+// Seasons select the tree and ground palette.
+const (
+	SeasonSummer = 1 // lush greens with a few lime tones
+	SeasonEarly  = 2 // greens mixed with golden and orange trees
+	SeasonLate   = 3 // deep autumn: lots of gold, orange and rust
+)
+
+// Params controls one generated map. Zero values are filled in by Normalize,
+// so a freshly constructed Params generates the default valley.
+type Params struct {
+	Seed           uint64  `json:"seed"`
+	ValleySize     float32 `json:"valleySize"`     // multiplier of the flat valley floor: 0.6..1.3
+	MountainHeight float32 `json:"mountainHeight"` // rim peak scale in meters: 12..36
+	WaterLevel     float32 `json:"waterLevel"`     // slider 0..1 mapped to lake height
+	ForestDensity  float32 `json:"forestDensity"`  // 0.2..1.6
+	Season         int     `json:"season"`         // SeasonSummer / SeasonEarly / SeasonLate
+}
+
+// DefaultParams returns the tuned valley settings used on first launch.
+func DefaultParams() Params {
+	return Params{
+		Seed:           DefaultSeed,
+		ValleySize:     1.0,
+		MountainHeight: 24,
+		WaterLevel:     0.5,
+		ForestDensity:  1.0,
+		Season:         SeasonEarly,
+	}
+}
+
+// Normalize fills zero values with defaults and clamps every field to its
+// supported range. It is idempotent.
+func (p Params) Normalize() Params {
+	d := DefaultParams()
+	if p.Seed == 0 {
+		p.Seed = d.Seed
+	}
+	if p.ValleySize == 0 {
+		p.ValleySize = d.ValleySize
+	}
+	p.ValleySize = clampRange(p.ValleySize, 0.6, 1.3)
+	if p.MountainHeight == 0 {
+		p.MountainHeight = d.MountainHeight
+	}
+	p.MountainHeight = clampRange(p.MountainHeight, 12, 36)
+	if p.WaterLevel == 0 {
+		p.WaterLevel = d.WaterLevel
+	}
+	p.WaterLevel = clampRange(p.WaterLevel, 0, 1)
+	if p.ForestDensity == 0 {
+		p.ForestDensity = d.ForestDensity
+	}
+	p.ForestDensity = clampRange(p.ForestDensity, 0.2, 1.6)
+	if p.Season < SeasonSummer || p.Season > SeasonLate {
+		p.Season = d.Season
+	}
+	return p
+}
+
+// WaterWorldY maps the WaterLevel slider to world height.
+func (p Params) WaterWorldY() float32 {
+	return 0.2 + p.WaterLevel*1.1
+}
+
+func clampRange(v, lo, hi float32) float32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}

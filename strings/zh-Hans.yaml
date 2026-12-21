@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh-Hans
+strings:
+  subtitle: 谷地地图生成器
+  settings: 设置
+  panel.title: 地图生成
+  label.seed: 种子
+  label.valleySize: 山谷开阔度
+  label.mountainHeight: 山体高度
+  label.waterLevel: 湖泊水位
+  label.forestDensity: 森林密度
+  label.season: 季节
+  button.random: 随机
+  button.generate: 生成
+  button.resetCamera: 重置视角
+  button.hideHUD: 隐藏界面
+  season.summer: 盛夏
+  season.early: 初秋
+  season.late: 深秋
+  stat.trees: 树木
+  stat.water: 水域
+  stat.peak: 山峰
+  stat.fields: 田地
+  stat.genTime: 生成耗时
+  stat.rocks: 岩石
+  stat.bushes: 灌木
+  hint.controls: 拖动平移 · 右键 / Shift 拖动旋转 · 滚轮缩放 · R 换种子 · F 重置视角 · H 隐藏界面
+  gpu.unsupported: 此设备没有可绘制 3D 视图的 GPU。

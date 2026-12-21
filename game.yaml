@@ -1,0 +1,53 @@
+version: 2
+name: Valleyhaven
+id: dev.valleyhaven.app
+appVersion: 0.1.0
+origin:
+  kind: template
+  source: github.com/nsgo-dev/nsgo-game/template
+  path: starter
+window:
+  width: 1440
+  height: 900
+input:
+  actions:
+    - name: regenerate
+      bindings:
+        - kind: key
+          key: r
+        - kind: key
+          key: space
+        - kind: gamepadButton
+          button: south
+    - name: reset_camera
+      bindings:
+        - kind: key
+          key: f
+        - kind: gamepadButton
+          button: north
+    - name: hud
+      bindings:
+        - kind: key
+          key: h
+        - kind: gamepadButton
+          button: rightStick
+    - name: settings
+      bindings:
+        - kind: key
+          key: o
+        - kind: gamepadButton
+          button: back
+export:
+  output: dist
+  presets:
+    - platform: macos
+      targets: [macos_arm64]
+    - platform: windows
+      targets: [windows_x64]
+    - platform: linux
+      targets: [linux_x64, linux_arm64]
+    - platform: ios
+      targets: [ios]
+    - platform: android
+      targets: [android_arm64]
+    - platform: web

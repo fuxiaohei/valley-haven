@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: 'A procedural valley map generator: seedable low-poly terrain enclosed by high mountains, lakes, crop fields, dirt trails and forests rendered in a warm storybook style.'
+genre: [sandbox, terrain generator]
+platforms: [desktop, web, mobile]
+artDirection: Warm low-poly storybook valley with paper-toned UI, drawn procedurally in code from the mood board in docs/refs.
+toneAndAudio: Quiet, calm workstation feel; no gameplay loop or simulation, only map generation and viewing.
+feel:
+  basis: assumption
+  summary: No measured feel targets yet; visual targets are the reference images in docs/refs.

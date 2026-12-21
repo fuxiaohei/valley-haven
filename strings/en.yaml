@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  subtitle: Valley map generator
+  settings: Settings
+  panel.title: Map Generator
+  label.seed: Seed
+  label.valleySize: Valley Width
+  label.mountainHeight: Mountain Height
+  label.waterLevel: Lake Level
+  label.forestDensity: Forest Density
+  label.season: Season
+  button.random: Random
+  button.generate: Generate
+  button.resetCamera: Reset View
+  button.hideHUD: Hide UI
+  season.summer: Summer
+  season.early: Early Autumn
+  season.late: Deep Autumn
+  stat.trees: Trees
+  stat.water: Water
+  stat.peak: Peak
+  stat.fields: Fields
+  stat.genTime: Generated in
+  stat.rocks: Rocks
+  stat.bushes: Bushes
+  hint.controls: Drag to pan · Right-drag / Shift-drag to orbit · Scroll to zoom · R new seed · F reset view · H hide UI
+  gpu.unsupported: This device has no GPU the 3D view can draw with.
