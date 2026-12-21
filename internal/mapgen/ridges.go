@@ -27,6 +27,15 @@ func (m *Map) buildPasses(streamDir Vec2) {
 		offset := r.rangeFloat(-0.38, 0.38) * WorldHalf
 		p := Pass{Exit: Vec2{axis.X*WorldHalf - axis.Z*offset, axis.Z*WorldHalf + axis.X*offset}, outward: axis, phase: r.rangeFloat(0, 2*math.Pi)}
 		m.Passes = append(m.Passes, p)
+	}
+	// Choose distinct exits before carving saddles or laying trails. Trimming
+	// randomly avoids favoring the first eligible side of the map.
+	count := 1 + r.intn(2)
+	for len(m.Passes) > count {
+		i := r.intn(len(m.Passes))
+		m.Passes = append(m.Passes[:i], m.Passes[i+1:]...)
+	}
+	for _, p := range m.Passes {
 		trail := Path{Width: 1.29}
 		for d := 48; d >= 0; d -= 2 {
 			trail.Points = append(trail.Points, p.point(float32(d)))

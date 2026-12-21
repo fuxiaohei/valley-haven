@@ -65,6 +65,7 @@ func TestMountainStreamsAndPasses(t *testing.T) {
 	for seed := uint64(1); seed <= 96; seed++ {
 		cases = append(cases, Params{Seed: seed, ValleySize: 0.6 + float32(seed%2)*0.7, MountainHeight: 14 + 30*float32(seed/2%2), WaterLevel: 0.1 + 0.9*float32(seed/4%2)})
 	}
+	var passCounts [3]int
 	for _, p := range cases {
 		p = p.Normalize()
 		m := &Map{Params: p, WaterY: p.WaterWorldY()}
@@ -104,9 +105,10 @@ func TestMountainStreamsAndPasses(t *testing.T) {
 				t.Errorf("unexpected width %.2f m", width)
 			}
 		}
-		if len(m.Passes) < 2 {
-			t.Fatalf("seed %d: too few passes", p.Seed)
+		if n := len(m.Passes); n < 1 || n > 2 {
+			t.Fatalf("seed %d: got %d passes, want 1 or 2", p.Seed, n)
 		}
+		passCounts[len(m.Passes)]++
 		for _, pass := range m.Passes {
 			height := m.HeightAt(pass.Exit.X, pass.Exit.Z) - m.WaterY
 			if height < 6 || height > 9 {
@@ -120,5 +122,8 @@ func TestMountainStreamsAndPasses(t *testing.T) {
 				}
 			}
 		}
+	}
+	if passCounts[1] == 0 || passCounts[2] == 0 {
+		t.Fatalf("expected both one- and two-pass maps, got %v", passCounts)
 	}
 }
