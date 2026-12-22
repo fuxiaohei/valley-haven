@@ -100,8 +100,23 @@ func TestStructureGridAndFarmPolygon(t *testing.T) {
 		t.Fatalf("farm polygon has %d vertices, want >= 4", len(poly))
 	}
 	minX, minZ, maxX, maxZ := polyBounds(poly)
-	if maxX-minX != 3*BuildingModule || maxZ-minZ != 2*BuildingModule {
-		t.Fatalf("farm polygon bbox = %vx%v, want 4.5x3", maxX-minX, maxZ-minZ)
+	if minX < -0.2 || minZ < -0.2 || maxX > 4.7 || maxZ > 3.2 {
+		t.Fatalf("smoothed farm polygon escaped raw bounds: [%v,%v]-[%v,%v]", minX, minZ, maxX, maxZ)
+	}
+	if maxX-minX < 4.0 || maxZ-minZ < 2.5 {
+		t.Fatalf("smoothed farm polygon collapsed: bbox %vx%v", maxX-minX, maxZ-minZ)
+	}
+	// Smoothing must create diagonal / curved transitions, not only 90-degree
+	// axis-aligned cell edges.
+	nonAxis := false
+	for i := range poly {
+		a, b := poly[i], poly[(i+1)%len(poly)]
+		if abs32(b.X-a.X) > 0.01 && abs32(b.Z-a.Z) > 0.01 {
+			nonAxis = true
+		}
+	}
+	if !nonAxis || len(poly) <= 4 {
+		t.Fatalf("farm boundary is still a rigid rectangle: verts=%d nonAxis=%v", len(poly), nonAxis)
 	}
 	cx, cz := BuildingCellCenter(GridCell{X: 0, Z: 0})
 	if !pointInPoly(cx+BuildingModule, cz+BuildingModule*0.5, poly) {

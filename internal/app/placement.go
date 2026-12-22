@@ -521,6 +521,56 @@ func (a *valleyApp) drawPaintedTiles(d *core.Drawing, project func(x, z float32)
 	if len(a.paintCells) == 0 {
 		return
 	}
+	drawBlockedAndGhost := func() {
+		// Blocked cells (water, trees, buildings, fields, trails) tint red.
+		for c := range a.paintCells {
+			if !a.paintBlocked[c] {
+				continue
+			}
+			if pts, ok := a.projectCellCorners(c, project); ok {
+				drawOverlayPolygon(d, pts[:], redFill, redEdge, redGlow, 8, 1.8)
+			}
+		}
+		// Lighter rounded ghost tile under the cursor for the next cell to paint.
+		if a.hoverCellActive {
+			if _, selected := a.paintCells[a.hoverCell]; !selected {
+				pts, ok := a.projectCellCorners(a.hoverCell, project)
+				if ok {
+					fill, edge, glow := core.RGBA(fillColor, 0.14), core.RGBA(edgeColor, 0.58), core.RGBA(glowColor, 0.10)
+					if a.hoverCellBlocked {
+						fill, edge, glow = core.RGBA(0xd85a46, 0.16), core.RGBA(0xffd9d0, 0.58), core.RGBA(0xd85a46, 0.10)
+					}
+					drawOverlayPolygon(d, pts[:], fill, edge, glow, 7, 1.5)
+				}
+			}
+		}
+	}
+	if a.placeKind == mapgen.StructureFarm {
+		// Preview the exact smoothed farm polygon that will become the fence,
+		// wheat mask and wheat-stalk boundary once the mouse is released.
+		cells := make([]mapgen.GridCell, 0, len(a.paintCells))
+		for c := range a.paintCells {
+			cells = append(cells, c)
+		}
+		poly := mapgen.FarmPolygonForCells(cells)
+		if len(poly) >= 3 {
+			pts := make([]core.Point, 0, len(poly))
+			valid := true
+			for _, v := range poly {
+				p, ok := project(v.X, v.Z)
+				if !ok {
+					valid = false
+					break
+				}
+				pts = append(pts, p)
+			}
+			if valid {
+				drawOverlayPolygon(d, pts, goldFill, goldEdge, goldGlow, 11, 2.2)
+			}
+		}
+		drawBlockedAndGhost()
+		return
+	}
 	loops := cellUnionLoops(a.paintCells)
 	for _, loop := range loops {
 		pts := make([]core.Point, 0, len(loop))
@@ -564,28 +614,7 @@ func (a *valleyApp) drawPaintedTiles(d *core.Drawing, project func(x, z float32)
 			edgeLine(x0, z1, x1, z1)
 		}
 	}
-	// Blocked cells (water, trees, buildings, fields, trails) tint red.
-	for c := range a.paintCells {
-		if !a.paintBlocked[c] {
-			continue
-		}
-		if pts, ok := a.projectCellCorners(c, project); ok {
-			drawOverlayPolygon(d, pts[:], redFill, redEdge, redGlow, 8, 1.8)
-		}
-	}
-	// Lighter rounded ghost tile under the cursor for the next cell to paint.
-	if a.hoverCellActive {
-		if _, selected := a.paintCells[a.hoverCell]; !selected {
-			pts, ok := a.projectCellCorners(a.hoverCell, project)
-			if ok {
-				fill, edge, glow := core.RGBA(fillColor, 0.14), core.RGBA(edgeColor, 0.58), core.RGBA(glowColor, 0.10)
-				if a.hoverCellBlocked {
-					fill, edge, glow = core.RGBA(0xd85a46, 0.16), core.RGBA(0xffd9d0, 0.58), core.RGBA(0xd85a46, 0.10)
-				}
-				drawOverlayPolygon(d, pts[:], fill, edge, glow, 7, 1.5)
-			}
-		}
-	}
+	drawBlockedAndGhost()
 }
 
 // placementHint is the small paper strip above the dock explaining the active

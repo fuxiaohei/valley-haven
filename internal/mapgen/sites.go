@@ -290,8 +290,11 @@ func polygonSignedAreaAbs(loop [][2]int) float64 {
 	return sum
 }
 
-// FarmPolygonForCells returns the outer boundary of a painted farm footprint
-// in world XZ; the fence exactly follows the painted module region.
+// FarmPolygonForCells turns the painted cell mask into a smooth, organic
+// boundary polygon instead of tracing every 90-degree cell edge: the union
+// outline is corner-cut twice (Chaikin), displaced by a small deterministic
+// low-frequency wave, then simplified with RDP. The result supports diagonal
+// and curved fence turns and is shared by preview, albedo, fences and wheat.
 func FarmPolygonForCells(cells []GridCell) []Vec2 {
 	loops := cellBoundaryLoops(cells)
 	if len(loops) == 0 {
@@ -304,14 +307,147 @@ func FarmPolygonForCells(cells []GridCell) []Vec2 {
 			best, bestArea = l, a
 		}
 	}
-	poly := make([]Vec2, len(best))
+	raw := make([]Vec2, len(best))
 	for i, v := range best {
-		poly[i] = Vec2{
+		raw[i] = Vec2{
 			X: float32(v[0]) * BuildingModule,
 			Z: float32(v[1]) * BuildingModule,
 		}
 	}
-	return poly
+	// Two Chaikin passes round all corners (convex and concave) and turn the
+	// staircase cell edges into smooth curves with non-orthogonal tangents.
+	pts := chaikinClosed(raw)
+	pts = chaikinClosed(pts)
+	pts = organicWave(pts, hashCells(normalizeCells(cells)))
+	out := rdpClosed(pts, 0.075)
+	if len(out) < 4 {
+		return pts
+	}
+	return out
+}
+
+func lerpVec2(a, b Vec2, t float32) Vec2 {
+	return Vec2{X: a.X + (b.X-a.X)*t, Z: a.Z + (b.Z-a.Z)*t}
+}
+
+func chaikinClosed(pts []Vec2) []Vec2 {
+	n := len(pts)
+	if n < 3 {
+		return pts
+	}
+	out := make([]Vec2, 0, n*2)
+	for i := 0; i < n; i++ {
+		a, b := pts[i], pts[(i+1)%n]
+		out = append(out, lerpVec2(a, b, 0.25), lerpVec2(a, b, 0.75))
+	}
+	return out
+}
+
+// organicWave displaces a dense closed polygon along its normals using two
+// low-frequency sine harmonics seeded by the painted cells. The amplitude is
+// small (a few centimeters) so tight concave corners never self-intersect.
+func organicWave(pts []Vec2, seed uint64) []Vec2 {
+	n := len(pts)
+	if n < 3 {
+		return pts
+	}
+	// Signed area to pick a consistent outward normal.
+	var area float64
+	for i := 0; i < n; i++ {
+		j := (i + 1) % n
+		area += float64(pts[i].X*pts[j].Z - pts[j].X*pts[i].Z)
+	}
+	sign := float32(1)
+	if area > 0 {
+		sign = -1
+	}
+	// Cumulative arc length parameterization.
+	total := float32(0)
+	segLen := make([]float32, n)
+	for i := 0; i < n; i++ {
+		a, b := pts[i], pts[(i+1)%n]
+		dx, dz := b.X-a.X, b.Z-a.Z
+		segLen[i] = float32(math.Sqrt(float64(dx*dx + dz*dz)))
+		total += segLen[i]
+	}
+	if total < 1e-4 {
+		return pts
+	}
+	phase1 := float32(hashCellsSeed(seed, 0x11)) * 2 * math.Pi
+	phase2 := float32(hashCellsSeed(seed, 0x77)) * 2 * math.Pi
+	out := make([]Vec2, n)
+	s := float32(0)
+	for i := 0; i < n; i++ {
+		// Tangent from neighbors, rotated 90 degrees for a normal.
+		prev := pts[(i+n-1)%n]
+		next := pts[(i+1)%n]
+		tx, tz := next.X-prev.X, next.Z-prev.Z
+		tl := float32(math.Sqrt(float64(tx*tx + tz*tz)))
+		if tl < 1e-5 {
+			out[i] = pts[i]
+			s += segLen[i]
+			continue
+		}
+		nx, nz := tz/tl*sign, -tx/tl*sign
+		u := s / total
+		wave := 0.075*float32(math.Sin(2*math.Pi*2*float64(u)+float64(phase1))) +
+			0.030*float32(math.Sin(2*math.Pi*5*float64(u)+float64(phase2)))
+		out[i] = Vec2{X: pts[i].X + nx*wave, Z: pts[i].Z + nz*wave}
+		s += segLen[i]
+	}
+	return out
+}
+
+func hashCellsSeed(seed uint64, salt uint64) uint64 {
+	h := seed ^ salt*0x9e3779b97f4a7c15
+	h ^= h >> 30
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 27
+	h *= 0x94d049bb133111eb
+	h ^= h >> 31
+	return h
+}
+
+// rdpClosed simplifies a closed polygon with Ramer-Douglas-Peucker.
+func rdpClosed(pts []Vec2, eps float32) []Vec2 {
+	n := len(pts)
+	if n < 4 {
+		return pts
+	}
+	chain := make([]Vec2, 0, n+1)
+	chain = append(chain, pts...)
+	chain = append(chain, pts[0])
+	keep := make([]bool, len(chain))
+	keep[0], keep[len(chain)-1] = true, true
+	var mark func(lo, hi int)
+	mark = func(lo, hi int) {
+		if hi <= lo+1 {
+			return
+		}
+		ax, az := chain[lo].X, chain[lo].Z
+		bx, bz := chain[hi].X, chain[hi].Z
+		bestIdx := -1
+		bestDist := eps
+		for i := lo + 1; i < hi; i++ {
+			d := pointSegmentDistance(chain[i].X, chain[i].Z, ax, az, bx, bz)
+			if d > bestDist {
+				bestDist, bestIdx = d, i
+			}
+		}
+		if bestIdx >= 0 {
+			keep[bestIdx] = true
+			mark(lo, bestIdx)
+			mark(bestIdx, hi)
+		}
+	}
+	mark(0, len(chain)-1)
+	out := make([]Vec2, 0, n)
+	for i := 0; i < n; i++ {
+		if keep[i] {
+			out = append(out, pts[i])
+		}
+	}
+	return out
 }
 
 // pointInPoly reports whether (x,z) lies inside the XZ polygon.

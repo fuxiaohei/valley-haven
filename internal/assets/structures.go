@@ -845,25 +845,52 @@ func FenceMesh(poly [][2]float32, heightAt func(x, z float32) float32) *PropMesh
 	type node struct {
 		x, y, z float32
 	}
-	var nodes []node
-	spacing := float32(1.85)
+	type segRef struct {
+		a, b       [2]float32
+		start, len float32
+	}
+	var segs []segRef
+	total := float32(0)
 	for i := 0; i < n; i++ {
 		a := poly[i]
 		c := poly[(i+1)%n]
 		dx, dz := c[0]-a[0], c[1]-a[1]
 		length := float32(math.Sqrt(float64(dx*dx + dz*dz)))
-		if length < 0.15 {
+		if length < 0.02 {
 			continue
 		}
-		segs := int(math.Round(float64(length / spacing)))
-		if segs < 1 {
-			segs = 1
+		segs = append(segs, segRef{a: a, b: c, start: total, len: length})
+		total += length
+	}
+	if total < 0.5 || len(segs) == 0 {
+		return b.m
+	}
+	// Resample the whole closed polyline by arc length so smooth/curved
+	// polygons get evenly spaced fence posts instead of per-edge clusters.
+	spacing := float32(1.65)
+	count := int(math.Round(float64(total / spacing)))
+	if count < 3 {
+		count = 3
+	}
+	actual := total / float32(count)
+	nodes := make([]node, 0, count)
+	si := 0
+	for i := 0; i < count; i++ {
+		s := float32(i) * actual
+		for si+1 < len(segs) && s >= segs[si].start+segs[si].len {
+			si++
 		}
-		for k := 0; k < segs; k++ {
-			t := float32(k) / float32(segs)
-			x, z := a[0]+dx*t, a[1]+dz*t
-			nodes = append(nodes, node{x: x, y: heightAt(x, z), z: z})
+		sg := segs[si]
+		t := (s - sg.start) / sg.len
+		if t < 0 {
+			t = 0
 		}
+		if t > 1 {
+			t = 1
+		}
+		x := sg.a[0] + (sg.b[0]-sg.a[0])*t
+		z := sg.a[1] + (sg.b[1]-sg.a[1])*t
+		nodes = append(nodes, node{x: x, y: heightAt(x, z), z: z})
 	}
 	if len(nodes) < 2 {
 		return b.m
