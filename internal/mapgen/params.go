@@ -21,7 +21,7 @@ func (p Params) GeometryKey() uint64 {
 	h = keyFloat(h, p.ValleySize)
 	h = keyFloat(h, p.MountainHeight)
 	h = keyFloat(h, p.WaterLevel)
-	return hashFarmSites(h, p.Sites)
+	return h
 }
 
 // SurfaceKey identifies the painted albedo/water textures (geometry + season).

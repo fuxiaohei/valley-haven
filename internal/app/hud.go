@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/ui"
 )
@@ -26,7 +27,7 @@ const (
 )
 
 func (a *valleyApp) showPanel(p hudPanel) {
-	if p != panelNone && (a.placeTool != placeNone || a.selectionActive) {
+	if p != panelNone && (a.placeActive || a.paintActive) {
 		a.cancelPlaceTool()
 	}
 	if a.panel.GetUntracked() == p {
@@ -342,8 +343,8 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 	st.Padding, st.Gap, st.Direction, st.AlignItems = core.All(6), 4, core.Row, core.AlignCenter
 	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st,
 		button("edit-terrain", "panel.title", "", ui.Atlas, func() { a.showPanel(panelTerrain) }, nil),
-		button("place-building", "button.build", "", ui.Cottage, func() { a.togglePlaceTool(placeBuilding) }, a.isToolSelected(placeBuilding)),
-		button("place-farm", "button.farm", "", ui.Farm, func() { a.togglePlaceTool(placeFarm) }, a.isToolSelected(placeFarm)),
+		button("place-building", "button.build", "", ui.Cottage, func() { a.togglePlaceTool(mapgen.StructureCottage) }, a.isToolSelected(mapgen.StructureCottage)),
+		button("place-farm", "button.farm", "", ui.Farm, func() { a.togglePlaceTool(mapgen.StructureFarm) }, a.isToolSelected(mapgen.StructureFarm)),
 		button("random-seed", "button.random", actionRegenerate, ui.Die, func() { a.seedFocused.Set(false); a.randomizeSeed() }, nil),
 		divider(),
 		button("reset-camera", "button.resetCamera", actionResetCamera, ui.Compass, a.resetCamera, nil),

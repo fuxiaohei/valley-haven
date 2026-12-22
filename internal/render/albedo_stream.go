@@ -253,6 +253,53 @@ func (r *Renderer) createFullAlbedo(dev *gpu.Device, pixels []byte, size int) (*
 	return &albedoResource{tex: tex, bg: bg, width: size, height: size, mips: mips}, nil
 }
 
+// UpdateAlbedoTiles uploads changed tile rectangles from m.Albedo into the
+// currently bound albedo texture's mip 0 and rebuilds the mip chain. Used by
+// incremental farm placement so painting a field never rebuilds the map or
+// invalidates terrain/prop resources.
+func (r *Renderer) UpdateAlbedoTiles(m *mapgen.Map, tiles []int) {
+	if r == nil || !r.ready || r.dev == nil || m == nil || !r.current.albedo.valid() {
+		return
+	}
+	size := m.AlbedoResolution()
+	if size <= 0 || len(m.Albedo) != size*size*4 || r.current.albedo.width != size {
+		return
+	}
+	tex := r.current.albedo.tex
+	mips := r.current.albedo.mips
+	grid := mapgen.AlbedoTileGrid
+	if size%grid != 0 {
+		writeMipChain(r.dev, tex, m.Albedo, size, mips, true)
+		return
+	}
+	tilePx := size / grid
+	for _, ti := range tiles {
+		if ti < 0 || ti >= grid*grid {
+			continue
+		}
+		tx, ty := ti%grid, ti/grid
+		pix := make([]byte, tilePx*tilePx*4)
+		for row := 0; row < tilePx; row++ {
+			src := ((ty*tilePx+row)*size + tx*tilePx) * 4
+			copy(pix[row*tilePx*4:(row+1)*tilePx*4], m.Albedo[src:src+tilePx*4])
+		}
+		r.dev.WriteTextureRegion(gpu.TextureWrite{
+			Texture:  tex,
+			MipLevel: 0,
+			OriginX:  uint32(tx * tilePx),
+			OriginY:  uint32(ty * tilePx),
+			Width:    uint32(tilePx),
+			Height:   uint32(tilePx),
+		}, pix, gpu.DataLayout{
+			BytesPerRow:  uint32(tilePx * 4),
+			RowsPerImage: uint32(tilePx),
+		})
+	}
+	if mips > 1 {
+		writeMipChain(r.dev, tex, m.Albedo, size, mips, false)
+	}
+}
+
 // SubmitAlbedoTile receives one streamed tile from the background generator.
 // It is called on the main/render thread. Tiles for a new token replace any
 // older pending stream.

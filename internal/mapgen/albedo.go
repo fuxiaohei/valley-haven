@@ -8,11 +8,31 @@ import (
 )
 
 type tileField struct {
-	f        *Field
+	center   Vec2
+	halfW    float32
+	halfH    float32
+	kind     int
+	seed     uint64
 	cs, sn   float32
 	poly     []Vec2
 	px0, px1 int
 	pz0, pz1 int
+}
+
+// fieldWheatColors returns the two alternating wheat-stripe colors for the
+// given season. Shared by full map generation and incremental farm painting.
+func fieldWheatColors(season int) (rgb, rgb) {
+	c1 := rgb{0.878, 0.776, 0.310}
+	c2 := rgb{0.780, 0.675, 0.267}
+	switch season {
+	case SeasonEarlyWinter:
+		c1 = rgb{0.800, 0.756, 0.618}
+		c2 = rgb{0.690, 0.650, 0.532}
+	case SeasonDeepWinter:
+		c1 = rgb{0.900, 0.912, 0.922}
+		c2 = rgb{0.790, 0.832, 0.872}
+	}
+	return c1, c2
 }
 
 // renderAlbedo paints the sRGB albedo plus alpha detail mask in independent
@@ -78,8 +98,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	cPath := rgb{0.788, 0.667, 0.443}
 	cPathLight := rgb{0.855, 0.753, 0.541}
 
-	cFieldWheat := rgb{0.878, 0.776, 0.310}
-	cFieldWheat2 := rgb{0.780, 0.675, 0.267}
+	cFieldWheat, cFieldWheat2 := fieldWheatColors(p.Season)
 	cFieldCrop := rgb{0.565, 0.753, 0.286}
 	cFieldCrop2 := rgb{0.475, 0.663, 0.235}
 	cFieldFallow := rgb{0.757, 0.663, 0.400}
@@ -97,8 +116,6 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		cUnder = rgb{0.228, 0.360, 0.392}
 		cPath = rgb{0.722, 0.662, 0.560}
 		cPathLight = rgb{0.818, 0.778, 0.690}
-		cFieldWheat = rgb{0.800, 0.756, 0.618}
-		cFieldWheat2 = rgb{0.690, 0.650, 0.532}
 		cFieldCrop = rgb{0.640, 0.706, 0.640}
 		cFieldCrop2 = rgb{0.548, 0.618, 0.566}
 		cFieldFallow = rgb{0.716, 0.688, 0.616}
@@ -114,8 +131,6 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		cUnder = rgb{0.402, 0.562, 0.662}
 		cPath = rgb{0.790, 0.822, 0.850}
 		cPathLight = rgb{0.880, 0.902, 0.922}
-		cFieldWheat = rgb{0.900, 0.912, 0.922}
-		cFieldWheat2 = rgb{0.790, 0.832, 0.872}
 		cFieldCrop = rgb{0.852, 0.882, 0.870}
 		cFieldCrop2 = rgb{0.752, 0.812, 0.840}
 		cFieldFallow = rgb{0.880, 0.902, 0.922}
@@ -164,30 +179,51 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	}
 	m.AlbedoReusedTiles = reused
 
-	// Precompute field descriptors with their pixel bounding boxes.
-	fields := make([]tileField, 0, len(m.Fields))
+	// Precompute natural field + painted farm overlays with pixel bounding boxes.
+	fields := make([]tileField, 0, len(m.Fields)+len(m.Structures))
+	clampTileBox := func(tf *tileField, minX, minZ, maxX, maxZ float32) {
+		tf.px0 = int((minX+WorldHalf)/WorldSize*float32(size)) - 1
+		tf.px1 = int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
+		tf.pz0 = int((minZ+WorldHalf)/WorldSize*float32(size)) - 1
+		tf.pz1 = int((maxZ+WorldHalf)/WorldSize*float32(size)) + 1
+		if tf.px0 < 0 {
+			tf.px0 = 0
+		}
+		if tf.pz0 < 0 {
+			tf.pz0 = 0
+		}
+		if tf.px1 >= size {
+			tf.px1 = size - 1
+		}
+		if tf.pz1 >= size {
+			tf.pz1 = size - 1
+		}
+	}
 	for fi := range m.Fields {
 		f := &m.Fields[fi]
 		cs := float32(math.Cos(float64(f.Rot)))
 		sn := float32(math.Sin(float64(f.Rot)))
-		minX, minZ, maxX, maxZ := f.bounds()
-		px0 := int((minX+WorldHalf)/WorldSize*float32(size)) - 1
-		px1 := int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
-		pz0 := int((minZ+WorldHalf)/WorldSize*float32(size)) - 1
-		pz1 := int((maxZ+WorldHalf)/WorldSize*float32(size)) + 1
-		if px0 < 0 {
-			px0 = 0
+		ex := abs32(cs)*f.HalfW + abs32(sn)*f.HalfH
+		ez := abs32(sn)*f.HalfW + abs32(cs)*f.HalfH
+		tf := tileField{
+			center: f.Center, halfW: f.HalfW, halfH: f.HalfH,
+			kind: f.Kind, seed: f.Seed, cs: cs, sn: sn,
 		}
-		if pz0 < 0 {
-			pz0 = 0
+		clampTileBox(&tf, f.Center.X-ex, f.Center.Z-ez, f.Center.X+ex, f.Center.Z+ez)
+		fields = append(fields, tf)
+	}
+	for si := range m.Structures {
+		st := &m.Structures[si]
+		if st.Kind != StructureFarm || len(st.Poly) < 3 {
+			continue
 		}
-		if px1 >= size {
-			px1 = size - 1
+		minX, minZ, maxX, maxZ := polyBounds(st.Poly)
+		tf := tileField{
+			center: Vec2{X: st.Pos.X, Z: st.Pos.Z},
+			kind:   0, seed: st.Seed, cs: 1, sn: 0, poly: st.Poly,
 		}
-		if pz1 >= size {
-			pz1 = size - 1
-		}
-		fields = append(fields, tileField{f: f, cs: cs, sn: sn, poly: f.Poly, px0: px0, px1: px1, pz0: pz0, pz1: pz1})
+		clampTileBox(&tf, minX, minZ, maxX, maxZ)
+		fields = append(fields, tf)
 	}
 
 	// Path mask pixels bucketed by tile, preserving original touch order.
@@ -378,7 +414,6 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 						if fd.px0 >= px1 || fd.px1 < px0 || fd.pz0 >= py1 || fd.pz1 < py0 {
 							continue
 						}
-						f := fd.f
 						cs, sn := fd.cs, fd.sn
 						fpz0 := max(fd.pz0, py0)
 						fpz1 := min(fd.pz1, py1-1)
@@ -393,8 +428,8 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 								if m.HeightAt(x, z) <= m.WaterAt(x, z)+0.12 {
 									continue
 								}
-								dx := x - f.Center.X
-								dz := z - f.Center.Z
+								dx := x - fd.center.X
+								dz := z - fd.center.Z
 								lx := dx*cs + dz*sn
 								lz := -dx*sn + dz*cs
 								var fade float32
@@ -405,8 +440,8 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 									dist := polygonEdgeDistance(x, z, fd.poly)
 									fade = 0.52 + 0.48*smoothstep(0, 0.32, dist)
 								} else {
-									qx := abs32(lx) / f.HalfW
-									qz := abs32(lz) / f.HalfH
+									qx := abs32(lx) / fd.halfW
+									qz := abs32(lz) / fd.halfH
 									edge := max32(qx, qz)
 									if edge >= 1.0 {
 										continue
@@ -417,7 +452,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 									}
 								}
 								var fc rgb
-								switch f.Kind {
+								switch fd.kind {
 								case 0:
 									nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
 									s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.1+lz*0.35)*3.4)))
@@ -434,7 +469,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 										fc = rgb{fc.r * 0.86, fc.g * 0.88, fc.b * 0.82}
 									}
 								default:
-									s := fbm(x*0.4+3.1, z*0.4+7.7, f.Seed, 2)
+									s := fbm(x*0.4+3.1, z*0.4+7.7, fd.seed, 2)
 									fc = mixRGB(cFieldFallow, cFieldFallow2, s)
 									row := float32(math.Sin(float64(lx*4.2+lz*1.1))) * 0.5
 									fc.r += row * 0.025

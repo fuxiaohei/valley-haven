@@ -40,8 +40,10 @@ strings:
   hint.orbit: Right-drag or use Q / E to orbit
   hint.zoom: Scroll or pinch to zoom
   hint.placeBuilding: Move to highlight a tile, drag to paint connected tiles, release to build
-  hint.placeBuildingBlocked: Selected tiles overlap another building or cannot connect
+  hint.placeBuildingBlocked: Selected tiles cover water or another building
   hint.placeBuildingTooSmall: Select at least 2 connected tiles
-  hint.placeFarm: Drag out a farm boundary, release to sow
+  hint.placeFarm: Move to highlight a tile, drag to paint connected farmland, release to plant
+  hint.placeFarmBlocked: Farmland needs dry ground and cannot cover trees, bushes, rocks, buildings, trails or fields
+  hint.placeFarmTooSmall: Select at least 2 connected tiles
   hint.placeInvalid: Needs flat dry ground clear of fields, trails and buildings
   gpu.unsupported: This device has no GPU the 3D view can draw with.

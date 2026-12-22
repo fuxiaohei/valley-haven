@@ -5,105 +5,116 @@ import (
 	"sort"
 )
 
-// BuildingModule is the side length in world units of one building footprint
-// module. The building tool paints/selects any connected set of these grid
-// cells and the cottage mesh is assembled to match that irregular footprint.
+// BuildingModule is the side length in world units of one placement module.
+// Both cottages and farms are painted as connected sets of these grid cells.
 const (
-	BuildingModule   = float32(1.5)
-	BuildingMinCells = 2
-	BuildingMaxCells = 80
-
-	FarmMinHalfW = float32(1.2)
-	FarmMinHalfH = float32(1.0)
-	FarmMaxHalfW = float32(12)
-	FarmMaxHalfH = float32(10)
+	BuildingModule  = float32(1.5)
+	CottageMinCells = 2
+	CottageMaxCells = 80
+	FarmMinCells    = 2
+	FarmMaxCells    = 120
 )
 
-// GridCell is one module square on the world building grid: cell (X,Z) covers
+// GridCell is one module square on the world placement grid: cell (X,Z) covers
 // [X*M,(X+1)*M] x [Z*M,(Z+1)*M].
 type GridCell struct {
 	X, Z int
 }
 
-// BuildingSite is a player-painted cottage footprint: a connected set of
-// module cells normalized in row-major order. Cells are absolute grid coords.
-type BuildingSite struct {
+// StructureKind identifies which asset/rule set a painted structure uses.
+type StructureKind uint8
+
+const (
+	StructureCottage StructureKind = iota
+	StructureFarm
+)
+
+func (k StructureKind) String() string {
+	switch k {
+	case StructureCottage:
+		return "cottage"
+	case StructureFarm:
+		return "farm"
+	default:
+		return "structure"
+	}
+}
+
+// MinCells/MaxCells bound a painted footprint for the kind.
+func (k StructureKind) MinCells() int {
+	if k == StructureFarm {
+		return FarmMinCells
+	}
+	return CottageMinCells
+}
+
+func (k StructureKind) MaxCells() int {
+	if k == StructureFarm {
+		return FarmMaxCells
+	}
+	return CottageMaxCells
+}
+
+// StructureSite is a player-painted footprint: a kind plus a connected set of
+// module cells normalized in row-major order.
+type StructureSite struct {
+	Kind  StructureKind
 	Cells []GridCell
 	Seed  uint64
 }
 
-// FarmSite is a player-drawn crop field bounds. The generator turns the
-// rectangle into an irregular fenced polygon seeded by Seed.
-type FarmSite struct {
-	X, Z         float32
-	HalfW, HalfH float32
-	Seed         uint64
-}
-
 // Sites holds all user-placed structures. Values are immutable snapshots shared
-// through Params.Sites; WithBuilding/WithFarm clone and append so an in-flight
+// through Params.Sites; WithStructure clones and appends so an in-flight
 // background generation keeps reading its own snapshot safely. Keeping Sites a
 // pointer also preserves Params' comparability.
 type Sites struct {
-	Buildings []BuildingSite
-	Farms     []FarmSite
+	Structures []StructureSite
 }
 
-// WithBuilding returns a copy of s with b appended.
-func (s *Sites) WithBuilding(b BuildingSite) *Sites {
+// WithStructure returns a copy of s with site appended.
+func (s *Sites) WithStructure(site StructureSite) *Sites {
 	var next Sites
 	if s != nil {
-		next.Buildings = append([]BuildingSite(nil), s.Buildings...)
-		next.Farms = append([]FarmSite(nil), s.Farms...)
+		next.Structures = append([]StructureSite(nil), s.Structures...)
 	}
-	next.Buildings = append(next.Buildings, b)
+	next.Structures = append(next.Structures, site)
 	return &next
 }
 
-// WithFarm returns a copy of s with f appended.
-func (s *Sites) WithFarm(f FarmSite) *Sites {
-	var next Sites
-	if s != nil {
-		next.Buildings = append([]BuildingSite(nil), s.Buildings...)
-		next.Farms = append([]FarmSite(nil), s.Farms...)
-	}
-	next.Farms = append(next.Farms, f)
-	return &next
-}
-
-// Building is one resolved cottage in a generated map. Pos is the center of
-// the footprint bounding box at ground height; Cells are the absolute grid
-// cells making up the irregular footprint; Width/Depth are its bbox extents.
-type Building struct {
+// Structure is one resolved structure in a generated map. Pos is the center of
+// the footprint bounding box at ground height; Width/Depth are bbox extents;
+// Poly holds the outer boundary for farms (nil for cottages).
+type Structure struct {
+	Kind         StructureKind
 	Pos          Vec3
 	Cells        []GridCell
 	Width, Depth float32
 	Rot          float32
 	Seed         uint64
+	Poly         []Vec2
 }
 
-// hashFarmSites folds player-drawn farms into the generation cache key.
-// Buildings deliberately do not participate: they are visual overlays added
-// incrementally and never alter terrain, props, roads or painted ground.
-func hashFarmSites(h uint64, s *Sites) uint64 {
-	if s == nil || len(s.Farms) == 0 {
+// hashStructureSites fingerprints one structure kind for cache checks.
+// Structures are overlays and do not alter terrain or natural prop placement.
+func hashStructureSites(h uint64, kind StructureKind, s *Sites) uint64 {
+	if s == nil {
 		return h
 	}
-	h = keyMix(h, 0x51a7e5c3)
-	for _, f := range s.Farms {
-		h = keyFloat(h, f.X)
-		h = keyFloat(h, f.Z)
-		h = keyFloat(h, f.HalfW)
-		h = keyFloat(h, f.HalfH)
-		h = keyMix(h, f.Seed)
+	found := false
+	for _, st := range s.Structures {
+		if st.Kind != kind {
+			continue
+		}
+		if !found {
+			h = keyMix(h, 0x51a7e5c3^uint64(kind)*0x9e37)
+			found = true
+		}
+		h = keyMix(h, st.Seed)
+		h = keyMix(h, uint64(len(st.Cells)))
+		for _, c := range st.Cells {
+			h = keyMix(h, uint64(uint32(c.X))<<32|uint64(uint32(c.Z)))
+		}
 	}
-	return h
-}
-
-func siteHash(x, z float32, seed uint64) uint64 {
-	h := uint64(0x9e3779b97f4a7c15) ^ seed
-	h = keyFloat(h, x)
-	h = keyFloat(h, z)
 	return h
 }
 
@@ -150,14 +161,15 @@ func hashCells(cells []GridCell) uint64 {
 	return keyMix(h, uint64(len(cells)))
 }
 
-// NewBuildingSite normalizes a set of module cells into an immutable site and
-// derives its deterministic seed. Connectivity/bounds are checked when placing.
-func NewBuildingSite(cells []GridCell) (BuildingSite, bool) {
+// NewStructureSite normalizes a painted cell set for kind and derives its
+// deterministic seed. Connectivity/bounds are checked when placing.
+func NewStructureSite(kind StructureKind, cells []GridCell) (StructureSite, bool) {
 	norm := normalizeCells(cells)
-	if len(norm) < BuildingMinCells || len(norm) > BuildingMaxCells {
-		return BuildingSite{}, false
+	if len(norm) < kind.MinCells() || len(norm) > kind.MaxCells() {
+		return StructureSite{}, false
 	}
-	return BuildingSite{Cells: norm, Seed: hashCells(norm)}, true
+	seed := hashCells(norm) ^ (0x51a7 + uint64(kind)*0x9e3779b1)
+	return StructureSite{Kind: kind, Cells: norm, Seed: seed}, true
 }
 
 // cellsConnected reports whether the cells form one 4-connected polyomino.
@@ -199,70 +211,107 @@ func cellFullyInMap(c GridCell) bool {
 	return x0 >= -margin && x1 <= margin && z0 >= -margin && z1 <= margin
 }
 
-// MakeFarmSite turns a dragged world-space XZ rectangle into a seeded farm
-// bounds. The rectangle is clamped to sensible field sizes.
-func MakeFarmSite(x0, z0, x1, z1 float32) (FarmSite, bool) {
-	minX, maxX := min32(x0, x1), max32(x0, x1)
-	minZ, maxZ := min32(z0, z1), max32(z0, z1)
-	if maxX-minX < FarmMinHalfW*2 || maxZ-minZ < FarmMinHalfH*2 {
-		return FarmSite{}, false
+// cellBoundaryLoops traces the outer (and hole) boundary loops of a cell set as
+// ordered grid vertex coordinates. The largest-area loop is the outer rim.
+func cellBoundaryLoops(cells []GridCell) [][][2]int {
+	if len(cells) == 0 {
+		return nil
 	}
-	hw := clampRange((maxX-minX)*0.5, FarmMinHalfW, FarmMaxHalfW)
-	hh := clampRange((maxZ-minZ)*0.5, FarmMinHalfH, FarmMaxHalfH)
-	cx := (minX + maxX) * 0.5
-	cz := (minZ + maxZ) * 0.5
-	// Quantize the seed inputs so the polygon is stable across tiny pointer
-	// jitter while a preview is being drawn.
-	qx := float32(math.Round(float64(cx)*4)) / 4
-	qz := float32(math.Round(float64(cz)*4)) / 4
-	qw := float32(math.Round(float64(hw)*4)) / 4
-	qh := float32(math.Round(float64(hh)*4)) / 4
-	return FarmSite{X: qx, Z: qz, HalfW: qw, HalfH: qh, Seed: siteHash(qx+qw, qz+qh, uint64(math.Float32bits(qw))<<32|uint64(math.Float32bits(qh)))}, true
+	outgoing := make(map[[2]int][][2]int, len(cells)*2)
+	add := func(x, z, dx, dz int) {
+		from := [2]int{x, z}
+		outgoing[from] = append(outgoing[from], [2]int{x + dx, z + dz})
+	}
+	set := make(map[GridCell]struct{}, len(cells))
+	for _, c := range cells {
+		set[c] = struct{}{}
+	}
+	sorted := normalizeCells(cells)
+	for _, c := range sorted {
+		if _, ok := set[GridCell{X: c.X, Z: c.Z - 1}]; !ok {
+			add(c.X, c.Z, 1, 0)
+		}
+		if _, ok := set[GridCell{X: c.X + 1, Z: c.Z}]; !ok {
+			add(c.X+1, c.Z, 0, 1)
+		}
+		if _, ok := set[GridCell{X: c.X, Z: c.Z + 1}]; !ok {
+			add(c.X+1, c.Z+1, -1, 0)
+		}
+		if _, ok := set[GridCell{X: c.X - 1, Z: c.Z}]; !ok {
+			add(c.X, c.Z+1, 0, -1)
+		}
+	}
+	var loops [][][2]int
+	for len(outgoing) > 0 {
+		// Start from the lexicographically smallest remaining vertex so the
+		// returned polygon start/orientation is deterministic across runs.
+		var start [2]int
+		first := true
+		for v := range outgoing {
+			if first || v[0] < start[0] || (v[0] == start[0] && v[1] < start[1]) {
+				start, first = v, false
+			}
+		}
+		loop := [][2]int{start}
+		cur := start
+		for {
+			outs := outgoing[cur]
+			if len(outs) == 0 {
+				break
+			}
+			next := outs[0]
+			if len(outs) == 1 {
+				delete(outgoing, cur)
+			} else {
+				outgoing[cur] = outs[1:]
+			}
+			if next == start {
+				break
+			}
+			loop = append(loop, next)
+			cur = next
+		}
+		if len(loop) >= 3 {
+			loops = append(loops, loop)
+		}
+	}
+	return loops
 }
 
-// FarmPolygon returns the irregular fenced boundary of f in world XZ. The
-// polygon stays inside the drawn bounds, cuts the corners at varying lengths
-// and pulls each vertex slightly inward for a hand-fenced parcel silhouette.
-func FarmPolygon(f FarmSite) []Vec2 {
-	hw, hh := f.HalfW, f.HalfH
-	if hw < FarmMinHalfW {
-		hw = FarmMinHalfW
+func polygonSignedAreaAbs(loop [][2]int) float64 {
+	var sum float64
+	for i := range loop {
+		j := (i + 1) % len(loop)
+		sum += float64(loop[i][0]*loop[j][1] - loop[j][0]*loop[i][1])
 	}
-	if hh < FarmMinHalfH {
-		hh = FarmMinHalfH
+	if sum < 0 {
+		sum = -sum
 	}
-	if hw > FarmMaxHalfW {
-		hw = FarmMaxHalfW
+	return sum
+}
+
+// FarmPolygonForCells returns the outer boundary of a painted farm footprint
+// in world XZ; the fence exactly follows the painted module region.
+func FarmPolygonForCells(cells []GridCell) []Vec2 {
+	loops := cellBoundaryLoops(cells)
+	if len(loops) == 0 {
+		return nil
 	}
-	if hh > FarmMaxHalfH {
-		hh = FarmMaxHalfH
+	best := loops[0]
+	bestArea := polygonSignedAreaAbs(best)
+	for _, l := range loops[1:] {
+		if a := polygonSignedAreaAbs(l); a > bestArea {
+			best, bestArea = l, a
+		}
 	}
-	r := newRNG(f.Seed ^ 0x6f726d73)
-	cut := func(span float32) float32 { return r.rangeFloat(0.09, 0.27) * span }
-	tl, tr := cut(2*hw), cut(2*hw)
-	rt, rb := cut(2*hh), cut(2*hh)
-	br, bl := cut(2*hw), cut(2*hw)
-	lb, lt := cut(2*hh), cut(2*hh)
-	pts := []Vec2{
-		{X: -hw + tl, Z: -hh},
-		{X: hw - tr, Z: -hh},
-		{X: hw, Z: -hh + rt},
-		{X: hw, Z: hh - rb},
-		{X: hw - br, Z: hh},
-		{X: -hw + bl, Z: hh},
-		{X: -hw, Z: hh - lb},
-		{X: -hw, Z: -hh + lt},
+	poly := make([]Vec2, len(best))
+	for i, v := range best {
+		poly[i] = Vec2{
+			X: float32(v[0]) * BuildingModule,
+			Z: float32(v[1]) * BuildingModule,
+		}
 	}
-	for i := range pts {
-		// Pull vertices toward the center by an irregular amount so edges are
-		// not parallel to the dragged box and no vertex leaves the bounds.
-		j := r.rangeFloat(0, 0.065)
-		pts[i].X -= pts[i].X * j
-		pts[i].Z -= pts[i].Z * j
-		pts[i].X += f.X
-		pts[i].Z += f.Z
-	}
-	return pts
+	return poly
 }
 
 // pointInPoly reports whether (x,z) lies inside the XZ polygon.
@@ -295,64 +344,25 @@ func polygonEdgeDistance(x, z float32, poly []Vec2) float32 {
 	return best
 }
 
-func (f *Field) bounds() (minX, minZ, maxX, maxZ float32) {
-	if len(f.Poly) > 0 {
-		minX, minZ = f.Poly[0].X, f.Poly[0].Z
-		maxX, maxZ = minX, minZ
-		for _, p := range f.Poly[1:] {
-			minX = min32(minX, p.X)
-			minZ = min32(minZ, p.Z)
-			maxX = max32(maxX, p.X)
-			maxZ = max32(maxZ, p.Z)
-		}
-		return
-	}
-	cs := float32(math.Cos(float64(f.Rot)))
-	sn := float32(math.Sin(float64(f.Rot)))
-	ex := abs32(cs)*f.HalfW + abs32(sn)*f.HalfH
-	ez := abs32(sn)*f.HalfW + abs32(cs)*f.HalfH
-	return f.Center.X - ex, f.Center.Z - ez, f.Center.X + ex, f.Center.Z + ez
-}
-
-// applySites resolves player-placed structures for a full generation. Site
-// farms are appended after the natural fields so natural generation stays
-// untouched and deterministic; buildings are pure overlays and do not clear
-// trees, roads, rocks or ground cover.
+// applySites resolves player-placed structures for a full generation.
 func (m *Map) applySites() {
-	s := m.Params.Sites
-	if s == nil {
-		return
-	}
-	m.applyBuildingSites(s)
-	for _, fs := range s.Farms {
-		hw := clampRange(fs.HalfW, FarmMinHalfW, FarmMaxHalfW)
-		hh := clampRange(fs.HalfH, FarmMinHalfH, FarmMaxHalfH)
-		fs.HalfW, fs.HalfH = hw, hh
-		m.Fields = append(m.Fields, Field{
-			Center: Vec2{X: fs.X, Z: fs.Z},
-			HalfW:  hw,
-			HalfH:  hh,
-			Kind:   0,
-			Seed:   fs.Seed,
-			Poly:   FarmPolygon(fs),
-		})
-	}
+	m.applyStructureSites(m.Params.Sites)
 }
 
-func (m *Map) applyBuildingSites(s *Sites) {
+func (m *Map) applyStructureSites(s *Sites) {
 	if s == nil {
 		return
 	}
-	for _, bs := range s.Buildings {
-		if len(bs.Cells) == 0 {
+	for _, ss := range s.Structures {
+		if len(ss.Cells) == 0 {
 			continue
 		}
-		m.Buildings = append(m.Buildings, m.resolveBuilding(bs))
+		m.Structures = append(m.Structures, m.resolveStructure(ss))
 	}
 }
 
-func (m *Map) resolveBuilding(bs BuildingSite) Building {
-	cells := normalizeCells(bs.Cells)
+func (m *Map) resolveStructure(ss StructureSite) Structure {
+	cells := normalizeCells(ss.Cells)
 	minX, maxX := cells[0].X, cells[0].X
 	minZ, maxZ := cells[0].Z, cells[0].Z
 	for _, c := range cells[1:] {
@@ -373,227 +383,406 @@ func (m *Map) resolveBuilding(bs BuildingSite) Building {
 	d := float32(maxZ-minZ+1) * BuildingModule
 	cx := (float32(minX) + float32(maxX+1)) * 0.5 * BuildingModule
 	cz := (float32(minZ) + float32(maxZ+1)) * 0.5 * BuildingModule
-	return Building{
+	st := Structure{
+		Kind:  ss.Kind,
 		Pos:   Vec3{X: cx, Y: m.HeightAt(cx, cz), Z: cz},
 		Cells: cells,
 		Width: w,
 		Depth: d,
-		Seed:  bs.Seed,
+		Seed:  ss.Seed,
 	}
+	if ss.Kind == StructureFarm {
+		st.Poly = FarmPolygonForCells(cells)
+	}
+	return st
 }
 
-// PlaceBuilding appends one cottage overlay to the live map without touching
-// any other layer. It only rejects footprints that overlap existing buildings,
-// are disconnected, or leave the map bounds; trees, trails, water and fields
-// may be covered.
-func (m *Map) PlaceBuilding(site BuildingSite) (Building, bool) {
-	if !m.CanPlaceBuilding(site) {
-		return Building{}, false
+func countStructures(structures []Structure, kind StructureKind) int {
+	n := 0
+	for i := range structures {
+		if structures[i].Kind == kind {
+			n++
+		}
 	}
-	b := m.resolveBuilding(site)
-	m.Buildings = append(m.Buildings, b)
-	m.Stats.Buildings = len(m.Buildings)
-	return b, true
+	return n
 }
 
-// BuildingKey hashes the placed building overlays (not Params.Sites) so the
-// renderer can refresh only cottage meshes/instances when a building is added.
-func (m *Map) BuildingKey() uint64 {
-	if len(m.Buildings) == 0 {
-		return 0
+// PlaceStructure appends one building or farm overlay to the live map without
+// touching any other generated layer. For farms it also paints wheat stripes
+// into the existing albedo pixels and returns the affected albedo tile indices
+// so the renderer can upload just those tiles. Natural props never reshuffle.
+func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
+	if !m.CanPlaceStructure(site) {
+		return Structure{}, nil, false
 	}
-	h := uint64(0xb1d1a9c3e5f7)
-	h = keyMix(h, uint64(len(m.Buildings)))
-	for i := range m.Buildings {
-		b := &m.Buildings[i]
-		h = keyFloat(h, b.Pos.X)
-		h = keyFloat(h, b.Pos.Y)
-		h = keyFloat(h, b.Pos.Z)
-		h = keyFloat(h, b.Width)
-		h = keyFloat(h, b.Depth)
-		h = keyFloat(h, b.Rot)
-		h = keyMix(h, b.Seed)
-		h = keyMix(h, uint64(len(b.Cells)))
-		for _, c := range b.Cells {
+	site.Cells = normalizeCells(site.Cells)
+	st := m.resolveStructure(site)
+	m.Structures = append(m.Structures, st)
+	var dirty []int
+	switch site.Kind {
+	case StructureCottage:
+		m.Stats.Buildings = countStructures(m.Structures, StructureCottage)
+	case StructureFarm:
+		m.Stats.Fields = len(m.Fields) + countStructures(m.Structures, StructureFarm)
+		dirty = m.paintFarmAlbedo(&m.Structures[len(m.Structures)-1])
+	}
+	return st, dirty, true
+}
+
+// StructureKey hashes overlays of one kind so renderers can rebuild only the
+// matching asset batch. Farm keys include the season for seasonal wheat colors.
+func (m *Map) StructureKey(kind StructureKind) uint64 {
+	h := uint64(0xb1d1a9c3e5f7) ^ uint64(kind)*0x9d3f
+	if kind == StructureFarm {
+		h = keyMix(h, uint64(m.Params.Season))
+	}
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		if st.Kind != kind {
+			continue
+		}
+		h = keyFloat(h, st.Pos.X)
+		h = keyFloat(h, st.Pos.Y)
+		h = keyFloat(h, st.Pos.Z)
+		h = keyFloat(h, st.Width)
+		h = keyFloat(h, st.Depth)
+		h = keyMix(h, st.Seed)
+		h = keyMix(h, uint64(len(st.Cells)))
+		for _, c := range st.Cells {
 			h = keyMix(h, uint64(uint32(c.X))<<32|uint64(uint32(c.Z)))
 		}
 	}
 	return h
 }
 
-// BuildingAt returns the placed building whose bounding box contains (x,z)
-// with the given margin in world units, or nil.
-func (m *Map) BuildingAt(x, z, margin float32) *Building {
-	for i := range m.Buildings {
-		b := &m.Buildings[i]
-		dx, dz := x-b.Pos.X, z-b.Pos.Z
-		c := float32(math.Cos(float64(b.Rot)))
-		s := float32(math.Sin(float64(b.Rot)))
-		lx := dx*c + dz*s
-		lz := -dx*s + dz*c
-		if abs32(lx) <= b.Width*0.5+margin && abs32(lz) <= b.Depth*0.5+margin {
-			return b
-		}
-	}
-	return nil
-}
-
 // CellInMap reports whether a module cell lies completely inside the map.
 func CellInMap(c GridCell) bool { return cellFullyInMap(c) }
 
-// CellOccupied reports whether any placed building already uses cell c.
-func (m *Map) CellOccupied(c GridCell) bool {
-	for i := range m.Buildings {
-		for _, bc := range m.Buildings[i].Cells {
+func cellSamplePoints(c GridCell) [5][2]float32 {
+	x0 := float32(c.X) * BuildingModule
+	z0 := float32(c.Z) * BuildingModule
+	const inset = float32(0.12)
+	const m = BuildingModule
+	lo, hi := inset*m, (1-inset)*m
+	mid := m * 0.5
+	return [5][2]float32{
+		{x0 + mid, z0 + mid},
+		{x0 + lo, z0 + lo},
+		{x0 + hi, z0 + lo},
+		{x0 + hi, z0 + hi},
+		{x0 + lo, z0 + hi},
+	}
+}
+
+// cellDry reports whether the whole module cell is safely above the local
+// water surface (sampled at the center and four inset corners).
+func (m *Map) cellDry(c GridCell) bool {
+	const clearance = float32(0.10)
+	for _, p := range cellSamplePoints(c) {
+		if m.HeightAt(p[0], p[1]) < m.WaterAt(p[0], p[1])+clearance {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Map) cottageCells() map[GridCell]struct{} {
+	out := make(map[GridCell]struct{})
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		if st.Kind != StructureCottage {
+			continue
+		}
+		for _, c := range st.Cells {
+			out[c] = struct{}{}
+		}
+	}
+	return out
+}
+
+func (m *Map) farmCells() map[GridCell]struct{} {
+	out := make(map[GridCell]struct{})
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		if st.Kind != StructureFarm {
+			continue
+		}
+		for _, c := range st.Cells {
+			out[c] = struct{}{}
+		}
+	}
+	return out
+}
+
+// CellBuildable reports whether a cell may be painted for a cottage: inside
+// the map, dry, and not occupied by another cottage.
+func (m *Map) CellBuildable(c GridCell) bool {
+	if !cellFullyInMap(c) || !m.cellDry(c) {
+		return false
+	}
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		if st.Kind != StructureCottage {
+			continue
+		}
+		for _, bc := range st.Cells {
 			if bc == c {
-				return true
+				return false
 			}
+		}
+	}
+	return true
+}
+
+func (m *Map) farmObstacleMaps() (natural, buildings, farms map[GridCell]struct{}) {
+	natural = make(map[GridCell]struct{}, len(m.Trees)+len(m.Bushes)+len(m.Rocks))
+	for i := range m.Trees {
+		t := &m.Trees[i]
+		natural[BuildingCellAt(t.Pos.X, t.Pos.Z)] = struct{}{}
+	}
+	for i := range m.Bushes {
+		b := &m.Bushes[i]
+		natural[BuildingCellAt(b.Pos.X, b.Pos.Z)] = struct{}{}
+	}
+	for i := range m.Rocks {
+		rk := &m.Rocks[i]
+		natural[BuildingCellAt(rk.Pos.X, rk.Pos.Z)] = struct{}{}
+	}
+	buildings = make(map[GridCell]struct{}, 16)
+	farms = make(map[GridCell]struct{}, 16)
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		switch st.Kind {
+		case StructureCottage:
+			for _, c := range st.Cells {
+				buildings[c] = struct{}{}
+			}
+		case StructureFarm:
+			for _, c := range st.Cells {
+				farms[c] = struct{}{}
+			}
+		}
+	}
+	return
+}
+
+func (m *Map) cellFarmBlocked(c GridCell, natural, buildings, farms map[GridCell]struct{}) bool {
+	if !cellFullyInMap(c) || !m.cellDry(c) {
+		return true
+	}
+	if _, ok := natural[c]; ok {
+		return true
+	}
+	if _, ok := buildings[c]; ok {
+		return true
+	}
+	if _, ok := farms[c]; ok {
+		return true
+	}
+	x, z := BuildingCellCenter(c)
+	if m.SampleGrid(m.Slope, x, z) > 1.25 {
+		return true
+	}
+	for _, p := range cellSamplePoints(c) {
+		if m.PathDistance(p[0], p[1]) < 0.85 {
+			return true
+		}
+		if m.FieldAt(p[0], p[1], 0.06) != nil {
+			return true
 		}
 	}
 	return false
 }
 
-// CanPlaceBuilding reports whether the painted module cells form a connected
-// footprint inside the map without overlapping an existing building. Trees,
-// trails, water, rocks and fields do not block a cottage.
-func (m *Map) CanPlaceBuilding(site BuildingSite) bool {
-	cells := normalizeCells(site.Cells)
-	if len(cells) < BuildingMinCells || len(cells) > BuildingMaxCells || !cellsConnected(cells) {
+// CellFarmable reports whether one cell can be painted as farmland: dry, clear
+// of trees/bushes/rocks, cottages, existing fields/farms, and off trails.
+func (m *Map) CellFarmable(c GridCell) bool {
+	natural, buildings, farms := m.farmObstacleMaps()
+	return !m.cellFarmBlocked(c, natural, buildings, farms)
+}
+
+// CellPlaceable reports whether a single cell can be painted for kind.
+func (m *Map) CellPlaceable(c GridCell, kind StructureKind) bool {
+	if kind == StructureFarm {
+		return m.CellFarmable(c)
+	}
+	return m.CellBuildable(c)
+}
+
+func (m *Map) canPlaceCottage(cells []GridCell) bool {
+	if len(cells) < CottageMinCells || len(cells) > CottageMaxCells || !cellsConnected(cells) {
 		return false
 	}
 	for _, c := range cells {
-		if !cellFullyInMap(c) {
-			return false
-		}
-	}
-	if len(m.Buildings) == 0 {
-		return true
-	}
-	occupied := make(map[GridCell]struct{})
-	for i := range m.Buildings {
-		for _, c := range m.Buildings[i].Cells {
-			occupied[c] = struct{}{}
-		}
-	}
-	for _, c := range cells {
-		if _, used := occupied[c]; used {
+		if !m.CellBuildable(c) {
 			return false
 		}
 	}
 	return true
 }
 
-// CanPlaceFarm reports whether the farm polygon fits on dry, gentle ground of
-// m without overlapping existing fields, buildings or trails.
-func (m *Map) CanPlaceFarm(site FarmSite) bool {
-	if site.HalfW < FarmMinHalfW || site.HalfH < FarmMinHalfH ||
-		site.HalfW > FarmMaxHalfW || site.HalfH > FarmMaxHalfH {
+func (m *Map) canPlaceFarm(cells []GridCell) bool {
+	if len(cells) < FarmMinCells || len(cells) > FarmMaxCells || !cellsConnected(cells) {
 		return false
 	}
-	poly := FarmPolygon(site)
-	limit := float32(WorldHalf * 0.90)
-	minX, minZ, maxX, maxZ := site.X-site.HalfW, site.Z-site.HalfH, site.X+site.HalfW, site.Z+site.HalfH
-	if minX < -limit || maxX > limit || minZ < -limit || maxZ > limit {
-		return false
+	natural, buildings, farms := m.farmObstacleMaps()
+	for _, c := range cells {
+		if m.cellFarmBlocked(c, natural, buildings, farms) {
+			return false
+		}
 	}
-	check := func(x, z float32) bool {
-		h := m.HeightAt(x, z)
-		if h < m.WaterAt(x, z)+0.16 {
-			return false
-		}
-		if m.SampleGrid(m.Slope, x, z) > 1.12 {
-			return false
-		}
-		if m.BuildingAt(x, z, 0.45) != nil {
-			return false
-		}
-		if m.FieldAt(x, z, 0.28) != nil {
-			return false
-		}
-		if m.PathDistance(x, z) < 0.85 {
-			return false
-		}
-		return true
+	return true
+}
+
+// CanPlaceStructure dispatches placement validation by structure kind.
+func (m *Map) CanPlaceStructure(site StructureSite) bool {
+	cells := normalizeCells(site.Cells)
+	switch site.Kind {
+	case StructureFarm:
+		return m.canPlaceFarm(cells)
+	default:
+		return m.canPlaceCottage(cells)
 	}
-	j := len(poly) - 1
-	for i := range poly {
-		if !check(poly[i].X, poly[i].Z) {
-			return false
-		}
-		mx, mz := (poly[i].X+poly[j].X)*0.5, (poly[i].Z+poly[j].Z)*0.5
-		if !check(mx, mz) {
-			return false
-		}
-		j = i
+}
+
+// paintFarmAlbedo overlays wheat stripes for farm st onto the existing albedo
+// pixels inside its polygon, returning affected tile indices.
+func (m *Map) paintFarmAlbedo(st *Structure) []int {
+	size := m.AlbedoResolution()
+	if size <= 0 || len(m.Albedo) != size*size*4 || len(st.Poly) < 3 {
+		return nil
 	}
-	// Coarse interior grid catches trails/fields/buildings inside the polygon
-	// that do not touch a vertex or edge midpoint.
-	const step = float32(1.6)
-	for gz := minZ + step*0.5; gz < maxZ; gz += step {
-		for gx := minX + step*0.5; gx < maxX; gx += step {
-			if !pointInPoly(gx, gz, poly) {
+	seed := m.Params.Seed
+	cWheat, cWheat2 := fieldWheatColors(m.Params.Season)
+	minX, minZ, maxX, maxZ := polyBounds(st.Poly)
+	px0 := int((minX+WorldHalf)/WorldSize*float32(size)) - 1
+	px1 := int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
+	pz0 := int((minZ+WorldHalf)/WorldSize*float32(size)) - 1
+	pz1 := int((maxZ+WorldHalf)/WorldSize*float32(size)) + 1
+	if px0 < 0 {
+		px0 = 0
+	}
+	if pz0 < 0 {
+		pz0 = 0
+	}
+	if px1 >= size {
+		px1 = size - 1
+	}
+	if pz1 >= size {
+		pz1 = size - 1
+	}
+	grid := AlbedoTileGrid
+	if size%grid != 0 {
+		grid = 1
+	}
+	tilePx := size / grid
+	if tilePx < 1 {
+		tilePx = 1
+	}
+	dirty := make(map[int]struct{})
+	for py := pz0; py <= pz1; py++ {
+		v := (float32(py)+0.5)/float32(size)*2 - 1
+		z := v * WorldHalf
+		for px := px0; px <= px1; px++ {
+			u := (float32(px)+0.5)/float32(size)*2 - 1
+			x := u * WorldHalf
+			if !pointInPoly(x, z, st.Poly) {
 				continue
 			}
-			if !check(gx, gz) {
-				return false
+			dist := polygonEdgeDistance(x, z, st.Poly)
+			fade := 0.52 + 0.48*smoothstep(0, 0.32, dist)
+			lx, lz := x-st.Pos.X, z-st.Pos.Z
+			nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
+			s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.1+lz*0.35)*3.4)))
+			fc := mixRGB(cWheat, cWheat2, s*0.8+0.1*(nFine-0.5))
+			furrow := float32(math.Abs(math.Sin(float64((lx*1.1 + lz*0.35) * 5.2))))
+			if furrow < 0.22 {
+				fc = rgb{r: fc.r * 0.88, g: fc.g * 0.86, b: fc.b * 0.80}
 			}
+			i := (py*size + px) * 4
+			baseCol := rgb{float32(m.Albedo[i]) / 255, float32(m.Albedo[i+1]) / 255, float32(m.Albedo[i+2]) / 255}
+			out := mixRGB(baseCol, fc, fade*0.93)
+			m.Albedo[i] = colorByte(out.r)
+			m.Albedo[i+1] = colorByte(out.g)
+			m.Albedo[i+2] = colorByte(out.b)
+			m.Albedo[i+3] = 0
+			tx, ty := px/tilePx, py/tilePx
+			if tx >= grid {
+				tx = grid - 1
+			}
+			if ty >= grid {
+				ty = grid - 1
+			}
+			dirty[ty*grid+tx] = struct{}{}
 		}
 	}
-	// Reject any building whose center sits inside the polygon (covered by the
-	// interior grid only at larger footprints).
-	for i := range m.Buildings {
-		if pointInPoly(m.Buildings[i].Pos.X, m.Buildings[i].Pos.Z, poly) {
-			return false
-		}
+	tiles := make([]int, 0, len(dirty))
+	for ti := range dirty {
+		tiles = append(tiles, ti)
 	}
-	return true
+	sort.Ints(tiles)
+	return tiles
 }
 
-// placeSiteFarms adds golden wheat-stalk instances inside player-drawn farms.
-// The ground albedo is painted by renderAlbedo; these stalks give the field
-// silhouette and wind motion when seen from the side.
-func (m *Map) placeSiteFarms() {
-	p := m.Params
+func polyBounds(poly []Vec2) (minX, minZ, maxX, maxZ float32) {
+	minX, minZ = poly[0].X, poly[0].Z
+	maxX, maxZ = minX, minZ
+	for _, p := range poly[1:] {
+		if p.X < minX {
+			minX = p.X
+		}
+		if p.X > maxX {
+			maxX = p.X
+		}
+		if p.Z < minZ {
+			minZ = p.Z
+		}
+		if p.Z > maxZ {
+			maxZ = p.Z
+		}
+	}
+	return
+}
+
+// FarmWheat returns deterministic golden wheat-stalk instances inside a farm
+// structure. The renderer draws them as a separate instanced batch.
+func (m *Map) FarmWheat(st *Structure) []Tuft {
+	if st == nil || st.Kind != StructureFarm || len(st.Poly) < 3 {
+		return nil
+	}
 	colors := []uint32{0xe8b94f, 0xf2cb68, 0xd9a94b, 0xedc25b, 0xdca843}
-	switch p.Season {
+	switch m.Params.Season {
 	case SeasonEarlyWinter:
 		colors = []uint32{0xc9b27a, 0xb8a36e, 0xd6c08a, 0xc2ad76}
 	case SeasonDeepWinter:
 		colors = []uint32{0xe8e4d5, 0xdcd7c6, 0xf0ece0, 0xe2ddcc}
 	}
+	var out []Tuft
 	const step = float32(0.68)
-	for fi := range m.Fields {
-		f := &m.Fields[fi]
-		if len(f.Poly) == 0 || f.Kind != 0 {
-			continue
-		}
-		r := newRNG(f.Seed ^ 0x57841c)
-		minX, minZ, maxX, maxZ := f.bounds()
-		for gz := minZ + 0.28; gz <= maxZ-0.24; gz += step {
-			if m.aborted() {
-				return
+	r := newRNG(st.Seed ^ 0x57841c)
+	minX, minZ, maxX, maxZ := polyBounds(st.Poly)
+	for gz := minZ + 0.28; gz <= maxZ-0.24; gz += step {
+		for gx := minX + 0.28; gx <= maxX-0.24; gx += step {
+			x := gx + r.rangeFloat(-step*0.34, step*0.34)
+			z := gz + r.rangeFloat(-step*0.34, step*0.34)
+			if !pointInPoly(x, z, st.Poly) || polygonEdgeDistance(x, z, st.Poly) < 0.34 {
+				continue
 			}
-			for gx := minX + 0.28; gx <= maxX-0.24; gx += step {
-				x := gx + r.rangeFloat(-step*0.34, step*0.34)
-				z := gz + r.rangeFloat(-step*0.34, step*0.34)
-				if !pointInPoly(x, z, f.Poly) || polygonEdgeDistance(x, z, f.Poly) < 0.34 {
-					continue
-				}
-				if m.PathDistance(x, z) < 0.6 {
-					continue
-				}
-				y := m.HeightAt(x, z)
-				if y < m.WaterAt(x, z)+0.05 {
-					continue
-				}
-				m.Tufts = append(m.Tufts, Tuft{
-					Pos:   Vec3{X: x, Y: y, Z: z},
-					Scale: r.rangeFloat(0.72, 1.08),
-					RotY:  r.rangeFloat(0, 2*math.Pi),
-					Kind:  2,
-					Color: pickColor(&r, colors...),
-				})
+			if m.PathDistance(x, z) < 0.6 {
+				continue
 			}
+			y := m.HeightAt(x, z)
+			if y < m.WaterAt(x, z)+0.05 {
+				continue
+			}
+			out = append(out, Tuft{
+				Pos:   Vec3{X: x, Y: y, Z: z},
+				Scale: r.rangeFloat(0.72, 1.08),
+				RotY:  r.rangeFloat(0, 2*math.Pi),
+				Kind:  2,
+				Color: pickColor(&r, colors...),
+			})
 		}
 	}
+	return out
 }

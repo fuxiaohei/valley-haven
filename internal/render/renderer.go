@@ -81,7 +81,8 @@ type mapResources struct {
 	waterBG     *gpu.BindGroup
 	instances   []*render3d.InstanceBuffer
 	instCounts  []uint32
-	custom      []*customProp // farm fences tied to generated fields
+	custom      []*customProp // farm fences + wheat stalk batches
+	farmKey     uint64
 	shadows     *render3d.InstanceBuffer
 	shadowCount uint32
 	// Building overlays are isolated so adding a cottage can rebuild just
@@ -672,10 +673,6 @@ func clearInstances(res *mapResources) {
 	}
 	res.instances = nil
 	res.instCounts = nil
-	for _, c := range res.custom {
-		c.close()
-	}
-	res.custom = nil
 	if res.shadows != nil {
 		_ = res.shadows.Close()
 		res.shadows = nil
@@ -839,23 +836,43 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		res.instCounts[i] = uint32(n)
 	}
 
-	// Player-placed farm fences: each polygon becomes one world-space mesh.
+	return firstErr
+}
+
+func clearFarmResources(res *mapResources) {
+	for _, c := range res.custom {
+		c.close()
+	}
+	res.custom = nil
+}
+
+// uploadFarmResources rebuilds only the farm overlay batches (fence meshes and
+// instanced wheat stalks) from custom Fields. Natural prop instance buffers
+// stay untouched so placing a farm never rearranges trees, rocks or ground cover.
+func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	clearFarmResources(res)
+	var firstErr error
+	setErr := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	white := assets.LinearInstanceColor([3]float32{1, 1, 1})
 	structureMaterial := math3d.Vec4{Z: 1} // stone flag: snow caps in deep winter
-	for fi := range m.Fields {
-		f := &m.Fields[fi]
-		if len(f.Poly) == 0 {
+	for fi := range m.Structures {
+		st := &m.Structures[fi]
+		if st.Kind != mapgen.StructureFarm || len(st.Poly) == 0 {
 			continue
 		}
-		poly := make([][2]float32, len(f.Poly))
-		for i, p := range f.Poly {
+		poly := make([][2]float32, len(st.Poly))
+		for i, p := range st.Poly {
 			poly[i] = [2]float32{p.X, p.Z}
 		}
 		mesh := assets.FenceMesh(poly, m.HeightAt)
 		if len(mesh.Vertices) == 0 || len(mesh.Indices) == 0 {
 			continue
 		}
-		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.fence_%d", fi), mesh,
+		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.farm_fence_%d", fi), mesh,
 			[]math3d.Mat4{math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})},
 			[]core.Color{white}, []math3d.Vec4{structureMaterial})
 		if err != nil {
@@ -864,13 +881,41 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		}
 		res.custom = append(res.custom, cp)
 	}
+	// Farm wheat stalks are drawn as their own instanced batch using StalkMesh
+	// with wind enabled; natural ground cover stays in its original buffers.
+	var transforms []math3d.Mat4
+	var colors []core.Color
+	var materials []math3d.Vec4
+	for fi := range m.Structures {
+		st := &m.Structures[fi]
+		if st.Kind != mapgen.StructureFarm {
+			continue
+		}
+		for _, tf := range m.FarmWheat(st) {
+			q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), tf.RotY)
+			transforms = append(transforms, math3d.TRS(
+				math3d.Vec3{X: tf.Pos.X, Y: tf.Pos.Y, Z: tf.Pos.Z}, q,
+				math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}))
+			colors = append(colors, assets.LinearInstanceColor(tf.Color))
+			materials = append(materials, math3d.Vec4{Y: 1})
+		}
+	}
+	if len(transforms) > 0 {
+		cp, err := uploadCustomProp(r.cx, dev, "valley.farm_wheat", assets.StalkMesh(), transforms, colors, materials)
+		if err != nil {
+			setErr(err)
+		} else {
+			res.custom = append(res.custom, cp)
+		}
+	}
+	res.farmKey = m.StructureKey(mapgen.StructureFarm)
 	return firstErr
 }
 
 // buildingLocalCells converts a building's absolute grid cells to the
 // footprint-local 0-based cell list and a stable shape key shared by every
 // cottage with the same polyomino outline.
-func buildingLocalCells(b *mapgen.Building) ([][2]int, string) {
+func buildingLocalCells(b *mapgen.Structure) ([][2]int, string) {
 	if len(b.Cells) == 0 {
 		return nil, ""
 	}
@@ -894,8 +939,8 @@ func buildingLocalCells(b *mapgen.Building) ([][2]int, string) {
 }
 
 // uploadBuildingResources rebuilds only the cottage mesh groups, their
-// instances and their shadow buffer from m.Buildings. Terrain, textures,
-// natural props and fences stay untouched so incremental placement is cheap.
+// instances and their shadow buffer from cottage Structures. Terrain, textures,
+// natural props and farm overlays stay untouched so placement is cheap.
 func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
 	clearBuildingResources(res)
 	type cottageGroup struct {
@@ -909,13 +954,16 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		group *cottageGroup
 	}
 	var groups []cottageOrder
-	byKey := make(map[string]*cottageGroup, len(m.Buildings))
+	byKey := make(map[string]*cottageGroup, len(m.Structures))
 	white := assets.LinearInstanceColor([3]float32{1, 1, 1})
 	structureMaterial := math3d.Vec4{Z: 1}
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
-	for i := range m.Buildings {
-		b := &m.Buildings[i]
+	for i := range m.Structures {
+		b := &m.Structures[i]
+		if b.Kind != mapgen.StructureCottage {
+			continue
+		}
 		cells, key := buildingLocalCells(b)
 		if len(cells) == 0 {
 			continue
@@ -977,7 +1025,7 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 			res.buildingShadowCount = uint32(len(shadowTransforms))
 		}
 	}
-	res.buildingKey = m.BuildingKey()
+	res.buildingKey = m.StructureKey(mapgen.StructureCottage)
 	return firstErr
 }
 
@@ -1082,13 +1130,22 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 		rebuilt = true
 	}
 	buildings := false
-	if r.current.buildingKey != m.BuildingKey() {
+	if r.current.buildingKey != m.StructureKey(mapgen.StructureCottage) {
 		if err := r.uploadBuildingResources(dev, m, &r.current); err != nil {
 			r.lastErr = err
 			log.Printf("map building update failed: rev=%d %v", rev, err)
 			return false
 		}
 		buildings = true
+	}
+	farms := false
+	if r.current.farmKey != m.StructureKey(mapgen.StructureFarm) {
+		if err := r.uploadFarmResources(dev, m, &r.current); err != nil {
+			r.lastErr = err
+			log.Printf("map farm update failed: rev=%d %v", rev, err)
+			return false
+		}
+		farms = true
 	}
 	r.current.params = m.Params
 	r.current.season = m.Params.Season
@@ -1098,8 +1155,8 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 	r.current.rev = rev
 	r.uploadedRev = rev
 	r.uploadCount++
-	log.Printf("map updated: rev=%d textures=%v instances=%v buildings=%v albedo=%d upload=%s",
-		rev, textures, rebuilt, buildings, m.AlbedoResolution(), time.Since(start).Round(time.Millisecond))
+	log.Printf("map updated: rev=%d textures=%v instances=%v buildings=%v farms=%v albedo=%d upload=%s",
+		rev, textures, rebuilt, buildings, farms, m.AlbedoResolution(), time.Since(start).Round(time.Millisecond))
 	return true
 }
 
@@ -1157,6 +1214,9 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		setErr(err)
 	}
 	if err := r.uploadBuildingResources(dev, m, res); err != nil {
+		setErr(err)
+	}
+	if err := r.uploadFarmResources(dev, m, res); err != nil {
 		setErr(err)
 	}
 

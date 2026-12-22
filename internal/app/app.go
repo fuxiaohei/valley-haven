@@ -226,22 +226,21 @@ type valleyApp struct {
 	fpsElapsed time.Duration
 	fpsValue   int
 
-	// Player placement modes: bottom-toolbar building/farm brushes draw a
-	// world-space range on the terrain and append immutable Sites snapshots.
-	placeTool       placeTool
-	placeTick       *core.Signal[uint64]
-	selectionActive bool
-	selStart        mapgen.Vec2
-	selCur          mapgen.Vec2
-	placeError      string
+	// Player placement mode: one shared tile-painting tool whose active kind
+	// selects the cottage or farm asset/validation. Sites snapshots stay immutable.
+	placeActive bool
+	placeKind   mapgen.StructureKind
+	placeTick   *core.Signal[uint64]
+	placeError  string
 
-	// Irregular tile-painted cottage footprint: hover cursor tile plus the
-	// connected cells painted while holding the left mouse button.
+	// Irregular tile-painted footprint (building or farm): hover cursor tile
+	// plus the connected cells painted while holding the left mouse button.
 	hoverCell        mapgen.GridCell
 	hoverCellActive  bool
 	hoverCellBlocked bool
 	paintActive      bool
 	paintCells       map[mapgen.GridCell]struct{}
+	paintBlocked     map[mapgen.GridCell]bool
 	paintLastCell    mapgen.GridCell
 
 	// View and input state.
@@ -880,7 +879,7 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 			a.toggleHUD()
 		}
 		if slices.Contains(pressed, "escape") {
-			if a.placeTool != placeNone || a.selectionActive {
+			if a.placeActive || a.paintActive {
 				a.cancelPlaceTool()
 			} else if a.panel.GetUntracked() != panelNone {
 				a.showPanel(panelNone)
@@ -1058,16 +1057,10 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 		a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
 		return
 	}
-	if a.placeTool == placeBuilding && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {
-		a.updateBuildingHover(ev.Position)
+	if a.placeActive && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {
+		a.updatePlaceHover(ev.Position)
 		if a.hoverCellActive {
-			a.startBuildingPaint(a.hoverCell)
-			return
-		}
-	}
-	if a.placeTool == placeFarm && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {
-		a.dragButton = ev.Button
-		if a.beginPlacement(ev.Position) {
+			a.startPaint(a.hoverCell)
 			return
 		}
 	}
@@ -1078,16 +1071,10 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 }
 
 func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
-	if a.placeTool == placeBuilding && !a.dragging && !a.selectionActive {
-		a.updateBuildingHover(ev.Position)
+	if a.placeActive && !a.dragging {
+		a.updatePlaceHover(ev.Position)
 		if a.paintActive && ev.PressedButton == core.MouseButtonLeft && a.hoverCellActive {
 			a.paintToCell(a.hoverCell)
-		}
-		return
-	}
-	if a.selectionActive {
-		if ev.PressedButton == core.MouseButtonLeft {
-			a.updatePlacement(ev.Position)
 		}
 		return
 	}
@@ -1115,14 +1102,7 @@ func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
 func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
 	if a.paintActive {
 		if ev.Button == core.MouseButtonLeft {
-			a.finishBuildingPaint()
-		}
-		return
-	}
-	if a.selectionActive {
-		if ev.Button == core.MouseButtonLeft {
-			a.commitPlacement()
-			a.dragging = false
+			a.finishPaint()
 		}
 		return
 	}
