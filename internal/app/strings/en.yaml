@@ -40,11 +40,10 @@ strings:
   hint.pan: Drag or use WASD to pan
   hint.orbit: Right-drag or use Q / E to orbit
   hint.zoom: Scroll or pinch to zoom
-  hint.placeBuilding: Move to highlight a tile, drag to paint connected tiles, release to build
+  hint.placeBuilding: 2×2 brush · Paint or outline a yard, release to build
   hint.placeBuildingBlocked: Selected tiles cover water or another building
-  hint.placeBuildingTooSmall: Select at least 2 connected tiles
-  hint.placeFarm: Move to highlight a tile, drag to paint connected farmland, release to plant
+  hint.placeTooLarge: Plot too large. Try a smaller area.
+  hint.placeFarm: 2×2 brush · Paint or outline a field, release to plant
   hint.placeFarmBlocked: Farmland needs dry ground and cannot cover trees, bushes, rocks, buildings or other farms
-  hint.placeFarmTooSmall: Select at least 2 connected tiles
   hint.placeInvalid: Needs flat dry ground clear of buildings
   gpu.unsupported: This device has no GPU the 3D view can draw with.

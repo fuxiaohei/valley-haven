@@ -40,11 +40,10 @@ strings:
   hint.pan: 拖动或使用 WASD 平移
   hint.orbit: 右键拖动或按 Q / E 旋转
   hint.zoom: 滚轮或双指捏合缩放
-  hint.placeBuilding: 移动光标高亮方块，按住左键涂选相连区域，松开生成
+  hint.placeBuilding: 2×2 笔刷 · 拖动涂选或圈出院子，松开建造
   hint.placeBuildingBlocked: 选中的方块压到了水域或已有建筑
-  hint.placeBuildingTooSmall: 至少涂选 2 个相连方块
-  hint.placeFarm: 移动光标高亮方块，按住左键涂选相连农田，松开生成
+  hint.placeTooLarge: 选区过大，请缩小范围重新涂选
+  hint.placeFarm: 2×2 笔刷 · 拖动涂选或圈出农田，松开种植
   hint.placeFarmBlocked: 农田需要干燥陆地，且不能盖住树木、灌木、岩石、建筑或已有农田
-  hint.placeFarmTooSmall: 至少涂选 2 个相连方块
   hint.placeInvalid: 需要平坦的干燥陆地，且不能压到建筑
   gpu.unsupported: 此设备没有可绘制 3D 视图的 GPU。

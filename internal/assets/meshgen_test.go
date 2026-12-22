@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"math"
 	"testing"
+
+	"valleyhaven/internal/mapgen"
 )
 
 func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
@@ -16,14 +18,10 @@ func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
 		"flower":    func() []*PropMesh { return []*PropMesh{FlowerMesh()} },
 		"stalk":     func() []*PropMesh { return []*PropMesh{StalkMesh()} },
 		"cottage": func() []*PropMesh {
-			rect := [][2]int{{0, 0}, {1, 0}, {2, 0}, {3, 0}, {0, 1}, {1, 1}, {2, 1}, {3, 1}, {0, 2}, {1, 2}, {2, 2}, {3, 2}}
-			curved := [][2]float32{{-2.8, -1.4}, {-1.8, -2.1}, {1.2, -2.2}, {2.7, -1.2}, {3.0, 0.2}, {2.2, 1.9}, {-1.5, 2.1}, {-2.9, 0.9}}
-			return []*PropMesh{
-				CottageMeshCells(rect),
-				CottageMeshCells([][2]int{{0, 0}, {1, 0}, {2, 0}, {0, 1}, {0, 2}, {1, 2}}),
-				CottageMeshCells([][2]int{{0, 0}, {1, 0}}),
-				CottageMeshCellsBoundary(rect, curved),
-			}
+			st := mapgen.Structure{Poly: []mapgen.Vec2{{X: -3, Z: -2}, {X: 3, Z: -2}, {X: 3, Z: 2}, {X: -3, Z: 2}}, Huts: []mapgen.Cottage{{Right: mapgen.Vec2{X: 1}, Width: 4, Depth: 2.36, Seed: 43}}}
+			mesh := &PropMesh{}
+			AppendYard(mesh, &st, func(x, z float32) float32 { return x * 0.04 })
+			return []*PropMesh{mesh}
 		},
 		"fence": func() []*PropMesh {
 			poly := [][2]float32{{-4, -3}, {4, -3}, {5, 0}, {3.5, 3}, {-4, 3}, {-4.8, 0}}

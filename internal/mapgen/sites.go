@@ -84,7 +84,7 @@ func (o BoundaryOptions) normalized() BoundaryOptions {
 func (k StructureKind) DefaultBoundary() BoundaryOptions {
 	switch k {
 	case StructureCottage, StructureFarm:
-		return BoundaryOptions{Smooth: true, Organic: true}
+		return BoundaryOptions{Smooth: true, Organic: true, CornerCuts: 3, Simplify: 0.015}
 	default:
 		return BoundaryOptions{}
 	}
@@ -119,7 +119,7 @@ func (s *Sites) WithStructure(site StructureSite) *Sites {
 
 // Structure is one resolved structure in a generated map. Pos is the center of
 // the footprint bounding box at ground height; Width/Depth are bbox extents;
-// Poly holds the outer boundary for farms (nil for cottages).
+// Poly is the world-space rim shared by preview, fences and crops.
 type Structure struct {
 	Kind         StructureKind
 	Pos          Vec3
@@ -129,6 +129,7 @@ type Structure struct {
 	Seed         uint64
 	Boundary     BoundaryOptions
 	Poly         []Vec2
+	Huts         []Cottage // roof footprints inside a fenced residential plot
 }
 
 // hashStructureSites fingerprints one structure kind for cache checks.
@@ -354,8 +355,8 @@ func polygonSignedAreaAbs(loop [][2]int) float64 {
 }
 
 // StructurePolygonForCells turns a painted cell mask into a boundary polygon.
-// With opts.Smooth it applies Chaikin corner cutting, an optional deterministic
-// organic wave and RDP simplification (diagonal/curved turns); without Smooth it
+// With opts.Smooth it relaxes the staircase, bends long runs, then samples
+// a closed spline and simplifies it. Without Smooth it
 // returns the exact 90-degree union outline.
 func StructurePolygonForCells(cells []GridCell, opts BoundaryOptions) []Vec2 {
 	loops := cellBoundaryLoops(cells)
@@ -381,11 +382,11 @@ func StructurePolygonForCells(cells []GridCell, opts BoundaryOptions) []Vec2 {
 	}
 	opts = opts.normalized()
 	pts := raw
+	if opts.Organic {
+		pts = organicRim(raw)
+	}
 	for i := 0; i < opts.CornerCuts; i++ {
 		pts = chaikinClosed(pts)
-	}
-	if opts.Organic {
-		pts = organicWave(pts, hashCells(normalizeCells(cells)))
 	}
 	out := rdpClosed(pts, opts.Simplify)
 	if len(out) < 4 {
@@ -416,69 +417,29 @@ func chaikinClosed(pts []Vec2) []Vec2 {
 	return out
 }
 
-// organicWave displaces a dense closed polygon along its normals using two
-// low-frequency sine harmonics seeded by the painted cells. The amplitude is
-// small (a few centimeters) so tight concave corners never self-intersect.
-func organicWave(pts []Vec2, seed uint64) []Vec2 {
-	n := len(pts)
-	if n < 3 {
-		return pts
-	}
-	// Signed area to pick a consistent outward normal.
-	var area float64
-	for i := 0; i < n; i++ {
-		j := (i + 1) % n
-		area += float64(pts[i].X*pts[j].Z - pts[j].X*pts[i].Z)
-	}
-	sign := float32(1)
-	if area > 0 {
-		sign = -1
-	}
-	// Cumulative arc length parameterization.
-	total := float32(0)
-	segLen := make([]float32, n)
-	for i := 0; i < n; i++ {
-		a, b := pts[i], pts[(i+1)%n]
-		dx, dz := b.X-a.X, b.Z-a.Z
-		segLen[i] = float32(math.Sqrt(float64(dx*dx + dz*dz)))
-		total += segLen[i]
-	}
-	if total < 1e-4 {
-		return pts
-	}
-	phase1 := float32(hashCellsSeed(seed, 0x11)) * 2 * math.Pi
-	phase2 := float32(hashCellsSeed(seed, 0x77)) * 2 * math.Pi
+// organicRim operates on uniformly spaced grid vertices, before subdivision.
+// Relax stair steps into diagonals. Bow straight runs inward with a continuous
+// world-space field: extending a stroke won't change the phase on old edges.
+// The outer rim is wound with the selected cells on its left in XZ.
+func organicRim(raw []Vec2) []Vec2 {
+	n := len(raw)
 	out := make([]Vec2, n)
-	s := float32(0)
-	for i := 0; i < n; i++ {
-		// Tangent from neighbors, rotated 90 degrees for a normal.
-		prev := pts[(i+n-1)%n]
-		next := pts[(i+1)%n]
-		tx, tz := next.X-prev.X, next.Z-prev.Z
-		tl := float32(math.Sqrt(float64(tx*tx + tz*tz)))
-		if tl < 1e-5 {
-			out[i] = pts[i]
-			s += segLen[i]
+	for i, p := range raw {
+		prev, next := raw[(i+n-1)%n], raw[(i+1)%n]
+		mid := lerpVec2(prev, next, 0.5)
+		if mid != p {
+			out[i] = lerpVec2(p, mid, 0.36)
 			continue
 		}
-		nx, nz := tz/tl*sign, -tx/tl*sign
-		u := s / total
-		wave := 0.075*float32(math.Sin(2*math.Pi*2*float64(u)+float64(phase1))) +
-			0.030*float32(math.Sin(2*math.Pi*5*float64(u)+float64(phase2)))
-		out[i] = Vec2{X: pts[i].X + nx*wave, Z: pts[i].Z + nz*wave}
-		s += segLen[i]
+		x, z := float64(p.X), float64(p.Z)
+		bow := float32(0.21 + 0.18*math.Sin(0.77*x+0.54*z) + 0.09*math.Sin(0.38*x-0.93*z))
+		// Taper at turns to keep the smallest brush footprint usable.
+		if raw[(i+n-2)%n] != lerpVec2(p, prev, 2) || raw[(i+2)%n] != lerpVec2(p, next, 2) {
+			bow *= 0.32
+		}
+		out[i] = Vec2{p.X - (next.Z-p.Z)*bow/BuildingModule, p.Z + (next.X-p.X)*bow/BuildingModule}
 	}
 	return out
-}
-
-func hashCellsSeed(seed uint64, salt uint64) uint64 {
-	h := seed ^ salt*0x9e3779b97f4a7c15
-	h ^= h >> 30
-	h *= 0xbf58476d1ce4e5b9
-	h ^= h >> 27
-	h *= 0x94d049bb133111eb
-	h ^= h >> 31
-	return h
 }
 
 // rdpClosed simplifies a closed polygon with Ramer-Douglas-Peucker.
@@ -598,7 +559,7 @@ func (m *Map) resolveStructure(ss StructureSite) Structure {
 	} else {
 		opts = BoundaryOptions{}
 	}
-	return Structure{
+	st := Structure{
 		Kind:     ss.Kind,
 		Pos:      Vec3{X: cx, Y: m.HeightAt(cx, cz), Z: cz},
 		Cells:    cells,
@@ -608,6 +569,10 @@ func (m *Map) resolveStructure(ss StructureSite) Structure {
 		Boundary: opts,
 		Poly:     StructurePolygonForCells(cells, opts),
 	}
+	if st.Kind == StructureCottage {
+		st.Huts = m.layoutYard(&st)
+	}
+	return st
 }
 
 func countStructures(structures []Structure, kind StructureKind) int {
@@ -805,6 +770,16 @@ func (m *Map) cellFarmBlocked(c GridCell, natural, buildings, farms map[GridCell
 func (m *Map) CellFarmable(c GridCell) bool {
 	natural, buildings, farms := m.farmObstacleMaps()
 	return !m.cellFarmBlocked(c, natural, buildings, farms)
+}
+
+// PlacementCheck snapshots the costly farm obstacle index once per map
+// revision, rather than rebuilding it for every cell under a moving brush.
+func (m *Map) PlacementCheck(kind StructureKind) func(GridCell) bool {
+	if kind != StructureFarm {
+		return m.CellBuildable
+	}
+	natural, buildings, farms := m.farmObstacleMaps()
+	return func(c GridCell) bool { return !m.cellFarmBlocked(c, natural, buildings, farms) }
 }
 
 // CellPlaceable reports whether a single cell can be painted for kind.

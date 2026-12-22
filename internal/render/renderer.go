@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
@@ -914,51 +913,11 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 	return firstErr
 }
 
-// buildingLocalCells converts a building's absolute grid cells to the
-// footprint-local 0-based cell list and a stable shape key shared by every
-// cottage with the same polyomino outline.
-func buildingLocalCells(b *mapgen.Structure) ([][2]int, string) {
-	if len(b.Cells) == 0 {
-		return nil, ""
-	}
-	minX, minZ := b.Cells[0].X, b.Cells[0].Z
-	for _, c := range b.Cells[1:] {
-		if c.X < minX {
-			minX = c.X
-		}
-		if c.Z < minZ {
-			minZ = c.Z
-		}
-	}
-	rel := make([][2]int, len(b.Cells))
-	var key strings.Builder
-	for i, c := range b.Cells {
-		rx, rz := c.X-minX, c.Z-minZ
-		rel[i] = [2]int{rx, rz}
-		fmt.Fprintf(&key, "%d,%d;", rx, rz)
-	}
-	return rel, key.String()
-}
-
-// uploadBuildingResources rebuilds only the cottage mesh groups, their
-// instances and their shadow buffer from cottage Structures. Terrain, textures,
-// natural props and farm overlays stay untouched so placement is cheap.
+// The same grid shape can have different bends and elevations in different
+// places. Batch yards in world space and cast a shadow per roof, not per plot.
 func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
 	clearBuildingResources(res)
-	type cottageGroup struct {
-		cells          [][2]int
-		poly           [][2]float32
-		boundarySmooth bool
-		transforms     []math3d.Mat4
-		colors         []core.Color
-		materials      []math3d.Vec4
-	}
-	type cottageOrder struct {
-		key   string
-		group *cottageGroup
-	}
-	var groups []cottageOrder
-	byKey := make(map[string]*cottageGroup, len(m.Structures))
+	mesh := &assets.PropMesh{}
 	white := assets.LinearInstanceColor([3]float32{1, 1, 1})
 	structureMaterial := math3d.Vec4{Z: 1}
 	var shadowTransforms []math3d.Mat4
@@ -968,42 +927,12 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		if b.Kind != mapgen.StructureCottage {
 			continue
 		}
-		cells, key := buildingLocalCells(b)
-		if len(cells) == 0 {
-			continue
+		assets.AppendYard(mesh, b, m.HeightAt)
+		for _, h := range b.Huts {
+			pos := math3d.Vec3{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z}
+			shadowTransforms = append(shadowTransforms, math3d.TRS(pos, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1}))
+			shadowCustom = append(shadowCustom, math3d.Vec4{X: h.Width * 0.57, Y: h.Depth * 0.57, Z: 0.36, W: h.Width * 0.46})
 		}
-		// Boundary options change mesh walls/openings even for the same cells.
-		key = fmt.Sprintf("%s|%v,%v,%d,%.4f", key, b.Boundary.Smooth, b.Boundary.Organic, b.Boundary.CornerCuts, b.Boundary.Simplify)
-		g := byKey[key]
-		if g == nil {
-			g = &cottageGroup{cells: cells, boundarySmooth: b.Boundary.Smooth}
-			if b.Boundary.Smooth && len(b.Poly) >= 3 {
-				g.poly = make([][2]float32, len(b.Poly))
-				for pi, pt := range b.Poly {
-					g.poly[pi] = [2]float32{pt.X - b.Pos.X, pt.Z - b.Pos.Z}
-				}
-			}
-			byKey[key] = g
-			groups = append(groups, cottageOrder{key: key, group: g})
-		}
-		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), b.Rot)
-		bPos := math3d.Vec3{X: b.Pos.X, Y: b.Pos.Y, Z: b.Pos.Z}
-		g.transforms = append(g.transforms, math3d.TRS(bPos, q, math3d.Vec3{X: 1, Y: 1, Z: 1}))
-		g.colors = append(g.colors, white)
-		g.materials = append(g.materials, structureMaterial)
-		halfMin := min32(b.Width, b.Depth) * 0.5
-		halfMax := max32(b.Width, b.Depth) * 0.5
-		shadowTransforms = append(shadowTransforms, math3d.TRS(
-			bPos,
-			math3d.QuatIdentity(),
-			math3d.Vec3{X: 1, Y: 1, Z: 1},
-		))
-		shadowCustom = append(shadowCustom, math3d.Vec4{
-			X: assets.CottageCellsHeight(cells) * 0.82,
-			Y: halfMin * 0.84,
-			Z: 0.26,
-			W: halfMax * 0.72,
-		})
 	}
 	var firstErr error
 	setErr := func(err error) {
@@ -1011,18 +940,11 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 			firstErr = err
 		}
 	}
-	for gi, cg := range groups {
-		var mesh *assets.PropMesh
-		if cg.group.boundarySmooth && len(cg.group.poly) >= 3 {
-			mesh = assets.CottageMeshCellsBoundary(cg.group.cells, cg.group.poly)
-		} else {
-			mesh = assets.CottageMeshCells(cg.group.cells)
-		}
-		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.cottage_%d_%d", gi, len(cg.group.transforms)),
-			mesh, cg.group.transforms, cg.group.colors, cg.group.materials)
+	if len(mesh.Indices) > 0 {
+		identity := math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
+		cp, err := uploadCustomProp(r.cx, dev, "valley.yards", mesh, []math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{structureMaterial})
 		if err != nil {
-			setErr(err)
-			continue
+			return err
 		}
 		res.buildings = append(res.buildings, cp)
 	}
@@ -1093,20 +1015,6 @@ func uploadCustomProp(cx *core.Scope, dev *gpu.Device, label string, mesh *asset
 		instances:  inst,
 		count:      uint32(len(transforms)),
 	}, nil
-}
-
-func min32(a, b float32) float32 {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func max32(a, b float32) float32 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // updateMap updates the currently uploaded map in place when its geometry

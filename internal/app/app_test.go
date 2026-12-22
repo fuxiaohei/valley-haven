@@ -390,8 +390,7 @@ func min32F(a, b float32) float32 {
 	return b
 }
 
-// irregularBuildingCells is the L-shaped demonstration footprint (4x3 bbox,
-// missing two cells) used by tests and screenshots.
+// Demo shapes specify brush anchors, not individual modules.
 func irregularBuildingCells() []mapgen.GridCell {
 	return []mapgen.GridCell{
 		{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0},
@@ -399,8 +398,7 @@ func irregularBuildingCells() []mapgen.GridCell {
 	}
 }
 
-// irregularFarmCells is a 4x3 block with a notched bottom-right corner
-// (11 cells, 6m x 4.5m) used as the painted farmland demo shape.
+// Farm brush path with a notched bottom-right corner.
 func irregularFarmCells() []mapgen.GridCell {
 	return []mapgen.GridCell{
 		{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0},
@@ -431,12 +429,18 @@ func cellsBounds(cells []mapgen.GridCell) (minX, minZ, maxX, maxZ float32) {
 	return
 }
 
-// paintWalk returns a 4-connected walk that visits every cell, stepping only
-// between adjacent cells (returning through visited cells when backtracking).
+// Walk the brush anchors whose entire stamp fits the requested footprint.
 func paintWalk(cells []mapgen.GridCell) []mapgen.GridCell {
+	full := make(map[mapgen.GridCell]bool)
+	for _, c := range cells {
+		full[c] = true
+	}
 	set := make(map[mapgen.GridCell]struct{}, len(cells))
 	for _, c := range cells {
-		set[c] = struct{}{}
+		v := brushCells(c)
+		if full[v[1]] && full[v[2]] && full[v[3]] {
+			set[c] = struct{}{}
+		}
 	}
 	visited := make(map[mapgen.GridCell]struct{}, len(cells))
 	var walk []mapgen.GridCell
@@ -457,7 +461,18 @@ func paintWalk(cells []mapgen.GridCell) []mapgen.GridCell {
 		}
 	}
 	dfs(cells[0])
-	return walk
+	// Exercise interpolated strokes in the screenshot driver.
+	if len(cells) < 20 {
+		return walk
+	}
+	var turns []mapgen.GridCell
+	for i, c := range walk {
+		if i > 0 && i+1 < len(walk) && walk[i-1].X+walk[i+1].X == 2*c.X && walk[i-1].Z+walk[i+1].Z == 2*c.Z {
+			continue
+		}
+		turns = append(turns, c)
+	}
+	return turns
 }
 
 func structuresOf(m *mapgen.Map, kind mapgen.StructureKind) []*mapgen.Structure {
@@ -483,11 +498,31 @@ func siteStructures(s *mapgen.Sites, kind mapgen.StructureKind) []mapgen.Structu
 	return out
 }
 
-// findValidSites scans the current map for a dry irregular L building footprint
-// and a separate dry 8-cell farm where every cell is buildable/farmable.
-func findValidSites(a *valleyApp) (mapgen.StructureSite, mapgen.StructureSite, bool) {
-	bRel := irregularBuildingCells()
-	fRel := irregularFarmCells()
+func stampedCells(anchors []mapgen.GridCell) []mapgen.GridCell {
+	var cells []mapgen.GridCell
+	for _, c := range anchors {
+		v := brushCells(c)
+		cells = append(cells, v[:]...)
+	}
+	return cells
+}
+
+// Scan for a dry irregular L footprint and a separate clear farm.
+func findValidSites(a *valleyApp, demo bool) (mapgen.StructureSite, mapgen.StructureSite, bool) {
+	bRel := stampedCells(irregularBuildingCells())
+	fRel := stampedCells(irregularFarmCells())
+	if demo {
+		// A larger yard with two wings, a broad shared court and a notch.
+		var anchors []mapgen.GridCell
+		for z := 0; z < 4; z++ {
+			for x := 0; x < 7; x++ {
+				if z < 2 || x < 3 || x > 4 {
+					anchors = append(anchors, mapgen.GridCell{X: x, Z: z})
+				}
+			}
+		}
+		bRel = stampedCells(anchors)
+	}
 	var bSite mapgen.StructureSite
 	foundB := false
 	for r := float32(0); r < 75 && !foundB; r += 3 {
@@ -495,6 +530,9 @@ func findValidSites(a *valleyApp) (mapgen.StructureSite, mapgen.StructureSite, b
 			cx := r * float32(math.Cos(ang))
 			cz := r * float32(math.Sin(ang))
 			anchor := mapgen.BuildingCellAt(cx, cz)
+			if demo && a.params.Seed == 427 && r == 0 {
+				anchor = mapgen.GridCell{X: -10, Z: 10} // showcase clearing
+			}
 			cells := make([]mapgen.GridCell, len(bRel))
 			for i, rc := range bRel {
 				cells[i] = mapgen.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
@@ -524,6 +562,9 @@ func findValidSites(a *valleyApp) (mapgen.StructureSite, mapgen.StructureSite, b
 	for fr := float32(10); fr < 70; fr += 4 {
 		for fa := 0.0; fa < 2*math.Pi; fa += math.Pi / 10 {
 			anchor := mapgen.BuildingCellAt(bcx+fr*float32(math.Cos(fa)), bcz+fr*float32(math.Sin(fa)))
+			if demo && a.params.Seed == 427 && fr == 10 && fa == 0 {
+				anchor = mapgen.GridCell{X: 0, Z: 10}
+			}
 			cells := make([]mapgen.GridCell, len(fRel))
 			for i, rc := range fRel {
 				cells[i] = mapgen.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
@@ -566,8 +607,7 @@ func screenWorld(a *valleyApp, x, z float32) (core.Point, bool) {
 }
 
 func cellScreenPoint(a *valleyApp, c mapgen.GridCell) (core.Point, bool) {
-	x, z := mapgen.BuildingCellCenter(c)
-	return screenWorld(a, x, z)
+	return screenWorld(a, float32(c.X+1)*mapgen.BuildingModule, float32(c.Z+1)*mapgen.BuildingModule)
 }
 
 func albedoPixel(m *mapgen.Map, x, z float32) [3]byte {
@@ -639,7 +679,7 @@ func paintCellsWithInput(t *testing.T, app *nsgotest.App, a *valleyApp, buttonID
 // screenshots. Set VALLEYHAVEN_DEMO_HOVER=farm to preview the farm overlay.
 func placeDemoHover(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	t.Helper()
-	bs, fs, ok := findValidSites(a)
+	bs, fs, ok := findValidSites(a, true)
 	if !ok {
 		t.Fatal("could not find hover demo site")
 	}
@@ -680,12 +720,12 @@ func placeDemoHover(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	}
 }
 
-// placeDemoSites paints an 8-cell irregular farm and an L-shaped cottage
+// placeDemoSites paints an irregular farm and a notched yard
 // incrementally with real input events, matching in-game placement, then
 // frames the camera for screenshot verification.
 func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	t.Helper()
-	bs, fs, ok := findValidSites(a)
+	bs, fs, ok := findValidSites(a, true)
 	if !ok {
 		t.Fatal("could not find demo sites")
 	}
@@ -731,14 +771,14 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	defer func() { disableRenderForTest = false }()
 	app, a := startValley(t, nsgotest.Size(1000, 760))
 
-	bSite, fSite, found := findValidSites(a)
+	bSite, fSite, found := findValidSites(a, false)
 	if !found {
 		t.Fatal("could not find buildable sites on the default valley")
 	}
 	app.Find("id:place-building")
 	app.Find("id:place-farm")
 
-	// ---- Paint an irregular L-shaped (6-cell, 4x3 bbox) cottage footprint.
+	// ---- Paint an irregular L-shaped (14-cell, 5x4 bbox) cottage footprint.
 	rev := a.mapRev
 	mapBefore := a.mapData
 	treesBefore := mapBefore.Stats.Trees
@@ -767,17 +807,17 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	app.Find("id:place-overlay")
 	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
 	app.Advance(16 * time.Millisecond)
-	if !a.paintActive || len(a.paintCells) != 1 {
+	if !a.paintActive || len(a.paintCells) != 4 {
 		t.Fatalf("paint start = active:%v cells:%d", a.paintActive, len(a.paintCells))
 	}
-	seenMax := 1
+	seenMax := 4
 	for i, p := range pts[1:] {
 		app.HoverAt("id:valley-root", p)
 		app.Advance(8 * time.Millisecond)
 		if len(a.paintCells) > seenMax {
 			seenMax = len(a.paintCells)
 		}
-		if i == 0 && len(a.paintCells) < 2 {
+		if i == 0 && len(a.paintCells) != 6 {
 			t.Fatalf("dragging did not grow selection: %d cell(s)", len(a.paintCells))
 		}
 	}
@@ -793,11 +833,11 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 		t.Fatalf("sites cottages = %d, want one", len(cottageSites))
 	}
 	site := cottageSites[0]
-	if len(site.Cells) != len(bSite.Cells) || len(site.Cells) == 12 {
+	if len(site.Cells) != len(bSite.Cells) || len(site.Cells) == 20 {
 		t.Fatalf("building cells = %d, want irregular %d cells", len(site.Cells), len(bSite.Cells))
 	}
-	if len(site.Cells) != 6 {
-		t.Fatalf("L footprint cells = %d, want 6", len(site.Cells))
+	if len(site.Cells) != 14 {
+		t.Fatalf("L footprint cells = %d, want 14", len(site.Cells))
 	}
 	if a.mapData != mapBefore {
 		t.Fatal("building placement replaced the generated map")
@@ -813,7 +853,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 		t.Fatalf("map cottages = %d stats=%d", len(cottages), a.mapData.Stats.Buildings)
 	}
 	b := cottages[0]
-	if len(b.Cells) != 6 || b.Width != 6 || b.Depth != 4.5 {
+	if len(b.Cells) != 14 || b.Width != 7.5 || b.Depth != 6 {
 		t.Fatalf("resolved building = cells:%d bbox:%vx%v", len(b.Cells), b.Width, b.Depth)
 	}
 	if a.mapData.Stats.Trees != treesBefore || a.mapData.Stats.Fields != fieldsBefore {
@@ -828,7 +868,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 		t.Fatalf("building tool exited after placement: active=%v kind=%v", a.placeActive, a.placeKind)
 	}
 
-	// Single tile and overlapping footprints report errors.
+	// Both single stamps and longer strokes reject overlaps.
 	app.HoverAt("id:valley-root", pts[0])
 	app.Advance(16 * time.Millisecond)
 	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
@@ -836,7 +876,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	app.MouseUpAt("id:valley-root", pts[0], core.MouseButtonLeft)
 	app.Advance(16 * time.Millisecond)
 	if len(structuresOf(a.mapData, mapgen.StructureCottage)) != 1 || a.placeError == "" {
-		t.Fatalf("single-tile footprint not rejected cleanly: err=%q", a.placeError)
+		t.Fatalf("overlapping stamp not rejected cleanly: err=%q", a.placeError)
 	}
 	app.HoverAt("id:valley-root", pts[0])
 	app.Advance(8 * time.Millisecond)
@@ -850,7 +890,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 		t.Fatalf("overlapping footprint not rejected cleanly: err=%q", a.placeError)
 	}
 
-	// ---- Paint an 8-cell irregular farm with the same rounded tile overlay.
+	// ---- Paint an irregular farm with the same rounded tile overlay.
 	treesBefore = a.mapData.Stats.Trees
 	bushesBefore := a.mapData.Stats.Bushes
 	rocksBefore := a.mapData.Stats.Rocks
@@ -882,13 +922,13 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	app.Find("id:place-overlay")
 	app.MouseDownAt("id:valley-root", farmPts[0], core.MouseButtonLeft)
 	app.Advance(16 * time.Millisecond)
-	if !a.paintActive || len(a.paintCells) != 1 {
+	if !a.paintActive || len(a.paintCells) != 4 {
 		t.Fatalf("farm paint start = active:%v cells:%d", a.paintActive, len(a.paintCells))
 	}
 	for i, p := range farmPts[1:] {
 		app.HoverAt("id:valley-root", p)
 		app.Advance(8 * time.Millisecond)
-		if i == 0 && len(a.paintCells) < 2 {
+		if i == 0 && len(a.paintCells) != 6 {
 			t.Fatalf("farm drag did not grow selection: %d", len(a.paintCells))
 		}
 	}

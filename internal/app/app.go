@@ -233,8 +233,11 @@ type valleyApp struct {
 	placeTick   *core.Signal[uint64]
 	placeError  string
 
-	// Irregular tile-painted footprint (building or farm): hover cursor tile
-	// plus the connected cells painted while holding the left mouse button.
+	// The cursor is the lower grid corner of a sliding 2×2 brush.
+	placeCheck       func(mapgen.GridCell) bool
+	placeCheckRev    uint64
+	paintPoly        []mapgen.Vec2
+	brushPoly        []mapgen.Vec2
 	hoverCell        mapgen.GridCell
 	hoverCellActive  bool
 	hoverCellBlocked bool
@@ -1108,6 +1111,10 @@ func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
 func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
 	if a.paintActive {
 		if ev.Button == core.MouseButtonLeft {
+			a.updatePlaceHover(ev.Position)
+			if a.hoverCellActive {
+				a.paintToCell(a.hoverCell)
+			}
 			a.finishPaint()
 		}
 		return
