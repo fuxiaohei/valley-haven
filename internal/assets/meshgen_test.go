@@ -15,6 +15,17 @@ func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
 		"grass":     func() []*PropMesh { return []*PropMesh{GrassTuftMesh()} },
 		"flower":    func() []*PropMesh { return []*PropMesh{FlowerMesh()} },
 		"stalk":     func() []*PropMesh { return []*PropMesh{StalkMesh()} },
+		"cottage": func() []*PropMesh {
+			return []*PropMesh{
+				CottageMeshCells([][2]int{{0, 0}, {1, 0}, {2, 0}, {3, 0}, {0, 1}, {1, 1}, {2, 1}, {3, 1}, {0, 2}, {1, 2}, {2, 2}, {3, 2}}),
+				CottageMeshCells([][2]int{{0, 0}, {1, 0}, {2, 0}, {0, 1}, {0, 2}, {1, 2}}),
+				CottageMeshCells([][2]int{{0, 0}, {1, 0}}),
+			}
+		},
+		"fence": func() []*PropMesh {
+			poly := [][2]float32{{-4, -3}, {4, -3}, {5, 0}, {3.5, 3}, {-4, 3}, {-4.8, 0}}
+			return []*PropMesh{FenceMesh(poly, func(x, z float32) float32 { return 0.15*x - 0.1*z })}
+		},
 	}
 	for name, build := range groups {
 		first := build()

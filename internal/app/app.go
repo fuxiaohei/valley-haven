@@ -117,6 +117,7 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.timePlaying = core.NewSignal(cx, a.timePlayingDefault)
 	a.timeTick = core.NewSignal(cx, uint64(0))
 	a.fpsTick = core.NewSignal(cx, uint64(0))
+	a.placeTick = core.NewSignal(cx, uint64(0))
 	a.startGenerationWorker()
 	cx.Cleanup(a.stopGenerationWorker)
 
@@ -224,6 +225,24 @@ type valleyApp struct {
 	fpsFrames  int
 	fpsElapsed time.Duration
 	fpsValue   int
+
+	// Player placement modes: bottom-toolbar building/farm brushes draw a
+	// world-space range on the terrain and append immutable Sites snapshots.
+	placeTool       placeTool
+	placeTick       *core.Signal[uint64]
+	selectionActive bool
+	selStart        mapgen.Vec2
+	selCur          mapgen.Vec2
+	placeError      string
+
+	// Irregular tile-painted cottage footprint: hover cursor tile plus the
+	// connected cells painted while holding the left mouse button.
+	hoverCell        mapgen.GridCell
+	hoverCellActive  bool
+	hoverCellBlocked bool
+	paintActive      bool
+	paintCells       map[mapgen.GridCell]struct{}
+	paintLastCell    mapgen.GridCell
 
 	// View and input state.
 	viewW         float32
@@ -757,6 +776,8 @@ func (a *valleyApp) randomizeSeed() {
 	next ^= next >> 33
 	next = next%9_999_999_999 + 1
 	a.params.Seed = next
+	a.params.Sites = nil
+	a.cancelPlacementSelection()
 	if a.seedInput != nil {
 		a.seedInput.Set(strconv.FormatUint(next, 10))
 	}
@@ -774,6 +795,8 @@ func (a *valleyApp) applySeedInput() {
 		return
 	}
 	a.params.Seed = seed
+	a.params.Sites = nil
+	a.cancelPlacementSelection()
 	a.regenerate()
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
@@ -781,11 +804,28 @@ func (a *valleyApp) applySeedInput() {
 }
 
 func (a *valleyApp) setParam(fn func(*mapgen.Params)) {
+	old := a.params
 	fn(&a.params)
 	a.params = a.params.Normalize()
+	// Terrain-defining sliders invalidate hand-placed sites; season and forest
+	// density changes keep them in place.
+	if geometryKeyChanged(old, a.params) {
+		if a.params.Sites != nil {
+			log.Printf("sites cleared: terrain parameters changed")
+		}
+		a.params.Sites = nil
+		a.cancelPlacementSelection()
+	}
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
+}
+
+func geometryKeyChanged(old, next mapgen.Params) bool {
+	return old.Seed != next.Seed ||
+		old.ValleySize != next.ValleySize ||
+		old.MountainHeight != next.MountainHeight ||
+		old.WaterLevel != next.WaterLevel
 }
 
 func (a *valleyApp) stepLoop(dt time.Duration) {
@@ -839,8 +879,12 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		if a.actions.JustPressed(actionHud) {
 			a.toggleHUD()
 		}
-		if slices.Contains(pressed, "escape") && a.panel.GetUntracked() != panelNone {
-			a.showPanel(panelNone)
+		if slices.Contains(pressed, "escape") {
+			if a.placeTool != placeNone || a.selectionActive {
+				a.cancelPlaceTool()
+			} else if a.panel.GetUntracked() != panelNone {
+				a.showPanel(panelNone)
+			}
 		}
 		if a.actions.JustPressed(actionRegenerate) {
 			a.randomizeSeed()
@@ -950,6 +994,7 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 		OnPinch:     a.onPinch,
 		Children: []core.Node{
 			a.gpuNode(cx),
+			a.placementOverlay(),
 			a.titleBar(),
 			core.Show{When: func() bool { return !a.firstLaunchOpen.Get() && a.hudVisible.Get() }, Then: a.hudView},
 			a.captionsView(cx),
@@ -1013,6 +1058,19 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 		a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
 		return
 	}
+	if a.placeTool == placeBuilding && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {
+		a.updateBuildingHover(ev.Position)
+		if a.hoverCellActive {
+			a.startBuildingPaint(a.hoverCell)
+			return
+		}
+	}
+	if a.placeTool == placeFarm && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {
+		a.dragButton = ev.Button
+		if a.beginPlacement(ev.Position) {
+			return
+		}
+	}
 	a.dragging = true
 	a.dragButton = ev.Button
 	a.dragModifiers = ev.Modifiers
@@ -1020,6 +1078,19 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 }
 
 func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
+	if a.placeTool == placeBuilding && !a.dragging && !a.selectionActive {
+		a.updateBuildingHover(ev.Position)
+		if a.paintActive && ev.PressedButton == core.MouseButtonLeft && a.hoverCellActive {
+			a.paintToCell(a.hoverCell)
+		}
+		return
+	}
+	if a.selectionActive {
+		if ev.PressedButton == core.MouseButtonLeft {
+			a.updatePlacement(ev.Position)
+		}
+		return
+	}
 	if !a.dragging {
 		return
 	}
@@ -1042,6 +1113,19 @@ func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
 }
 
 func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
+	if a.paintActive {
+		if ev.Button == core.MouseButtonLeft {
+			a.finishBuildingPaint()
+		}
+		return
+	}
+	if a.selectionActive {
+		if ev.Button == core.MouseButtonLeft {
+			a.commitPlacement()
+			a.dragging = false
+		}
+		return
+	}
 	if ev.Button == a.dragButton {
 		a.dragging = false
 	}

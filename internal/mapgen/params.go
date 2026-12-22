@@ -21,7 +21,7 @@ func (p Params) GeometryKey() uint64 {
 	h = keyFloat(h, p.ValleySize)
 	h = keyFloat(h, p.MountainHeight)
 	h = keyFloat(h, p.WaterLevel)
-	return h
+	return hashFarmSites(h, p.Sites)
 }
 
 // SurfaceKey identifies the painted albedo/water textures (geometry + season).
@@ -73,6 +73,10 @@ type Params struct {
 	WaterLevel     float32 `json:"waterLevel"`     // slider 0..1 mapped to lake height
 	ForestDensity  float32 `json:"forestDensity"`  // 0.2..1.6
 	Season         int     `json:"season"`         // SeasonSpring / SeasonSummer / SeasonEarly / SeasonLate / SeasonEarlyWinter / SeasonDeepWinter
+	// Sites are player-drawn buildings and farms layered on the generated
+	// terrain. Immutable snapshots keep Params comparable while background
+	// jobs read their own copy.
+	Sites *Sites `json:"-"`
 }
 
 // DefaultParams returns the tuned valley settings used on first launch.

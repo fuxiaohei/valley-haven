@@ -26,6 +26,9 @@ const (
 )
 
 func (a *valleyApp) showPanel(p hudPanel) {
+	if p != panelNone && (a.placeTool != placeNone || a.selectionActive) {
+		a.cancelPlaceTool()
+	}
 	if a.panel.GetUntracked() == p {
 		p = panelNone
 	}
@@ -37,6 +40,9 @@ func (a *valleyApp) showPanel(p hudPanel) {
 }
 
 func (a *valleyApp) toggleHUD() {
+	if a.hudVisible.GetUntracked() {
+		a.cancelPlaceTool()
+	}
 	a.showPanel(panelNone)
 	a.hudVisible.Update(func(v bool) bool { return !v })
 	log.Printf("hud toggled: visible=%v", a.hudVisible.GetUntracked())
@@ -273,17 +279,22 @@ func (a *valleyApp) hudView(cx *core.Scope) core.Node {
 			}
 			return core.View{}
 		}),
+		a.placementHint(),
 		a.statusCard(),
 	}}
 }
 
 func (a *valleyApp) dock(width core.Points) core.Node {
 	_ = a.settingsOpen.Get() // refresh keycaps after rebinding
-	button := func(id, key, action string, icon ui.Badge, press func()) core.Node {
+	button := func(id, key, action string, icon ui.Badge, press func(), selected func() bool) core.Node {
 		primary := icon == ui.Atlas
 		st := row(8)
 		st.Height, st.CornerRadius = core.Pt(46), 11
-		st.Padding = core.Symmetric(0, 12)
+		pad := core.Points(12)
+		if width < 600 {
+			pad = 7
+		}
+		st.Padding = core.Symmetric(0, pad)
 		st.Active = &core.Style{Opacity: core.Alpha(0.76)}
 		st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
 		color := uint32(ui.PaperLight)
@@ -293,10 +304,11 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 			color = ui.DarkText
 		}
 		children := []core.Node{icon.Icon(28)}
-		if width >= 600 || primary && width >= 360 {
+		showLabel := width >= 860 || primary && width >= 360
+		if showLabel {
 			children = append(children, a.label(key, color, 14))
 		}
-		if width >= 710 && action != "" {
+		if width >= 1000 && action != "" {
 			for _, binding := range a.actions.Bindings(action) {
 				if len(binding.Key) == 1 {
 					children = append(children, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), BorderColor: core.RGBA(ui.Mint, 0.35), BorderWidth: 1, CornerRadius: 5, Padding: core.Symmetric(2, 5)}, Children: []core.Node{core.Text{Content: strings.ToUpper(binding.Key), Style: core.Style{FontSize: 11, Color: core.RGB(ui.Mint), FontWeight: core.FontWeightBold}}}})
@@ -305,6 +317,18 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 			}
 		}
 		btn := base.Button{TestID: id, LabelFunc: func() string { return a.t(key) }, OnPress: func(core.PressEvent) { press() }, Style: st, Children: children}
+		if selected != nil {
+			baseSt := st
+			btn.StyleFunc = func() core.Style {
+				s := baseSt
+				if selected() {
+					s.Background = core.RGBA(ui.Gold, 0.30)
+					s.BorderWidth = 1.5
+					s.BorderColor = core.RGBA(ui.Gold, 0.85)
+				}
+				return s
+			}
+		}
 		if len(children) == 1 {
 			btn.Tooltip = a.label(key, ui.PaperLight, 12)
 		}
@@ -317,11 +341,13 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 	st.Background = core.RGB(ui.Pine)
 	st.Padding, st.Gap, st.Direction, st.AlignItems = core.All(6), 4, core.Row, core.AlignCenter
 	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st,
-		button("edit-terrain", "panel.title", "", ui.Atlas, func() { a.showPanel(panelTerrain) }),
-		button("random-seed", "button.random", actionRegenerate, ui.Die, func() { a.seedFocused.Set(false); a.randomizeSeed() }),
+		button("edit-terrain", "panel.title", "", ui.Atlas, func() { a.showPanel(panelTerrain) }, nil),
+		button("place-building", "button.build", "", ui.Cottage, func() { a.togglePlaceTool(placeBuilding) }, a.isToolSelected(placeBuilding)),
+		button("place-farm", "button.farm", "", ui.Farm, func() { a.togglePlaceTool(placeFarm) }, a.isToolSelected(placeFarm)),
+		button("random-seed", "button.random", actionRegenerate, ui.Die, func() { a.seedFocused.Set(false); a.randomizeSeed() }, nil),
 		divider(),
-		button("reset-camera", "button.resetCamera", actionResetCamera, ui.Compass, a.resetCamera),
-		button("toggle-hud", "button.hideHUD", actionHud, ui.Eye, a.toggleHUD),
+		button("reset-camera", "button.resetCamera", actionResetCamera, ui.Compass, a.resetCamera, nil),
+		button("toggle-hud", "button.hideHUD", actionHud, ui.Eye, a.toggleHUD, nil),
 	))
 }
 

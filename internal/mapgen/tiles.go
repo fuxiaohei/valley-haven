@@ -125,10 +125,7 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 	// Crop field overlays.
 	for fi := range m.Fields {
 		f := &m.Fields[fi]
-		cs := float32(math.Cos(float64(f.Rot)))
-		sn := float32(math.Sin(float64(f.Rot)))
-		ex := abs32(cs)*f.HalfW + abs32(sn)*f.HalfH
-		ez := abs32(sn)*f.HalfW + abs32(cs)*f.HalfH
+		minX, minZ, maxX, maxZ := f.bounds()
 		fh := uint64(0x9e3779b97f4a7c15)
 		fh = keyFloat(fh, f.Center.X)
 		fh = keyFloat(fh, f.Center.Z)
@@ -137,7 +134,16 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 		fh = keyFloat(fh, f.Rot)
 		fh = keyMix(fh, uint64(f.Kind))
 		fh = keyMix(fh, f.Seed)
-		tx0, tx1, ty0, ty1 := hashTileRange(f.Center.X-ex-1, f.Center.X+ex+1, f.Center.Z-ez-1, f.Center.Z+ez+1)
+		if len(f.Poly) > 0 {
+			fh = keyMix(fh, 1)
+			for _, pt := range f.Poly {
+				fh = keyFloat(fh, pt.X)
+				fh = keyFloat(fh, pt.Z)
+			}
+		} else {
+			fh = keyMix(fh, 0)
+		}
+		tx0, tx1, ty0, ty1 := hashTileRange(minX-1, maxX+1, minZ-1, maxZ+1)
 		for ty := ty0; ty <= ty1; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
 				m.AlbedoTileSigs[ty*grid+tx] = keyMix(m.AlbedoTileSigs[ty*grid+tx], fh)

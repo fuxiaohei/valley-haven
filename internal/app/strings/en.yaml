@@ -15,6 +15,8 @@ strings:
   label.forestDensity: Forest Density
   label.season: Season
   button.random: New Valley
+  button.build: Build
+  button.farm: Farm
   button.generate: Generate
   button.resetCamera: Reset View
   button.hideHUD: Hide UI
@@ -37,4 +39,9 @@ strings:
   hint.pan: Drag or use WASD to pan
   hint.orbit: Right-drag or use Q / E to orbit
   hint.zoom: Scroll or pinch to zoom
+  hint.placeBuilding: Move to highlight a tile, drag to paint connected tiles, release to build
+  hint.placeBuildingBlocked: Selected tiles overlap another building or cannot connect
+  hint.placeBuildingTooSmall: Select at least 2 connected tiles
+  hint.placeFarm: Drag out a farm boundary, release to sow
+  hint.placeInvalid: Needs flat dry ground clear of fields, trails and buildings
   gpu.unsupported: This device has no GPU the 3D view can draw with.

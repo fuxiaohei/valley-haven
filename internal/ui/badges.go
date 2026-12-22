@@ -33,6 +33,8 @@ const (
 	Moon
 	Pause
 	Play
+	Cottage
+	Farm
 )
 
 func (b Badge) Icon(size core.Points) core.Node {
@@ -170,6 +172,29 @@ func (b Badge) Icon(size core.Points) core.Node {
 			d.BeginPath().RoundRect(18.5, 6, 5.5, 20, 1.5).Fill()
 		case Play:
 			poly(cream, 9, 5, 27, 16, 9, 27)
+		case Cottage:
+			// A little thatched cottage: straw roof, cream plaster and timber.
+			poly(0x7c5a37, 4, 27, 4, 15, 16, 7, 28, 15, 28, 27)
+			poly(0xf1e6cf, 6, 27, 6, 15, 16, 9, 26, 15, 26, 27)
+			poly(0xd9b25f, 1, 15, 15, 3, 16, 5, 31, 15, 28, 17, 16, 8, 4, 17)
+			poly(0xe7c574, 6, 13, 16, 6, 16, 8, 26, 15, 16, 11)
+			poly(0xb98c47, 1, 15, 16, 8, 31, 15, 28, 17, 16, 11)
+			poly(0x6a4529, 13, 27, 13, 20, 16, 16, 19, 20, 19, 27)
+			poly(0x6b472d, 7, 18, 11, 18, 11, 22, 7, 22)
+			poly(0x3f5152, 8, 19, 10, 19, 10, 21, 8, 21)
+			poly(0x6b472d, 21, 18, 25, 18, 25, 22, 21, 22)
+			poly(0x3f5152, 22, 19, 24, 19, 24, 21, 22, 21)
+		case Farm:
+			// Golden wheat plot ringed by a post-and-rail fence.
+			poly(0xd9b25f, 4, 16, 16, 10, 29, 15, 29, 26, 16, 29, 4, 25)
+			poly(0xf0cc72, 8, 17, 16, 13, 25, 17, 25, 22, 16, 25, 7, 22)
+			poly(0xb98c47, 11, 16, 12, 15, 13, 22, 12, 23)
+			poly(0xe7c574, 18, 14, 19, 13, 20, 21, 19, 22)
+			for _, x := range []float32{2, 8, 15, 23, 30} {
+				d.SetFillColor(core.RGB(0x7c5a37)).FillRect(x-1, 11, 2, 19)
+			}
+			poly(0x8a6238, 1, 15, 31, 13, 31, 16, 1, 18)
+			poly(0x9c7446, 2, 22, 30, 20, 30, 23, 2, 25)
 		}
 	}}
 }

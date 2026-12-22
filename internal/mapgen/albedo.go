@@ -10,6 +10,7 @@ import (
 type tileField struct {
 	f        *Field
 	cs, sn   float32
+	poly     []Vec2
 	px0, px1 int
 	pz0, pz1 int
 }
@@ -169,12 +170,11 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		f := &m.Fields[fi]
 		cs := float32(math.Cos(float64(f.Rot)))
 		sn := float32(math.Sin(float64(f.Rot)))
-		ex := abs32(cs)*f.HalfW + abs32(sn)*f.HalfH
-		ez := abs32(sn)*f.HalfW + abs32(cs)*f.HalfH
-		px0 := int((f.Center.X-ex+WorldHalf)/WorldSize*float32(size)) - 1
-		px1 := int((f.Center.X+ex+WorldHalf)/WorldSize*float32(size)) + 1
-		pz0 := int((f.Center.Z-ez+WorldHalf)/WorldSize*float32(size)) - 1
-		pz1 := int((f.Center.Z+ez+WorldHalf)/WorldSize*float32(size)) + 1
+		minX, minZ, maxX, maxZ := f.bounds()
+		px0 := int((minX+WorldHalf)/WorldSize*float32(size)) - 1
+		px1 := int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
+		pz0 := int((minZ+WorldHalf)/WorldSize*float32(size)) - 1
+		pz1 := int((maxZ+WorldHalf)/WorldSize*float32(size)) + 1
 		if px0 < 0 {
 			px0 = 0
 		}
@@ -187,7 +187,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		if pz1 >= size {
 			pz1 = size - 1
 		}
-		fields = append(fields, tileField{f: f, cs: cs, sn: sn, px0: px0, px1: px1, pz0: pz0, pz1: pz1})
+		fields = append(fields, tileField{f: f, cs: cs, sn: sn, poly: f.Poly, px0: px0, px1: px1, pz0: pz0, pz1: pz1})
 	}
 
 	// Path mask pixels bucketed by tile, preserving original touch order.
@@ -397,15 +397,24 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 								dz := z - f.Center.Z
 								lx := dx*cs + dz*sn
 								lz := -dx*sn + dz*cs
-								qx := abs32(lx) / f.HalfW
-								qz := abs32(lz) / f.HalfH
-								edge := max32(qx, qz)
-								if edge >= 1.0 {
-									continue
-								}
-								fade := 1 - smoothstep(0.95, 1.0, edge)
-								if fade <= 0 {
-									continue
+								var fade float32
+								if len(fd.poly) > 0 {
+									if !pointInPoly(x, z, fd.poly) {
+										continue
+									}
+									dist := polygonEdgeDistance(x, z, fd.poly)
+									fade = 0.52 + 0.48*smoothstep(0, 0.32, dist)
+								} else {
+									qx := abs32(lx) / f.HalfW
+									qz := abs32(lz) / f.HalfH
+									edge := max32(qx, qz)
+									if edge >= 1.0 {
+										continue
+									}
+									fade = 1 - smoothstep(0.95, 1.0, edge)
+									if fade <= 0 {
+										continue
+									}
 								}
 								var fc rgb
 								switch f.Kind {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
@@ -43,6 +44,32 @@ type propLayouts struct {
 	total          int
 }
 
+// customProp is a map-dependent procedural structure mesh (a thatched cottage
+// size variant or a farm's fence loop) with its own instance buffer and
+// uploaded vertex/index buffers.
+type customProp struct {
+	label      string
+	vb, ib     *gpu.Buffer
+	indexCount uint32
+	instances  *render3d.InstanceBuffer
+	count      uint32
+}
+
+func (c *customProp) close() {
+	if c == nil {
+		return
+	}
+	if c.vb != nil {
+		_ = c.vb.Close()
+	}
+	if c.ib != nil {
+		_ = c.ib.Close()
+	}
+	if c.instances != nil {
+		_ = c.instances.Close()
+	}
+}
+
 // mapResources owns the GPU resources built from one generated map. Keeping
 // the previous set alive briefly lets season switches crossfade instead of
 // cutting abruptly.
@@ -54,19 +81,26 @@ type mapResources struct {
 	waterBG     *gpu.BindGroup
 	instances   []*render3d.InstanceBuffer
 	instCounts  []uint32
+	custom      []*customProp // farm fences tied to generated fields
 	shadows     *render3d.InstanceBuffer
 	shadowCount uint32
-	rev         uint64
-	season      int
-	params      mapgen.Params
-	geometryKey uint64
-	surfaceKey  uint64
-	propKey     uint64
-	albedoRes   int
-	waterMapRes int
-	waterY      float32
-	riverX      float32
-	riverZ      float32
+	// Building overlays are isolated so adding a cottage can rebuild just
+	// these few buffers without touching terrain, textures, props or fences.
+	buildings           []*customProp
+	buildingShadows     *render3d.InstanceBuffer
+	buildingShadowCount uint32
+	buildingKey         uint64
+	rev                 uint64
+	season              int
+	params              mapgen.Params
+	geometryKey         uint64
+	surfaceKey          uint64
+	propKey             uint64
+	albedoRes           int
+	waterMapRes         int
+	waterY              float32
+	riverX              float32
+	riverZ              float32
 }
 
 func (m *mapResources) close() {
@@ -85,10 +119,31 @@ func (m *mapResources) close() {
 			_ = b.Close()
 		}
 	}
+	for _, c := range m.custom {
+		c.close()
+	}
 	if m.shadows != nil {
 		_ = m.shadows.Close()
 	}
+	for _, c := range m.buildings {
+		c.close()
+	}
+	if m.buildingShadows != nil {
+		_ = m.buildingShadows.Close()
+	}
 	*m = mapResources{}
+}
+
+func clearBuildingResources(res *mapResources) {
+	for _, c := range res.buildings {
+		c.close()
+	}
+	res.buildings = nil
+	if res.buildingShadows != nil {
+		_ = res.buildingShadows.Close()
+		res.buildingShadows = nil
+	}
+	res.buildingShadowCount = 0
 }
 
 // renderer owns every GPU resource for the valley view. setup() runs on the
@@ -617,6 +672,10 @@ func clearInstances(res *mapResources) {
 	}
 	res.instances = nil
 	res.instCounts = nil
+	for _, c := range res.custom {
+		c.close()
+	}
+	res.custom = nil
 	if res.shadows != nil {
 		_ = res.shadows.Close()
 		res.shadows = nil
@@ -779,7 +838,210 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		res.instances[i] = buf
 		res.instCounts[i] = uint32(n)
 	}
+
+	// Player-placed farm fences: each polygon becomes one world-space mesh.
+	white := assets.LinearInstanceColor([3]float32{1, 1, 1})
+	structureMaterial := math3d.Vec4{Z: 1} // stone flag: snow caps in deep winter
+	for fi := range m.Fields {
+		f := &m.Fields[fi]
+		if len(f.Poly) == 0 {
+			continue
+		}
+		poly := make([][2]float32, len(f.Poly))
+		for i, p := range f.Poly {
+			poly[i] = [2]float32{p.X, p.Z}
+		}
+		mesh := assets.FenceMesh(poly, m.HeightAt)
+		if len(mesh.Vertices) == 0 || len(mesh.Indices) == 0 {
+			continue
+		}
+		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.fence_%d", fi), mesh,
+			[]math3d.Mat4{math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})},
+			[]core.Color{white}, []math3d.Vec4{structureMaterial})
+		if err != nil {
+			setErr(err)
+			continue
+		}
+		res.custom = append(res.custom, cp)
+	}
 	return firstErr
+}
+
+// buildingLocalCells converts a building's absolute grid cells to the
+// footprint-local 0-based cell list and a stable shape key shared by every
+// cottage with the same polyomino outline.
+func buildingLocalCells(b *mapgen.Building) ([][2]int, string) {
+	if len(b.Cells) == 0 {
+		return nil, ""
+	}
+	minX, minZ := b.Cells[0].X, b.Cells[0].Z
+	for _, c := range b.Cells[1:] {
+		if c.X < minX {
+			minX = c.X
+		}
+		if c.Z < minZ {
+			minZ = c.Z
+		}
+	}
+	rel := make([][2]int, len(b.Cells))
+	var key strings.Builder
+	for i, c := range b.Cells {
+		rx, rz := c.X-minX, c.Z-minZ
+		rel[i] = [2]int{rx, rz}
+		fmt.Fprintf(&key, "%d,%d;", rx, rz)
+	}
+	return rel, key.String()
+}
+
+// uploadBuildingResources rebuilds only the cottage mesh groups, their
+// instances and their shadow buffer from m.Buildings. Terrain, textures,
+// natural props and fences stay untouched so incremental placement is cheap.
+func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	clearBuildingResources(res)
+	type cottageGroup struct {
+		cells      [][2]int
+		transforms []math3d.Mat4
+		colors     []core.Color
+		materials  []math3d.Vec4
+	}
+	type cottageOrder struct {
+		key   string
+		group *cottageGroup
+	}
+	var groups []cottageOrder
+	byKey := make(map[string]*cottageGroup, len(m.Buildings))
+	white := assets.LinearInstanceColor([3]float32{1, 1, 1})
+	structureMaterial := math3d.Vec4{Z: 1}
+	var shadowTransforms []math3d.Mat4
+	var shadowCustom []math3d.Vec4
+	for i := range m.Buildings {
+		b := &m.Buildings[i]
+		cells, key := buildingLocalCells(b)
+		if len(cells) == 0 {
+			continue
+		}
+		g := byKey[key]
+		if g == nil {
+			g = &cottageGroup{cells: cells}
+			byKey[key] = g
+			groups = append(groups, cottageOrder{key: key, group: g})
+		}
+		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), b.Rot)
+		bPos := math3d.Vec3{X: b.Pos.X, Y: b.Pos.Y, Z: b.Pos.Z}
+		g.transforms = append(g.transforms, math3d.TRS(bPos, q, math3d.Vec3{X: 1, Y: 1, Z: 1}))
+		g.colors = append(g.colors, white)
+		g.materials = append(g.materials, structureMaterial)
+		halfMin := min32(b.Width, b.Depth) * 0.5
+		halfMax := max32(b.Width, b.Depth) * 0.5
+		shadowTransforms = append(shadowTransforms, math3d.TRS(
+			bPos,
+			math3d.QuatIdentity(),
+			math3d.Vec3{X: 1, Y: 1, Z: 1},
+		))
+		shadowCustom = append(shadowCustom, math3d.Vec4{
+			X: assets.CottageCellsHeight(cells) * 0.82,
+			Y: halfMin * 0.84,
+			Z: 0.30,
+			W: halfMax * 0.72,
+		})
+	}
+	var firstErr error
+	setErr := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for gi, cg := range groups {
+		mesh := assets.CottageMeshCells(cg.group.cells)
+		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.cottage_%d_%d", gi, len(cg.group.transforms)),
+			mesh, cg.group.transforms, cg.group.colors, cg.group.materials)
+		if err != nil {
+			setErr(err)
+			continue
+		}
+		res.buildings = append(res.buildings, cp)
+	}
+	if len(shadowTransforms) > 0 {
+		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
+			Label:    "valley.building_shadows",
+			Capacity: len(shadowTransforms),
+			Retained: true,
+		})
+		if err != nil {
+			setErr(err)
+		} else if err := buf.Write(shadowTransforms, nil, shadowCustom); err != nil {
+			setErr(err)
+			_ = buf.Close()
+		} else {
+			res.buildingShadows = buf
+			res.buildingShadowCount = uint32(len(shadowTransforms))
+		}
+	}
+	res.buildingKey = m.BuildingKey()
+	return firstErr
+}
+
+// uploadCustomProp uploads a map-dependent structure mesh and its instance
+// buffer so it draws through the shared instanced props pipeline.
+func uploadCustomProp(cx *core.Scope, dev *gpu.Device, label string, mesh *assets.PropMesh, transforms []math3d.Mat4, colors []core.Color, materials []math3d.Vec4) (*customProp, error) {
+	vbBytes, ibBytes := mesh.Pack()
+	vb, err := dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    label + ".vb",
+		Data:     vbBytes,
+		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+		Retained: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s vertex buffer: %w", label, err)
+	}
+	ib, err := dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    label + ".ib",
+		Data:     ibBytes,
+		Usage:    gpu.UsageIndex | gpu.UsageCopyDst,
+		Retained: true,
+	})
+	if err != nil {
+		_ = vb.Close()
+		return nil, fmt.Errorf("%s index buffer: %w", label, err)
+	}
+	inst, err := render3d.NewInstanceBuffer(cx, dev, render3d.InstanceBufferOptions{
+		Label:    label + ".instances",
+		Capacity: len(transforms),
+		Retained: true,
+	})
+	if err != nil {
+		_ = vb.Close()
+		_ = ib.Close()
+		return nil, fmt.Errorf("%s instance buffer: %w", label, err)
+	}
+	if err := inst.Write(transforms, colors, materials); err != nil {
+		_ = vb.Close()
+		_ = ib.Close()
+		_ = inst.Close()
+		return nil, fmt.Errorf("%s instance data: %w", label, err)
+	}
+	return &customProp{
+		label:      label,
+		vb:         vb,
+		ib:         ib,
+		indexCount: uint32(len(mesh.Indices)),
+		instances:  inst,
+		count:      uint32(len(transforms)),
+	}, nil
+}
+
+func min32(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func max32(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 // updateMap updates the currently uploaded map in place when its geometry
@@ -819,6 +1081,15 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 		r.current.propKey = props
 		rebuilt = true
 	}
+	buildings := false
+	if r.current.buildingKey != m.BuildingKey() {
+		if err := r.uploadBuildingResources(dev, m, &r.current); err != nil {
+			r.lastErr = err
+			log.Printf("map building update failed: rev=%d %v", rev, err)
+			return false
+		}
+		buildings = true
+	}
 	r.current.params = m.Params
 	r.current.season = m.Params.Season
 	r.current.waterY = m.WaterY
@@ -827,8 +1098,8 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 	r.current.rev = rev
 	r.uploadedRev = rev
 	r.uploadCount++
-	log.Printf("map updated: rev=%d textures=%v instances=%v albedo=%d upload=%s",
-		rev, textures, rebuilt, m.AlbedoResolution(), time.Since(start).Round(time.Millisecond))
+	log.Printf("map updated: rev=%d textures=%v instances=%v buildings=%v albedo=%d upload=%s",
+		rev, textures, rebuilt, buildings, m.AlbedoResolution(), time.Since(start).Round(time.Millisecond))
 	return true
 }
 
@@ -883,6 +1154,9 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	}
 
 	if err := r.uploadInstances(dev, m, res); err != nil {
+		setErr(err)
+	}
+	if err := r.uploadBuildingResources(dev, m, res); err != nil {
 		setErr(err)
 	}
 
@@ -959,15 +1233,25 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(2, res.waterBG)
 		res.waterMesh.Draw(pass)
 	}
-	// Dynamic ground shadows (alpha-blended decals over terrain/water).
-	if res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0 && r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil {
+	// Dynamic ground shadows (alpha-blended decals over terrain/water). Natural
+	// props and buildings have separate buffers so adding a cottage does not
+	// rebuild the forest's shadows.
+	if r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil &&
+		((res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0) ||
+			(res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0)) {
 		pass.SetPipeline(r.shadowPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetVertexBuffer(0, r.shadowMeshVB, 0)
-		pass.SetVertexBuffer(1, res.shadows.Buffer(), 0)
 		pass.SetIndexBuffer(r.shadowMeshIB, gpu.IndexUint32, 0)
-		pass.DrawIndexedInstanced(r.shadowIndices, res.shadowCount, 0, 0, 0)
+		if res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0 {
+			pass.SetVertexBuffer(1, res.shadows.Buffer(), 0)
+			pass.DrawIndexedInstanced(r.shadowIndices, res.shadowCount, 0, 0, 0)
+		}
+		if res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0 {
+			pass.SetVertexBuffer(1, res.buildingShadows.Buffer(), 0)
+			pass.DrawIndexedInstanced(r.shadowIndices, res.buildingShadowCount, 0, 0, 0)
+		}
 	}
 	// Instanced props.
 	if r.propsPipe != nil && r.propsPipe.Valid() {
@@ -986,6 +1270,30 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			pass.SetVertexBuffer(1, res.instances[i].Buffer(), 0)
 			pass.SetIndexBuffer(pm.ib, gpu.IndexUint32, 0)
 			pass.DrawIndexedInstanced(pm.indexCount, res.instCounts[i], 0, 0, 0)
+		}
+		for _, cp := range res.custom {
+			if cp == nil || cp.count == 0 || cp.vb == nil || cp.ib == nil || cp.instances == nil || cp.instances.Buffer() == nil {
+				continue
+			}
+			if !cp.vb.Valid() || !cp.ib.Valid() {
+				continue
+			}
+			pass.SetVertexBuffer(0, cp.vb, 0)
+			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
+			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
+			pass.DrawIndexedInstanced(cp.indexCount, cp.count, 0, 0, 0)
+		}
+		for _, cp := range res.buildings {
+			if cp == nil || cp.count == 0 || cp.vb == nil || cp.ib == nil || cp.instances == nil || cp.instances.Buffer() == nil {
+				continue
+			}
+			if !cp.vb.Valid() || !cp.ib.Valid() {
+				continue
+			}
+			pass.SetVertexBuffer(0, cp.vb, 0)
+			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
+			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
+			pass.DrawIndexedInstanced(cp.indexCount, cp.count, 0, 0, 0)
 		}
 	}
 }

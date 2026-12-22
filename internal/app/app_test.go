@@ -9,6 +9,7 @@ import (
 	"time"
 
 	_ "github.com/nsgo-dev/nsgo" // register the NSGo test host for -target runs
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/mapgen"
@@ -42,13 +43,15 @@ func testSize(t *testing.T) nsgotest.Option {
 
 func keyStep(app *nsgotest.App, key string) {
 	app.KeyDown(key)
-	app.Advance(16 * time.Millisecond)
+	// Hold the key across at least one 60 Hz loop update (16.67 ms) so the
+	// press is never released before stepLoop polls KeysDown.
+	app.Advance(32 * time.Millisecond)
 	app.KeyUp(key)
 	app.Advance(16 * time.Millisecond)
 }
 
 func TestValleyRenders(t *testing.T) {
-	app, _ := startValley(t, testSize(t))
+	app, a := startValley(t, testSize(t))
 	app.Find("id:valley-gpu")
 	app.Find("id:hud-overlay")
 	if os.Getenv("VALLEYHAVEN_SETTINGS") != "" {
@@ -60,6 +63,12 @@ func TestValleyRenders(t *testing.T) {
 				keyStep(app, "]")
 			}
 		}
+	}
+	if os.Getenv("VALLEYHAVEN_DEMO_SITES") != "" {
+		placeDemoSites(t, app, a)
+	}
+	if os.Getenv("VALLEYHAVEN_DEMO_HOVER") != "" {
+		placeDemoHover(t, app, a)
 	}
 	app.Advance(32 * time.Millisecond)
 	if st := app.Query("id:gpu-status"); st != nil {
@@ -300,6 +309,487 @@ func TestSliderDragUpdatesParamAndRegenerates(t *testing.T) {
 	waitForMapRev(t, app, a, rev)
 	if a.mapData.AlbedoResolution() != mapgen.AlbedoSize {
 		t.Fatalf("released slider left a %dpx preview texture instead of full quality", a.mapData.AlbedoResolution())
+	}
+}
+
+// findValidSites scans the current map for a flat dry cottage footprint and a
+// separate fenced-farm rectangle that pass the placement validation.
+func absF(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func min32F(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// irregularBuildingCells is the L-shaped demonstration footprint (4x3 bbox,
+// missing two cells) used by tests and screenshots.
+func irregularBuildingCells() []mapgen.GridCell {
+	return []mapgen.GridCell{
+		{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0},
+		{X: 0, Z: 1}, {X: 0, Z: 2},
+	}
+}
+
+func siteBounds(site mapgen.BuildingSite) (minX, minZ, maxX, maxZ float32) {
+	first := site.Cells[0]
+	minX, minZ = float32(first.X)*mapgen.BuildingModule, float32(first.Z)*mapgen.BuildingModule
+	maxX, maxZ = minX+mapgen.BuildingModule, minZ+mapgen.BuildingModule
+	for _, c := range site.Cells[1:] {
+		x0, z0 := float32(c.X)*mapgen.BuildingModule, float32(c.Z)*mapgen.BuildingModule
+		if x0 < minX {
+			minX = x0
+		}
+		if z0 < minZ {
+			minZ = z0
+		}
+		if x0+mapgen.BuildingModule > maxX {
+			maxX = x0 + mapgen.BuildingModule
+		}
+		if z0+mapgen.BuildingModule > maxZ {
+			maxZ = z0 + mapgen.BuildingModule
+		}
+	}
+	return
+}
+
+// paintWalk returns a 4-connected walk that visits every cell of the site,
+// stepping only between adjacent cells (returning through visited cells when
+// backtracking), so a single held-button drag paints exactly this footprint.
+func paintWalk(site mapgen.BuildingSite) []mapgen.GridCell {
+	set := make(map[mapgen.GridCell]struct{}, len(site.Cells))
+	for _, c := range site.Cells {
+		set[c] = struct{}{}
+	}
+	visited := make(map[mapgen.GridCell]struct{}, len(site.Cells))
+	var walk []mapgen.GridCell
+	var dfs func(c mapgen.GridCell)
+	dfs = func(c mapgen.GridCell) {
+		visited[c] = struct{}{}
+		walk = append(walk, c)
+		for _, d := range [...]mapgen.GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+			n := mapgen.GridCell{X: c.X + d.X, Z: c.Z + d.Z}
+			if _, ok := set[n]; !ok {
+				continue
+			}
+			if _, done := visited[n]; done {
+				continue
+			}
+			dfs(n)
+			walk = append(walk, c)
+		}
+	}
+	dfs(site.Cells[0])
+	return walk
+}
+
+// findValidSites scans the current map for a dry, in-bounds irregular L-shaped
+// cottage footprint and a separate dry fenced-farm rectangle.
+func findValidSites(a *valleyApp) (mapgen.BuildingSite, mapgen.FarmSite, bool) {
+	cellDry := func(c mapgen.GridCell) bool {
+		x0, z0 := float32(c.X)*mapgen.BuildingModule, float32(c.Z)*mapgen.BuildingModule
+		for _, off := range [][2]float32{{0.1, 0.1}, {mapgen.BuildingModule - 0.1, 0.1}, {mapgen.BuildingModule - 0.1, mapgen.BuildingModule - 0.1}, {0.1, mapgen.BuildingModule - 0.1}, {mapgen.BuildingModule * 0.5, mapgen.BuildingModule * 0.5}} {
+			x, z := x0+off[0], z0+off[1]
+			if a.mapData.HeightAt(x, z) < a.mapData.WaterAt(x, z)+0.06 {
+				return false
+			}
+		}
+		return true
+	}
+	rel := irregularBuildingCells()
+	for r := float32(0); r < 65; r += 3 {
+		for ang := 0.0; ang < 2*math.Pi; ang += math.Pi / 10 {
+			cx := r * float32(math.Cos(ang))
+			cz := r * float32(math.Sin(ang))
+			anchor := mapgen.BuildingCellAt(cx, cz)
+			cells := make([]mapgen.GridCell, len(rel))
+			for i, rc := range rel {
+				cells[i] = mapgen.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
+			}
+			bs, ok := mapgen.NewBuildingSite(cells)
+			if !ok || !a.mapData.CanPlaceBuilding(bs) {
+				continue
+			}
+			dry := true
+			for _, c := range bs.Cells {
+				if !cellDry(c) {
+					dry = false
+					break
+				}
+			}
+			if !dry {
+				continue
+			}
+			bx0, bz0, bx1, bz1 := siteBounds(bs)
+			bcx, bcz := (bx0+bx1)*0.5, (bz0+bz1)*0.5
+			for fr := float32(14); fr < 70; fr += 6 {
+				for fa := 0.0; fa < 2*math.Pi; fa += math.Pi / 8 {
+					fx := bcx + fr*float32(math.Cos(fa))
+					fz := bcz + fr*float32(math.Sin(fa))
+					fs, ok := mapgen.MakeFarmSite(fx-4.0, fz-3.0, fx+4.0, fz+3.0)
+					if !ok || !a.mapData.CanPlaceFarm(fs) {
+						continue
+					}
+					if math.Abs(float64(fs.X-bcx)) < float64((bx1-bx0)*0.5+fs.HalfW+0.5) &&
+						math.Abs(float64(fs.Z-bcz)) < float64((bz1-bz0)*0.5+fs.HalfH+0.5) {
+						continue
+					}
+					return bs, fs, true
+				}
+			}
+		}
+	}
+	return mapgen.BuildingSite{}, mapgen.FarmSite{}, false
+}
+
+func screenWorld(a *valleyApp, x, z float32) (core.Point, bool) {
+	cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
+	y := a.mapData.HeightAt(x, z)
+	if w := a.mapData.WaterAt(x, z); w > y {
+		y = w
+	}
+	p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.viewW, a.viewH)
+	if !vis {
+		return core.Point{}, false
+	}
+	return core.Point{X: core.Points(p.X), Y: core.Points(p.Y)}, true
+}
+
+func cellScreenPoint(a *valleyApp, c mapgen.GridCell) (core.Point, bool) {
+	x, z := mapgen.BuildingCellCenter(c)
+	return screenWorld(a, x, z)
+}
+
+// paintSiteWithInput drives the real toolbar building tool with mouse input:
+// press tool, hold left button at the first cell and drag through the paint
+// walk, then release to build. Runs input on the app goroutine (required by
+// -target macos) instead of mutating reactive state directly.
+func paintSiteWithInput(t *testing.T, app *nsgotest.App, a *valleyApp, site mapgen.BuildingSite) bool {
+	t.Helper()
+	bx0, bz0, bx1, bz1 := siteBounds(site)
+	a.cam.TargetX, a.cam.TargetZ = (bx0+bx1)*0.5, (bz0+bz1)*0.5
+	a.cam.Dist = 24
+	a.cam.Pitch = 0.74
+	a.cam.Clamp()
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:place-building")
+	app.Advance(16 * time.Millisecond)
+	if a.placeTool != placeBuilding {
+		return false
+	}
+	walk := paintWalk(site)
+	pts := make([]core.Point, len(walk))
+	for i, c := range walk {
+		p, ok := cellScreenPoint(a, c)
+		if !ok {
+			return false
+		}
+		pts[i] = p
+	}
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(16 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	for _, p := range pts[1:] {
+		app.HoverAt("id:valley-root", p)
+		app.Advance(8 * time.Millisecond)
+	}
+	app.MouseUpAt("id:valley-root", pts[len(pts)-1], core.MouseButtonLeft)
+	app.Advance(32 * time.Millisecond)
+	keyStep(app, "escape")
+	app.Advance(16 * time.Millisecond)
+	return len(a.mapData.Buildings) == 1 && a.params.Sites != nil && len(a.params.Sites.Buildings) == 1
+}
+
+// placeDemoHover frames a dry spot, activates the building tool and drags an
+// irregular paint selection (without releasing yet) for overlay screenshots.
+func placeDemoHover(t *testing.T, app *nsgotest.App, a *valleyApp) {
+	t.Helper()
+	bs, _, ok := findValidSites(a)
+	if !ok {
+		t.Fatal("could not find hover demo site")
+	}
+	bx0, bz0, bx1, bz1 := siteBounds(bs)
+	a.cam.TargetX, a.cam.TargetZ = (bx0+bx1)*0.5, (bz0+bz1)*0.5
+	a.cam.Dist = 25
+	a.cam.Pitch = 0.74
+	a.cam.Clamp()
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:place-building")
+	app.Advance(16 * time.Millisecond)
+	walk := paintWalk(bs)
+	// Paint a partial L so the tile blocks and red/empty gaps are visible while
+	// the mouse is still held (no release, so no building is placed yet).
+	// Walk the first row and the first column of the L; the DFS walk visits the
+	// top row first and then returns to the corner before descending.
+	pts := make([]core.Point, 0, len(walk))
+	for _, c := range walk {
+		p, ok := cellScreenPoint(a, c)
+		if !ok {
+			t.Fatal("hover demo cell not visible")
+		}
+		pts = append(pts, p)
+	}
+	// Pick a subset ending after the last cell of the L (full footprint).
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(16 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	for _, p := range pts[1:] {
+		app.HoverAt("id:valley-root", p)
+		app.Advance(8 * time.Millisecond)
+	}
+	app.Advance(32 * time.Millisecond)
+	if !a.paintActive || len(a.paintCells) != len(bs.Cells) {
+		t.Fatalf("hover demo painted %d/%d cells (active=%v)", len(a.paintCells), len(bs.Cells), a.paintActive)
+	}
+}
+
+// placeDemoSites injects one fenced wheat farm through normal generation and
+// then paints an irregular cottage footprint incrementally with real input
+// events, matching in-game placement. It frames the camera for screenshots.
+func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
+	t.Helper()
+	bs, fs, ok := findValidSites(a)
+	if !ok {
+		t.Fatal("could not find demo sites")
+	}
+	a.params.Sites = (&mapgen.Sites{}).WithFarm(fs)
+	rev := a.mapRev
+	a.commitSliderGeneration()
+	waitForMapRev(t, app, a, rev)
+	if !paintSiteWithInput(t, app, a, bs) {
+		t.Fatalf("incremental demo building rejected at cells=%d", len(bs.Cells))
+	}
+	if len(a.mapData.Buildings) == 0 {
+		t.Fatal("demo building was not added to map")
+	}
+	if os.Getenv("VALLEYHAVEN_DEMO_CAM") == "building" {
+		bx0, bz0, bx1, bz1 := siteBounds(mapgen.BuildingSite{Cells: a.mapData.Buildings[0].Cells})
+		a.cam.TargetX, a.cam.TargetZ = (bx0+bx1)*0.5, (bz0+bz1)*0.5
+		a.cam.Dist = 22
+		a.cam.Pitch = 0.72
+	} else if os.Getenv("VALLEYHAVEN_DEMO_CAM") == "farm" {
+		a.cam.TargetX, a.cam.TargetZ = fs.X, fs.Z
+		a.cam.Dist = 24
+		a.cam.Pitch = 0.76
+	} else {
+		bx0, bz0, bx1, bz1 := siteBounds(mapgen.BuildingSite{Cells: a.mapData.Buildings[0].Cells})
+		bcx, bcz := (bx0+bx1)*0.5, (bz0+bz1)*0.5
+		a.cam.TargetX = (bcx + fs.X) * 0.5
+		a.cam.TargetZ = (bcz + fs.Z) * 0.5
+		sep := float32(math.Hypot(float64(bcx-fs.X), float64(bcz-fs.Z)))
+		a.cam.Dist = min32F(76, 32+sep*0.85)
+	}
+	a.cam.Clamp()
+	app.Advance(80 * time.Millisecond)
+}
+
+func TestPlaceBuildingAndFarm(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(1000, 760))
+
+	bSite, fSite, found := findValidSites(a)
+	if !found {
+		t.Fatal("could not find buildable sites on the default valley")
+	}
+	screenOf := func(x, z float32) core.Point {
+		p, ok := screenWorld(a, x, z)
+		if !ok {
+			t.Fatalf("world point (%v,%v) not visible", x, z)
+		}
+		return p
+	}
+	dragFarm := func(x0, z0, x1, z1 float32) {
+		t.Helper()
+		p0, p1 := screenOf(x0, z0), screenOf(x1, z1)
+		app.HoverAt("id:valley-root", p0)
+		app.MouseDownAt("id:valley-root", p0, core.MouseButtonLeft)
+		app.Advance(32 * time.Millisecond)
+		if !a.selectionActive {
+			t.Fatalf("pointer down at (%v,%v) did not start a farm selection", p0.X, p0.Y)
+		}
+		app.Find("id:place-overlay")
+		app.HoverAt("id:valley-root", p1)
+		app.Advance(16 * time.Millisecond)
+		app.MouseUpAt("id:valley-root", p1, core.MouseButtonLeft)
+		app.Advance(16 * time.Millisecond)
+	}
+
+	app.Find("id:place-building")
+	app.Find("id:place-farm")
+
+	// Paint an irregular L-shaped (6-cell, 4x3 bbox) cottage footprint.
+	rev := a.mapRev
+	mapBefore := a.mapData
+	treesBefore := mapBefore.Stats.Trees
+	fieldsBefore := mapBefore.Stats.Fields
+	seqBefore := a.genSeq.Load()
+	app.Press("id:place-building")
+	app.Advance(16 * time.Millisecond)
+	if a.placeTool != placeBuilding {
+		t.Fatalf("building tool = %v, want active", a.placeTool)
+	}
+	app.Find("id:place-hint")
+	walk := paintWalk(bSite)
+	pts := make([]core.Point, len(walk))
+	for i, c := range walk {
+		p, ok := cellScreenPoint(a, c)
+		if !ok {
+			t.Fatalf("cell %+v not visible", c)
+		}
+		pts[i] = p
+	}
+	// Hovering before drag shows the single tile cursor.
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(16 * time.Millisecond)
+	if !a.hoverCellActive || a.hoverCellBlocked || a.hoverCell != walk[0] {
+		t.Fatalf("hover cursor = active:%v blocked:%v cell:%+v, want %+v", a.hoverCellActive, a.hoverCellBlocked, a.hoverCell, walk[0])
+	}
+	app.Find("id:place-overlay")
+
+	// Hold left button and drag through the connected cells: selection grows
+	// gradually and stays irregular (6 cells, not a full 4x3 rectangle).
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	if !a.paintActive || len(a.paintCells) != 1 {
+		t.Fatalf("paint start = active:%v cells:%d", a.paintActive, len(a.paintCells))
+	}
+	seenMax := 1
+	for i, p := range pts[1:] {
+		app.HoverAt("id:valley-root", p)
+		app.Advance(8 * time.Millisecond)
+		if len(a.paintCells) > seenMax {
+			seenMax = len(a.paintCells)
+		}
+		if i == 0 && len(a.paintCells) < 2 {
+			t.Fatalf("dragging did not grow selection: %d cell(s)", len(a.paintCells))
+		}
+	}
+	if seenMax != len(bSite.Cells) || len(a.paintCells) != len(bSite.Cells) {
+		t.Fatalf("painted %d cells (max %d), want %d irregular cells", len(a.paintCells), seenMax, len(bSite.Cells))
+	}
+	app.Find("id:place-overlay")
+	app.MouseUpAt("id:valley-root", pts[len(pts)-1], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+
+	if a.params.Sites == nil || len(a.params.Sites.Buildings) != 1 {
+		t.Fatalf("sites buildings = %+v, want one", a.params.Sites)
+	}
+	site := a.params.Sites.Buildings[0]
+	if len(site.Cells) != len(bSite.Cells) || len(site.Cells) == 12 {
+		t.Fatalf("building cells = %d, want irregular %d cells", len(site.Cells), len(bSite.Cells))
+	}
+	if len(a.params.Sites.Buildings[0].Cells) != 6 {
+		t.Fatalf("L footprint cells = %d, want 6", len(a.params.Sites.Buildings[0].Cells))
+	}
+	if a.mapData != mapBefore {
+		t.Fatal("building placement replaced the generated map")
+	}
+	if a.mapRev != rev+1 {
+		t.Fatalf("mapRev = %d, want one render-only bump after %d", a.mapRev, rev)
+	}
+	if a.genSeq.Load() != seqBefore {
+		t.Fatal("building placement queued a background map regeneration")
+	}
+	if len(a.mapData.Buildings) != 1 || a.mapData.Stats.Buildings != 1 {
+		t.Fatalf("map buildings = %d stats=%d", len(a.mapData.Buildings), a.mapData.Stats.Buildings)
+	}
+	b := a.mapData.Buildings[0]
+	if len(b.Cells) != 6 || b.Width != 6 || b.Depth != 4.5 {
+		t.Fatalf("resolved building = cells:%d bbox:%vx%v", len(b.Cells), b.Width, b.Depth)
+	}
+	if a.mapData.Stats.Trees != treesBefore || a.mapData.Stats.Fields != fieldsBefore {
+		t.Fatalf("building placement refreshed map contents: trees %d->%d fields %d->%d",
+			treesBefore, a.mapData.Stats.Trees, fieldsBefore, a.mapData.Stats.Fields)
+	}
+	app.Advance(120 * time.Millisecond)
+	if a.mapData != mapBefore || a.mapRev != rev+1 || a.genSeq.Load() != seqBefore || a.mapData.Stats.Trees != treesBefore {
+		t.Fatal("building placement caused a later map refresh")
+	}
+	if a.placeTool != placeBuilding {
+		t.Fatalf("building tool exited after placement: %v", a.placeTool)
+	}
+
+	// A second drag overlapping the placed cells is rejected; a single tile
+	// reports the minimum footprint message.
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(16 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	app.MouseUpAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	if len(a.mapData.Buildings) != 1 || a.placeError == "" {
+		t.Fatalf("single-tile footprint not rejected cleanly: buildings=%d err=%q", len(a.mapData.Buildings), a.placeError)
+	}
+	// Two adjacent tiles inside the existing building trigger overlap error.
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(8 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(8 * time.Millisecond)
+	app.HoverAt("id:valley-root", pts[1])
+	app.Advance(8 * time.Millisecond)
+	app.MouseUpAt("id:valley-root", pts[1], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	if len(a.mapData.Buildings) != 1 || a.placeError == "" {
+		t.Fatalf("overlapping footprint not rejected cleanly: buildings=%d err=%q", len(a.mapData.Buildings), a.placeError)
+	}
+
+	// Switch to the farm brush and draw an irregular field.
+	fieldsBefore = a.mapData.Stats.Fields
+	rev = a.mapRev
+	app.Press("id:place-farm")
+	app.Advance(16 * time.Millisecond)
+	if a.placeTool != placeFarm {
+		t.Fatalf("farm tool = %v, want active", a.placeTool)
+	}
+	dragFarm(fSite.X-fSite.HalfW, fSite.Z-fSite.HalfH, fSite.X+fSite.HalfW, fSite.Z+fSite.HalfH)
+	waitForMapRev(t, app, a, rev)
+	if a.params.Sites == nil || len(a.params.Sites.Farms) != 1 {
+		t.Fatalf("sites farms = %+v, want one", a.params.Sites)
+	}
+	if a.mapData.Stats.Fields != fieldsBefore+1 {
+		t.Fatalf("fields = %d, want %d", a.mapData.Stats.Fields, fieldsBefore+1)
+	}
+	last := a.mapData.Fields[len(a.mapData.Fields)-1]
+	if len(last.Poly) < 8 || last.Kind != 0 {
+		t.Fatalf("farm field missing irregular wheat polygon: %+v", last)
+	}
+	if len(a.mapData.Buildings) != 1 {
+		t.Fatalf("farm placement dropped the building: %d", len(a.mapData.Buildings))
+	}
+
+	// Escape exits the placement tool and closes the hint/overlay.
+	keyStep(app, "escape")
+	app.Advance(16 * time.Millisecond)
+	if a.placeTool != placeNone {
+		t.Fatalf("escape did not exit placement tool: %v", a.placeTool)
+	}
+	if app.Query("id:place-hint") != nil {
+		t.Fatal("placement hint remained after leaving the tool")
+	}
+	if app.Query("id:place-overlay") != nil {
+		t.Fatal("placement overlay remained after leaving the tool")
+	}
+
+	// A terrain-defining slider change clears hand-placed sites so structures
+	// never float over reshaped ground.
+	rev = a.mapRev
+	a.setParam(func(p *mapgen.Params) { p.MountainHeight = 31 })
+	if a.params.Sites != nil {
+		t.Fatalf("sites not cleared by terrain change: %+v", a.params.Sites)
+	}
+	a.commitSliderGeneration()
+	waitForMapRev(t, app, a, rev)
+	if len(a.mapData.Buildings) != 0 || a.mapData.Stats.Buildings != 0 {
+		t.Fatalf("map still has buildings after terrain change: %d", len(a.mapData.Buildings))
 	}
 }
 

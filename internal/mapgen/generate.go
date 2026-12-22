@@ -67,7 +67,8 @@ type Path struct {
 	Width  float32 // half width in world units
 }
 
-// Field is a roughly rectangular crop patch painted onto flat valley floor.
+// Field is a crop patch painted onto flat valley floor. Natural fields are
+// rotated rectangles; player-drawn farms set Poly to an irregular fence loop.
 type Field struct {
 	Center Vec2
 	HalfW  float32
@@ -75,6 +76,7 @@ type Field struct {
 	Rot    float32 // radians
 	Kind   int     // 0 wheat, 1 crop, 2 fallow
 	Seed   uint64
+	Poly   []Vec2 // optional irregular boundary; nil for generated rectangles
 }
 
 // Stats summarizes a generated map for HUD readouts and tests.
@@ -86,6 +88,7 @@ type Stats struct {
 	Bushes         int
 	Tufts          int
 	Fields         int
+	Buildings      int
 	WaterFraction  float32
 	MeadowFraction float32
 	ForestFraction float32
@@ -96,7 +99,9 @@ type Stats struct {
 }
 
 // Map is the complete generated map: height grid, derived fields, painted
-// textures, and placed props. All slices are immutable after Generate.
+// textures, and placed props. Generated layers and slices are treated as
+// immutable by callers; Buildings is the one overlay slice appended
+// incrementally by PlaceBuilding while the map is live.
 type Map struct {
 	Params       Params
 	WaterY       float32   // lake datum
@@ -134,12 +139,13 @@ type Map struct {
 	// properties alone (forest-density changes) starts from this snapshot.
 	propRNG rng
 
-	Trees  []Tree
-	Rocks  []Rock
-	Bushes []Bush
-	Tufts  []Tuft
-	Paths  []Path
-	Fields []Field
+	Trees     []Tree
+	Rocks     []Rock
+	Bushes    []Bush
+	Tufts     []Tuft
+	Paths     []Path
+	Fields    []Field
+	Buildings []Building
 
 	Stats Stats
 }
@@ -338,7 +344,9 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		m.Bushes = nil
 		m.Rocks = nil
 		m.Tufts = nil
+		m.Buildings = nil
 		m.Stats = Stats{}
+		m.applyBuildingSites(p.Sites)
 		m.placeProps(p, base.propRNG)
 		if m.aborted() {
 			return nil, false
@@ -371,6 +379,7 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 		return nil, false
 	}
 	m.generateFields(p, structRNG)
+	m.applySites()
 	m.buildBankDistance()
 	m.propRNG = structRNG
 	m.placeProps(p, structRNG)
@@ -662,6 +671,15 @@ func (m *Map) generateFields(p Params, r rng) {
 func (m *Map) FieldAt(x, z, margin float32) *Field {
 	for i := range m.Fields {
 		f := &m.Fields[i]
+		if len(f.Poly) > 0 {
+			if pointInPoly(x, z, f.Poly) {
+				return f
+			}
+			if margin > 0 && polygonEdgeDistance(x, z, f.Poly) <= margin {
+				return f
+			}
+			continue
+		}
 		dx := x - f.Center.X
 		dz := z - f.Center.Z
 		c := float32(math.Cos(float64(f.Rot)))
@@ -914,10 +932,11 @@ func (m *Map) placeProps(p Params, r rng) {
 
 	m.dressBanks()
 	m.dressUplands()
+	m.placeSiteFarms()
 }
 
 func (m *Map) computeStats(start time.Time) {
-	s := Stats{Duration: time.Since(start), Fields: len(m.Fields)}
+	s := Stats{Duration: time.Since(start), Fields: len(m.Fields), Buildings: len(m.Buildings)}
 	s.Trees = len(m.Trees)
 	for _, t := range m.Trees {
 		if t.Kind == TreeConifer {

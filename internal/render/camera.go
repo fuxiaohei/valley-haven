@@ -148,6 +148,64 @@ func (c *Camera) Frame(aspect, viewW, viewH float32) *scene3d.Camera {
 	return c.cam
 }
 
+// GroundPoint intersects the screen ray with the visible ground/water surface
+// of m. screenX,screenY are view-space logical points; viewW,viewH are the
+// logical view size and aspect its width/height ratio. It returns false when
+// the ray misses the map.
+func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *mapgen.Map) (mapgen.Vec3, bool) {
+	if m == nil || viewW <= 0 || viewH <= 0 {
+		return mapgen.Vec3{}, false
+	}
+	if aspect <= 0 {
+		aspect = viewW / viewH
+	}
+	cam := c.Frame(aspect, viewW, viewH)
+	ray := cam.ScreenRay(screenX, screenY, viewW, viewH)
+	origin, dir := ray.Origin, ray.Dir
+	limit := float32(mapgen.WorldHalf * 0.985)
+	surface := func(x, z float32) float32 {
+		h := m.HeightAt(x, z)
+		if w := m.WaterAt(x, z); w > h {
+			return w
+		}
+		return h
+	}
+	const maxDist = float32(620)
+	const step = float32(0.55)
+	prevT := float32(0)
+	havePrev := false
+	for t := float32(0.4); t < maxDist; t += step {
+		p := origin.Add(dir.Scale(t))
+		inside := p.X >= -limit && p.X <= limit && p.Z >= -limit && p.Z <= limit
+		if inside {
+			gap := p.Y - surface(p.X, p.Z)
+			if gap <= 0 {
+				if !havePrev {
+					return mapgen.Vec3{X: p.X, Y: surface(p.X, p.Z), Z: p.Z}, true
+				}
+				lo, hi := prevT, t
+				for i := 0; i < 14; i++ {
+					mid := (lo + hi) * 0.5
+					q := origin.Add(dir.Scale(mid))
+					mg := q.Y - surface(q.X, q.Z)
+					if mg > 0 {
+						lo = mid
+					} else {
+						hi = mid
+					}
+				}
+				hit := origin.Add(dir.Scale((lo + hi) * 0.5))
+				return mapgen.Vec3{X: hit.X, Y: surface(hit.X, hit.Z), Z: hit.Z}, true
+			}
+			prevT = t
+			havePrev = true
+		} else {
+			havePrev = false
+		}
+	}
+	return mapgen.Vec3{}, false
+}
+
 // groundBasis returns the camera's screen-right and screen-up (away from the
 // camera) directions projected onto the ground plane, plus world units per
 // screen point at the target.

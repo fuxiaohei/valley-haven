@@ -310,15 +310,49 @@ internal/render  ── WGSL 管线 ──────────────�
 
 - 对 ValleySize/MountainHeight/WaterLevel 这类真正改变地形的滑杆，全量 3072² 地表贴图仍是主要计算量（优化后整次生成约 0.33–0.35s，其中已缓存的平滑场采样、全分辨率 stroke/nFine 噪声、逐像素颜色混合仍受 CPU 核数限制；已放在后台，不阻塞拖拽）。交互时先用 1024² 预览（约 0.09–0.12s）流式刷新，松手全量瓦片在后台生成并逐块写入待提交 GPU 纹理，完成后只补 mip 1..N 并原子提升（测试日志 `albedo stream promoted: 3072px`、`map updated ... upload=17ms`）。若要继续压缩 CPU 生成，下一步可把 albedo 部分着色迁到 GPU。
 - `mapgen`：`TestPreviewDetailKeepsMapLayoutWithSmallerTextures` 验证预览尺寸、与全量同高度/水面/布点数且确定性；`TestGenerateCancelableAbortsQuickly` 验证取消与未取消一致性；`TestGenerateFromBaseReusesLayersExactly` 验证森林密度快速路径复用 albedo 切片且结果与全新生成逐字节一致、地形参数变化回退完整生成。
-- `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调重建结果与最终/全新生成逐字节一致，并覆盖非整除分辨率回退；`render` `TestStreamedAlbedoPromotesToSamePixels` 使用软件 GPU 逐瓦片写入、提升后回读 mip0/mip1，验证与 CPU albedo 逐字节一致。临时流式/提交 albedo 纹理使用 `Retained:false`，避免 NSGo retained shadow 额外分配并拷贝整张 37MB 纹理。`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 39 项测试通过。
+- `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调重建结果与最终/全新生成逐字节一致，并覆盖非整除分辨率回退；`render` `TestStreamedAlbedoPromotesToSamePixels` 使用软件 GPU 逐瓦片写入、提升后回读 mip0/mip1，验证与 CPU albedo 逐字节一致。临时流式/提交 albedo 纹理使用 `Retained:false`，避免 NSGo retained shadow 额外分配并拷贝整张 37MB 纹理。`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 43 项测试通过。
 
-## 13. 相关文件索引
+## 13. 沙盒建筑与农田铺设
+
+### 13.1 功能与交互（参考 `lk-build-1/2.mp4`）
+
+- 底部工具栏在「塑造山谷」之后新增「建筑」「农田」按钮（`place-building` / `place-farm`）。点击进入铺设模式，按钮以金色描边与底色高亮；再次点击、按 Esc 或打开其它面板退出；放置后工具保持激活，方便连续铺设。
+- **建筑（动态涂选模块 + 不规则轮廓 + 松开生成）**：世界按 1.5 m 模块网格划分。进入工具后移动光标只高亮光标下的一格圆角方块；按住左键在网格上拖动时，`paintToCell` 用栅格直线补齐路径上的每个模块并持续追加到选区集合，因此选区可以逐渐变大、回折，形成任意 4-连通的 polyomino（L 形、T 形、阶梯、蛇形等，2–80 格；重复涂过的格子不会取消），对应参考视频里的方块选区。`placementOverlay` 的 `drawBuildingTiles` 用 `cellUnionLoops` 求出选区并集的外边界环，再经 `roundedScreenPath` 在屏幕空间把每个转角替换成二次曲线圆角（圆角半径取相邻边长度的 30%，上限 18 px，随透视缩放自动变化），画成一块连续的半透明覆盖层：底层 11 px 低透明金色柔光晕 + 中层半透明填充 + 1.8–2.2 px 暖白亮边；相邻模块之间只保留很淡的 1.1 px 内部网格线，不再出现尖锐的独立方框。光标下尚未选中的格子显示为浅色圆角 ghost，压到已有建筑的格子与选区内被阻挡的格子都覆盖成柔和红色；整个高亮跟随地形投影并随视角缩放。松开左键（`finishBuildingPaint`）后把选中的格子交给 `NewBuildingSite` 归一化并立即增量生成建筑；单格选区提示至少 2 格，重叠已有建筑或不相连则提示无效。边框/门/窗/屋顶全部由实际不规则轮廓驱动，不存在固定 4×3 之类的总尺寸限制。
+- **农田**：保持拖拽框选矩形流程（左键拖拽），松开在后台生成不规则围栏麦田；拖拽中叠加层显示多边形轮廓。
+- 鼠标拾取由 `render.Camera.GroundPoint` 对屏幕射线与可见地表/水面做 0.55 m 步进求交并二分细化；底部上方提示条随工具显示说明或拒绝原因。
+
+### 13.2 放置规则（`internal/mapgen/sites.go`）
+
+- `Params.Sites *Sites` 是不可变快照（`WithBuilding` / `WithFarm` 克隆后追加），保持 `Params` 可比较，后台生成任务各自持有请求时的快照。
+- **建筑是纯叠加层**：`BuildingSite{Cells []GridCell}` 保存归一化排序去重的绝对模块格子；`Building{Pos, Cells, Width, Depth, Seed}` 由 `resolveBuilding` 取单元格包围盒中心、包围盒尺寸与中心地表高度。`hashFarmSites` 只把农田混入 `GeometryKey`/`SurfaceKey`/`PropKey`，建筑不进入生成缓存 key。`CanPlaceBuilding` 只检查：网格数 2..80、选区 4-连通、每个单元完整落在地图边界内、不与任何已有建筑的格子重叠；**不再检查**水面、坡度、高差、道路、田块或自然物。树木/灌木/岩石/草丛布点不避开建筑。建筑可以直接盖在树木、道路、田地或水面上，只有已有建筑会阻挡。
+- **增量放置，不刷新地图**：`Map.PlaceBuilding(site)` 仅解析并 append `m.Buildings`、更新 `Stats.Buildings`；`app.placeBuildingSite` 同步更新 `Params.Sites` 与 `mapData.Params.Sites`，`mapRev++` 让下一帧渲染增量刷新草屋资源。**不调用** `Generate`/`GenerateFromBase`/`enqueueGeneration`，不重跑地形、布点、albedo、水体或农田。若之后森林密度滑杆走 `GenerateFromBase` 快速路径，会按 `p.Sites` 重新解析 `Buildings`（浅拷贝其余层）；季节切换重新生成时也按 `Sites` 生成建筑。地形类参数（种子、山谷开阔度、山体高度、湖泊水位）变化仍清空 `Sites`；切换季节/森林密度保留手绘内容。
+- **农田规则不变**：`MakeFarmSite` 把拖拽矩形量化为 1/4 m 种子并限幅；`FarmPolygon` 生成带随机切角与内缩的 8 边形；`CanPlaceFarm` 校验干燥/坡度/避开道路、田块、建筑；`applySites` 把农田追加为 `Field{Poly}`；`FieldAt` 做多边形+边距判定；`placeSiteFarms` 在内部生成金黄麦穗草穗实例。农田放置仍通过 `enqueueGeneration(DetailFull)` 后台生成（仅受影响瓦片重绘）。
+
+### 13.3 渲染增量与不规则建筑网格
+
+- **建筑资源独立**（`internal/render/renderer.go`）：`mapResources` 把草屋拆为 `buildings []*customProp` 与独立的 `buildingShadows` 阴影实例 buffer，并用 `Map.BuildingKey()`（建筑位置/尺寸/种子/所有格子哈希）跟踪。`uploadBuildingResources` 先按 `buildingLocalCells` 把每栋建筑转为相对格子序列与形状 key，同一 polyomino 轮廓共享一份网格并实例化；`updateMap` 快路径在 `geometryKey`/`surfaceKey`/`propKey` 相同而 `buildingKey` 变化时只重建草屋与建筑阴影，不触碰地形、水面、albedo 贴图、自然物实例与围栏。实测 `-target macos` 日志：`site placed: building cells=6 bbox=6.0x4.5 ... incremental (no regenerate)` → `map updated: rev=3 textures=false instances=false buildings=true albedo=3072 upload=1ms`。季节切换时 `buildingKey` 不变可复用草屋网格；深冬通过实例材质 `stone` 标志自动给屋顶挂雪。
+- **不规则草屋（`internal/assets/structures.go`）**：`CottageMeshCells(cells [][2]int)` 以局部包围盒中心为原点：
+  1. **边界墙与木构架**：找出所有暴露的格子边（邻格为空），沿每条边内侧放灰泥墙板、外侧压石基台唇、底梁与顶梁；收集所有边界网格顶点，在每个顶点放一根贯通木柱，形成沿 Irregular 轮廓连续的木框；外墙门窗按暴露边朝向放置（优先 +Z 南面与 -X 西面，其他面隔格补窗，上限 10 扇），门边带门框/把手/石阶，所有面板用统一的 `outwardBox` 沿边法线外推。
+  2. **屋顶翼分解**：`decomposeCottageCells` 用行优先/列优先两种贪心矩形分解，选矩形数更少的一种把格子集合拆成互不重叠的屋顶翼（纯矩形保持一翼，L 形拆两翼）。
+  3. **相交茅草四坡屋顶**：每个翼生成带 0.44 m 出檐的四坡（hip）屋顶——先按翼的平面长短确定屋脊方向与长度，再生成主坡梯形面、端部三角坡面、下表面、檐口/斜脊厚度封边与圆润屋脊盖；坡面按 1.35 m 分段并做金黄色差变化，翼间自然相交形成 L 形茅草屋顶；主翼屋脊上放石烟囱。`CottageCellsHeight` 返回最高屋脊高度供动态阴影定尺寸。
+- **农田渲染与围栏**：`renderAlbedo` 支持 `Field.Poly` 逐像素多边形裁剪绘制金色麦浪条纹，`computeAlbedoTileSigs` 对多边形田块按包围盒标记受影响瓦片（放置农田实测 `generate≈136–190ms`、albedo `reused≈39–57/64`）；`FenceMesh` 沿多边形按约 1.85 m 重采样并调用 `Map.HeightAt` 贴合地形生成木桩与双横栏，作为 `custom` 世界坐标网格实例化绘制。
+
+### 13.4 验证
+
+- `mapgen`：`TestBuildingCellsAndFarmPolygon` 验证格子归一化/去重/排序、2..80 数量限制、单格拒绝、L 形与农田多边形确定性/中心包含/不越界；`TestGenerateWithSites` 验证建筑不进入 `GeometryKey`、5 格不规则建筑解析出 4.5×3.0 m 包围盒、建筑叠加层与无建筑地图的 terrain/props/albedo 摘要逐字节一致、草屋不清理自然物、农田仍清自然物并生成麦穗与麦浪贴图、预览/全量一致；`TestPlaceBuildingIsIncrementalOverlay` 验证 `PlaceBuilding` 只追加叠加层并更新 `BuildingKey`、可覆盖田块、拒绝重叠与不连通格子、允许相邻新形状、其余地图摘要不变。
+- `assets`：`TestProceduralMeshesAreValidAndDeterministic` 新增 4×3 矩形、L 形 6 格、2 格长条三种不规则草屋与围栏网格校验（含确定性与顶点合法性）。
+- `app`：`TestPlaceBuildingAndFarm` 用 `HoverAt` 高亮单格、按住左键沿 DFS 走位逐个涂选 6 格 L 形轮廓（验证选区从 1 格逐渐增长到 6 格、不是 12 格矩形），松开后断言建筑格子数/包围盒 6×4.5 m、`mapData` 指针和树木/田地统计不变、`mapRev` 只增 1（渲染刷新）、`genSeq` 不变（没有排队后台生成），推进时间也无延迟重生成；单格和重叠选区分别被拒绝并给出对应提示；再切「农田」拖拽生成围栏并保留建筑；Esc 退出、地形参数变化清空站点。`keyStep` 按住 32 ms 修复 60 Hz 帧间隔下偶发漏键；`TestWindowedHUD` 验证新增按钮后 320–1440 宽度不溢出。
+- 截图验证：`VALLEYHAVEN_DEMO_SITES=1 VALLEYHAVEN_SHOT=/tmp/sites.png go tool nsgo test -target macos -run TestValleyRenders ./internal/app` 会先放置围栏麦田，再通过真实工具栏鼠标输入涂选 L 形 6 格并增量生成建筑；`VALLEYHAVEN_DEMO_CAM=building|farm` 取近景；`VALLEYHAVEN_DEMO_HOVER=1` 截取 6 格 L 形选区的连续圆角覆盖层预览。`docs/screenshots/valley-build-preview.webp`、`valley-cottage.webp`、`valley-farm.webp`、`valley-sites.webp` 已更新。全集 43 项测试通过。
+
+## 14. 相关文件索引
 
 | 文件 | 作用 |
 |---|---|
 | `internal/assets/foliage.go` | `spray` 伞盖生成、阔叶树 / 针叶树 / 灌木变体 |
 | `internal/assets/meadow.go` | 草簇、花丛网格 |
 | `internal/assets/meshgen.go` | 顶点布局与线性色、树干/枝杈、岩石、草穗 |
+| `internal/assets/structures.go` | 按任意连通模块轮廓拼装茅草屋（边界墙/木构架/屋顶翼分解）、贴合地形的木桩围栏网格 |
+| `internal/mapgen/sites.go` | 玩家站点快照、不规则格子建筑（连通/重叠/边界校验、增量 PlaceBuilding）、农田多边形、麦穗布点 |
 | `internal/mapgen/ecology.go` | 季节林色、地被成片布点、岸边石草 |
 | `internal/mapgen/shore.go` | 水线距离场 `bankDistance` |
 | `internal/mapgen/color.go` | 路径掩码、草簇接触阴影与并行水体图（树/灌木/岩石投影由 GPU 动态绘制） |
@@ -330,7 +364,9 @@ internal/render  ── WGSL 管线 ──────────────�
 | `internal/render/albedo_stream.go` | GPU albedo 纹理、mip 链生成、瓦片流写入与提升 |
 | `internal/render/shaders.go` | 地形、水体、自然物、动态阴影（`shadowWGSL`）与合成 WGSL |
 | `internal/render/terrain.go` | 地形网格与仅湿单元水面网格 |
-| `internal/render/renderer.go` | 网格/阴影实例 buffer 上传、场景 uniform 与各管线绑定 |
-| `internal/app/hud.go` | 顶栏、季节按钮、时间开关与底部工具栏 |
+| `internal/render/camera.go` | 轨道相机、地表射线拾取（`GroundPoint`）与屏幕投影 |
+| `internal/render/renderer.go` | 网格/阴影/草屋与围栏 mesh 上传、场景 uniform 与各管线绑定 |
+| `internal/app/hud.go` | 顶栏、季节按钮、时间开关与底部工具栏（建筑/农田按钮） |
+| `internal/app/placement.go` | 铺设模式状态、鼠标框选、范围预览叠加层、提示与提交放置 |
 | `docs/PLAN.md` | 目标画面、阶段计划与进度记录 |
 | `internal/mapgen/params.go` | 季节常量、预览/全量贴图尺寸、分层 key（Geometry/Surface/Prop）与参数归一化（春季 = 4，初冬 = 5，深冬 = 6） |

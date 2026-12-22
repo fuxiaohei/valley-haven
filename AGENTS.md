@@ -10,8 +10,9 @@ project root minimal (NSGo project files + entry) and grow features inside
 main.go / project.go / game.yaml / nsgo.yaml   NSGo entry + project metadata
 internal/mapgen/    pure Go generation core (no NSGo imports): params, noise,
                     heightfield/ecology/paths/fields/props, albedo & water maps
-internal/assets/    procedural CPU meshes (trees, bushes, rocks, tufts, flowers)
-                    with vertex packing and palette conversion
+internal/assets/    procedural CPU meshes (trees, bushes, rocks, tufts, flowers,
+                    player-placed thatched cottages and wooden fences) with
+                    vertex packing and palette conversion
 internal/render/    GPU layer: WGSL shaders, renderer, terrain/water mesh build,
                     orbit camera; imports mapgen + assets
 internal/ui/        reusable UI tokens/widgets (paper theme, buttons, toggle,
@@ -23,7 +24,7 @@ docs/               PLAN.md, refs/ (mood-board images, never shipped), screensho
 
 Rules:
 
-- `internal/mapgen` stays deterministic and pure: the same normalized `Params` produces identical heights, props and textures. Do not import NSGo there.
+- `internal/mapgen` stays deterministic and pure: the same normalized `Params` produces identical heights, props, textures and player sites. Do not import NSGo there. Player placement snapshots live in `Params.Sites *Sites` (immutable, pointer-comparable); farm sites fold into `GeometryKey`, while buildings are arbitrary connected grid-cell polyomino overlays (`Map.PlaceBuilding`) that never regenerate the map or clear props. Keep that split if you add more site kinds.
 - `internal/render` reads `*mapgen.Map` and `internal/assets`; it never reaches into `internal/app`.
 - `internal/ui` widgets take callbacks/values; they do not import app state or mapgen.
 - `internal/app` is the only package that touches NSGo lifecycle, settings, storage and input device plumbing.

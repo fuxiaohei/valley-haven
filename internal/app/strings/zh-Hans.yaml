@@ -15,6 +15,8 @@ strings:
   label.forestDensity: 森林密度
   label.season: 季节
   button.random: 随机山谷
+  button.build: 建筑
+  button.farm: 农田
   button.generate: 生成
   button.resetCamera: 重置视角
   button.hideHUD: 隐藏界面
@@ -37,4 +39,9 @@ strings:
   hint.pan: 拖动或使用 WASD 平移
   hint.orbit: 右键拖动或按 Q / E 旋转
   hint.zoom: 滚轮或双指捏合缩放
+  hint.placeBuilding: 移动光标高亮方块，按住左键涂选相连区域，松开生成
+  hint.placeBuildingBlocked: 选中的方块压到了已有建筑或无法连接
+  hint.placeBuildingTooSmall: 至少涂选 2 个相连方块
+  hint.placeFarm: 拖拽框选农田范围，松开生成
+  hint.placeInvalid: 需要平坦的干燥陆地，且不能压到田地、道路或建筑
   gpu.unsupported: 此设备没有可绘制 3D 视图的 GPU。
