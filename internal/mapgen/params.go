@@ -1,5 +1,39 @@
 package mapgen
 
+import "math"
+
+func keyMix(h, v uint64) uint64 {
+	h ^= v
+	h *= 0x9e3779b97f4a7c15
+	h ^= h >> 29
+	return h
+}
+
+func keyFloat(h uint64, v float32) uint64 {
+	return keyMix(h, uint64(math.Float32bits(v)))
+}
+
+// GeometryKey identifies the terrain, water and field/path layout. Season and
+// ForestDensity do not change these grids, so they can be updated in place.
+func (p Params) GeometryKey() uint64 {
+	h := uint64(0x243f6a8885a308d3)
+	h = keyMix(h, p.Seed)
+	h = keyFloat(h, p.ValleySize)
+	h = keyFloat(h, p.MountainHeight)
+	h = keyFloat(h, p.WaterLevel)
+	return h
+}
+
+// SurfaceKey identifies the painted albedo/water textures (geometry + season).
+func (p Params) SurfaceKey() uint64 {
+	return keyMix(p.GeometryKey(), uint64(p.Season))
+}
+
+// PropKey identifies tree, bush, rock, tuft and shadow placement.
+func (p Params) PropKey() uint64 {
+	return keyFloat(p.SurfaceKey(), p.ForestDensity)
+}
+
 // Map dimensions. GridResolution is the number of height cells per side, so
 // the height grid has (GridResolution+1)^2 vertices. WorldHalf is half the
 // world extent in meters: the map spans [-WorldHalf, WorldHalf] on X and Z.
@@ -8,10 +42,14 @@ const (
 	WorldHalf      = 120.0
 	WorldSize      = WorldHalf * 2
 
-	AlbedoSize    = 3072
-	WaterMapSize  = 1024
-	DefaultSeed   = 20261221
-	MaxTreeChecks = 60000
+	AlbedoSize   = 3072
+	WaterMapSize = 1024
+	// Preview textures are used while a slider is being dragged / previewed;
+	// they keep the same UV mapping at a ninth of the full pixel cost.
+	PreviewAlbedoSize   = 1024
+	PreviewWaterMapSize = 512
+	DefaultSeed         = 20261221
+	MaxTreeChecks       = 60000
 )
 
 // Seasons select the tree and ground palette. Spring keeps its own value so

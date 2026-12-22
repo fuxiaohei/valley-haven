@@ -49,9 +49,8 @@ type propLayouts struct {
 type mapResources struct {
 	terrainMesh *render3d.GPUMesh
 	waterMesh   *render3d.GPUMesh
-	albedoTex   *render3d.GPUTexture
+	albedo      albedoResource
 	waterMapTex *render3d.GPUTexture
-	terrainBG   *gpu.BindGroup
 	waterBG     *gpu.BindGroup
 	instances   []*render3d.InstanceBuffer
 	instCounts  []uint32
@@ -59,6 +58,12 @@ type mapResources struct {
 	shadowCount uint32
 	rev         uint64
 	season      int
+	params      mapgen.Params
+	geometryKey uint64
+	surfaceKey  uint64
+	propKey     uint64
+	albedoRes   int
+	waterMapRes int
 	waterY      float32
 	riverX      float32
 	riverZ      float32
@@ -71,9 +76,7 @@ func (m *mapResources) close() {
 	if m.waterMesh != nil {
 		_ = m.waterMesh.Close()
 	}
-	if m.albedoTex != nil {
-		_ = m.albedoTex.Close()
-	}
+	m.albedo.close()
 	if m.waterMapTex != nil {
 		_ = m.waterMapTex.Close()
 	}
@@ -139,6 +142,10 @@ type Renderer struct {
 	transW   int
 	transH   int
 	transBG  *gpu.BindGroup
+
+	// Streaming albedo texture accumulated from background generator tiles.
+	stream            *albedoStream
+	commitStreamToken uint64
 }
 
 func (r *Renderer) closeTransitionTargets() {
@@ -157,6 +164,7 @@ func (r *Renderer) closeTransitionTargets() {
 func (r *Renderer) closeAll() {
 	r.current.close()
 	r.previous.close()
+	r.discardAlbedoStream()
 	r.hasPrevious = false
 	r.keepPreviousOnUpload = false
 	r.closeTransitionTargets()
@@ -555,69 +563,75 @@ func (r *Renderer) uploadPropMeshes() error {
 	return nil
 }
 
-// uploadMap uploads the heightfield mesh, terrain/water textures and all prop
-// instance buffers for m into r.current. The caller has already closed or moved
-// the previous current resources.
-func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
-	if !r.ready || dev == nil || m == nil {
-		return
+// uploadSurfaceTextures creates the albedo (sRGB, mipmapped) and water-map
+// textures for m and swaps them into res. Existing textures stay alive if the
+// upload fails.
+func (r *Renderer) uploadSurfaceTextures(dev *gpu.Device, res *mapResources, m *mapgen.Map) error {
+	albedoSize := m.AlbedoResolution()
+	var albedo albedoResource
+	if promoted, ok := r.promoteStream(dev, m); ok {
+		albedo = *promoted
+	} else {
+		r.discardAlbedoStream()
+		full, err := r.createFullAlbedo(dev, m.Albedo, albedoSize)
+		if err != nil {
+			return fmt.Errorf("albedo texture: %w", err)
+		}
+		albedo = *full
 	}
-	start := time.Now()
-	r.dev = dev
-	res := &r.current
-	res.rev = rev
-	res.season = m.Params.Season
-	res.waterY = m.WaterY
-	res.riverX = m.River.Direction.X
-	res.riverZ = m.River.Direction.Z
+	waterSize := m.WaterMapResolution()
+	waterMap, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
+		Width:  waterSize,
+		Height: waterSize,
+		Format: gpu.FormatRGBA8Unorm,
+		Pixels: m.WaterMap,
+	}, render3d.TextureUpload{Label: "valley.water_map", SRGB: false, Mipmaps: true, Retained: true})
+	if err != nil {
+		albedo.close()
+		return fmt.Errorf("water map texture: %w", err)
+	}
+	waterBG, err := render3d.BindTexture(r.cx, dev, r.texLayout, waterMap, r.sampler)
+	if err != nil {
+		albedo.close()
+		_ = waterMap.Close()
+		return fmt.Errorf("water map bind group: %w", err)
+	}
+	res.albedo.close()
+	if res.waterMapTex != nil {
+		_ = res.waterMapTex.Close()
+	}
+	res.albedo = albedo
+	res.waterMapTex = waterMap
+	res.waterBG = waterBG
+	res.albedoRes = albedoSize
+	res.waterMapRes = waterSize
+	return nil
+}
+
+// clearInstances closes the prop and shadow instance buffers on res.
+func clearInstances(res *mapResources) {
+	for _, b := range res.instances {
+		if b != nil {
+			_ = b.Close()
+		}
+	}
+	res.instances = nil
+	res.instCounts = nil
+	if res.shadows != nil {
+		_ = res.shadows.Close()
+		res.shadows = nil
+	}
+	res.shadowCount = 0
+}
+
+// uploadInstances rebuilds the prop instance buffers and dynamic shadow
+// instances for m into res, closing any previous ones first.
+func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	clearInstances(res)
 	var firstErr error
 	setErr := func(err error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
-		}
-	}
-
-	// Terrain mesh.
-	terrain, err := render3d.UploadMesh(r.cx, dev, buildTerrainMesh(m), render3d.MeshUpload{Label: "valley.terrain", Retained: true})
-	setErr(err)
-	if terrain != nil {
-		res.terrainMesh = terrain
-	}
-	// Lake and sloping stream share the same wet-cell mesh.
-	water, err := render3d.UploadMesh(r.cx, dev, waterPlaneMesh(m), render3d.MeshUpload{Label: "valley.water", Retained: true})
-	setErr(err)
-	if water != nil {
-		res.waterMesh = water
-	}
-	// Albedo texture (sRGB, mipmapped) and water depth map.
-	albedo, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
-		Width:  mapgen.AlbedoSize,
-		Height: mapgen.AlbedoSize,
-		Format: gpu.FormatRGBA8Unorm,
-		Pixels: m.Albedo,
-	}, render3d.TextureUpload{Label: "valley.albedo", SRGB: true, Mipmaps: true, Retained: true})
-	setErr(err)
-	if albedo != nil {
-		res.albedoTex = albedo
-		group, err := render3d.BindTexture(r.cx, dev, r.texLayout, albedo, r.sampler)
-		setErr(err)
-		if group != nil {
-			res.terrainBG = group
-		}
-	}
-	waterMap, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
-		Width:  mapgen.WaterMapSize,
-		Height: mapgen.WaterMapSize,
-		Format: gpu.FormatRGBA8Unorm,
-		Pixels: m.WaterMap,
-	}, render3d.TextureUpload{Label: "valley.water_map", SRGB: false, Mipmaps: true, Retained: true})
-	setErr(err)
-	if waterMap != nil {
-		res.waterMapTex = waterMap
-		group, err := render3d.BindTexture(r.cx, dev, r.texLayout, waterMap, r.sampler)
-		setErr(err)
-		if group != nil {
-			res.waterBG = group
 		}
 	}
 
@@ -765,6 +779,112 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		res.instances[i] = buf
 		res.instCounts[i] = uint32(n)
 	}
+	return firstErr
+}
+
+// updateMap updates the currently uploaded map in place when its geometry
+// (heights/water/fields) matches the previous map. Only changed layers are
+// rebuilt: surface textures when SurfaceKey/resolution changed, and prop/shadow
+// instances when PropKey changed. Returns false when a full rebuild is needed.
+func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
+	if !r.ready || dev == nil || m == nil || r.current.terrainMesh == nil || r.current.waterMesh == nil || !r.current.albedo.valid() {
+		return false
+	}
+	if r.current.geometryKey != m.Params.GeometryKey() {
+		return false
+	}
+	start := time.Now()
+	surf := m.Params.SurfaceKey()
+	props := m.Params.PropKey()
+	textures := false
+	if r.current.surfaceKey != surf || r.current.albedoRes != m.AlbedoResolution() || r.current.waterMapRes != m.WaterMapResolution() {
+		if err := r.uploadSurfaceTextures(dev, &r.current, m); err != nil {
+			r.lastErr = err
+			log.Printf("map surface update failed: rev=%d %v", rev, err)
+			return false
+		}
+		r.current.surfaceKey = surf
+		textures = true
+	} else if r.stream != nil {
+		// A pending stream is not needed if the existing texture is reused.
+		r.discardAlbedoStream()
+	}
+	rebuilt := false
+	if r.current.propKey != props {
+		if err := r.uploadInstances(dev, m, &r.current); err != nil {
+			r.lastErr = err
+			log.Printf("map instance update failed: rev=%d %v", rev, err)
+			return false
+		}
+		r.current.propKey = props
+		rebuilt = true
+	}
+	r.current.params = m.Params
+	r.current.season = m.Params.Season
+	r.current.waterY = m.WaterY
+	r.current.riverX = m.River.Direction.X
+	r.current.riverZ = m.River.Direction.Z
+	r.current.rev = rev
+	r.uploadedRev = rev
+	r.uploadCount++
+	log.Printf("map updated: rev=%d textures=%v instances=%v albedo=%d upload=%s",
+		rev, textures, rebuilt, m.AlbedoResolution(), time.Since(start).Round(time.Millisecond))
+	return true
+}
+
+// uploadMap uploads the heightfield mesh, terrain/water textures and all prop
+// instance buffers for m into r.current. The caller has already closed or moved
+// the previous current resources.
+func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
+	if !r.ready || dev == nil || m == nil {
+		return
+	}
+	start := time.Now()
+	r.dev = dev
+	res := &r.current
+	res.rev = rev
+	res.season = m.Params.Season
+	res.params = m.Params
+	res.geometryKey = m.Params.GeometryKey()
+	res.surfaceKey = m.Params.SurfaceKey()
+	res.propKey = m.Params.PropKey()
+	res.albedoRes = m.AlbedoResolution()
+	res.waterMapRes = m.WaterMapResolution()
+	res.waterY = m.WaterY
+	res.riverX = m.River.Direction.X
+	res.riverZ = m.River.Direction.Z
+	var firstErr error
+	setErr := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+
+	// Terrain mesh.
+	terrain, err := render3d.UploadMesh(r.cx, dev, buildTerrainMesh(m), render3d.MeshUpload{Label: "valley.terrain", Retained: true})
+	setErr(err)
+	if terrain != nil {
+		res.terrainMesh = terrain
+	}
+	// Lake and sloping stream share the same wet-cell mesh.
+	water, err := render3d.UploadMesh(r.cx, dev, waterPlaneMesh(m), render3d.MeshUpload{Label: "valley.water", Retained: true})
+	setErr(err)
+	if water != nil {
+		res.waterMesh = water
+	}
+	// Upload albedo + water-map textures, replacing any older ones only once
+	// the new uploads have succeeded.
+	if res.waterMapTex != nil {
+		_ = res.waterMapTex.Close()
+		res.waterMapTex = nil
+	}
+	if err := r.uploadSurfaceTextures(dev, res, m); err != nil {
+		setErr(err)
+	}
+
+	if err := r.uploadInstances(dev, m, res); err != nil {
+		setErr(err)
+	}
 
 	r.uploadedRev = rev
 	r.uploadCount++
@@ -824,11 +944,11 @@ func (r *Renderer) CancelTransition() {
 
 func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup *gpu.BindGroup) {
 	// Terrain (opaque, writes depth).
-	if res.terrainMesh != nil && res.terrainMesh.Valid() && res.terrainBG != nil && res.terrainBG.Valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
+	if res.terrainMesh != nil && res.terrainMesh.Valid() && res.albedo.valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
 		pass.SetPipeline(r.terrainPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
-		pass.SetBindGroup(2, res.terrainBG)
+		pass.SetBindGroup(2, res.albedo.bg)
 		res.terrainMesh.Draw(pass)
 	}
 	// Water (opaque, depth-tested against the terrain).
@@ -1014,20 +1134,26 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	r.width, r.height = w, h
 	if r.uploadedRev != rev {
-		if r.keepPreviousOnUpload && r.uploadedRev != 0 {
-			r.previous.close()
-			r.previous = r.current
-			r.current = mapResources{}
-			r.hasPrevious = true
-		} else {
-			r.previous.close()
-			r.previous = mapResources{}
-			r.hasPrevious = false
-			r.current.close()
-			r.current = mapResources{}
+		fast := false
+		if !r.keepPreviousOnUpload && !r.hasPrevious {
+			fast = r.updateMap(dev, m, rev)
 		}
-		r.keepPreviousOnUpload = false
-		r.uploadMap(dev, m, rev)
+		if !fast {
+			if r.keepPreviousOnUpload && r.uploadedRev != 0 {
+				r.previous.close()
+				r.previous = r.current
+				r.current = mapResources{}
+				r.hasPrevious = true
+			} else {
+				r.previous.close()
+				r.previous = mapResources{}
+				r.hasPrevious = false
+				r.current.close()
+				r.current = mapResources{}
+			}
+			r.keepPreviousOnUpload = false
+			r.uploadMap(dev, m, rev)
+		}
 	}
 	if fade >= 1 && r.hasPrevious {
 		r.previous.close()

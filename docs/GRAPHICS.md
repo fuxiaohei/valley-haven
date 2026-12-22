@@ -141,7 +141,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ## 6. 贴图与 WGSL 着色
 
-### 6.1 Albedo 贴图（3072×3072，sRGB，mipmap）
+### 6.1 Albedo 贴图（当前全量 3072×3072，预览 1024×1024，sRGB，mipmap）
 
 `renderAlbedo` 分为四个阶段：
 
@@ -263,7 +263,56 @@ internal/render  ── WGSL 管线 ──────────────�
 - **统一环境光**：`scene.ambient.rgb` 改为直接存放“颜色 × 强度”的有效线性向量（`ambient.a = 1`）；新增 `scene.extra = (shadowTint rgb, shadowOpacity)`，`sceneUniformSize` 112。`waterWGSL` 用水体环境项 `(ambient*0.85 + key*0.62)` 对水/冰乘色并反射当前天空；`propsWGSL` 的叶片分支改用与地形相同的主光 + 半球环境光（并保留叶面细节、霜雪与暖色边缘光），夜晚叶片、树干、岩石与地表一起变暗偏蓝。
 - **测试与截图**：`internal/render/lighting_test.go` 验证太阳/月亮方向、晨昏暖色、夜间亮度/天空/阴影衰减、时钟格式化与解析；`app_test.go` 覆盖 1.2 秒推进量、顶栏暂停/恢复与 `VALLEYHAVEN_TIME(_PLAY)`；`docs/screenshots/valley-noon.webp`、`valley-sunset.webp`、`valley-night.webp` 为 seed 427 深秋 12:00 / 17:30 / 22:00 截图；全集 32 项测试通过。
 
-## 12. 相关文件索引
+## 12. 交互式调参性能优化（滑杆拖拽）
+
+### 12.1 耗时剖析
+
+一次完整 `Generate` 的实测拆分（默认种子，10 核 Mac，`go test` 计时）：
+
+| 阶段 | 普通季节 | 深冬 |
+|---|---|---|
+| 地形场 `buildLandform` | 37 ms | 21 ms |
+| 田块 `generateFields` | <1 ms | <1 ms |
+| 岸距 `buildBankDistance` | 2.3 ms | 2.0 ms |
+| 自然物布点 `placeProps` | 49 ms | 19 ms |
+| 地表贴图 `renderAlbedo`（3072² 原始实测；算法优化后全量约 0.33–0.35s） | **386 ms** | **472 ms** |
+| 水体贴图 `renderWaterMap`（1024²） | 21 ms | 20 ms |
+| 合计 | ~496 ms | ~535 ms |
+
+`Renderer.uploadMap` 在软件光栅器下另需 ~0.13–0.17 s（重建地形/水面网格、上传 37 MB 3072² albedo 与 mipmap、重建 12 个实例 buffer 和阴影 buffer）。此前滑杆 `OnCommit` 直接同步调用 `regenerate()`：每次松手甚至单击滑轨都阻塞主线程 ~0.6–0.7 s，外观上就是“全部重新生成”。
+
+### 12.2 优化方案
+
+1. **预览/全量两级地表精度（`mapgen.Detail`）**
+   - `Map` 新增 `AlbedoRes` / `WaterMapRes` 与 `AlbedoResolution()` / `WaterMapResolution()`；`Generate`=全量 3072/1024，`GeneratePreview`=1024/512。同一套 `generate(params, detail, cancelled)`，地形高度、水面、田块、布点与全量完全一致，仅贴图采样分辨率不同；UV 映射不变，预览贴图帧画面几乎无差别，仅极致放大时少一点细草与岩层纹理。全量贴图保持 3072² 不降分辨率。
+   - **算法优化（无降质）**：`internal/mapgen/smoothnoise.go` 将 `renderAlbedo` 中 4 个平滑低频 fbm 场（nMacro 0.028 / nMeso 0.11 / shade 0.017 / 岩层 band 0.07）按 seed 用 goroutine 并行预计算到 1024²（每 field 4MB，最多缓存 2 个 seed 共 32MB），3072² 渲染时逐像素双线性上采样；这些场本身是平滑值噪声，最高 octave 在 1024² 下仍有 7+ 采样/周期，3072 截图对比原实现的 PSNR ≈ 74dB。`valueNoise` 用 int32 直接地板取整替换 `math.Floor(float64)`；`generateHeights`/坡度循环/`renderWaterMap` 改为按行并行（结果确定、与串行逐字节一致）。实测地形类完整生成由 0.50–0.60s 降到约 0.33–0.35s（冷/热 seed 相近），预览约 0.09–0.12s，为 3072 全量贴图保留原质量。
+   - **瓦片渲染与流式上传**：`renderAlbedo` 把 3072²（或预览 1024²）按 `AlbedoTileGrid=8` 切成 64 个 30m 世界瓦片，由 worker 动态领取；每画完一块调用 `GenerateFromBaseStream` 的 `onTile`（紧密 RGBA 瓦片，384²×4=576KB）→ app 的 `genTiles` 通道 → 主线程 `Renderer.SubmitAlbedoTile` 用 `gpu.Device.WriteTextureRegion` 写入一块预先创建的 sRGB 3072² GPU 纹理（带完整 mip 层）的 mip0 对应矩形。地图完成后 `CommitAlbedoStream`，下一次 `Draw/updateMap` 调用 `promoteStream`：从 `m.Albedo` 并行生成 mip 1..N（sRGB 线性空间盒式滤波，LUT 近似加速）并用 `WriteTextureMip` 上传，然后原子替换当前 albedo 绑定组。这样 CPU 生成与 GPU 上传重叠，`map updated` 的主线程上传耗时从约 140–190ms 降到约 17ms（软件光栅器测试日志），且不降低 3072² 分辨率或 mip 数量。
+   - **精确脏瓦片复用**：`mapgen/tiles.go` 为每个 30m 瓦片计算 `uint64` 输入签名（瓦片覆盖的地形网格 `Heights/WaterSurface/Slope/Moisture/Rim/bankDistance`＋条件雪线参数＋相交田块/道路段/草簇阴影位置），同 seed、season、分辨率的两个地图若某瓦片签名相同，则直接从旧 `Map.Albedo` 按行拷贝该瓦片（跳过 base/田块/道路/草簇阴影重绘）；`AlbedoReusedTiles` 记录数量并写入日志。`TestIncrementalAlbedoReuseMatchesFresh` 验证增量结果与全新 `Generate` 摘要逐字节相同，以及完全相同的输入 64/64 瓦片复用并逐字节复现。注意：连续调水/山/谷参数时，这些输入场几乎在每个瓦片都发生全局变化，因此典型 `reused=0/64`；该机制主要面向后续局部编辑/参数局部影响，当前调参提速主要来自瓦片并行与流式上传。
+
+2. **后台生成 + 只保留最新请求（`internal/app`）**
+   - 新增单 worker 生成协程与 1 格队列：每次请求带递增 token；队列满时丢弃旧请求，旧结果在主线程 `pumpGeneration` 中按 token 丢弃。渲染/输入主线程不再执行 `mapgen.Generate`。
+   - 滑杆 `OnChange` 只更新参数并标记 `previewDirty`；`stepLoop` 首次调度延迟 60ms，之后拖拽期间按 220ms 节流持续触发预览任务；`OnCommit`（松手）取消待发预览并入队全量任务。预览结果不会覆盖 `a.params`，滑块值始终跟手；过期全量结果在参数已变时直接丢弃。
+   - 新请求立即递增 `genSeq`（`atomic.Uint64`），worker 在 `GenerateFromBase` / `GenerateCancelable` 的协作检查点（地形行、布点网格、albedo 各行、田块/小径/水体图循环）发现 token 过期后迅速中止并返回 `(nil,false)`；旧全量任务被新拖拽抢占时不会继续吃满 CPU。
+   - 主线程 `stepLoop` 每帧 `pumpGeneration` 应用已完成结果，更新 `mapData`、`mapRev`、`mapDuration` 与 HUD 信号；日志区分 `map preview ... (preview)` 与 `map regenerated ... (async)`。
+
+2.1 **分层复用（`mapgen.GenerateFromBase`）**
+   - `Params` 提供三个分层 key：`GeometryKey`（Seed/ValleySize/MountainHeight/WaterLevel，决定高度场、水面、田块/小径/岸距）、`SurfaceKey`（GeometryKey+Season，决定 albedo/水体贴图）、`PropKey`（SurfaceKey+ForestDensity，决定树木/灌木/岩石/草簇/阴影布点）。
+   - `GenerateFromBase(base, params, detail, cancelled)`：若 GeometryKey 与 Season 不变、仅 ForestDensity 变化，则浅拷贝 base 复用不可变的高度场/贴图/水体图，恢复 `base.propRNG` 快照只重跑 `placeProps` 与 `computeStats`；结果与全新 `Generate` 逐字节一致；requested detail 分辨率与 base 不同（例如预览基底要升级全量）或范围外的参数变化则回退完整 `generate`。实测仅改森林密度时全分辨率预览 `generate≈79ms`，松手全量请求因参数已匹配直接命中缓存 `generate≈0s`（相对完整 0.5–0.7s 降低约 85%）。
+
+3. **渲染层按 key 增量更新（`Renderer.updateMap`）**
+   - `mapResources` 记录已上传的 `geometryKey`/`surfaceKey`/`propKey` 与贴图分辨率。当新地图 `geometryKey` 与当前一致时走增量：`surfaceKey` 或贴图分辨率变化才重传 albedo/水体贴图（`uploadSurfaceTextures`，新贴图成功后才关闭旧贴图）；`propKey` 变化才重建道具实例与阴影实例（`uploadInstances`）；地形/水面网格与未变层直接复用；`geometryKey` 变化才整套重建。
+   - 效果：预览→全量同参数只重传贴图（`map updated: textures=true instances=false`）；森林密度变化只重建实例/阴影（`map updated: textures=false instances=true upload≈17ms`）；参数已匹配的全量结果 `textures=false instances=false upload=0s`。
+
+4. **同步操作保持原语义**
+   - 种子输入/生成按钮/随机种子/季节切换仍走同步 `regenerate` / `switchSeason`，但会先 `cancelAsyncGeneration` 清空队列并作废旧 token，避免后台旧结果覆盖新地图；季节交叉淡入逻辑不变。
+
+### 12.3 剩余瓶颈与验证
+
+- 对 ValleySize/MountainHeight/WaterLevel 这类真正改变地形的滑杆，全量 3072² 地表贴图仍是主要计算量（优化后整次生成约 0.33–0.35s，其中已缓存的平滑场采样、全分辨率 stroke/nFine 噪声、逐像素颜色混合仍受 CPU 核数限制；已放在后台，不阻塞拖拽）。交互时先用 1024² 预览（约 0.09–0.12s）流式刷新，松手全量瓦片在后台生成并逐块写入待提交 GPU 纹理，完成后只补 mip 1..N 并原子提升（测试日志 `albedo stream promoted: 3072px`、`map updated ... upload=17ms`）。若要继续压缩 CPU 生成，下一步可把 albedo 部分着色迁到 GPU。
+- `mapgen`：`TestPreviewDetailKeepsMapLayoutWithSmallerTextures` 验证预览尺寸、与全量同高度/水面/布点数且确定性；`TestGenerateCancelableAbortsQuickly` 验证取消与未取消一致性；`TestGenerateFromBaseReusesLayersExactly` 验证森林密度快速路径复用 albedo 切片且结果与全新生成逐字节一致、地形参数变化回退完整生成。
+- `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调与全新生成逐字节一致；`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 37 项测试通过。
+
+## 13. 相关文件索引
 
 | 文件 | 作用 |
 |---|---|
@@ -272,12 +321,16 @@ internal/render  ── WGSL 管线 ──────────────�
 | `internal/assets/meshgen.go` | 顶点布局与线性色、树干/枝杈、岩石、草穗 |
 | `internal/mapgen/ecology.go` | 季节林色、地被成片布点、岸边石草 |
 | `internal/mapgen/shore.go` | 水线距离场 `bankDistance` |
-| `internal/mapgen/color.go` | Albedo / WaterMap 贴图与草簇接触阴影烘焙（树/灌木/岩石投影改由 GPU 动态绘制） |
-| `internal/mapgen/generate.go` | 地形、湖溪、树木与岩石布点 |
+| `internal/mapgen/color.go` | 路径掩码、草簇接触阴影与并行水体图（树/灌木/岩石投影由 GPU 动态绘制） |
+| `internal/mapgen/albedo.go` | 8×8 瓦片化地表渲染、瓦片复用拷贝与流式 `onTile` 回调 |
+| `internal/mapgen/tiles.go` | 瓦片输入签名（地形网格/雪线/田块/道路/草簇） |
+| `internal/mapgen/smoothnoise.go` | seed 级平滑低频噪声场缓存与双线性采样 |
+| `internal/mapgen/generate.go` | 地形、湖溪、树木与岩石布点、`GenerateFromBase` 分层复用 |
 | `internal/render/lighting.go` | 日夜时刻与季节光照计算、太阳/月亮弧线、时钟格式化与解析 |
+| `internal/render/albedo_stream.go` | GPU albedo 纹理、mip 链生成、瓦片流写入与提升 |
 | `internal/render/shaders.go` | 地形、水体、自然物、动态阴影（`shadowWGSL`）与合成 WGSL |
 | `internal/render/terrain.go` | 地形网格与仅湿单元水面网格 |
 | `internal/render/renderer.go` | 网格/阴影实例 buffer 上传、场景 uniform 与各管线绑定 |
 | `internal/app/hud.go` | 顶栏、季节按钮、时间开关与底部工具栏 |
 | `docs/PLAN.md` | 目标画面、阶段计划与进度记录 |
-| `internal/mapgen/params.go` | 季节常量与参数归一化（春季 = 4，初冬 = 5，深冬 = 6） |
+| `internal/mapgen/params.go` | 季节常量、预览/全量贴图尺寸、分层 key（Geometry/Surface/Prop）与参数归一化（春季 = 4，初冬 = 5，深冬 = 6） |

@@ -98,6 +98,9 @@ func (m *Map) placeGroundCover(p Params) {
 	const step = float32(0.88)
 	half := float32(WorldHalf * 0.88)
 	for gz := -half; gz < half; gz += step {
+		if m.aborted() {
+			return
+		}
 		for gx := -half; gx < half; gx += step {
 			x, z := gx+r.float()*step, gz+r.float()*step
 			h := m.HeightAt(x, z) - m.WaterAt(x, z)

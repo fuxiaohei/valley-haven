@@ -91,7 +91,11 @@ func (a *valleyApp) controlPanel() core.Node {
 	slider := func(id, labelKey string, lo, hi float32, get func(*mapgen.Params) *float32, format func(float32) string) core.Node {
 		return ui.Slider(ui.SliderConfig{ID: id, Label: func() string { return a.t(labelKey) }, Min: lo, Max: hi,
 			Value: func() float32 { _ = a.paramsTick.Get(); return *get(&a.params) }, Format: format,
-			OnChange: func(v float32) { a.setParam(func(p *mapgen.Params) { *get(p) = v }) }, OnCommit: a.regenerate})
+			OnChange: func(v float32) {
+				a.setParam(func(p *mapgen.Params) { *get(p) = v })
+				a.schedulePreview()
+			},
+			OnCommit: a.commitSliderGeneration})
 	}
 	pair := func(left, right core.Node) core.Node {
 		wrap := func(slider core.Node) core.Node {

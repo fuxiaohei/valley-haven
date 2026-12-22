@@ -271,6 +271,148 @@ func TestWinterSeasonsGenerateSnowyValley(t *testing.T) {
 	}
 }
 
+func TestPreviewDetailKeepsMapLayoutWithSmallerTextures(t *testing.T) {
+	p := DefaultParams()
+	full := Generate(p)
+	preview := GeneratePreview(p)
+	if len(full.Albedo) != AlbedoSize*AlbedoSize*4 || full.AlbedoResolution() != AlbedoSize {
+		t.Fatalf("full albedo size = %d", len(full.Albedo))
+	}
+	if len(preview.Albedo) != PreviewAlbedoSize*PreviewAlbedoSize*4 || preview.AlbedoResolution() != PreviewAlbedoSize {
+		t.Fatalf("preview albedo size = %d (%dpx)", len(preview.Albedo), preview.AlbedoResolution())
+	}
+	if len(preview.WaterMap) != PreviewWaterMapSize*PreviewWaterMapSize*4 || preview.WaterMapResolution() != PreviewWaterMapSize {
+		t.Fatalf("preview water map size = %d (%dpx)", len(preview.WaterMap), preview.WaterMapResolution())
+	}
+	if len(preview.Heights) != len(full.Heights) {
+		t.Fatal("preview heightfield size differs")
+	}
+	for i := range full.Heights {
+		if preview.Heights[i] != full.Heights[i] || preview.WaterSurface[i] != full.WaterSurface[i] {
+			t.Fatalf("preview terrain differs at %d", i)
+		}
+	}
+	if preview.Stats.Trees != full.Stats.Trees || preview.Stats.Rocks != full.Stats.Rocks ||
+		preview.Stats.Fields != full.Stats.Fields || preview.Stats.Tufts != full.Stats.Tufts {
+		t.Fatalf("preview prop counts differ: preview=%+v full=%+v", preview.Stats, full.Stats)
+	}
+	if digestMap(GeneratePreview(p)) != digestMap(preview) {
+		t.Fatal("preview generation is not deterministic")
+	}
+}
+
+func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
+	p1 := DefaultParams()
+	base := Generate(p1)
+
+	// Forest-density-only change reuses terrain grids/textures and matches a
+	// fresh full generation byte-for-byte.
+	p2 := p1
+	p2.ForestDensity = 1.45
+	fast, ok := GenerateFromBase(base, p2, DetailFull, nil)
+	if !ok || fast == nil {
+		t.Fatal("forest-density fast path failed")
+	}
+	if fast.AlbedoResolution() != AlbedoSize || fast.WaterMapResolution() != WaterMapSize {
+		t.Fatalf("fast path resolution changed: %d/%d", fast.AlbedoResolution(), fast.WaterMapResolution())
+	}
+	if &fast.Albedo[0] != &base.Albedo[0] {
+		t.Fatal("forest-density path should reuse the immutable albedo slice")
+	}
+	fresh := Generate(p2)
+	if digestMap(fast) != digestMap(fresh) {
+		t.Fatal("forest-density fast path differs from fresh Generate")
+	}
+
+	// Changing terrain params falls back to a full regeneration.
+	p3 := p1
+	p3.MountainHeight = 35
+	fast3, ok3 := GenerateFromBase(base, p3, DetailFull, nil)
+	if !ok3 || digestMap(fast3) != digestMap(Generate(p3)) {
+		t.Fatal("non-reusable params did not fall back to identical full generation")
+	}
+	if p1.GeometryKey() != p2.GeometryKey() || p1.SurfaceKey() != p2.SurfaceKey() || p1.PropKey() == p2.PropKey() {
+		t.Fatal("parameter keys do not separate geometry/surface/props")
+	}
+}
+
+func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
+	base := Generate(DefaultParams())
+	for _, change := range []struct {
+		name string
+		fn   func(*Params)
+	}{
+		{"water", func(p *Params) { p.WaterLevel = 0.56 }},
+		{"mountain", func(p *Params) { p.MountainHeight = 30 }},
+		{"valley", func(p *Params) { p.ValleySize = 1.06 }},
+	} {
+		p := DefaultParams()
+		change.fn(&p)
+		incremental, ok := GenerateFromBase(base, p, DetailFull, nil)
+		if !ok || incremental == nil {
+			t.Fatalf("%s: incremental generation failed", change.name)
+		}
+		fresh := Generate(p)
+		if digestMap(incremental) != digestMap(fresh) {
+			t.Fatalf("%s: incremental albedo reuse differs from fresh generation (reused=%d)", change.name, incremental.AlbedoReusedTiles)
+		}
+		t.Logf("%s: reused %d/64 tiles", change.name, incremental.AlbedoReusedTiles)
+	}
+	// Streaming callbacks deliver all tiles in tight RGBA form.
+	base2 := Generate(DefaultParams())
+	var count int
+	var size int
+	p2 := DefaultParams()
+	p2.WaterLevel = 0.56
+	streamed, ok := GenerateFromBaseStream(base2, p2, DetailFull, nil, func(u AlbedoTileUpdate) {
+		count++
+		size = u.Size
+		if u.Resolution != AlbedoSize || len(u.Pixels) != u.Size*u.Size*4 {
+			t.Fatalf("bad tile update: res=%d size=%d bytes=%d", u.Resolution, u.Size, len(u.Pixels))
+		}
+	})
+	if !ok || streamed == nil {
+		t.Fatal("stream generation failed")
+	}
+	if count != AlbedoTileGrid*AlbedoTileGrid || size != AlbedoSize/AlbedoTileGrid {
+		t.Fatalf("tile callbacks=%d size=%d", count, size)
+	}
+	// Re-rendering identical inputs onto a fresh output reuses every tile and
+	// reproduces the base albedo bytes exactly.
+	clone := *base2
+	clone.Albedo = nil
+	clone.AlbedoReusedTiles = 0
+	clone.renderAlbedo(base2.Params, base2, nil)
+	if clone.AlbedoReusedTiles != AlbedoTileGrid*AlbedoTileGrid {
+		t.Fatalf("identical render reused %d tiles, want all 64", clone.AlbedoReusedTiles)
+	}
+	for i := range base2.Albedo {
+		if clone.Albedo[i] != base2.Albedo[i] {
+			t.Fatalf("reused tile pixel differs at byte %d", i)
+		}
+	}
+}
+
+func TestGenerateCancelableAbortsQuickly(t *testing.T) {
+	calls := 0
+	m, ok := GenerateCancelable(DefaultParams(), DetailFull, func() bool {
+		calls++
+		return calls > 2
+	})
+	if ok || m != nil {
+		t.Fatalf("cancelled generation returned ok=%v m=%v", ok, m != nil)
+	}
+	if calls < 3 {
+		t.Fatalf("cancellation probe called only %d times", calls)
+	}
+	// A non-cancelled cancelable generation matches the regular generator.
+	full := Generate(DefaultParams())
+	again, ok := GenerateCancelable(DefaultParams(), DetailFull, func() bool { return false })
+	if !ok || digestMap(again) != digestMap(full) {
+		t.Fatal("non-cancelled GenerateCancelable differs from Generate")
+	}
+}
+
 func TestSpringAddsBlossomsAndMoreFlowers(t *testing.T) {
 	autumn := DefaultParams()
 	spring := autumn

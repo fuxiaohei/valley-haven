@@ -2,6 +2,8 @@ package mapgen
 
 import (
 	"math"
+	"runtime"
+	"sync"
 	"time"
 )
 
@@ -116,6 +118,21 @@ type Map struct {
 	// WaterMap is an RGBA image (WaterMapSize x WaterMapSize): R = depth 0..1,
 	// G = shore proximity, B = lake mask, A = 255.
 	WaterMap []byte
+	// Actual texture dimensions. Zero on hand-built test maps falls back to
+	// AlbedoSize / WaterMapSize; preview generations store smaller textures.
+	AlbedoRes   int
+	WaterMapRes int
+	// Per-tile input signatures used for incremental albedo repainting.
+	AlbedoTileSigs [AlbedoTileGrid * AlbedoTileGrid]uint64
+	// Number of albedo tiles copied from the base map instead of repainted.
+	AlbedoReusedTiles int
+
+	// cancelled is an optional cooperative cancellation probe used by
+	// background interactive generation. It is never part of the output.
+	cancelled func() bool
+	// propRNG is the main RNG state at the start of placeProps. Re-running
+	// properties alone (forest-density changes) starts from this snapshot.
+	propRNG rng
 
 	Trees  []Tree
 	Rocks  []Rock
@@ -215,23 +232,160 @@ func (m *Map) NormalAt(x, z float32) Vec3 {
 	return Vec3{X: nx * inv, Y: ny * inv, Z: nz * inv}
 }
 
-// Generate builds a complete map from params. The same normalized params
-// always produce byte-identical output (apart from Stats.Duration).
+// Detail selects the output texture resolution. Interactive previews use
+// smaller albedo/water textures while keeping identical terrain and prop
+// placement, so the final full-quality result can replace them in place.
+type Detail uint8
+
+const (
+	DetailFull Detail = iota
+	DetailPreview
+)
+
+func (d Detail) albedoSize() int {
+	if d == DetailPreview {
+		return PreviewAlbedoSize
+	}
+	return AlbedoSize
+}
+
+func (d Detail) waterMapSize() int {
+	if d == DetailPreview {
+		return PreviewWaterMapSize
+	}
+	return WaterMapSize
+}
+
+func (m *Map) aborted() bool {
+	return m.cancelled != nil && m.cancelled()
+}
+
+// AlbedoResolution returns the actual albedo texture edge length.
+func (m *Map) AlbedoResolution() int {
+	if m.AlbedoRes <= 0 {
+		return AlbedoSize
+	}
+	return m.AlbedoRes
+}
+
+// WaterMapResolution returns the actual water-map texture edge length.
+func (m *Map) WaterMapResolution() int {
+	if m.WaterMapRes <= 0 {
+		return WaterMapSize
+	}
+	return m.WaterMapRes
+}
+
+// Generate builds a complete full-quality map from params.
 func Generate(params Params) *Map {
+	m, _ := GenerateCancelable(params, DetailFull, nil)
+	return m
+}
+
+// GeneratePreview builds the same terrain and props as Generate but paints the
+// albedo and water textures at preview resolution for low-latency updates.
+func GeneratePreview(params Params) *Map {
+	m, _ := GenerateCancelable(params, DetailPreview, nil)
+	return m
+}
+
+// GenerateCancelable is Generate with a cooperative cancellation probe. It
+// returns (nil, false) when cancelled returns true before completion so a
+// background worker can abandon superseded slider requests quickly.
+func GenerateCancelable(params Params, detail Detail, cancelled func() bool) (*Map, bool) {
+	return generate(params, detail, cancelled, nil, nil)
+}
+
+// GenerateFromBase is GenerateFromBaseStream without tile streaming.
+func GenerateFromBase(base *Map, params Params, detail Detail, cancelled func() bool) (*Map, bool) {
+	return generateFromBase(base, params, detail, cancelled, nil)
+}
+
+// GenerateFromBaseStream produces the requested map while reusing immutable
+// layers/tiles of base when possible. When a new albedo is painted, onTile is
+// called as each independently rendered tile finishes so the caller can stream
+// finished tiles to the GPU before the whole map is complete.
+func GenerateFromBaseStream(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate)) (*Map, bool) {
+	return generateFromBase(base, params, detail, cancelled, onTile)
+}
+
+func generateFromBase(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate)) (*Map, bool) {
+	p := params.Normalize()
+	if base == nil {
+		return generate(p, detail, cancelled, nil, onTile)
+	}
+	baseGeom := base.Params.GeometryKey()
+	if baseGeom != p.GeometryKey() || base.Params.Season != p.Season {
+		return generate(p, detail, cancelled, base, onTile)
+	}
+	sameRes := base.AlbedoResolution() == detail.albedoSize() && base.WaterMapResolution() == detail.waterMapSize()
+	if base.Params == p {
+		if sameRes {
+			return base, true
+		}
+		return generate(p, detail, cancelled, base, onTile)
+	}
+	// Geometry and season match, so only ForestDensity differs. Terrain,
+	// fields, ground cover and textures are all identical; re-run props only.
+	if detail == DetailPreview || sameRes {
+		start := time.Now()
+		m := *base
+		m.Params = p
+		m.cancelled = cancelled
+		m.Trees = nil
+		m.Bushes = nil
+		m.Rocks = nil
+		m.Tufts = nil
+		m.Stats = Stats{}
+		m.placeProps(p, base.propRNG)
+		if m.aborted() {
+			return nil, false
+		}
+		m.computeStats(start)
+		return &m, true
+	}
+	return generate(p, detail, cancelled, base, onTile)
+}
+
+// generate is the single deterministic implementation behind Generate and
+// GeneratePreview. The same normalized params always produce identical output
+// (apart from Stats.Duration, and apart from incremental tile reuse which
+// produces the same pixels as a fresh paint).
+func generate(params Params, detail Detail, cancelled func() bool, base *Map, onTile func(AlbedoTileUpdate)) (*Map, bool) {
 	start := time.Now()
 	p := params.Normalize()
-	m := &Map{Params: p, WaterY: p.WaterWorldY()}
+	m := &Map{
+		Params:      p,
+		WaterY:      p.WaterWorldY(),
+		AlbedoRes:   detail.albedoSize(),
+		WaterMapRes: detail.waterMapSize(),
+		cancelled:   cancelled,
+	}
 
 	// Structural random choices come from their own stream so tweaking one
 	// slider doesn't reshuffle unrelated features.
 	structRNG := m.buildLandform()
+	if m.aborted() {
+		return nil, false
+	}
 	m.generateFields(p, structRNG)
 	m.buildBankDistance()
+	m.propRNG = structRNG
 	m.placeProps(p, structRNG)
-	m.renderAlbedo(p)
+	if m.aborted() {
+		return nil, false
+	}
+	m.computeAlbedoTileSigs(p)
+	m.renderAlbedo(p, base, onTile)
+	if m.aborted() {
+		return nil, false
+	}
 	m.renderWaterMap()
+	if m.aborted() {
+		return nil, false
+	}
 	m.computeStats(start)
-	return m
+	return m, true
 }
 
 // Select the lake and its tributary before reserving mountain passes.
@@ -268,70 +422,103 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 
 	waterY := m.WaterY
 
-	for iz := 0; iz < g; iz++ {
-		v := float32(iz)/float32(n)*2 - 1
-		for ix := 0; ix < g; ix++ {
-			u := float32(ix)/float32(n)*2 - 1
-			i := gridIndex(ix, iz)
+	workers := runtime.NumCPU()
+	if workers > 16 {
+		workers = 16
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for iz := worker; iz < g; iz += workers {
+				if iz&15 == 0 && m.aborted() {
+					return
+				}
+				v := float32(iz)/float32(n)*2 - 1
+				for ix := 0; ix < g; ix++ {
+					u := float32(ix)/float32(n)*2 - 1
+					i := gridIndex(ix, iz)
 
-			// Gentle rolling valley floor.
-			floor := 1.25 +
-				0.75*(fbm(u*2.2+5.1, v*2.2+7.9, seed^0xc33, 4)-0.5)*2 +
-				0.28*(fbm(u*5.6+1.4, v*5.6+3.3, seed^0xd44, 3)-0.5)*2
-			// Preserve relief in low meadows but keep them above the lake datum.
-			// Only the basin and the channel may cut through this dry floor.
-			floor = max(floor, waterY+0.20+0.24*(floor-0.55))
-			h, rim := m.ridgeAt(u, v, floor)
+					// Gentle rolling valley floor.
+					floor := 1.25 +
+						0.75*(fbm(u*2.2+5.1, v*2.2+7.9, seed^0xc33, 4)-0.5)*2 +
+						0.28*(fbm(u*5.6+1.4, v*5.6+3.3, seed^0xd44, 3)-0.5)*2
+					// Preserve relief in low meadows but keep them above the lake datum.
+					// Only the basin and the channel may cut through this dry floor.
+					floor = max(floor, waterY+0.20+0.24*(floor-0.55))
+					h, rim := m.ridgeAt(u, v, floor)
 
-			dx, dz := u-lake.X, v-lake.Z
-			across := (dx*streamDir.Z - dz*streamDir.X) / lakeR
-			along := (dx*streamDir.X + dz*streamDir.Z) / (lakeR * 0.77)
-			bank := lakeRadiusRatio(across, along, seed)
-			if bank < 1.22 {
-				// A shallow shelf continues onto dry land before blending into the
-				// hillside. The signed profile crosses the waterline only at 1.
-				bed := waterY + clampRange((bank-1)*2.65, -1.35, 0.45)
-				h = lerp(bed, h, smoothstep(1, 1.22, bank))
-				m.Lake[i] = 1 - smoothstep(0.71, 1.10, bank)
+					dx, dz := u-lake.X, v-lake.Z
+					across := (dx*streamDir.Z - dz*streamDir.X) / lakeR
+					along := (dx*streamDir.X + dz*streamDir.Z) / (lakeR * 0.77)
+					bank := lakeRadiusRatio(across, along, seed)
+					if bank < 1.22 {
+						// A shallow shelf continues onto dry land before blending into the
+						// hillside. The signed profile crosses the waterline only at 1.
+						bed := waterY + clampRange((bank-1)*2.65, -1.35, 0.45)
+						h = lerp(bed, h, smoothstep(1, 1.22, bank))
+						m.Lake[i] = 1 - smoothstep(0.71, 1.10, bank)
+					}
+
+					m.Heights[i] = h
+					m.Rim[i] = rim
+
+					// Moisture: noise, lake proximity, valley floor and altitude.
+					m0 := fbm(u*1.55+3.2, v*1.55+7.1, seed^0x1234, 4)
+					shoreDist := max(0, bank-1) * lakeR * WorldHalf
+					lakeBoost := 1 / (1 + (shoreDist/10)*(shoreDist/10))
+					alt := clamp01((h - 3) / max32(p.MountainHeight*0.6, 1))
+					moist := 0.22 + 0.58*m0 + 0.28*lakeBoost + 0.18*(1-rim) - 0.24*alt
+					moist = clamp01(moist)
+					m.Moisture[i] = moist
+
+					// Forest potential: clustered patches that like moisture and the
+					// lower slopes, thinning out above the treeline.
+					f0 := fbm(u*2.5+11.4, v*2.5+4.3, seed^0x5678, 4)
+					f1 := fbm(u*5.1+1.7, v*5.1+8.9, seed^0x9abc, 3)
+					forest := 0.58*f0 + 0.42*f1
+					forest = forest*0.75 + 0.25*moist
+					forest -= 0.35 * smoothstep(0.55, 0.95, rim)
+					m.Forest[i] = clamp01(forest)
+				}
 			}
-
-			m.Heights[i] = h
-			m.Rim[i] = rim
-
-			// Moisture: noise, lake proximity, valley floor and altitude.
-			m0 := fbm(u*1.55+3.2, v*1.55+7.1, seed^0x1234, 4)
-			shoreDist := max(0, bank-1) * lakeR * WorldHalf
-			lakeBoost := 1 / (1 + (shoreDist/10)*(shoreDist/10))
-			alt := clamp01((h - 3) / max32(p.MountainHeight*0.6, 1))
-			moist := 0.22 + 0.58*m0 + 0.28*lakeBoost + 0.18*(1-rim) - 0.24*alt
-			moist = clamp01(moist)
-			m.Moisture[i] = moist
-
-			// Forest potential: clustered patches that like moisture and the
-			// lower slopes, thinning out above the treeline.
-			f0 := fbm(u*2.5+11.4, v*2.5+4.3, seed^0x5678, 4)
-			f1 := fbm(u*5.1+1.7, v*5.1+8.9, seed^0x9abc, 3)
-			forest := 0.58*f0 + 0.42*f1
-			forest = forest*0.75 + 0.25*moist
-			forest -= 0.35 * smoothstep(0.55, 0.95, rim)
-			m.Forest[i] = clamp01(forest)
-		}
+		}(worker)
+	}
+	wg.Wait()
+	if m.aborted() {
+		return
 	}
 
 	m.carveRiver(lake, streamDir, lakeR*WorldHalf)
 
 	// Slope from central differences (clamped at borders).
-	for iz := 0; iz < g; iz++ {
-		for ix := 0; ix < g; ix++ {
-			ixm := max(ix-1, 0)
-			ixp := min(ix+1, n)
-			izm := max(iz-1, 0)
-			izp := min(iz+1, n)
-			dx := (m.Heights[gridIndex(ixp, iz)] - m.Heights[gridIndex(ixm, iz)]) / (float32(ixp-ixm) * cellSize)
-			dz := (m.Heights[gridIndex(ix, izp)] - m.Heights[gridIndex(ix, izm)]) / (float32(izp-izm) * cellSize)
-			m.Slope[gridIndex(ix, iz)] = float32(math.Sqrt(float64(dx*dx + dz*dz)))
-		}
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for iz := worker; iz < g; iz += workers {
+				if iz&15 == 0 && m.aborted() {
+					return
+				}
+				ixm := 0
+				ixp := 1
+				for ix := 0; ix < g; ix++ {
+					ixm = max(ix-1, 0)
+					ixp = min(ix+1, n)
+					izm := max(iz-1, 0)
+					izp := min(iz+1, n)
+					dx := (m.Heights[gridIndex(ixp, iz)] - m.Heights[gridIndex(ixm, iz)]) / (float32(ixp-ixm) * cellSize)
+					dz := (m.Heights[gridIndex(ix, izp)] - m.Heights[gridIndex(ix, izm)]) / (float32(izp-izm) * cellSize)
+					m.Slope[gridIndex(ix, iz)] = float32(math.Sqrt(float64(dx*dx + dz*dz)))
+				}
+			}
+		}(worker)
 	}
+	wg.Wait()
 }
 
 // buildPaths creates two meandering dirt trails across the valley floor.
@@ -409,6 +596,9 @@ func (m *Map) generateFields(p Params, r rng) {
 	scale := p.ValleySize
 	tryLimit := 2600
 	for tries := 0; tries < tryLimit && len(m.Fields) < 22; tries++ {
+		if tries&31 == 0 && m.aborted() {
+			return
+		}
 		ang := r.rangeFloat(0, 2*math.Pi)
 		rad := r.rangeFloat(0.05, 0.40) * scale
 		cx := float32(math.Cos(float64(ang))) * rad * WorldHalf
@@ -498,6 +688,9 @@ func (m *Map) placeProps(p Params, r rng) {
 		half := float32(WorldHalf * 0.93)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
+			if m.aborted() {
+				return
+			}
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.08, 0.92))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.08, 0.92))*step
@@ -571,6 +764,9 @@ func (m *Map) placeProps(p Params, r rng) {
 		half := float32(WorldHalf * 0.97)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
+			if m.aborted() {
+				return
+			}
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
@@ -611,6 +807,9 @@ func (m *Map) placeProps(p Params, r rng) {
 		half := float32(WorldHalf * 0.9)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
+			if m.aborted() {
+				return
+			}
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.1, 0.9))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.1, 0.9))*step
@@ -665,6 +864,9 @@ func (m *Map) placeProps(p Params, r rng) {
 		half := float32(WorldHalf * 0.97)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
+			if m.aborted() {
+				return
+			}
 			for gx := 0; gx <= count; gx++ {
 				x := -half + (float32(gx)+r.rangeFloat(0.08, 0.92))*step
 				z := -half + (float32(gz)+r.rangeFloat(0.08, 0.92))*step

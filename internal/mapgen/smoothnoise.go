@@ -1,0 +1,116 @@
+package mapgen
+
+import (
+	"runtime"
+	"sync"
+)
+
+// smoothNoiseRes is the resolution of the cached low-frequency noise fields.
+// They are sampled from smooth fbm functions whose highest octave still has
+// several samples per cycle at 1024², then bilinearly upsampled for the 3072²
+// albedo. This keeps the full texture resolution while cutting most per-pixel
+// fbm work.
+const smoothNoiseRes = 1024
+
+type smoothNoiseFields struct {
+	macro []float32
+	meso  []float32
+	shade []float32
+	band  []float32
+}
+
+var (
+	smoothNoiseMu    sync.Mutex
+	smoothNoiseCache = make(map[uint64]*smoothNoiseFields)
+)
+
+// smoothNoiseFor returns the cached seed-dependent smooth noise fields.
+// The cache keeps the two most recently used seeds (about 33 MB at 1024²).
+func smoothNoiseFor(seed uint64) *smoothNoiseFields {
+	smoothNoiseMu.Lock()
+	if f, ok := smoothNoiseCache[seed]; ok {
+		smoothNoiseMu.Unlock()
+		return f
+	}
+	smoothNoiseMu.Unlock()
+
+	const res = smoothNoiseRes
+	f := &smoothNoiseFields{
+		macro: make([]float32, res*res),
+		meso:  make([]float32, res*res),
+		shade: make([]float32, res*res),
+		band:  make([]float32, res*res),
+	}
+	workers := runtime.NumCPU()
+	if workers > 16 {
+		workers = 16
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for j := worker; j < res; j += workers {
+				v := (float32(j)+0.5)/float32(res)*2 - 1
+				z := v * WorldHalf
+				for i := 0; i < res; i++ {
+					u := (float32(i)+0.5)/float32(res)*2 - 1
+					x := u * WorldHalf
+					idx := j*res + i
+					f.macro[idx] = fbm(x*0.028+7.1, z*0.028+2.3, seed^0x101, 3)
+					f.meso[idx] = fbm(x*0.11+1.9, z*0.11+5.7, seed^0x202, 3)
+					f.shade[idx] = fbm(x*0.017+4.4, z*0.017+1.8, seed^0x606, 2)
+					f.band[idx] = fbm(x*0.07+1.3, z*0.07+4.9, seed^0x505, 3)
+				}
+			}
+		}(worker)
+	}
+	wg.Wait()
+
+	smoothNoiseMu.Lock()
+	if len(smoothNoiseCache) >= 2 {
+		for k := range smoothNoiseCache {
+			delete(smoothNoiseCache, k)
+			break
+		}
+	}
+	smoothNoiseCache[seed] = f
+	smoothNoiseMu.Unlock()
+	return f
+}
+
+// sampleSmoothNoise bilinearly samples a cached smooth noise grid at world
+// coordinates. Grid node centers match pixel centers of the same UV mapping,
+// so a 1024² preview samples exact nodes while the 3072² albedo interpolates.
+func sampleSmoothNoise(grid []float32, x, z float32) float32 {
+	const res = smoothNoiseRes
+	fx := (x+WorldHalf)/WorldSize*float32(res) - 0.5
+	fz := (z+WorldHalf)/WorldSize*float32(res) - 0.5
+	if fx < 0 {
+		fx = 0
+	} else if fx > float32(res-1) {
+		fx = float32(res - 1)
+	}
+	if fz < 0 {
+		fz = 0
+	} else if fz > float32(res-1) {
+		fz = float32(res - 1)
+	}
+	ix := int(fx)
+	iz := int(fz)
+	if ix >= res-1 {
+		ix = res - 2
+	}
+	if iz >= res-1 {
+		iz = res - 2
+	}
+	tx := fx - float32(ix)
+	tz := fz - float32(iz)
+	i := iz*res + ix
+	a := grid[i] + (grid[i+1]-grid[i])*tx
+	b := grid[i+res] + (grid[i+res+1]-grid[i+res])*tx
+	return a + (b-a)*tz
+}

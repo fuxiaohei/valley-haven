@@ -275,8 +275,46 @@ func TestSliderDragUpdatesParamAndRegenerates(t *testing.T) {
 	if a.params.MountainHeight <= before {
 		t.Fatalf("mountain height did not increase by dragging: %v -> %v", before, a.params.MountainHeight)
 	}
-	if a.mapRev <= rev {
-		t.Fatal("dragging a slider release did not regenerate the map")
+	waitForMapRev(t, app, a, rev)
+	if a.mapData.AlbedoResolution() != mapgen.AlbedoSize {
+		t.Fatalf("released slider left a %dpx preview texture instead of full quality", a.mapData.AlbedoResolution())
+	}
+}
+
+// waitForMapRev pumps the app loop until a background generated map arrives.
+func waitForMapRev(t *testing.T, app *nsgotest.App, a *valleyApp, after uint64) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for a.mapRev <= after && time.Now().Before(deadline) {
+		app.Advance(32 * time.Millisecond)
+		time.Sleep(4 * time.Millisecond)
+	}
+	if a.mapRev <= after {
+		t.Fatalf("background map generation did not finish (rev still %d)", a.mapRev)
+	}
+}
+
+func TestSliderPreviewUpgradesToFullQuality(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(900, 700))
+	rev0 := a.mapRev
+	a.setParam(func(p *mapgen.Params) { p.MountainHeight = 32 })
+	a.schedulePreview()
+	// Advance past the preview debounce so pumpGeneration enqueues preview.
+	app.Advance(120 * time.Millisecond)
+	waitForMapRev(t, app, a, rev0)
+	if a.mapData.AlbedoResolution() != mapgen.PreviewAlbedoSize {
+		t.Fatalf("preview map texture = %dpx, want %dpx", a.mapData.AlbedoResolution(), mapgen.PreviewAlbedoSize)
+	}
+	previewRev := a.mapRev
+	a.commitSliderGeneration()
+	waitForMapRev(t, app, a, previewRev)
+	if a.mapData.AlbedoResolution() != mapgen.AlbedoSize {
+		t.Fatalf("full map texture = %dpx, want %dpx", a.mapData.AlbedoResolution(), mapgen.AlbedoSize)
+	}
+	if a.params.MountainHeight != 32 {
+		t.Fatalf("mountain height changed after upgrade: %v", a.params.MountainHeight)
 	}
 }
 

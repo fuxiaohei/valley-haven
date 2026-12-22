@@ -1,7 +1,5 @@
 package mapgen
 
-import "math"
-
 // rng is a small deterministic pseudo-random generator (SplitMix64). It has
 // no global state, so the same Seed always produces the same map.
 type rng struct {
@@ -94,8 +92,14 @@ func smoothstep(edge0, edge1, x float32) float32 {
 
 // valueNoise returns smooth 2D value noise in [0, 1].
 func valueNoise(x, y float32, seed uint64) float32 {
-	xi := int32(math.Floor(float64(x)))
-	yi := int32(math.Floor(float64(y)))
+	xi := int32(x)
+	if float32(xi) > x {
+		xi--
+	}
+	yi := int32(y)
+	if float32(yi) > y {
+		yi--
+	}
 	xf := x - float32(xi)
 	yf := y - float32(yi)
 	u := fade(xf)
