@@ -1,102 +1,6 @@
 package mapgen
 
-import (
-	"math"
-	"sort"
-)
-
-// yardField is a resolved cottage yard with pixel bounds in the current albedo
-// resolution, used to locate the region an incremental yard cleanup repaints.
-type yardField struct {
-	poly               []Vec2
-	px0, px1, pz0, pz1 int
-}
-
-func yardFieldFor(st *Structure, size int) yardField {
-	yf := yardField{poly: st.Poly}
-	minX, minZ, maxX, maxZ := polyBounds(st.Poly)
-	yf.px0 = max(0, int((minX+WorldHalf)/WorldSize*float32(size))-1)
-	yf.px1 = min(size-1, int((maxX+WorldHalf)/WorldSize*float32(size))+1)
-	yf.pz0 = max(0, int((minZ+WorldHalf)/WorldSize*float32(size))-1)
-	yf.pz1 = min(size-1, int((maxZ+WorldHalf)/WorldSize*float32(size))+1)
-	return yf
-}
-
-// paintYardAlbedo repaints the original natural ground around a newly placed
-// cottage yard (with no yard-specific recolour).
-func (m *Map) paintYardAlbedo(st *Structure) []int {
-	if st == nil || st.Kind != StructureCottage || len(st.Poly) < 3 {
-		return nil
-	}
-	return m.repaintClearedArea(st.Poly)
-}
-
-// paintFarmAlbedo repaints the original natural ground plus the new wheat
-// overlay around a newly placed farm.
-func (m *Map) paintFarmAlbedo(st *Structure) []int {
-	if st == nil || st.Kind != StructureFarm || len(st.Poly) < 3 {
-		return nil
-	}
-	return m.repaintClearedArea(st.Poly)
-}
-
-// repaintClearedArea repaints the natural ground colour around one newly
-// cleared yard or farm, together with surrounding overlays in a small safety
-// margin, and returns the touched tiles. It changes no palette or detail mask:
-// it only rewrites the ground without the baked contact shadows of tufts that
-// were cleared, while reapplying surviving tuft shadows and farm wheat. The
-// result stays byte-identical to a fresh generation.
-func (m *Map) repaintClearedArea(poly []Vec2) []int {
-	size := m.AlbedoResolution()
-	if size <= 0 || len(m.Albedo) != size*size*4 || len(poly) < 3 {
-		return nil
-	}
-	yf := yardFieldFor(&Structure{Poly: poly}, size)
-	margin := int(math.Ceil(4.0/WorldSize*float64(size))) + 2
-	px0, px1 := max(0, yf.px0-margin), min(size-1, yf.px1+margin)
-	pz0, pz1 := max(0, yf.pz0-margin), min(size-1, yf.pz1+margin)
-	gp := m.newGroundStyle()
-	seed := m.Params.Seed
-	for py := pz0; py <= pz1; py++ {
-		v := (float32(py)+0.5)/float32(size)*2 - 1
-		z := v * WorldHalf
-		for px := px0; px <= px1; px++ {
-			u := (float32(px)+0.5)/float32(size)*2 - 1
-			col, detail := gp.pixel(m, u*WorldHalf, z)
-			i := (py*size + px) * 4
-			m.Albedo[i+0] = colorByte(col.r)
-			m.Albedo[i+1] = colorByte(col.g)
-			m.Albedo[i+2] = colorByte(col.b)
-			m.Albedo[i+3] = colorByte(detail)
-		}
-	}
-	cWheat, cWheat2 := fieldWheatColors(m.Params.Season)
-	paintFarmTile(m.Albedo, size, m, farmFields(m, size), cWheat, cWheat2, seed, px0, pz0, px1+1, pz1+1)
-	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
-	for ti := range m.Tufts {
-		t := &m.Tufts[ti]
-		radius := float32(0.24) * t.Scale
-		paintSoftShadow(m.Albedo, size, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, gp.shadowTint, px0, pz0, px1+1, pz1+1)
-	}
-	grid := 1
-	tilePx := size
-	if size%AlbedoTileGrid == 0 {
-		grid = AlbedoTileGrid
-		tilePx = size / grid
-	}
-	dirty := make(map[int]struct{})
-	for ty := pz0 / tilePx; ty <= min(grid-1, pz1/tilePx); ty++ {
-		for tx := px0 / tilePx; tx <= min(grid-1, px1/tilePx); tx++ {
-			dirty[ty*grid+tx] = struct{}{}
-		}
-	}
-	tiles := make([]int, 0, len(dirty))
-	for ti := range dirty {
-		tiles = append(tiles, ti)
-	}
-	sort.Ints(tiles)
-	return tiles
-}
+import "math"
 
 func pointInAnyArea(x, z float32, yards []*Structure) bool {
 	for _, st := range yards {
@@ -243,6 +147,26 @@ func (m *Map) clearFarmPropsAll() bool {
 		}
 	}
 	return m.removeAllPropsIn(farms)
+}
+
+// clearRoadProps clears every natural prop inside one road footprint.
+func (m *Map) clearRoadProps(st *Structure) bool {
+	if st == nil || st.Kind != StructureRoad || len(st.Poly) < 3 {
+		return false
+	}
+	return m.removeAllPropsIn([]*Structure{st})
+}
+
+// clearRoadPropsAll clears all resolved road footprints during generation.
+func (m *Map) clearRoadPropsAll() bool {
+	var roads []*Structure
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		if st.Kind == StructureRoad && len(st.Poly) >= 3 {
+			roads = append(roads, st)
+		}
+	}
+	return m.removeAllPropsIn(roads)
 }
 
 // clearYardPropsAll is called after natural placement during generation so

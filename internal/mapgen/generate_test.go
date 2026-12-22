@@ -366,6 +366,17 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 	if !ok || digestMap(farmFromBase) != digestMap(farmFresh) {
 		t.Fatal("adding a farm site via GenerateFromBase differs from fresh Generate")
 	}
+	roadSite := findRoadSite(t, base)
+	pRoadSite := p1
+	pRoadSite.Sites = (&Sites{}).WithStructure(roadSite)
+	if pRoadSite.PropKey() == p1.PropKey() {
+		t.Fatal("road site did not change PropKey")
+	}
+	roadFresh := Generate(pRoadSite)
+	roadFromBase, ok := GenerateFromBase(base, pRoadSite, DetailFull, nil)
+	if !ok || digestMap(roadFromBase) != digestMap(roadFresh) {
+		t.Fatal("adding a road site via GenerateFromBase differs from fresh Generate")
+	}
 }
 
 func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {

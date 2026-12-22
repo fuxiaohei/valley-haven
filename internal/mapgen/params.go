@@ -35,7 +35,8 @@ func (p Params) SurfaceKey() uint64 {
 func (p Params) PropKey() uint64 {
 	h := keyFloat(p.SurfaceKey(), p.ForestDensity)
 	h = hashStructureSites(h, StructureCottage, p.Sites)
-	return hashStructureSites(h, StructureFarm, p.Sites)
+	h = hashStructureSites(h, StructureFarm, p.Sites)
+	return hashStructureSites(h, StructureRoad, p.Sites)
 }
 
 // Map dimensions. GridResolution is the number of height cells per side, so

@@ -18,6 +18,7 @@ strings:
   button.random: New Valley
   button.build: Build
   button.farm: Farm
+  button.road: Road
   button.generate: Generate
   button.resetCamera: Reset View
   button.hideHUD: Hide UI
@@ -45,5 +46,7 @@ strings:
   hint.placeTooLarge: Plot too large. Try a smaller area.
   hint.placeFarm: 2×2 brush · Paint or outline a field, release to plant
   hint.placeFarmBlocked: Farmland needs dry ground and cannot cover trees, bushes, rocks, buildings or other farms
+  hint.placeRoad: 1×1 brush · Drag to lay a dirt path, release to finish
+  hint.placeRoadBlocked: Paths need dry ground and cannot cover water, buildings or farms
   hint.placeInvalid: Needs flat dry ground clear of buildings
   gpu.unsupported: This device has no GPU the 3D view can draw with.

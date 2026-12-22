@@ -361,6 +361,95 @@ func TestGenerateWithStructures(t *testing.T) {
 	}
 }
 
+func findRoadSite(t *testing.T, m *Map) StructureSite {
+	t.Helper()
+	rel := []GridCell{{0, 0}, {1, 0}, {2, 0}, {3, 0}, {4, 0}, {5, 0}}
+	for r := float32(0); r < 80; r += 3 {
+		for a := 0.0; a < math.Pi*2; a += math.Pi / 12 {
+			anchor := BuildingCellAt(r*float32(math.Cos(a)), r*float32(math.Sin(a)))
+			cells := make([]GridCell, len(rel))
+			for i, rc := range rel {
+				cells[i] = GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
+			}
+			site, ok := NewStructureSite(StructureRoad, cells)
+			if ok && m.CanPlaceStructure(site) {
+				return site
+			}
+		}
+	}
+	t.Fatal("could not find a dry road strip")
+	return StructureSite{}
+}
+
+func TestRoadPlacementAndPaint(t *testing.T) {
+	base := Generate(DefaultParams())
+	m := Generate(DefaultParams())
+	site := findRoadSite(t, base)
+	st, dirty, ok := m.PlaceStructure(site)
+	if !ok || len(dirty) == 0 || st.Kind != StructureRoad || m.Stats.Roads != 1 {
+		t.Fatalf("PlaceStructure(road) failed: ok=%v dirty=%v kind=%v roads=%d", ok, len(dirty), st.Kind, m.Stats.Roads)
+	}
+	m.Params.Sites = (&Sites{}).WithStructure(site)
+	if !sameTerrainAndWater(base, m) {
+		t.Fatal("road placement changed terrain or water layers")
+	}
+	assertAllPropsCleared(t, base, m, &st)
+	if fresh := Generate(m.Params); digestMap(m) != digestMap(fresh) {
+		t.Fatal("incremental road placement differs from fresh Generate")
+	}
+	// The middle of the first road cell must show dirt colour, while a point
+	// far away keeps its original albedo.
+	fx, fz := BuildingCellCenter(st.Cells[0])
+	px := int((fx + WorldHalf) / WorldSize * float32(AlbedoSize))
+	pz := int((fz + WorldHalf) / WorldSize * float32(AlbedoSize))
+	i := (pz*AlbedoSize + px) * 4
+	if base.Albedo[i] == m.Albedo[i] && base.Albedo[i+1] == m.Albedo[i+1] && base.Albedo[i+2] == m.Albedo[i+2] {
+		t.Fatal("road did not paint dirt at its centre")
+	}
+	farX, farZ := fx+24, fz+24
+	fpx := int((farX + WorldHalf) / WorldSize * float32(AlbedoSize))
+	fpz := int((farZ + WorldHalf) / WorldSize * float32(AlbedoSize))
+	fi := (fpz*AlbedoSize + fpx) * 4
+	if base.Albedo[fi] != m.Albedo[fi] || base.Albedo[fi+1] != m.Albedo[fi+1] || base.Albedo[fi+2] != m.Albedo[fi+2] {
+		t.Fatal("road placement changed albedo far beyond its footprint")
+	}
+	// Style check: within a road cell the trail should not be a solid slab —
+	// worn gaps and frayed edges leave some ground untouched.
+	changed, total := 0, 0
+	step := float32(0.05)
+	for dz := float32(-0.73); dz <= 0.73; dz += step {
+		for dx := float32(-0.73); dx <= 0.73; dx += step {
+			x, z := fx+dx, fz+dz
+			tx := int((x + WorldHalf) / WorldSize * float32(AlbedoSize))
+			tz := int((z + WorldHalf) / WorldSize * float32(AlbedoSize))
+			ti := (tz*AlbedoSize + tx) * 4
+			if base.Albedo[ti] != m.Albedo[ti] || base.Albedo[ti+1] != m.Albedo[ti+1] || base.Albedo[ti+2] != m.Albedo[ti+2] {
+				changed++
+			}
+			total++
+		}
+	}
+	if changed == 0 || changed*3 < total || changed == total {
+		t.Fatalf("road paint inside a cell = %d/%d pixels (want ragged, not solid)", changed, total)
+	}
+	// Roads need dry ground but may cross existing roads (retraced strokes).
+	if wet, ok := findWetCell(m); ok && m.CellRoadable(wet) {
+		t.Fatalf("wet cell %+v reported roadable", wet)
+	}
+	if len(st.Cells) > 0 {
+		extra := append(append([]GridCell(nil), site.Cells...), GridCell{X: site.Cells[len(site.Cells)-1].X + 1, Z: site.Cells[len(site.Cells)-1].Z})
+		if retrace, ok := NewStructureSite(StructureRoad, extra); ok && m.CanPlaceStructure(retrace) {
+			if _, _, ok := m.PlaceStructure(retrace); !ok {
+				t.Fatal("retracing/extending a road was rejected")
+			}
+			m.Params.Sites = m.Params.Sites.WithStructure(retrace)
+			if fresh := Generate(m.Params); digestMap(m) != digestMap(fresh) {
+				t.Fatal("retraced road differs from fresh Generate")
+			}
+		}
+	}
+}
+
 func findWetCell(m *Map) (GridCell, bool) {
 	for z := -78; z < 78; z += 2 {
 		for x := -78; x < 78; x += 2 {

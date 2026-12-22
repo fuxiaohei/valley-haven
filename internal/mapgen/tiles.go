@@ -144,7 +144,31 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 		}
 	}
 
-	// Tuft contact-shadow overlays. Yard cleanup removes tufts before these
+	// Player-painted dirt roads. Each road stroke hashes into the tiles its
+	// cells (plus bristle/shadow margin) can touch.
+	for si := range m.Structures {
+		st := &m.Structures[si]
+		if st.Kind != StructureRoad || len(st.Cells) == 0 {
+			continue
+		}
+		rh := uint64(0x2f8e6a17c4b90d53)
+		rh = keyMix(rh, st.Seed)
+		rh = hashBoundaryOptions(rh, st.Boundary)
+		const margin = float32(3.0)
+		half := BuildingModule / 2
+		for _, c := range st.Cells {
+			cx := (float32(c.X) + 0.5) * BuildingModule
+			cz := (float32(c.Z) + 0.5) * BuildingModule
+			tx0, tx1, ty0, ty1 := hashTileRange(cx-half-margin, cx+half+margin, cz-half-margin, cz+half+margin)
+			for ty := ty0; ty <= ty1; ty++ {
+				for tx := tx0; tx <= tx1; tx++ {
+					m.AlbedoTileSigs[ty*grid+tx] = keyMix(m.AlbedoTileSigs[ty*grid+tx], rh)
+				}
+			}
+		}
+	}
+
+	// Tuft contact-shadow overlays. Cleanup removes tufts before these
 	// signatures are built, so tiles affected by cleared tuft shadows repaint.
 	for ti := range m.Tufts {
 		t := &m.Tufts[ti]

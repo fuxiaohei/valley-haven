@@ -35,6 +35,7 @@ const (
 	Play
 	Cottage
 	Farm
+	Road
 )
 
 func (b Badge) Icon(size core.Points) core.Node {
@@ -184,6 +185,16 @@ func (b Badge) Icon(size core.Points) core.Node {
 			poly(0x3f5152, 8, 19, 10, 19, 10, 21, 8, 21)
 			poly(0x6b472d, 21, 18, 25, 18, 25, 22, 21, 22)
 			poly(0x3f5152, 22, 19, 24, 19, 24, 21, 22, 21)
+		case Road:
+			// A winding pale dirt trail with ragged grassy edges and dust specks.
+			poly(0x6f9f48, 3, 17, 7, 25, 13, 28, 20, 26, 28, 12, 30, 5)
+			poly(0x87613a, 7, 2, 15, 2, 19, 11, 26, 18, 28, 29, 15, 30, 10, 21, 4, 13)
+			poly(0xdcb574, 9, 4, 13, 4, 16, 11, 23, 19, 25, 27, 17, 27, 12, 20, 6, 12)
+			poly(0xf1d295, 10, 5, 12, 5, 14, 12, 20, 20, 22, 24, 19, 24, 14, 20, 8, 12)
+			poly(0xc59555, 17, 13, 20, 18, 18, 18)
+			dot(0x7a5634, 16, 25, 1.2)
+			dot(0xf4dfad, 10, 8, 1.0)
+			poly(0x89b554, 4, 18, 7, 25, 4, 26)
 		case Farm:
 			// Golden wheat plot ringed by a post-and-rail fence.
 			poly(0xd9b25f, 4, 16, 16, 10, 29, 15, 29, 26, 16, 29, 4, 25)

@@ -150,6 +150,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	m.AlbedoReusedTiles = reused
 
 	fields := farmFields(m, size)
+	roads := roadCellSet(m)
 
 	// Tuft shadow indices bucketed by the tiles they can touch.
 	tuftByTile := make([][]int, tileCount)
@@ -204,26 +205,9 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 						copy(albedo[src:src+rowBytes], base.Albedo[src:src+rowBytes])
 					}
 				} else {
-					// Base per-pixel paint pass inside this tile.
-					for py := py0; py < py1; py++ {
-						if py&15 == 0 && m.aborted() {
-							return
-						}
-						v := (float32(py)+0.5)/float32(size)*2 - 1
-						z := v * WorldHalf
-						for px := px0; px < px1; px++ {
-							u := (float32(px)+0.5)/float32(size)*2 - 1
-							x := u * WorldHalf
-
-							col, detailMask := gp.pixel(m, x, z)
-							i := (py*size + px) * 4
-							albedo[i+0] = colorByte(col.r)
-							albedo[i+1] = colorByte(col.g)
-							albedo[i+2] = colorByte(col.b)
-							albedo[i+3] = colorByte(detailMask)
-						}
+					if !paintBaseTile(albedo, size, m, gp, px0, py0, px1, py1, m.aborted) {
+						return
 					}
-
 					paintFarmTile(albedo, size, m, fields, cFieldWheat, cFieldWheat2, seed, px0, py0, px1, py1)
 					// Tuft contact shadows clipped to this tile.
 					for _, tIndex := range tuftByTile[ti] {
@@ -231,6 +215,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 						radius := float32(0.24) * t.Scale
 						paintSoftShadow(albedo, size, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, shadowTint, px0, py0, px1, py1)
 					}
+					paintRoadTile(albedo, size, roads, px0, py0, px1, py1)
 				}
 
 				if onTile != nil {

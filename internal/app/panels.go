@@ -29,7 +29,7 @@ func (a *valleyApp) popover(key string, content ...core.Node) core.Node {
 }
 
 func (a *valleyApp) helpPanel() core.Node {
-	return a.popover("panel.help", a.label("hint.pan", ui.Brown, 13), a.label("hint.orbit", ui.Brown, 13), a.label("hint.zoom", ui.Brown, 13))
+	return a.popover("panel.help", a.label("hint.pan", ui.Brown, 13), a.label("hint.orbit", ui.Brown, 13), a.label("hint.zoom", ui.Brown, 13), a.label("hint.placeRoad", ui.Brown, 13))
 }
 
 var seasons = [...]struct {

@@ -71,6 +71,7 @@ type Stats struct {
 	Tufts          int
 	Fields         int
 	Buildings      int
+	Roads          int
 	WaterFraction  float32
 	MeadowFraction float32
 	ForestFraction float32
@@ -82,8 +83,8 @@ type Stats struct {
 
 // Map is the complete generated map: height grid, derived fields, painted
 // textures, placed props and player-built structure overlays. Initial maps
-// contain no auto-generated fields or roads; crop fields are Structures built
-// incrementally by PlaceStructure while the map is live.
+// contain no auto-generated fields or roads; farms and dirt paths are
+// Structures built incrementally by PlaceStructure while the map is live.
 type Map struct {
 	Params       Params
 	WaterY       float32   // lake datum
@@ -307,7 +308,9 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		hashStructureSites(0x51a7, StructureFarm, base.Params.Sites) !=
 			hashStructureSites(0x51a7, StructureFarm, p.Sites) ||
 		hashStructureSites(0x51a7, StructureCottage, base.Params.Sites) !=
-			hashStructureSites(0x51a7, StructureCottage, p.Sites) {
+			hashStructureSites(0x51a7, StructureCottage, p.Sites) ||
+		hashStructureSites(0x51a7, StructureRoad, base.Params.Sites) !=
+			hashStructureSites(0x51a7, StructureRoad, p.Sites) {
 		return generate(p, detail, cancelled, base, onTile)
 	}
 	sameRes := base.AlbedoResolution() == detail.albedoSize() && base.WaterMapResolution() == detail.waterMapSize()
@@ -334,6 +337,7 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		m.placeProps(p, base.propRNG)
 		m.clearYardPropsAll()
 		m.clearFarmPropsAll()
+		m.clearRoadPropsAll()
 		if m.aborted() {
 			return nil, false
 		}
@@ -370,6 +374,7 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 	m.placeProps(p, structRNG)
 	m.clearYardPropsAll()
 	m.clearFarmPropsAll()
+	m.clearRoadPropsAll()
 	if m.aborted() {
 		return nil, false
 	}
@@ -771,6 +776,7 @@ func (m *Map) computeStats(start time.Time) {
 		Duration:  time.Since(start),
 		Fields:    countStructures(m.Structures, StructureFarm),
 		Buildings: countStructures(m.Structures, StructureCottage),
+		Roads:     countStructures(m.Structures, StructureRoad),
 	}
 	s.Trees = len(m.Trees)
 	for _, t := range m.Trees {

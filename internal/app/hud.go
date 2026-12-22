@@ -316,14 +316,17 @@ func (a *valleyApp) hudView(cx *core.Scope) core.Node {
 
 func (a *valleyApp) dock(width core.Points) core.Node {
 	_ = a.settingsOpen.Get() // refresh keycaps after rebinding
+	gap, pad, iconSize := core.Points(8), core.Points(12), core.Points(28)
+	if width < 600 {
+		gap, pad, iconSize = 6, 7, 26
+	}
+	if width < 400 {
+		gap, pad, iconSize = 4, 4, 23
+	}
 	button := func(id, key, action string, icon ui.Badge, press func(), selected func() bool) core.Node {
 		primary := icon == ui.Atlas
-		st := row(8)
+		st := row(gap)
 		st.Height, st.CornerRadius = core.Pt(46), 11
-		pad := core.Points(12)
-		if width < 600 {
-			pad = 7
-		}
 		st.Padding = core.Symmetric(0, pad)
 		st.Active = &core.Style{Opacity: core.Alpha(0.76)}
 		st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
@@ -333,7 +336,7 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 			st.Hover = &core.Style{Background: core.RGB(0xffdb84)}
 			color = ui.DarkText
 		}
-		children := []core.Node{icon.Icon(28)}
+		children := []core.Node{icon.Icon(iconSize)}
 		showLabel := width >= 860 || primary && width >= 360
 		if showLabel {
 			children = append(children, a.label(key, color, 14))
@@ -370,10 +373,14 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 	st := ui.PaperCard()
 	st.Background = core.RGB(ui.Pine)
 	st.Padding, st.Gap, st.Direction, st.AlignItems = core.All(6), 4, core.Row, core.AlignCenter
+	if width < 400 {
+		st.Padding, st.Gap = core.All(4), 2
+	}
 	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st,
 		button("edit-terrain", "panel.title", "", ui.Atlas, func() { a.showPanel(panelTerrain) }, nil),
 		button("place-building", "button.build", "", ui.Cottage, func() { a.togglePlaceTool(mapgen.StructureCottage) }, a.isToolSelected(mapgen.StructureCottage)),
 		button("place-farm", "button.farm", "", ui.Farm, func() { a.togglePlaceTool(mapgen.StructureFarm) }, a.isToolSelected(mapgen.StructureFarm)),
+		button("place-road", "button.road", "", ui.Road, func() { a.togglePlaceTool(mapgen.StructureRoad) }, a.isToolSelected(mapgen.StructureRoad)),
 		button("random-seed", "button.random", actionRegenerate, ui.Die, func() { a.seedFocused.Set(false); a.randomizeSeed() }, nil),
 		divider(),
 		button("reset-camera", "button.resetCamera", actionResetCamera, ui.Compass, a.resetCamera, nil),

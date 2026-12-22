@@ -18,6 +18,7 @@ strings:
   button.random: 随机山谷
   button.build: 建筑
   button.farm: 农田
+  button.road: 修路
   button.generate: 生成
   button.resetCamera: 重置视角
   button.hideHUD: 隐藏界面
@@ -45,5 +46,7 @@ strings:
   hint.placeTooLarge: 选区过大，请缩小范围重新涂选
   hint.placeFarm: 2×2 笔刷 · 拖动涂选或圈出农田，松开种植
   hint.placeFarmBlocked: 农田需要干燥陆地，且不能盖住树木、灌木、岩石、建筑或已有农田
+  hint.placeRoad: 1×1 笔刷 · 按住拖动修出土路，松开完成
+  hint.placeRoadBlocked: 道路需要干燥陆地，且不能压到水域、建筑或农田
   hint.placeInvalid: 需要平坦的干燥陆地，且不能压到建筑
   gpu.unsupported: 此设备没有可绘制 3D 视图的 GPU。

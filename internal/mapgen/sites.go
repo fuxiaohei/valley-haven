@@ -13,6 +13,8 @@ const (
 	CottageMaxCells = 80
 	FarmMinCells    = 2
 	FarmMaxCells    = 120
+	RoadMinCells    = 1
+	RoadMaxCells    = 600
 )
 
 // GridCell is one module square on the world placement grid: cell (X,Z) covers
@@ -27,6 +29,7 @@ type StructureKind uint8
 const (
 	StructureCottage StructureKind = iota
 	StructureFarm
+	StructureRoad
 )
 
 func (k StructureKind) String() string {
@@ -35,6 +38,8 @@ func (k StructureKind) String() string {
 		return "cottage"
 	case StructureFarm:
 		return "farm"
+	case StructureRoad:
+		return "road"
 	default:
 		return "structure"
 	}
@@ -42,17 +47,25 @@ func (k StructureKind) String() string {
 
 // MinCells/MaxCells bound a painted footprint for the kind.
 func (k StructureKind) MinCells() int {
-	if k == StructureFarm {
+	switch k {
+	case StructureFarm:
 		return FarmMinCells
+	case StructureRoad:
+		return RoadMinCells
+	default:
+		return CottageMinCells
 	}
-	return CottageMinCells
 }
 
 func (k StructureKind) MaxCells() int {
-	if k == StructureFarm {
+	switch k {
+	case StructureFarm:
 		return FarmMaxCells
+	case StructureRoad:
+		return RoadMaxCells
+	default:
+		return CottageMaxCells
 	}
-	return CottageMaxCells
 }
 
 // BoundaryOptions controls how painted module cells become a structure's final
@@ -78,9 +91,9 @@ func (o BoundaryOptions) normalized() BoundaryOptions {
 	return o
 }
 
-// DefaultBoundary is the per-kind switch: both shipped kinds opt into smooth
-// organic outlines, while a kind (or an explicit site) can pass Smooth:false
-// to keep strict 90-degree grid edges.
+// DefaultBoundary is the per-kind switch: cottages and farms use smooth organic
+// outlines, roads keep their exact 1×1 module cells, and explicit sites can
+// pass Smooth:false to keep strict 90-degree grid edges.
 func (k StructureKind) DefaultBoundary() BoundaryOptions {
 	switch k {
 	case StructureCottage, StructureFarm:
@@ -605,13 +618,19 @@ func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 		m.clearYardProps(newYard)
 		m.refreshPropStats()
 		m.Stats.Buildings = countStructures(m.Structures, StructureCottage)
-		dirty = m.paintYardAlbedo(newYard)
+		dirty = m.repaintStructureAlbedo(newYard)
 	case StructureFarm:
 		newFarm := &m.Structures[len(m.Structures)-1]
 		m.clearFarmProps(newFarm)
 		m.refreshPropStats()
 		m.Stats.Fields = countStructures(m.Structures, StructureFarm)
-		dirty = m.paintFarmAlbedo(newFarm)
+		dirty = m.repaintStructureAlbedo(newFarm)
+	case StructureRoad:
+		newRoad := &m.Structures[len(m.Structures)-1]
+		m.clearRoadProps(newRoad)
+		m.refreshPropStats()
+		m.Stats.Roads = countStructures(m.Structures, StructureRoad)
+		dirty = m.repaintStructureAlbedo(newRoad)
 	}
 	return st, dirty, true
 }
@@ -703,14 +722,14 @@ func (m *Map) farmCells() map[GridCell]struct{} {
 }
 
 // CellBuildable reports whether a cell may be painted for a cottage: inside
-// the map, dry, and not occupied by another cottage.
+// the map, dry, and not occupied by another cottage or a road.
 func (m *Map) CellBuildable(c GridCell) bool {
 	if !cellFullyInMap(c) || !m.cellDry(c) {
 		return false
 	}
 	for i := range m.Structures {
 		st := &m.Structures[i]
-		if st.Kind != StructureCottage {
+		if st.Kind != StructureCottage && st.Kind != StructureRoad {
 			continue
 		}
 		for _, bc := range st.Cells {
@@ -735,6 +754,10 @@ func (m *Map) farmObstacleMaps() (buildings, farms map[GridCell]struct{}) {
 		case StructureFarm:
 			for _, c := range st.Cells {
 				farms[c] = struct{}{}
+			}
+		case StructureRoad:
+			for _, c := range st.Cells {
+				buildings[c] = struct{}{}
 			}
 		}
 	}
@@ -767,22 +790,60 @@ func (m *Map) CellFarmable(c GridCell) bool {
 	return !m.cellFarmBlocked(c, buildings, farms)
 }
 
-// PlacementCheck snapshots the costly farm obstacle index once per map
+func (m *Map) roadObstacleMaps() map[GridCell]struct{} {
+	out := make(map[GridCell]struct{}, 32)
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		if st.Kind != StructureCottage && st.Kind != StructureFarm {
+			continue
+		}
+		for _, c := range st.Cells {
+			out[c] = struct{}{}
+		}
+	}
+	return out
+}
+
+func (m *Map) cellRoadBlocked(c GridCell, occupied map[GridCell]struct{}) bool {
+	if !cellFullyInMap(c) || !m.cellDry(c) {
+		return true
+	}
+	_, blocked := occupied[c]
+	return blocked
+}
+
+// CellRoadable reports whether one 1×1 cell can be painted as a dirt path:
+// inside the map, dry, and outside cottages/farms. Natural props, slopes and
+// existing roads do not block it; natural props inside the path are cleared.
+func (m *Map) CellRoadable(c GridCell) bool {
+	return !m.cellRoadBlocked(c, m.roadObstacleMaps())
+}
+
+// PlacementCheck snapshots the costly farm/road obstacle index once per map
 // revision, rather than rebuilding it for every cell under a moving brush.
 func (m *Map) PlacementCheck(kind StructureKind) func(GridCell) bool {
-	if kind != StructureFarm {
+	switch kind {
+	case StructureFarm:
+		buildings, farms := m.farmObstacleMaps()
+		return func(c GridCell) bool { return !m.cellFarmBlocked(c, buildings, farms) }
+	case StructureRoad:
+		occupied := m.roadObstacleMaps()
+		return func(c GridCell) bool { return !m.cellRoadBlocked(c, occupied) }
+	default:
 		return m.CellBuildable
 	}
-	buildings, farms := m.farmObstacleMaps()
-	return func(c GridCell) bool { return !m.cellFarmBlocked(c, buildings, farms) }
 }
 
 // CellPlaceable reports whether a single cell can be painted for kind.
 func (m *Map) CellPlaceable(c GridCell, kind StructureKind) bool {
-	if kind == StructureFarm {
+	switch kind {
+	case StructureFarm:
 		return m.CellFarmable(c)
+	case StructureRoad:
+		return m.CellRoadable(c)
+	default:
+		return m.CellBuildable(c)
 	}
-	return m.CellBuildable(c)
 }
 
 func (m *Map) canPlaceCottage(cells []GridCell) bool {
@@ -810,12 +871,27 @@ func (m *Map) canPlaceFarm(cells []GridCell) bool {
 	return true
 }
 
+func (m *Map) canPlaceRoad(cells []GridCell) bool {
+	if len(cells) < RoadMinCells || len(cells) > RoadMaxCells || !cellsConnected(cells) {
+		return false
+	}
+	occupied := m.roadObstacleMaps()
+	for _, c := range cells {
+		if m.cellRoadBlocked(c, occupied) {
+			return false
+		}
+	}
+	return true
+}
+
 // CanPlaceStructure dispatches placement validation by structure kind.
 func (m *Map) CanPlaceStructure(site StructureSite) bool {
 	cells := normalizeCells(site.Cells)
 	switch site.Kind {
 	case StructureFarm:
 		return m.canPlaceFarm(cells)
+	case StructureRoad:
+		return m.canPlaceRoad(cells)
 	default:
 		return m.canPlaceCottage(cells)
 	}

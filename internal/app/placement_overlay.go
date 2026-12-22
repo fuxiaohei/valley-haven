@@ -53,8 +53,11 @@ func (a *valleyApp) drawPlacementOverlay(d *core.Drawing, _ core.Size) {
 			points = append(points, s)
 		}
 		col, edge := uint32(0xffdc53), uint32(0xfff3b4)
-		if a.placeKind == mapgen.StructureFarm {
+		switch a.placeKind {
+		case mapgen.StructureFarm:
 			col = 0xecf063
+		case mapgen.StructureRoad:
+			col, edge = 0xd7a45e, 0xffe5b0
 		}
 		if blocked {
 			col, edge = 0xe65236, 0xffdbbf
@@ -73,7 +76,11 @@ func (a *valleyApp) drawPlacementOverlay(d *core.Drawing, _ core.Size) {
 	if a.paintActive {
 		draw(a.paintPoly, a.placeError != "", false)
 		for c := range a.paintBlocked {
-			draw(mapgen.StructurePolygonForCells([]mapgen.GridCell{c}, mapgen.BoundaryOptions{Smooth: true}), true, false)
+			bounds := mapgen.BoundaryOptions{Smooth: true}
+			if a.placeKind == mapgen.StructureRoad {
+				bounds = mapgen.BoundaryOptions{}
+			}
+			draw(mapgen.StructurePolygonForCells([]mapgen.GridCell{c}, bounds), true, false)
 		}
 	}
 	if a.hoverCellActive {
