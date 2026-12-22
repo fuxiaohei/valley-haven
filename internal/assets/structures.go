@@ -340,12 +340,21 @@ func CottageCellsHeight(cells [][2]int) float32 {
 	return best
 }
 
-// CottageMeshCells builds a thatched wattle-and-timber cottage whose plan
-// follows the connected module cells: walls and timber posts run along the
-// polyomino boundary, the cell set is partitioned into roof wings with hipped
-// thatch roofs, and doors/windows are placed on exposed boundary edges. Local
-// origin is the bounding-box center at ground y=0.
+// CottageMeshCells builds the strict grid-edge cottage variant (BoundaryOptions
+// Smooth=false): walls and timber posts follow every 90-degree cell edge.
 func CottageMeshCells(cells [][2]int) *PropMesh {
+	return cottageMeshCells(cells, nil)
+}
+
+// CottageMeshCellsBoundary builds the smooth-outline cottage variant: walls,
+// posts, door and windows follow the supplied local-space smoothed polygon
+// while the roof wings/chimney still derive from the module cells. Local space
+// matches CottageMeshCells (origin = footprint bbox center at ground y=0).
+func CottageMeshCellsBoundary(cells [][2]int, poly [][2]float32) *PropMesh {
+	return cottageMeshCells(cells, poly)
+}
+
+func cottageMeshCells(cells [][2]int, poly [][2]float32) *PropMesh {
 	b := &structureBuilder{m: &PropMesh{}}
 	norm, cols, rows, ok := prepareCottageCells(cells)
 	if !ok {
@@ -375,184 +384,400 @@ func CottageMeshCells(cells [][2]int) *PropMesh {
 	localX := func(gx int) float32 { return -float32(cols)*module*0.5 + float32(gx)*module }
 	localZ := func(gz int) float32 { return -float32(rows)*module*0.5 + float32(gz)*module }
 
-	cellSet := make(map[[2]int]struct{}, len(norm))
-	for _, c := range norm {
-		cellSet[[2]int{c[0], c[1]}] = struct{}{}
-		b.box(localX(c[0]), -0.85, localZ(c[1]), localX(c[0]+1), y0, localZ(c[1]+1), stone)
-	}
-
-	// Collect exposed boundary edges of the polyomino.
-	// dir: 0=+X, 1=-X, 2=+Z, 3=-Z.
-	type boundaryEdge struct {
-		gx, gz int
-		dir    int
-		x0, x1 float32
-		z0, z1 float32
-		// outward normal for nudge direction
-	}
-	var edges []boundaryEdge
-	has := func(x, z int) bool {
-		_, ok := cellSet[[2]int{x, z}]
-		return ok
-	}
-	for _, c := range norm {
-		x0, x1 := localX(c[0]), localX(c[0]+1)
-		z0, z1 := localZ(c[1]), localZ(c[1]+1)
-		if !has(c[0]+1, c[1]) {
-			edges = append(edges, boundaryEdge{c[0], c[1], 0, x0, x1, z0, z1})
+	plasterShade := HexLinear(0xe4d7bd)
+	if len(poly) >= 3 {
+		// Smooth / curved boundary shell: walls, plinth, timber ribbons, posts
+		// and openings follow the supplied polygon; roof wings stay cell based.
+		type polyEdge struct {
+			a, b       [2]float32
+			tx, tz     float32
+			ox, oz     float32
+			length     float32
+			start      float32
+			midX, midZ float32
 		}
-		if !has(c[0]-1, c[1]) {
-			edges = append(edges, boundaryEdge{c[0], c[1], 1, x0, x1, z0, z1})
+		var area2 float32
+		pn := len(poly)
+		for i := 0; i < pn; i++ {
+			a, c := poly[i], poly[(i+1)%pn]
+			area2 += a[0]*c[1] - c[0]*a[1]
 		}
-		if !has(c[0], c[1]+1) {
-			edges = append(edges, boundaryEdge{c[0], c[1], 2, x0, x1, z0, z1})
+		orient := float32(1)
+		if area2 < 0 {
+			orient = -1
 		}
-		if !has(c[0], c[1]-1) {
-			edges = append(edges, boundaryEdge{c[0], c[1], 3, x0, x1, z0, z1})
-		}
-	}
-
-	// Wall panels, stone plinth trim, timber sill/top plate, and posts.
-	vertexSet := make(map[[2]int]struct{})
-	for _, e := range edges {
-		vertexSet[[2]int{e.gx, e.gz}] = struct{}{}
-		vertexSet[[2]int{e.gx + 1, e.gz}] = struct{}{}
-		vertexSet[[2]int{e.gx, e.gz + 1}] = struct{}{}
-		vertexSet[[2]int{e.gx + 1, e.gz + 1}] = struct{}{}
-		switch e.dir {
-		case 0: // +X, wall on x=e.x1
-			b.box(e.x1-wallThickness, y0, e.z0, e.x1, wallTop, e.z1, plaster)
-			b.box(e.x1-0.01, -0.15, e.z0-0.03, e.x1+0.10, y0+0.04, e.z1+0.03, stoneLight)
-			b.box(e.x1-0.17, y0, e.z0-0.04, e.x1+0.06, y0+0.17, e.z1+0.04, timber)
-			b.box(e.x1-0.17, wallTop-0.20, e.z0-0.04, e.x1+0.06, wallTop, e.z1+0.04, timberDark)
-		case 1: // -X, wall on x=e.x0
-			b.box(e.x0, y0, e.z0, e.x0+wallThickness, wallTop, e.z1, plaster)
-			b.box(e.x0-0.10, -0.15, e.z0-0.03, e.x0+0.01, y0+0.04, e.z1+0.03, stoneLight)
-			b.box(e.x0-0.06, y0, e.z0-0.04, e.x0+0.17, y0+0.17, e.z1+0.04, timber)
-			b.box(e.x0-0.06, wallTop-0.20, e.z0-0.04, e.x0+0.17, wallTop, e.z1+0.04, timberDark)
-		case 2: // +Z, wall on z=e.z1
-			b.box(e.x0, y0, e.z1-wallThickness, e.x1, wallTop, e.z1, plaster)
-			b.box(e.x0-0.03, -0.15, e.z1-0.01, e.x1+0.03, y0+0.04, e.z1+0.10, stoneLight)
-			b.box(e.x0-0.04, y0, e.z1-0.17, e.x1+0.04, y0+0.17, e.z1+0.06, timber)
-			b.box(e.x0-0.04, wallTop-0.20, e.z1-0.17, e.x1+0.04, wallTop, e.z1+0.06, timberDark)
-		case 3: // -Z, wall on z=e.z0
-			b.box(e.x0, y0, e.z0, e.x1, wallTop, e.z0+wallThickness, plaster)
-			b.box(e.x0-0.03, -0.15, e.z0-0.10, e.x1+0.03, y0+0.04, e.z0+0.01, stoneLight)
-			b.box(e.x0-0.04, y0, e.z0-0.06, e.x1+0.04, y0+0.17, e.z0+0.17, timber)
-			b.box(e.x0-0.04, wallTop-0.20, e.z0-0.06, e.x1+0.04, wallTop, e.z0+0.17, timberDark)
-		}
-	}
-	vertexList := make([][2]int, 0, len(vertexSet))
-	for v := range vertexSet {
-		vertexList = append(vertexList, v)
-	}
-	sort.Slice(vertexList, func(i, j int) bool {
-		if vertexList[i][1] != vertexList[j][1] {
-			return vertexList[i][1] < vertexList[j][1]
-		}
-		return vertexList[i][0] < vertexList[j][0]
-	})
-	for _, v := range vertexList {
-		x, z := localX(v[0]), localZ(v[1])
-		b.box(x-0.085, y0, z-0.085, x+0.085, wallTop, z+0.085, timber)
-	}
-
-	edgeCenter := func(e boundaryEdge) float32 {
-		if e.dir == 0 || e.dir == 1 {
-			return (e.z0 + e.z1) * 0.5
-		}
-		return (e.x0 + e.x1) * 0.5
-	}
-	// outwardBox places a box on an exposed wall face. along is the coordinate
-	// along the wall; out0/out1 are offsets along the outward normal.
-	outwardBox := func(e boundaryEdge, alongCenter, halfAlong, out0, out1, ya, yb float32, col math3d.Vec3) {
-		if out1 < out0 {
-			out0, out1 = out1, out0
-		}
-		switch e.dir {
-		case 0:
-			b.box(e.x1+out0, ya, alongCenter-halfAlong, e.x1+out1, yb, alongCenter+halfAlong, col)
-		case 1:
-			b.box(e.x0-out1, ya, alongCenter-halfAlong, e.x0-out0, yb, alongCenter+halfAlong, col)
-		case 2:
-			b.box(alongCenter-halfAlong, ya, e.z1+out0, alongCenter+halfAlong, yb, e.z1+out1, col)
-		case 3:
-			b.box(alongCenter-halfAlong, ya, e.z0-out1, alongCenter+halfAlong, yb, e.z0-out0, col)
-		}
-	}
-
-	// Pick one door edge, preferring +Z then -X (the default camera's visible
-	// faces), centered on the building where possible.
-	doorIdx := -1
-	for _, wantDir := range [...]int{2, 1, 3, 0} {
-		best := -1
-		bestDist := float32(1e9)
-		for i, e := range edges {
-			if e.dir != wantDir {
+		var pedges []polyEdge
+		totalLen := float32(0)
+		for i := 0; i < pn; i++ {
+			a, c := poly[i], poly[(i+1)%pn]
+			dx, dz := c[0]-a[0], c[1]-a[1]
+			l := float32(math.Sqrt(float64(dx*dx + dz*dz)))
+			if l < 1e-3 {
 				continue
 			}
-			d := abs32F(edgeCenter(e))
-			if d < bestDist {
-				bestDist, best = d, i
+			tx, tz := dx/l, dz/l
+			ox, oz := tz*orient, -tx*orient
+			pedges = append(pedges, polyEdge{
+				a: a, b: c, tx: tx, tz: tz, ox: ox, oz: oz,
+				length: l, start: totalLen,
+				midX: (a[0] + c[0]) * 0.5, midZ: (a[1] + c[1]) * 0.5,
+			})
+			totalLen += l
+		}
+		if len(pedges) >= 3 {
+			// Plaster wall ribbon with thickness, foundation plinth ribbon and
+			// continuous timber sill/top plate ribbons along the polygon.
+			for _, e := range pedges {
+				o0x, o0z := e.a[0], e.a[1]
+				o1x, o1z := e.b[0], e.b[1]
+				i0x, i0z := e.a[0]-e.ox*wallThickness, e.a[1]-e.oz*wallThickness
+				i1x, i1z := e.b[0]-e.ox*wallThickness, e.b[1]-e.oz*wallThickness
+				b.quadHint(
+					math3d.Vec3{X: o0x, Y: y0, Z: o0z}, math3d.Vec3{X: o1x, Y: y0, Z: o1z},
+					math3d.Vec3{X: o1x, Y: wallTop, Z: o1z}, math3d.Vec3{X: o0x, Y: wallTop, Z: o0z},
+					math3d.Vec3{X: e.ox, Z: e.oz}, plaster)
+				b.quadHint(
+					math3d.Vec3{X: i0x, Y: y0, Z: i0z}, math3d.Vec3{X: i1x, Y: y0, Z: i1z},
+					math3d.Vec3{X: i1x, Y: wallTop, Z: i1z}, math3d.Vec3{X: i0x, Y: wallTop, Z: i0z},
+					math3d.Vec3{X: -e.ox, Z: -e.oz}, plasterShade)
+				b.quadHint(
+					math3d.Vec3{X: o0x, Y: wallTop, Z: o0z}, math3d.Vec3{X: o1x, Y: wallTop, Z: o1z},
+					math3d.Vec3{X: i1x, Y: wallTop, Z: i1z}, math3d.Vec3{X: i0x, Y: wallTop, Z: i0z},
+					math3d.Vec3Up(), plasterShade)
+				// Stone foundation band slightly proud of the wall.
+				fx0, fz0 := e.a[0]+e.ox*0.12, e.a[1]+e.oz*0.12
+				fx1, fz1 := e.b[0]+e.ox*0.12, e.b[1]+e.oz*0.12
+				b.quadHint(
+					math3d.Vec3{X: fx0, Y: -0.85, Z: fz0}, math3d.Vec3{X: fx1, Y: -0.85, Z: fz1},
+					math3d.Vec3{X: fx1, Y: y0 + 0.04, Z: fz1}, math3d.Vec3{X: fx0, Y: y0 + 0.04, Z: fz0},
+					math3d.Vec3{X: e.ox, Z: e.oz}, stone)
+				b.quadHint(
+					math3d.Vec3{X: fx0, Y: y0 + 0.04, Z: fz0}, math3d.Vec3{X: fx1, Y: y0 + 0.04, Z: fz1},
+					math3d.Vec3{X: e.b[0], Y: y0 + 0.04, Z: e.b[1]}, math3d.Vec3{X: e.a[0], Y: y0 + 0.04, Z: e.a[1]},
+					math3d.Vec3Up(), stoneLight)
 			}
-		}
-		if best >= 0 {
-			doorIdx = best
-			break
-		}
-	}
-	if doorIdx >= 0 {
-		e := edges[doorIdx]
-		c := edgeCenter(e)
-		doorW, doorH := float32(0.86), float32(1.74)
-		outwardBox(e, c, doorW*0.5, 0.015, 0.075, y0, y0+doorH, doorCol)
-		outwardBox(e, c-0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
-		outwardBox(e, c+0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
-		// Jambs and lintel.
-		outwardBox(e, c-doorW*0.5-0.05, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
-		outwardBox(e, c+doorW*0.5+0.05, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
-		outwardBox(e, c, doorW*0.5+0.11, -0.02, 0.11, y0+doorH, y0+doorH+0.14, timberDark)
-		// Brass handle.
-		outwardBox(e, c+doorW*0.5-0.15, 0.03, 0.07, 0.11, y0+0.86, y0+0.95, brass)
-		// Stone step outside.
-		outwardBox(e, c, doorW*0.62, 0.06, 0.62, -0.12, y0+0.01, stoneLight)
-	}
-
-	// Windows on exposed faces, preferring +Z and -X, capped to avoid clutter.
-	windows := 0
-	addWindow := func(e boundaryEdge) {
-		if windows >= 10 {
-			return
-		}
-		c := edgeCenter(e)
-		w, h := float32(0.58), float32(0.60)
-		ys := y0 + 0.98
-		outwardBox(e, c, w*0.5, 0.015, 0.055, ys, ys+h, pane)
-		outwardBox(e, c-w*0.14, w*0.16, 0.05, 0.07, ys+h*0.40, ys+h*0.82, paneGlint)
-		// Frame.
-		t := float32(0.07)
-		outwardBox(e, c-w*0.5-t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
-		outwardBox(e, c+w*0.5+t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
-		outwardBox(e, c, w*0.5+t+0.04, -0.01, 0.11, ys-t, ys, timber)
-		outwardBox(e, c, w*0.5+t+0.03, -0.01, 0.10, ys+h, ys+h+t, timber)
-		// Cross mullions.
-		outwardBox(e, c, 0.022, 0.04, 0.08, ys, ys+h, timberDark)
-		outwardBox(e, c, w*0.5, 0.04, 0.08, ys+h*0.5-0.022, ys+h*0.5+0.022, timberDark)
-		windows++
-	}
-	for pass := 0; pass < 2; pass++ {
-		for i, e := range edges {
-			if i == doorIdx {
-				continue
-			}
-			if pass == 0 {
-				if e.dir == 2 || e.dir == 1 {
-					addWindow(e)
+			ribbon := func(ya, yb, outOff, inOff float32, col math3d.Vec3) {
+				for _, e := range pedges {
+					ax, az := e.a[0]+e.ox*outOff, e.a[1]+e.oz*outOff
+					bx, bz := e.b[0]+e.ox*outOff, e.b[1]+e.oz*outOff
+					b.quadHint(
+						math3d.Vec3{X: ax, Y: ya, Z: az}, math3d.Vec3{X: bx, Y: ya, Z: bz},
+						math3d.Vec3{X: bx, Y: yb, Z: bz}, math3d.Vec3{X: ax, Y: yb, Z: az},
+						math3d.Vec3{X: e.ox, Z: e.oz}, col)
+					dx0, dz0 := e.a[0]+e.ox*inOff, e.a[1]+e.oz*inOff
+					dx1, dz1 := e.b[0]+e.ox*inOff, e.b[1]+e.oz*inOff
+					b.quadHint(
+						math3d.Vec3{X: ax, Y: yb, Z: az}, math3d.Vec3{X: bx, Y: yb, Z: bz},
+						math3d.Vec3{X: dx1, Y: yb, Z: dz1}, math3d.Vec3{X: dx0, Y: yb, Z: dz0},
+						math3d.Vec3Up(), shadeLin(col, 1.08))
 				}
-			} else if e.dir == 3 || e.dir == 0 {
-				// Keep back/opposite faces sparse: alternate cells only.
-				if (e.gx+e.gz)%2 == 0 {
-					addWindow(e)
+			}
+			ribbon(y0, y0+0.17, 0.055, -0.04, timber)
+			ribbon(wallTop-0.20, wallTop, 0.055, -0.04, timberDark)
+
+			orientedBox := func(cx, cz, tx, tz, ox, oz, halfAlong, out0, out1, ya, yb float32, col math3d.Vec3) {
+				if out1 < out0 {
+					out0, out1 = out1, out0
+				}
+				if yb < ya {
+					ya, yb = yb, ya
+				}
+				pt := func(s, o, y float32) math3d.Vec3 {
+					return math3d.Vec3{X: cx + tx*s + ox*o, Y: y, Z: cz + tz*s + oz*o}
+				}
+				a00 := pt(-halfAlong, out0, ya)
+				b00 := pt(halfAlong, out0, ya)
+				a10 := pt(-halfAlong, out1, ya)
+				b10 := pt(halfAlong, out1, ya)
+				a01 := pt(-halfAlong, out0, yb)
+				b01 := pt(halfAlong, out0, yb)
+				a11 := pt(-halfAlong, out1, yb)
+				b11 := pt(halfAlong, out1, yb)
+				outHint := math3d.Vec3{X: ox, Z: oz}
+				inHint := math3d.Vec3{X: -ox, Z: -oz}
+				tanHint := math3d.Vec3{X: tx, Z: tz}
+				b.quadHint(a10, b10, b11, a11, outHint, col)
+				b.quadHint(a00, b00, b01, a01, inHint, shadeLin(col, 0.82))
+				b.quadHint(b00, b10, b11, b01, tanHint, shadeLin(col, 0.92))
+				b.quadHint(a00, a10, a11, a01, tanHint.Neg(), shadeLin(col, 0.94))
+				b.quadHint(a01, b01, b11, a11, math3d.Vec3Up(), shadeLin(col, 1.06))
+				b.quadHint(a00, b00, b10, a10, math3d.Vec3{Y: -1}, shadeLin(col, 0.72))
+			}
+			alongBox := func(e polyEdge, sCenter, halfAlong, out0, out1, ya, yb float32, col math3d.Vec3) {
+				orientedBox(e.midX+e.tx*sCenter, e.midZ+e.tz*sCenter, e.tx, e.tz, e.ox, e.oz, halfAlong, out0, out1, ya, yb, col)
+			}
+			// Timber posts evenly spaced around the smooth perimeter.
+			postCount := maxInt(4, int(math.Round(float64(totalLen/1.55))))
+			for k := 0; k < postCount; k++ {
+				dist := float32(k) * totalLen / float32(postCount)
+				var pe polyEdge
+				for _, e := range pedges {
+					if dist >= e.start && dist <= e.start+e.length {
+						pe = e
+						break
+					}
+				}
+				if pe.length == 0 {
+					continue
+				}
+				t := (dist - pe.start) / pe.length
+				px, pz := pe.a[0]+(pe.b[0]-pe.a[0])*t, pe.a[1]+(pe.b[1]-pe.a[1])*t
+				orientedBox(px, pz, pe.tx, pe.tz, pe.ox, pe.oz, 0.085, -0.04, 0.125, y0, wallTop, timber)
+			}
+			// Pick the best camera-visible boundary edge for the door.
+			doorEdge := -1
+			doorScore := float32(-1e9)
+			for i, e := range pedges {
+				score := (e.oz*1.25 - e.ox*0.9) * min32(1.35, e.length)
+				if e.oz < -0.2 {
+					score -= 1.2
+				}
+				if score > doorScore {
+					doorScore, doorEdge = score, i
+				}
+			}
+			doorPos := [2]float32{}
+			hasDoor := doorEdge >= 0
+			if hasDoor {
+				e := pedges[doorEdge]
+				doorPos = [2]float32{e.midX, e.midZ}
+				const doorH = float32(1.74)
+				alongBox(e, 0, 0.43, 0.015, 0.075, y0, y0+doorH, doorCol)
+				alongBox(e, -0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
+				alongBox(e, 0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
+				alongBox(e, -0.48, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
+				alongBox(e, 0.48, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
+				alongBox(e, 0, 0.54, -0.02, 0.11, y0+doorH, y0+doorH+0.14, timberDark)
+				alongBox(e, 0.28, 0.03, 0.07, 0.11, y0+0.86, y0+0.95, brass)
+				alongBox(e, 0, 0.53, 0.06, 0.62, -0.12, y0+0.01, stoneLight)
+			}
+			// Windows on visible faces, spaced along the perimeter.
+			addWindowAt := func(e polyEdge) {
+				w, h := float32(0.58), float32(0.60)
+				ys := y0 + 0.98
+				t := float32(0.07)
+				alongBox(e, 0, w*0.5, 0.015, 0.055, ys, ys+h, pane)
+				alongBox(e, -0.08, 0.093, 0.05, 0.07, ys+h*0.40, ys+h*0.82, paneGlint)
+				alongBox(e, -(w*0.5 + t*0.5), t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
+				alongBox(e, w*0.5+t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
+				alongBox(e, 0, w*0.5+t+0.04, -0.01, 0.11, ys-t, ys, timber)
+				alongBox(e, 0, w*0.5+t+0.03, -0.01, 0.10, ys+h, ys+h+t, timber)
+				alongBox(e, 0, 0.022, 0.04, 0.08, ys, ys+h, timberDark)
+				alongBox(e, 0, w*0.5, 0.04, 0.08, ys+h*0.5-0.022, ys+h*0.5+0.022, timberDark)
+			}
+			var winPos [][2]float32
+			for pass := 0; pass < 2 && len(winPos) < 10; pass++ {
+				for _, e := range pedges {
+					if len(winPos) >= 10 || e.length < 0.42 {
+						continue
+					}
+					if pass == 0 {
+						if !(e.oz > 0.28 || e.ox < -0.28) {
+							continue
+						}
+					}
+					if hasDoor {
+						dx, dz := e.midX-doorPos[0], e.midZ-doorPos[1]
+						if dx*dx+dz*dz < 1.35*1.35 {
+							continue
+						}
+					}
+					tooClose := false
+					for _, p := range winPos {
+						dx, dz := e.midX-p[0], e.midZ-p[1]
+						if dx*dx+dz*dz < 2.05*2.05 {
+							tooClose = true
+							break
+						}
+					}
+					if tooClose {
+						continue
+					}
+					addWindowAt(e)
+					winPos = append(winPos, [2]float32{e.midX, e.midZ})
+				}
+			}
+		}
+	} else {
+		cellSet := make(map[[2]int]struct{}, len(norm))
+		for _, c := range norm {
+			cellSet[[2]int{c[0], c[1]}] = struct{}{}
+			b.box(localX(c[0]), -0.85, localZ(c[1]), localX(c[0]+1), y0, localZ(c[1]+1), stone)
+		}
+
+		// Collect exposed boundary edges of the polyomino.
+		// dir: 0=+X, 1=-X, 2=+Z, 3=-Z.
+		type boundaryEdge struct {
+			gx, gz int
+			dir    int
+			x0, x1 float32
+			z0, z1 float32
+			// outward normal for nudge direction
+		}
+		var edges []boundaryEdge
+		has := func(x, z int) bool {
+			_, ok := cellSet[[2]int{x, z}]
+			return ok
+		}
+		for _, c := range norm {
+			x0, x1 := localX(c[0]), localX(c[0]+1)
+			z0, z1 := localZ(c[1]), localZ(c[1]+1)
+			if !has(c[0]+1, c[1]) {
+				edges = append(edges, boundaryEdge{c[0], c[1], 0, x0, x1, z0, z1})
+			}
+			if !has(c[0]-1, c[1]) {
+				edges = append(edges, boundaryEdge{c[0], c[1], 1, x0, x1, z0, z1})
+			}
+			if !has(c[0], c[1]+1) {
+				edges = append(edges, boundaryEdge{c[0], c[1], 2, x0, x1, z0, z1})
+			}
+			if !has(c[0], c[1]-1) {
+				edges = append(edges, boundaryEdge{c[0], c[1], 3, x0, x1, z0, z1})
+			}
+		}
+
+		// Wall panels, stone plinth trim, timber sill/top plate, and posts.
+		vertexSet := make(map[[2]int]struct{})
+		for _, e := range edges {
+			vertexSet[[2]int{e.gx, e.gz}] = struct{}{}
+			vertexSet[[2]int{e.gx + 1, e.gz}] = struct{}{}
+			vertexSet[[2]int{e.gx, e.gz + 1}] = struct{}{}
+			vertexSet[[2]int{e.gx + 1, e.gz + 1}] = struct{}{}
+			switch e.dir {
+			case 0: // +X, wall on x=e.x1
+				b.box(e.x1-wallThickness, y0, e.z0, e.x1, wallTop, e.z1, plaster)
+				b.box(e.x1-0.01, -0.15, e.z0-0.03, e.x1+0.10, y0+0.04, e.z1+0.03, stoneLight)
+				b.box(e.x1-0.17, y0, e.z0-0.04, e.x1+0.06, y0+0.17, e.z1+0.04, timber)
+				b.box(e.x1-0.17, wallTop-0.20, e.z0-0.04, e.x1+0.06, wallTop, e.z1+0.04, timberDark)
+			case 1: // -X, wall on x=e.x0
+				b.box(e.x0, y0, e.z0, e.x0+wallThickness, wallTop, e.z1, plaster)
+				b.box(e.x0-0.10, -0.15, e.z0-0.03, e.x0+0.01, y0+0.04, e.z1+0.03, stoneLight)
+				b.box(e.x0-0.06, y0, e.z0-0.04, e.x0+0.17, y0+0.17, e.z1+0.04, timber)
+				b.box(e.x0-0.06, wallTop-0.20, e.z0-0.04, e.x0+0.17, wallTop, e.z1+0.04, timberDark)
+			case 2: // +Z, wall on z=e.z1
+				b.box(e.x0, y0, e.z1-wallThickness, e.x1, wallTop, e.z1, plaster)
+				b.box(e.x0-0.03, -0.15, e.z1-0.01, e.x1+0.03, y0+0.04, e.z1+0.10, stoneLight)
+				b.box(e.x0-0.04, y0, e.z1-0.17, e.x1+0.04, y0+0.17, e.z1+0.06, timber)
+				b.box(e.x0-0.04, wallTop-0.20, e.z1-0.17, e.x1+0.04, wallTop, e.z1+0.06, timberDark)
+			case 3: // -Z, wall on z=e.z0
+				b.box(e.x0, y0, e.z0, e.x1, wallTop, e.z0+wallThickness, plaster)
+				b.box(e.x0-0.03, -0.15, e.z0-0.10, e.x1+0.03, y0+0.04, e.z0+0.01, stoneLight)
+				b.box(e.x0-0.04, y0, e.z0-0.06, e.x1+0.04, y0+0.17, e.z0+0.17, timber)
+				b.box(e.x0-0.04, wallTop-0.20, e.z0-0.06, e.x1+0.04, wallTop, e.z0+0.17, timberDark)
+			}
+		}
+		vertexList := make([][2]int, 0, len(vertexSet))
+		for v := range vertexSet {
+			vertexList = append(vertexList, v)
+		}
+		sort.Slice(vertexList, func(i, j int) bool {
+			if vertexList[i][1] != vertexList[j][1] {
+				return vertexList[i][1] < vertexList[j][1]
+			}
+			return vertexList[i][0] < vertexList[j][0]
+		})
+		for _, v := range vertexList {
+			x, z := localX(v[0]), localZ(v[1])
+			b.box(x-0.085, y0, z-0.085, x+0.085, wallTop, z+0.085, timber)
+		}
+
+		edgeCenter := func(e boundaryEdge) float32 {
+			if e.dir == 0 || e.dir == 1 {
+				return (e.z0 + e.z1) * 0.5
+			}
+			return (e.x0 + e.x1) * 0.5
+		}
+		// outwardBox places a box on an exposed wall face. along is the coordinate
+		// along the wall; out0/out1 are offsets along the outward normal.
+		outwardBox := func(e boundaryEdge, alongCenter, halfAlong, out0, out1, ya, yb float32, col math3d.Vec3) {
+			if out1 < out0 {
+				out0, out1 = out1, out0
+			}
+			switch e.dir {
+			case 0:
+				b.box(e.x1+out0, ya, alongCenter-halfAlong, e.x1+out1, yb, alongCenter+halfAlong, col)
+			case 1:
+				b.box(e.x0-out1, ya, alongCenter-halfAlong, e.x0-out0, yb, alongCenter+halfAlong, col)
+			case 2:
+				b.box(alongCenter-halfAlong, ya, e.z1+out0, alongCenter+halfAlong, yb, e.z1+out1, col)
+			case 3:
+				b.box(alongCenter-halfAlong, ya, e.z0-out1, alongCenter+halfAlong, yb, e.z0-out0, col)
+			}
+		}
+
+		// Pick one door edge, preferring +Z then -X (the default camera's visible
+		// faces), centered on the building where possible.
+		doorIdx := -1
+		for _, wantDir := range [...]int{2, 1, 3, 0} {
+			best := -1
+			bestDist := float32(1e9)
+			for i, e := range edges {
+				if e.dir != wantDir {
+					continue
+				}
+				d := abs32F(edgeCenter(e))
+				if d < bestDist {
+					bestDist, best = d, i
+				}
+			}
+			if best >= 0 {
+				doorIdx = best
+				break
+			}
+		}
+		if doorIdx >= 0 {
+			e := edges[doorIdx]
+			c := edgeCenter(e)
+			doorW, doorH := float32(0.86), float32(1.74)
+			outwardBox(e, c, doorW*0.5, 0.015, 0.075, y0, y0+doorH, doorCol)
+			outwardBox(e, c-0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
+			outwardBox(e, c+0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
+			// Jambs and lintel.
+			outwardBox(e, c-doorW*0.5-0.05, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
+			outwardBox(e, c+doorW*0.5+0.05, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
+			outwardBox(e, c, doorW*0.5+0.11, -0.02, 0.11, y0+doorH, y0+doorH+0.14, timberDark)
+			// Brass handle.
+			outwardBox(e, c+doorW*0.5-0.15, 0.03, 0.07, 0.11, y0+0.86, y0+0.95, brass)
+			// Stone step outside.
+			outwardBox(e, c, doorW*0.62, 0.06, 0.62, -0.12, y0+0.01, stoneLight)
+		}
+
+		// Windows on exposed faces, preferring +Z and -X, capped to avoid clutter.
+		windows := 0
+		addWindow := func(e boundaryEdge) {
+			if windows >= 10 {
+				return
+			}
+			c := edgeCenter(e)
+			w, h := float32(0.58), float32(0.60)
+			ys := y0 + 0.98
+			outwardBox(e, c, w*0.5, 0.015, 0.055, ys, ys+h, pane)
+			outwardBox(e, c-w*0.14, w*0.16, 0.05, 0.07, ys+h*0.40, ys+h*0.82, paneGlint)
+			// Frame.
+			t := float32(0.07)
+			outwardBox(e, c-w*0.5-t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
+			outwardBox(e, c+w*0.5+t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
+			outwardBox(e, c, w*0.5+t+0.04, -0.01, 0.11, ys-t, ys, timber)
+			outwardBox(e, c, w*0.5+t+0.03, -0.01, 0.10, ys+h, ys+h+t, timber)
+			// Cross mullions.
+			outwardBox(e, c, 0.022, 0.04, 0.08, ys, ys+h, timberDark)
+			outwardBox(e, c, w*0.5, 0.04, 0.08, ys+h*0.5-0.022, ys+h*0.5+0.022, timberDark)
+			windows++
+		}
+		for pass := 0; pass < 2; pass++ {
+			for i, e := range edges {
+				if i == doorIdx {
+					continue
+				}
+				if pass == 0 {
+					if e.dir == 2 || e.dir == 1 {
+						addWindow(e)
+					}
+				} else if e.dir == 3 || e.dir == 0 {
+					// Keep back/opposite faces sparse: alternate cells only.
+					if (e.gx+e.gz)%2 == 0 {
+						addWindow(e)
+					}
 				}
 			}
 		}

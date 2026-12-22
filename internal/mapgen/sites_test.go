@@ -118,6 +118,29 @@ func TestStructureGridAndFarmPolygon(t *testing.T) {
 	if !nonAxis || len(poly) <= 4 {
 		t.Fatalf("farm boundary is still a rigid rectangle: verts=%d nonAxis=%v", len(poly), nonAxis)
 	}
+	// Boundary smoothing is an option: Smooth=false keeps strict 90° grid edges.
+	gridPoly := StructurePolygonForCells(f.Cells, BoundaryOptions{Smooth: false})
+	for i := range gridPoly {
+		a, b := gridPoly[i], gridPoly[(i+1)%len(gridPoly)]
+		if abs32(b.X-a.X) > 0.001 && abs32(b.Z-a.Z) > 0.001 {
+			t.Fatalf("Smooth=false polygon has diagonal edge %+v -> %+v", a, b)
+		}
+	}
+	gridSite, ok := NewStructureSiteWithBoundary(StructureCottage, []GridCell{{0, 0}, {1, 0}, {0, 1}}, BoundaryOptions{Smooth: false})
+	if !ok || gridSite.Boundary.Smooth {
+		t.Fatalf("explicit Smooth=false option not preserved: %+v", gridSite)
+	}
+	smoothSite, _ := NewStructureSite(StructureCottage, []GridCell{{0, 0}, {1, 0}, {0, 1}})
+	if !smoothSite.Boundary.Smooth || smoothSite.Boundary == gridSite.Boundary {
+		t.Fatalf("default smooth boundary not enabled: %+v", smoothSite)
+	}
+	cotGridPoly := StructurePolygonForCells(gridSite.Cells, gridSite.Boundary)
+	for i := range cotGridPoly {
+		a, b := cotGridPoly[i], cotGridPoly[(i+1)%len(cotGridPoly)]
+		if abs32(b.X-a.X) > 0.001 && abs32(b.Z-a.Z) > 0.001 {
+			t.Fatalf("cottage Smooth=false polygon has diagonal edge %+v -> %+v", a, b)
+		}
+	}
 	cx, cz := BuildingCellCenter(GridCell{X: 0, Z: 0})
 	if !pointInPoly(cx+BuildingModule, cz+BuildingModule*0.5, poly) {
 		t.Fatal("farm polygon center cell is outside its boundary")
@@ -147,6 +170,17 @@ func TestGenerateWithStructures(t *testing.T) {
 	}
 	if got := cottages[0]; len(got.Cells) != len(bSite.Cells) || got.Width != 6.0 || got.Depth != 4.5 {
 		t.Fatalf("irregular cottage resolved wrong: cells=%d bbox=%vx%v", len(got.Cells), got.Width, got.Depth)
+	} else {
+		nonAxis := false
+		for i := range got.Poly {
+			a, b := got.Poly[i], got.Poly[(i+1)%len(got.Poly)]
+			if abs32(b.X-a.X) > 0.001 && abs32(b.Z-a.Z) > 0.001 {
+				nonAxis = true
+			}
+		}
+		if !got.Boundary.Smooth || !nonAxis {
+			t.Fatalf("cottage smooth boundary missing: opts=%+v verts=%d nonAxis=%v", got.Boundary, len(got.Poly), nonAxis)
+		}
 	}
 	if digestMap(buildingOnly) != digestMap(base) {
 		t.Fatal("cottage overlay changed generated terrain, props or textures")
@@ -248,6 +282,15 @@ func TestPlaceCottageIncremental(t *testing.T) {
 	}
 	if m.StructureKey(StructureCottage) == beforeKey {
 		t.Fatal("cottage StructureKey did not change")
+	}
+	gridSite, _ := NewStructureSiteWithBoundary(StructureCottage, site.Cells, BoundaryOptions{Smooth: false})
+	mGrid := Generate(DefaultParams())
+	beforeGridKey := mGrid.StructureKey(StructureCottage)
+	if _, _, ok := mGrid.PlaceStructure(gridSite); !ok {
+		t.Fatal("grid-boundary cottage option could not be placed")
+	}
+	if mGrid.StructureKey(StructureCottage) == beforeGridKey || mGrid.StructureKey(StructureCottage) == m.StructureKey(StructureCottage) {
+		t.Fatal("StructureKey does not distinguish boundary options")
 	}
 	if m.StructureKey(StructureFarm) != base.StructureKey(StructureFarm) {
 		t.Fatal("adding a cottage must not change farm key")

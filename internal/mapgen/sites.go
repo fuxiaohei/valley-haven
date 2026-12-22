@@ -55,12 +55,48 @@ func (k StructureKind) MaxCells() int {
 	return CottageMaxCells
 }
 
+// BoundaryOptions controls how painted module cells become a structure's final
+// outline. Kinds can opt in/out; Smooth turns the staircase cell union into the
+// shared rounded/organic polygon used by preview, mesh walls, fences and crops.
+type BoundaryOptions struct {
+	Smooth     bool
+	Organic    bool
+	CornerCuts int     // Chaikin passes; 0 uses the default (2)
+	Simplify   float32 // RDP tolerance in meters; 0 uses the default (0.075)
+}
+
+func (o BoundaryOptions) normalized() BoundaryOptions {
+	if o.CornerCuts <= 0 {
+		o.CornerCuts = 2
+	}
+	if o.CornerCuts > 4 {
+		o.CornerCuts = 4
+	}
+	if o.Simplify <= 0 {
+		o.Simplify = 0.075
+	}
+	return o
+}
+
+// DefaultBoundary is the per-kind switch: both shipped kinds opt into smooth
+// organic outlines, while a kind (or an explicit site) can pass Smooth:false
+// to keep strict 90-degree grid edges.
+func (k StructureKind) DefaultBoundary() BoundaryOptions {
+	switch k {
+	case StructureCottage, StructureFarm:
+		return BoundaryOptions{Smooth: true, Organic: true}
+	default:
+		return BoundaryOptions{}
+	}
+}
+
 // StructureSite is a player-painted footprint: a kind plus a connected set of
 // module cells normalized in row-major order.
 type StructureSite struct {
-	Kind  StructureKind
-	Cells []GridCell
-	Seed  uint64
+	Kind     StructureKind
+	Cells    []GridCell
+	Seed     uint64
+	Boundary BoundaryOptions
 }
 
 // Sites holds all user-placed structures. Values are immutable snapshots shared
@@ -91,6 +127,7 @@ type Structure struct {
 	Width, Depth float32
 	Rot          float32
 	Seed         uint64
+	Boundary     BoundaryOptions
 	Poly         []Vec2
 }
 
@@ -110,11 +147,26 @@ func hashStructureSites(h uint64, kind StructureKind, s *Sites) uint64 {
 			found = true
 		}
 		h = keyMix(h, st.Seed)
+		h = hashBoundaryOptions(h, st.Boundary)
 		h = keyMix(h, uint64(len(st.Cells)))
 		for _, c := range st.Cells {
 			h = keyMix(h, uint64(uint32(c.X))<<32|uint64(uint32(c.Z)))
 		}
 	}
+	return h
+}
+
+func hashBoundaryOptions(h uint64, o BoundaryOptions) uint64 {
+	var flags uint64
+	if o.Smooth {
+		flags |= 1
+	}
+	if o.Organic {
+		flags |= 2
+	}
+	h = keyMix(h, flags)
+	h = keyMix(h, uint64(uint32(o.CornerCuts)))
+	h = keyFloat(h, o.Simplify)
 	return h
 }
 
@@ -164,12 +216,23 @@ func hashCells(cells []GridCell) uint64 {
 // NewStructureSite normalizes a painted cell set for kind and derives its
 // deterministic seed. Connectivity/bounds are checked when placing.
 func NewStructureSite(kind StructureKind, cells []GridCell) (StructureSite, bool) {
+	return NewStructureSiteWithBoundary(kind, cells, kind.DefaultBoundary())
+}
+
+// NewStructureSiteWithBoundary creates a site with explicit boundary options
+// (e.g. Smooth:false for a future grid-locked building type).
+func NewStructureSiteWithBoundary(kind StructureKind, cells []GridCell, boundary BoundaryOptions) (StructureSite, bool) {
 	norm := normalizeCells(cells)
 	if len(norm) < kind.MinCells() || len(norm) > kind.MaxCells() {
 		return StructureSite{}, false
 	}
+	if boundary.Smooth {
+		boundary = boundary.normalized()
+	} else {
+		boundary = BoundaryOptions{}
+	}
 	seed := hashCells(norm) ^ (0x51a7 + uint64(kind)*0x9e3779b1)
-	return StructureSite{Kind: kind, Cells: norm, Seed: seed}, true
+	return StructureSite{Kind: kind, Cells: norm, Seed: seed, Boundary: boundary}, true
 }
 
 // cellsConnected reports whether the cells form one 4-connected polyomino.
@@ -290,12 +353,11 @@ func polygonSignedAreaAbs(loop [][2]int) float64 {
 	return sum
 }
 
-// FarmPolygonForCells turns the painted cell mask into a smooth, organic
-// boundary polygon instead of tracing every 90-degree cell edge: the union
-// outline is corner-cut twice (Chaikin), displaced by a small deterministic
-// low-frequency wave, then simplified with RDP. The result supports diagonal
-// and curved fence turns and is shared by preview, albedo, fences and wheat.
-func FarmPolygonForCells(cells []GridCell) []Vec2 {
+// StructurePolygonForCells turns a painted cell mask into a boundary polygon.
+// With opts.Smooth it applies Chaikin corner cutting, an optional deterministic
+// organic wave and RDP simplification (diagonal/curved turns); without Smooth it
+// returns the exact 90-degree union outline.
+func StructurePolygonForCells(cells []GridCell, opts BoundaryOptions) []Vec2 {
 	loops := cellBoundaryLoops(cells)
 	if len(loops) == 0 {
 		return nil
@@ -314,16 +376,27 @@ func FarmPolygonForCells(cells []GridCell) []Vec2 {
 			Z: float32(v[1]) * BuildingModule,
 		}
 	}
-	// Two Chaikin passes round all corners (convex and concave) and turn the
-	// staircase cell edges into smooth curves with non-orthogonal tangents.
-	pts := chaikinClosed(raw)
-	pts = chaikinClosed(pts)
-	pts = organicWave(pts, hashCells(normalizeCells(cells)))
-	out := rdpClosed(pts, 0.075)
+	if !opts.Smooth {
+		return raw
+	}
+	opts = opts.normalized()
+	pts := raw
+	for i := 0; i < opts.CornerCuts; i++ {
+		pts = chaikinClosed(pts)
+	}
+	if opts.Organic {
+		pts = organicWave(pts, hashCells(normalizeCells(cells)))
+	}
+	out := rdpClosed(pts, opts.Simplify)
 	if len(out) < 4 {
 		return pts
 	}
 	return out
+}
+
+// FarmPolygonForCells is the default smooth farm boundary convenience wrapper.
+func FarmPolygonForCells(cells []GridCell) []Vec2 {
+	return StructurePolygonForCells(cells, StructureFarm.DefaultBoundary())
 }
 
 func lerpVec2(a, b Vec2, t float32) Vec2 {
@@ -519,18 +592,22 @@ func (m *Map) resolveStructure(ss StructureSite) Structure {
 	d := float32(maxZ-minZ+1) * BuildingModule
 	cx := (float32(minX) + float32(maxX+1)) * 0.5 * BuildingModule
 	cz := (float32(minZ) + float32(maxZ+1)) * 0.5 * BuildingModule
-	st := Structure{
-		Kind:  ss.Kind,
-		Pos:   Vec3{X: cx, Y: m.HeightAt(cx, cz), Z: cz},
-		Cells: cells,
-		Width: w,
-		Depth: d,
-		Seed:  ss.Seed,
+	opts := ss.Boundary
+	if opts.Smooth {
+		opts = opts.normalized()
+	} else {
+		opts = BoundaryOptions{}
 	}
-	if ss.Kind == StructureFarm {
-		st.Poly = FarmPolygonForCells(cells)
+	return Structure{
+		Kind:     ss.Kind,
+		Pos:      Vec3{X: cx, Y: m.HeightAt(cx, cz), Z: cz},
+		Cells:    cells,
+		Width:    w,
+		Depth:    d,
+		Seed:     ss.Seed,
+		Boundary: opts,
+		Poly:     StructurePolygonForCells(cells, opts),
 	}
-	return st
 }
 
 func countStructures(structures []Structure, kind StructureKind) int {
@@ -583,6 +660,7 @@ func (m *Map) StructureKey(kind StructureKind) uint64 {
 		h = keyFloat(h, st.Width)
 		h = keyFloat(h, st.Depth)
 		h = keyMix(h, st.Seed)
+		h = hashBoundaryOptions(h, st.Boundary)
 		h = keyMix(h, uint64(len(st.Cells)))
 		for _, c := range st.Cells {
 			h = keyMix(h, uint64(uint32(c.X))<<32|uint64(uint32(c.Z)))

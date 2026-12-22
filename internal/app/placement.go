@@ -545,14 +545,15 @@ func (a *valleyApp) drawPaintedTiles(d *core.Drawing, project func(x, z float32)
 			}
 		}
 	}
-	if a.placeKind == mapgen.StructureFarm {
-		// Preview the exact smoothed farm polygon that will become the fence,
-		// wheat mask and wheat-stalk boundary once the mouse is released.
+	boundaryOpts := a.placeKind.DefaultBoundary()
+	if boundaryOpts.Smooth {
+		// Preview the exact shared structure polygon (walls/fence/crops use the
+		// same smoothing pipeline) so curved boundaries appear while painting.
 		cells := make([]mapgen.GridCell, 0, len(a.paintCells))
 		for c := range a.paintCells {
 			cells = append(cells, c)
 		}
-		poly := mapgen.FarmPolygonForCells(cells)
+		poly := mapgen.StructurePolygonForCells(cells, boundaryOpts)
 		if len(poly) >= 3 {
 			pts := make([]core.Point, 0, len(poly))
 			valid := true
@@ -566,6 +567,33 @@ func (a *valleyApp) drawPaintedTiles(d *core.Drawing, project func(x, z float32)
 			}
 			if valid {
 				drawOverlayPolygon(d, pts, goldFill, goldEdge, goldGlow, 11, 2.2)
+			}
+		}
+		if a.placeKind == mapgen.StructureCottage {
+			// Faint module seams keep the painted cell mask readable under the
+			// smooth cottage outline preview.
+			d.SetStrokeColor(core.RGBA(0xfff4c8, 0.20)).SetLineWidth(1.1)
+			const m = mapgen.BuildingModule
+			edgeLine := func(ax, az, bx, bz float32) {
+				p0, ok0 := project(ax, az)
+				if !ok0 {
+					return
+				}
+				p1, ok1 := project(bx, bz)
+				if !ok1 {
+					return
+				}
+				d.BeginPath().MoveTo(float32(p0.X), float32(p0.Y)).LineTo(float32(p1.X), float32(p1.Y)).Stroke()
+			}
+			for c := range a.paintCells {
+				x0, z0 := float32(c.X)*m, float32(c.Z)*m
+				x1, z1 := x0+m, z0+m
+				if _, ok := a.paintCells[mapgen.GridCell{X: c.X + 1, Z: c.Z}]; ok {
+					edgeLine(x1, z0, x1, z1)
+				}
+				if _, ok := a.paintCells[mapgen.GridCell{X: c.X, Z: c.Z + 1}]; ok {
+					edgeLine(x0, z1, x1, z1)
+				}
 			}
 		}
 		drawBlockedAndGhost()

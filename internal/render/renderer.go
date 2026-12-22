@@ -944,10 +944,12 @@ func buildingLocalCells(b *mapgen.Structure) ([][2]int, string) {
 func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
 	clearBuildingResources(res)
 	type cottageGroup struct {
-		cells      [][2]int
-		transforms []math3d.Mat4
-		colors     []core.Color
-		materials  []math3d.Vec4
+		cells          [][2]int
+		poly           [][2]float32
+		boundarySmooth bool
+		transforms     []math3d.Mat4
+		colors         []core.Color
+		materials      []math3d.Vec4
 	}
 	type cottageOrder struct {
 		key   string
@@ -968,9 +970,17 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		if len(cells) == 0 {
 			continue
 		}
+		// Boundary options change mesh walls/openings even for the same cells.
+		key = fmt.Sprintf("%s|%v,%v,%d,%.4f", key, b.Boundary.Smooth, b.Boundary.Organic, b.Boundary.CornerCuts, b.Boundary.Simplify)
 		g := byKey[key]
 		if g == nil {
-			g = &cottageGroup{cells: cells}
+			g = &cottageGroup{cells: cells, boundarySmooth: b.Boundary.Smooth}
+			if b.Boundary.Smooth && len(b.Poly) >= 3 {
+				g.poly = make([][2]float32, len(b.Poly))
+				for pi, pt := range b.Poly {
+					g.poly[pi] = [2]float32{pt.X - b.Pos.X, pt.Z - b.Pos.Z}
+				}
+			}
 			byKey[key] = g
 			groups = append(groups, cottageOrder{key: key, group: g})
 		}
@@ -1000,7 +1010,12 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		}
 	}
 	for gi, cg := range groups {
-		mesh := assets.CottageMeshCells(cg.group.cells)
+		var mesh *assets.PropMesh
+		if cg.group.boundarySmooth && len(cg.group.poly) >= 3 {
+			mesh = assets.CottageMeshCellsBoundary(cg.group.cells, cg.group.poly)
+		} else {
+			mesh = assets.CottageMeshCells(cg.group.cells)
+		}
 		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.cottage_%d_%d", gi, len(cg.group.transforms)),
 			mesh, cg.group.transforms, cg.group.colors, cg.group.materials)
 		if err != nil {
