@@ -4,7 +4,7 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个�
 
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
-[沙盒全景](docs/screenshots/valley-overview.webp) · [建筑方块预览](docs/screenshots/valley-build-preview.webp) · [农田方块预览](docs/screenshots/valley-farm-preview.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp) · [塑造山谷](docs/screenshots/valley-terrain.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [正午](docs/screenshots/valley-noon.webp) · [日落](docs/screenshots/valley-sunset.webp) · [夜晚](docs/screenshots/valley-night.webp) · [初冬](docs/screenshots/valley-early-winter.webp) · [深冬](docs/screenshots/valley-deep-winter.webp) · [冰湖近景](docs/screenshots/valley-frozen-lake.webp) · [林缘近景](docs/screenshots/valley-forest.webp) · [湖岸近景](docs/screenshots/valley-lake.webp) · [山泉跌水](docs/screenshots/valley-spring.webp) · [山口小径](docs/screenshots/valley-pass.webp) · [山脊远景](docs/screenshots/valley-ridges.webp)
+[沙盒全景](docs/screenshots/valley-overview.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp)
 
 ## 是什么 / 不是什么
 
@@ -74,7 +74,7 @@ internal/app/                        应用装配：循环、输入、种子/滑
   strings/                           中英文 UI 文案（嵌入 app）
 docs/PLAN.md                         分阶段实施计划与进度
 docs/refs/                           视觉参考图（不参与构建）
-docs/screenshots/                    当前效果截图
+docs/screenshots/                    精选效果截图（只保留核心 6 张，避免二进制历史膨胀）
 game.yaml / nsgo.yaml                项目配置（NSGo v0.7.0）
 ```
 
@@ -95,6 +95,15 @@ go tool nsgo test -target macos -run TestValleyRenders \
 - `VALLEYHAVEN_SHOT`：把测试截图写到指定路径（同时启用 1280×720 测试尺寸）。
 - `VALLEYHAVEN_CAM`：测试截图相机机位，格式 `targetX,targetZ,dist,yaw,pitch`（仅测试辅助，用于复现近景与全景截图）。
 - `VALLEYHAVEN_PANEL=terrain`：测试截图时打开「塑造山谷」面板；`VALLEYHAVEN_DEMO_SITES=1`、`VALLEYHAVEN_DEMO_HOVER=1|farm` 与 `VALLEYHAVEN_DEMO_CAM=building|farm` 用于复现建筑/农田铺设与覆盖层预览截图。
+
+截图默认输出到被 `.gitignore` 忽略的 `.shots/`，不提交进仓库：
+
+```sh
+scripts/shots.sh              # 渲染全部示例截图到 .shots/
+scripts/shots.sh lake autumn  # 只渲染指定几张
+```
+
+`docs/screenshots/` 仅保留 6 张精选主图（`valley.webp`、`valley-overview.webp`、`valley-autumn.webp`、`valley-cottage.webp`、`valley-farm.webp`、`valley-sites.webp`），只在意向性的视觉/UI 更新时从 `.shots/` 手动替换，避免每轮调试都向 git 历史提交大文件。
 
 ## 素材与许可
 

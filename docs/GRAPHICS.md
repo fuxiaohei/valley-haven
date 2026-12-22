@@ -216,7 +216,7 @@ internal/render  ── WGSL 管线 ──────────────�
   - 树木生成检查排除水面与 1.3m 岸线安全区。
 - `internal/render`：
   - `TestWaterMeshFollowsLocalSurface` 检查单个湿顶点影响的 4 个单元恰好生成 9 顶点 / 24 索引，且顶点位置严格跟随局部水面高度和 UV 映射。
-- 截图：`docs/screenshots/` 保留初秋全景、深秋、林缘近景、湖岸近景、山泉跌水、山口小径、山脊远景等 WebP。
+- 截图：`docs/screenshots/` 只保留 6 张精选主图（初秋 `valley.webp`、全景、深秋、草屋、围栏麦田、手绘组合）；其余地形/季节/时刻/近景/预览截图由 `scripts/shots.sh` 按需渲染到 `.gitignore` 忽略的 `.shots/`，不提交大文件。
 
 ## 9. 这版为什么比早期多边形素材更像参考图
 
@@ -247,7 +247,7 @@ internal/render  ── WGSL 管线 ──────────────�
 ### 10.3 界面与测试
 
 - 季节面板新增 `season-early-winter` / `season-deep-winter`，中英文文案分别为「初冬 / Early Winter」「深冬 / Deep Winter」，`ui` 新增 `LeafEarlyWinter` / `LeafWinter` 叶片徽章；`VALLEYHAVEN_SEASON=5/6` 与 `seasonName` 日志名 `early-winter` / `deep-winter` 同步。
-- `mapgen` 新增冬季回归测试：两档季节归一化、确定性、无野花、地被递减、深冬积雪树冠占比、地表亮度显著高于秋季；`app` 新增菜单选择两档冬季与环境变量覆盖测试；`docs/screenshots/valley-early-winter.webp`、`valley-deep-winter.webp`、`valley-frozen-lake.webp` 为 seed 427 截图。
+- `mapgen` 新增冬季回归测试：两档季节归一化、确定性、无野花、地被递减、深冬积雪树冠占比、地表亮度显著高于秋季；`app` 新增菜单选择两档冬季与环境变量覆盖测试；初冬/深冬/冰湖近景截图通过 `scripts/shots.sh early-winter deep-winter frozen-lake` 生成到 `.shots/`（seed 427）。
 
 ## 11. 日夜循环与动态阴影
 
@@ -260,7 +260,7 @@ internal/render  ── WGSL 管线 ──────────────�
   - 阴影色随时间在三段间混合：白天为季节阴影色（秋绿、冬蓝），晨昏偏紫，夜晚压暗成海军蓝；`ShadowOpacity` 随直射光强弱变化，主光贴地平线时仅保留根部接触阴影。
 - **动态阴影（`shadowWGSL`）**：高树、灌木与岩石不再把方向投影烘焙进 albedo（仅草簇保留很小的接触印）。`uploadMap` 为每个树/灌木/岩石创建一个实例化阴影记录：模型矩阵存根部位置，`custom = (castHeight, radialSize, strength, majorLength)`。顶点着色器按当前 `scene.sun_dir` 的水平方向与高度计算投影长度（`height * horiz / max(sun.y, 0.24)`），把单位 quad 沿阴影方向拉伸并覆盖根部；片元着色器叠加拉长的伞盖椭圆投影与根部接触椭圆，用世界坐标噪声轻微打散边缘，输出 alpha 混合的 `scene.extra.rgb`。管线深度测试 `LessEqual`、不写深度，绘制顺序在地形/水面之后、自然物之前，因此会落在地表与水面/冰面上。
 - **统一环境光**：`scene.ambient.rgb` 改为直接存放“颜色 × 强度”的有效线性向量（`ambient.a = 1`）；新增 `scene.extra = (shadowTint rgb, shadowOpacity)`，`sceneUniformSize` 112。`waterWGSL` 用水体环境项 `(ambient*0.85 + key*0.62)` 对水/冰乘色并反射当前天空；`propsWGSL` 的叶片分支改用与地形相同的主光 + 半球环境光（并保留叶面细节、霜雪与暖色边缘光），夜晚叶片、树干、岩石与地表一起变暗偏蓝。
-- **测试与截图**：`internal/render/lighting_test.go` 验证太阳/月亮方向、晨昏暖色、夜间亮度/天空/阴影衰减、时钟格式化与解析；`app_test.go` 覆盖 1.2 秒推进量、顶栏暂停/恢复与 `VALLEYHAVEN_TIME(_PLAY)`；`docs/screenshots/valley-noon.webp`、`valley-sunset.webp`、`valley-night.webp` 为 seed 427 深秋 12:00 / 17:30 / 22:00 截图；全集 32 项测试通过。
+- **测试与截图**：`internal/render/lighting_test.go` 验证太阳/月亮方向、晨昏暖色、夜间亮度/天空/阴影衰减、时钟格式化与解析；`app_test.go` 覆盖 1.2 秒推进量、顶栏暂停/恢复与 `VALLEYHAVEN_TIME(_PLAY)`；正午/日落/夜晚截图通过 `scripts/shots.sh noon sunset night` 生成到 `.shots/`（seed 427 深秋 12:00 / 17:30 / 22:00）；全集 32 项测试通过。
 
 ## 12. 交互式调参性能优化（滑杆拖拽）
 
@@ -339,7 +339,7 @@ internal/render  ── WGSL 管线 ──────────────�
 - `mapgen`：`TestStructureGridAndFarmPolygon` 验证统一 StructureSite 归一化/去重/排序、数量上下限、草屋/农田不同 kind 与种子、平滑边界保持在原始格子范围内且确定性、包含中心、外围未涂格仍在外部并确实存在非直角斜边；验证 `Smooth:false` 轮廓严格只有轴对齐边、`NewStructureSiteWithBoundary` 保留开关与 `DefaultBoundary` 默认值；`TestGenerateWithStructures` 验证草屋/农田均不改变 GeometryKey、统一 Structure 解析（含草屋平滑 `Poly` 的非直角边）、初始地图 `Stats.Fields == 0`、结构叠加层不改动自然物数量和树坐标、麦浪改变 albedo、`FarmWheat` 在农田内生成、季节/预览一致；`TestPlaceCottageIncremental` 验证草屋只追加 Structure 叠加层、`StructureKey(StructureCottage)` 随边界选项区分且农田 key 不变、默认平滑与 `Smooth:false` 均可放置、拒绝重叠/不连通/水域格子；`TestPlaceFarmIncremental` 验证增量农田只追加 Structure 与瓦片、`StructureKey(StructureFarm)` 变化而草屋 key 不变、自然物数量与树坐标完全不变、拒绝重叠/树/水/草屋。
 - `assets`：`TestProceduralMeshesAreValidAndDeterministic` 覆盖 4×3 矩形、L 形 6 格、2 格长条直角草屋、带平滑多边形边界的曲边草屋（`CottageMeshCellsBoundary`）与围栏网格确定性与合法性。
 - `app`：`TestPlaceBuildingAndFarm` 用真实鼠标输入分别涂选 6 格 L 形建筑和 11 格缺角农田：验证单格 hover 圆角覆盖、选区逐格增长、圆角叠加层 `place-overlay`、松开后 map 指针不变、`mapRev` 仅 +1、`genSeq` 不变且无延迟后台生成；建筑/农田统计更新，树木/灌木/岩石/草丛数量完全不变，农田麦浪改变 albedo、已放置农田/建筑格子变红被拒绝；Esc 退出、地形滑杆清空站点。`keyStep` 按住 32 ms 修复 60 Hz 下偶发漏键；`TestWindowedHUD` 保持工具栏宽度回归。
-- 截图验证：`VALLEYHAVEN_DEMO_SITES=1` 通过真实鼠标输入先增量放置缺口农田再增量放置 L 形草屋；`VALLEYHAVEN_DEMO_CAM=building|farm` 取近景；`VALLEYHAVEN_DEMO_HOVER=1|farm` 截取建筑/农田圆角涂选覆盖层；测试辅助环境变量 `VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch"` 与 `VALLEYHAVEN_PANEL=terrain` 用于复现近景/全景与塑造山谷面板截图。地图清理后已重新生成 `docs/screenshots/` 全部 20 张 WebP（初秋默认、全景、深秋、正午/日落/夜晚、初冬/深冬/冰湖、林缘/湖岸/山泉/山口/山脊/塑造山谷面板及建筑/农田预览与组合），初始地图均不含自动生成的田地与道路。全集 44 项测试通过。
+- 截图验证：`VALLEYHAVEN_DEMO_SITES=1` 通过真实鼠标输入先增量放置缺口农田再增量放置 L 形草屋；`VALLEYHAVEN_DEMO_CAM=building|farm` 取近景；`VALLEYHAVEN_DEMO_HOVER=1|farm` 截取建筑/农田圆角涂选覆盖层；测试辅助环境变量 `VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch"` 与 `VALLEYHAVEN_PANEL=terrain` 用于复现近景/全景与塑造山谷面板截图。截图策略：`scripts/shots.sh` 默认将全部 20 种画面（初秋默认、全景、深秋、正午/日落/夜晚、初冬/深冬/冰湖、林缘/湖岸/山泉/山口/山脊/塑造山谷面板及建筑/农田预览与组合）渲染到 `.gitignore` 忽略的 `.shots/`；`docs/screenshots/` 仅保留 6 张精选主图（默认、全景、深秋、草屋、围栏麦田、手绘组合），只在意向性视觉/UI 更新时手动更新，避免重复提交二进制大文件。当前初始地图均不含自动生成的田地与道路。全集 44 项测试通过。
 
 ## 14. 相关文件索引
 

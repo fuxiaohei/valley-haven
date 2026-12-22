@@ -2,3 +2,4 @@
 .game/
 dist/
 temp/
+.shots/

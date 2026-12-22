@@ -38,4 +38,5 @@ Rules:
 - Tests: `go tool nsgo test ./...` (headless `TestValleyRenders` uses the software rasterizer and runs ~10s; logic tests disable the GPU view via `disableRenderForTest`).
 - Reproducible screenshot: `VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/out.png go tool nsgo test -target macos -run TestValleyRenders ./internal/app`
 - Environment overrides: `VALLEYHAVEN_SEED`, `VALLEYHAVEN_SEASON` (1 summer, 2 early autumn, 3 deep autumn).
+- Screenshots: `scripts/shots.sh [name ...]` renders demo captures into the git-ignored `.shots/` directory. Keep `docs/screenshots/` to the curated core set (currently 6 hero images) and refresh it only for intentional visual/UI changes—do not commit throwaway screenshots on every change.
 - Commit messages: `type: 一句话描述`; do not push unless asked.

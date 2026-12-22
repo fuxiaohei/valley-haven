@@ -78,7 +78,7 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 ### P7 打磨、测试与交付（完成）
 - [x] 截图对比参考图，多轮调色（水面色阶改为青绿→青蓝→深蓝并去掉大块白沫、切面叶团与分层松树、阔叶树干分叉、浅色石灰岩巨石、草穗与三花小花束、针叶混生比例）。
 - [x] 测试：`go tool nsgo test ./...`（13 项通过）、`go tool nsgo check`、`go tool game check`、`go tool game project check`。
-- [x] README、CREDITS、brief、计划进展记录更新；`docs/screenshots/` 加入默认与深秋截图。
+- [x] README、CREDITS、brief、计划进展记录更新；`docs/screenshots/` 加入默认与深秋截图（现仅保留精选 6 张）。
 - [x] 本地 git 提交（不 push）。
 
 ## 已知限制与后续可做
@@ -91,7 +91,7 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 ## 进度记录
 
-- 2026-12-22：地图清理——移除初始地图自动生成的田地与道路：`internal/mapgen` 删除 `Field`/`Path` 类型、`Map.Fields`/`Map.Paths`、`generateFields`/`buildPaths`/`FieldAt`/`PathDistance`、道路 mask 栅格化与对应 albedo 绘制阶段（`renderAlbedo` 只保留草甸/水下/沙岸/岩层/雪顶、玩家农田 `Poly` 覆盖层与草簇接触阴影；`color.go` 删除道路/田块冬季色板；`ridges.go` 不再生成山口小径与碎石带；布点过滤不再检查道路/田地）。初始地图 `Stats.Fields == 0`，农田计数只统计玩家铺设的 `StructureFarm`；参考图风格描述保留，田地与道路后续由人工建造。同步更新 `README.md`、`docs/GRAPHICS.md`、中英文提示文案与测试（移除旧道路/田地测试钩子，改为 `TestGroundCoverHasAllKinds` 与初始无田地断言）；重新生成全量截图，全部测试与 `nsgo check`/`game check`/`game project check` 通过。
+- 2026-12-22：地图清理——移除初始地图自动生成的田地与道路：`internal/mapgen` 删除 `Field`/`Path` 类型、`Map.Fields`/`Map.Paths`、`generateFields`/`buildPaths`/`FieldAt`/`PathDistance`、道路 mask 栅格化与对应 albedo 绘制阶段（`renderAlbedo` 只保留草甸/水下/沙岸/岩层/雪顶、玩家农田 `Poly` 覆盖层与草簇接触阴影；`color.go` 删除道路/田块冬季色板；`ridges.go` 不再生成山口小径与碎石带；布点过滤不再检查道路/田地）。初始地图 `Stats.Fields == 0`，农田计数只统计玩家铺设的 `StructureFarm`；参考图风格描述保留，田地与道路后续由人工建造。同步更新 `README.md`、`docs/GRAPHICS.md`、中英文提示文案与测试（移除旧道路/田地测试钩子，改为 `TestGroundCoverHasAllKinds` 与初始无田地断言）；截图改为按需生成到 `.gitignore` 忽略的 `.shots/`（`scripts/shots.sh`），`docs/screenshots/` 仅保留 6 张精选主图（默认、全景、深秋、草屋、围栏麦田、手绘组合），只在意向性视觉/UI 更新时手动替换；全部测试与 `nsgo check`/`game check`/`game project check` 通过。
 
 - 2026-12-22：沙盒底部工具栏新增「建筑」「农田」铺设工具，并把两者在代码上统一为同一套结构模型：`Sites{Structures []StructureSite}` / `StructureSite{Kind, Cells, Seed, Boundary}` / `Structure{Kind, Pos, Cells, Width, Depth, Seed, Boundary, Poly}`，`StructureKind` 只区分 `StructureCottage` 与 `StructureFarm` 的校验规则和素材；应用层共用一个涂选状态（`placeActive/placeKind`）、`finishPaint` 和 `placeStructureSite` 提交路径，渲染层按 `StructureKey(kind)` 分别刷新草屋批次与农田批次。两种工具均参考 `lk-build-1/2.mp4` 使用 1.5 m 模块方块动态涂选 + 连续圆角半透明覆盖层（`cellUnionLoops`/`roundedScreenPath`，软光晕、淡内部网格线、圆角 ghost 与红色阻挡格）。草屋校验 2–80 格、4 连通、地图边界、每格干燥（高于水位 0.10 m）与已有草屋格子不重叠，可覆盖树木/灌木/岩石/农田；`Map.PlaceStructure` 追加 `Structures`，`Renderer` 以 `buildingKey` 只重建草屋与建筑阴影（`textures=false instances=false buildings=true`）。统一用 `BoundaryOptions{Smooth,Organic,CornerCuts,Simplify}` + `StructureKind.DefaultBoundary()` 控制弯曲边界开关（草屋与农田默认开启，可按站点传 `Smooth:false` 保留直角格子边），`StructurePolygonForCells` 经两轮 Chaikin 切角/低幅确定性法线波动/RDP 生成平滑多边形并存入所有 `Structure.Poly`；UI 预览直接投影同一多边形，草屋新增 `CottageMeshCellsBoundary` 沿平滑边界放墙体/台基/木梁带/均匀木柱与任意朝向门窗（屋顶仍按格子分翼），`Smooth:false` 保留原格子版 `CottageMeshCells`；农田校验 2–120 格、4 连通、干燥、避开树/灌木/岩石/建筑/已有农田，`FenceMesh` 改为沿整圈按弧长均匀重采样木桩；`PlaceStructure` 直接把麦浪绘入现有 3072² albedo 的受影响像素并返回脏瓦片，`Renderer.UpdateAlbedoTiles` 只上传脏瓦片并重建 mip 链，`uploadFarmResources` 以独立 `farmKey` 重建围栏与麦穗实例批次（`textures=false instances=false farms=true`）。农田麦穗由 `Map.FarmWheat` 渲染侧按需生成，`m.Tufts` 不再加入农田麦穗；因此放置任何结构都不重排/清除自然素材，季节切换重新生成也保持一致。新增/更新测试：`TestStructureGridAndFarmPolygon`、`TestGenerateWithStructures`、`TestPlaceCottageIncremental`、`TestPlaceFarmIncremental`、`TestPlaceBuildingAndFarm`（真实鼠标涂选 6 格 L 草屋与 11 格缺角农田，验证统一 Structure 结果、无地图替换/无排队 gen/无延迟重生成、自然物统计与坐标不变、水域与重叠拒绝、Esc 与地形滑杆清空）；`keyStep` 保持 32 ms 修复 60 Hz 偶发漏键；`-target macos` 验证统一 `Structures` 下的增量上传日志与草屋/农田/两种圆角涂选预览/组合截图；全集 44 项测试通过。
 
