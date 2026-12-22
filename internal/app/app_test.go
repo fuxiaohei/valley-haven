@@ -192,6 +192,16 @@ func TestHudToggleAndSettings(t *testing.T) {
 	app.Press("id:open-settings")
 	app.Advance(32 * time.Millisecond)
 	app.Find("id:settings-menu")
+	card := app.Find("id:settings-card")
+	if b := card.Bounds(); b.Size.Width >= 640 || b.Size.Height >= 480 {
+		t.Fatalf("settings card is not a centered modal: %+v", b)
+	}
+	app.Find("id:close-settings")
+	app.Press("id:close-settings")
+	app.Advance(16 * time.Millisecond)
+	if app.Query("id:settings-menu") != nil {
+		t.Fatal("close button did not dismiss the settings modal")
+	}
 }
 
 func TestRootTitlesTheWindow(t *testing.T) {

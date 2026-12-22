@@ -8,7 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/save"
 	"github.com/nsgo-dev/nsgo-game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
-	"valleyhaven/internal/render"
+	"valleyhaven/internal/ui"
 )
 
 // settingsKey is where the player's settings live in the app's storage.
@@ -60,6 +60,9 @@ func (g *valleyApp) settingsTargets() save.SettingsTargets {
 				tag = g.cx.Env().Locale()
 			}
 			g.locale.Set(valleyLocale(tag))
+			if g.settingsMenu != nil {
+				g.settingsMenu.SetText(g.settingsText())
+			}
 			return nil
 		},
 		ApplyAccessibility: func(a save.AccessibilitySettings) error {
@@ -103,8 +106,10 @@ func (g *valleyApp) initSettings(cx *core.Scope) {
 			{Tag: "zh-Hans", Label: "简体中文"},
 		},
 		AutoSave: true,
+		Theme:    valleySettingsTheme(),
 		OnBack:   g.closeSettings,
 	})
+	g.settingsMenu.SetText(g.settingsText())
 	if g.settingsStore.Exists() {
 		_ = save.Apply(g.settingsMenu.Settings(), g.settingsTargets())
 	}
@@ -176,6 +181,7 @@ func (g *valleyApp) openSettingsTab(tab gameui.SettingsTab) {
 	}
 	pads := g.actions.Gamepads()
 	g.actions.Reset()
+	g.settingsMenu.SetText(g.settingsText())
 	g.settingsMenu.SetTab(tab)
 	g.settingsMenu.SyncGamepad(pads)
 	g.settingsOpen.Set(true)
@@ -192,6 +198,137 @@ func (g *valleyApp) closeSettings() {
 
 func (g *valleyApp) bumpSettings() { g.settingsTick.Update(func(n uint64) uint64 { return n + 1 }) }
 
+// valleySettingsTheme maps the shared NSGo settings widgets onto the warm
+// paper and pine palette used by the HUD.
+func valleySettingsTheme() *gameui.Theme {
+	th := gameui.DefaultTheme()
+	th.PanelBackground = core.RGB(ui.Paper)
+	th.PanelBorder = core.RGB(ui.Brass)
+	th.Background = core.RGB(ui.PaperLight)
+	th.Hover = core.RGB(0xf1e2c6)
+	th.Active = core.RGB(ui.Mint)
+	th.FocusedBorder = core.RGB(ui.Gold)
+	th.Disabled = core.RGB(0xe9dfcd)
+	th.Border = core.RGB(ui.Brass)
+	th.Text = core.RGB(ui.Pine)
+	th.DisabledText = core.RGB(ui.BrownMuted)
+	th.MutedText = core.RGB(ui.Brown)
+	th.Accent = core.RGB(ui.Accent)
+	th.AccentHover = core.RGB(0x5b9b80)
+	th.AccentActive = core.RGB(0x356c56)
+	th.Track = core.RGB(ui.Track)
+	th.Padding = 12
+	th.CornerRadius = 12
+	th.BorderWidth = 1.5
+	th.FocusWidth = 2.5
+	th.Font = core.Font{Size: 14, Weight: core.FontWeightMedium}
+	return &th
+}
+
+// settingsText localizes the high-level menu chrome while leaving longer
+// detail labels to the NSGo defaults.
+func (g *valleyApp) settingsText() gameui.SettingsText {
+	if valleyLocale(g.currentLocale()) != "zh-Hans" {
+		return gameui.SettingsText{}
+	}
+	return gameui.SettingsText{
+		Title:                 "设置",
+		TabAudio:              "音频",
+		TabVideo:              "画面",
+		TabControls:           "操作",
+		TabLanguage:           "语言",
+		TabAccessibility:      "辅助功能",
+		MuteAll:               "全部静音",
+		MasterVolume:          "主音量",
+		MonoAudio:             "单声道",
+		MonoOn:                "开",
+		MonoOff:               "关",
+		Balance:               "左右平衡",
+		BalanceLeft:           "左",
+		BalanceCenter:         "居中",
+		BalanceRight:          "右",
+		WindowMode:            "窗口模式",
+		Windowed:              "窗口",
+		Fullscreen:            "全屏",
+		Resolution:            "分辨率",
+		ScaleMode:             "缩放模式",
+		IntegerScale:          "整数缩放",
+		QualityPreset:         "画质",
+		FrameCap:              "帧率上限",
+		Uncapped:              "不限",
+		ControlsHint:          "选择动作后按下按键或手柄按钮重新绑定。",
+		CapturePrompt:         "请按键或按钮…",
+		ConflictStatus:        "与 %s 冲突",
+		Unbound:               "未绑定",
+		ResetControls:         "恢复默认按键",
+		ActionToggle:          "按住切换",
+		ActionMash:            "按住连按",
+		MinPressTime:          "最短按下时间",
+		AcceptDelay:           "确认延迟",
+		AssistOff:             "关闭",
+		MouseSensitivity:      "鼠标灵敏度",
+		StickSensitivity:      "摇杆灵敏度",
+		TouchSensitivity:      "触控灵敏度",
+		GyroSensitivity:       "陀螺仪灵敏度",
+		InvertX:               "反转 X 轴",
+		InvertY:               "反转 Y 轴",
+		StickDeadZone:         "摇杆死区",
+		TriggerThreshold:      "扳机阈值",
+		Vibration:             "震动",
+		FieldOfView:           "视野范围",
+		CameraBob:             "镜头晃动",
+		CameraSway:            "镜头摇摆",
+		MotionBlur:            "动态模糊",
+		LanguageHint:          "选择显示语言",
+		SystemDefault:         "跟随系统",
+		CaptionsSection:       "字幕",
+		AssistSection:         "显示与辅助",
+		Subtitles:             "显示字幕",
+		DialogueCaptions:      "对话字幕",
+		ChatterCaptions:       "背景闲聊字幕",
+		SFXCaptions:           "音效字幕",
+		CaptionSize:           "字幕大小",
+		CaptionBackground:     "字幕背景",
+		CaptionOpacity:        "背景不透明度",
+		CaptionTextColor:      "字幕文字颜色",
+		SpeakerColors:         "说话人颜色",
+		CaptionsOffPreview:    "字幕已关闭",
+		PreviewLight:          "浅色",
+		PreviewDark:           "深色",
+		PreviewSpeaker:        "向导",
+		PreviewQualifier:      "无线电",
+		PreviewDialogue:       "注意前方桥面！",
+		PreviewChatterSpeaker: "侦察兵",
+		PreviewChatter:        "你听到了吗？",
+		PreviewSFX:            "风声呼啸",
+		TextScale:             "文字缩放",
+		HighContrast:          "高对比度",
+		ReduceMotion:          "减少动态效果",
+		ScreenShake:           "屏幕震动",
+		ReduceFlashes:         "减少闪光",
+		ColorBlind:            "色盲模式",
+		ColorBlindSeverity:    "色盲强度",
+		GameSpeed:             "游戏速度",
+		Invincibility:         "无敌",
+		AutoAim:               "自动瞄准",
+		HoldToToggle:          "按住切换",
+		Apply:                 "应用",
+		Save:                  "保存",
+		Reset:                 "重置",
+		Back:                  "返回",
+		SavedStatus:           "设置已保存",
+		AppliedStatus:         "设置已应用",
+		ResetStatus:           "已恢复默认设置",
+	}
+}
+
+func (g *valleyApp) currentLocale() string {
+	if g.locale == nil {
+		return "en"
+	}
+	return g.locale.Get()
+}
+
 func (g *valleyApp) settingsView() core.Node {
 	return core.Show{
 		When: g.settingsOpen.Get,
@@ -203,11 +340,25 @@ func (g *valleyApp) settingsView() core.Node {
 					g.bumpSettings()
 				}
 			}
-			return core.View{
-				TestID:    "settings-menu",
+			win := cx.Env().Window()
+			cardW := min(840, max(300, win.Width-64))
+			cardH := min(620, max(240, win.Height-72))
+			card := core.View{
+				TestID:    "settings-card",
 				Ref:       &ref,
 				Focusable: func() bool { return true },
-				Style:     core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Background: core.RGBA(render.BackgroundColor, 0.92), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
+				Style: core.Style{
+					Width:        core.Pt(cardW),
+					Height:       core.Pt(cardH),
+					Background:   core.RGB(ui.Paper),
+					BorderWidth:  2,
+					BorderColor:  core.RGB(ui.Brass),
+					CornerRadius: 18,
+					ShadowColor:  core.RGBA(0x0e2420, 0.36),
+					ShadowOffset: core.Point{X: 0, Y: 10},
+					ShadowRadius: 28,
+					Overflow:     core.Visible,
+				},
 				OnLayout: func(core.Bounds) {
 					if !focused {
 						focused = true
@@ -232,7 +383,45 @@ func (g *valleyApp) settingsView() core.Node {
 							g.settingsMenu.Draw(d, core.Bounds{Size: size})
 						},
 					},
+					core.View{
+						TestID:  "close-settings",
+						NoFocus: true,
+						OnPress: func(core.PressEvent) { g.closeSettings() },
+						Style: core.Style{
+							Position:       core.Absolute,
+							Top:            core.Pt(-13),
+							Right:          core.Pt(-13),
+							Width:          core.Pt(34),
+							Height:         core.Pt(34),
+							Background:     core.RGB(ui.Paper),
+							BorderWidth:    2,
+							BorderColor:    core.RGB(ui.Brass),
+							CornerRadius:   17,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							ShadowColor:    core.RGBA(0x0e2420, 0.28),
+							ShadowOffset:   core.Point{X: 0, Y: 3},
+							ShadowRadius:   6,
+							Hover:          &core.Style{Background: core.RGB(ui.PaperLight)},
+						},
+						Children: []core.Node{ui.Close.Icon(16)},
+					},
 				},
+			}
+			return core.View{
+				TestID: "settings-menu",
+				Style: core.Style{
+					Position:       core.Absolute,
+					Top:            core.Pt(0),
+					Right:          core.Pt(0),
+					Bottom:         core.Pt(0),
+					Left:           core.Pt(0),
+					Background:     core.RGBA(0x102a25, 0.6),
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					PaddingEnv:     core.EnvAll(core.EnvSafeArea),
+				},
+				Children: []core.Node{card},
 			}
 		},
 	}
