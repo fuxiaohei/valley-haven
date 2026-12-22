@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
@@ -480,6 +482,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if !r.ready || dev == nil || m == nil {
 		return
 	}
+	start := time.Now()
 	r.dev = dev
 	res := &r.current
 	res.rev = rev
@@ -634,6 +637,9 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	r.uploadCount++
 	if firstErr != nil {
 		r.lastErr = firstErr
+		log.Printf("map render upload failed: rev=%d %v", rev, firstErr)
+	} else {
+		log.Printf("map rendered: rev=%d trees=%d upload=%s", rev, m.Stats.Trees, time.Since(start).Round(time.Millisecond))
 	}
 }
 

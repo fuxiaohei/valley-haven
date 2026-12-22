@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 
@@ -37,6 +38,7 @@ func (a *valleyApp) showPanel(p hudPanel) {
 func (a *valleyApp) toggleHUD() {
 	a.showPanel(panelNone)
 	a.hudVisible.Update(func(v bool) bool { return !v })
+	log.Printf("hud toggled: visible=%v", a.hudVisible.GetUntracked())
 }
 
 func (a *valleyApp) onHover(id string, over bool) {

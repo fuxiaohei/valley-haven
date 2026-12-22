@@ -1,6 +1,7 @@
 package app
 
 import (
+	"log"
 	"slices"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/a11y"
@@ -23,7 +24,13 @@ var rebindable = []gameui.SettingsAction{
 
 func (g *valleyApp) settingsActions() []gameui.SettingsAction {
 	out := slices.Clone(rebindable)
+	zh := valleyLocale(g.currentLocale()) == "zh-Hans"
 	for i := range out {
+		if zh {
+			if label, ok := actionLabelsZH[out[i].Name]; ok {
+				out[i].Label = label
+			}
+		}
 		out[i].Defaults = nil
 		for _, in := range g.actions.Bindings(out[i].Name) {
 			if tok := gameui.FormatBindingToken(in); tok != "" {
@@ -32,6 +39,14 @@ func (g *valleyApp) settingsActions() []gameui.SettingsAction {
 		}
 	}
 	return out
+}
+
+// actionLabelsZH localizes the rebindable action names shown in the Controls tab.
+var actionLabelsZH = map[string]string{
+	actionRegenerate:  "随机山谷",
+	actionResetCamera: "重置视角",
+	actionHud:         "切换界面",
+	actionSettings:    "设置",
 }
 
 func (g *valleyApp) defaultSettings(actions []gameui.SettingsAction) save.Settings {
@@ -49,10 +64,15 @@ func (g *valleyApp) settingsTargets() save.SettingsTargets {
 			if err := g.video.Apply(d); err != nil {
 				return err
 			}
-			return g.quality.SetSetting(d.Quality)
+			if err := g.quality.SetSetting(d.Quality); err != nil {
+				return err
+			}
+			log.Printf("settings applied: display fullscreen=%v quality=%s scale=%s framecap=%d", d.Fullscreen, d.Quality, d.ScaleMode, d.FrameCap)
+			return nil
 		},
 		ApplyBindings: func(b map[string][]string) error {
 			gameui.ApplyBindingsToActions(g.actions, b, true)
+			log.Printf("settings applied: key bindings (%d actions)", len(b))
 			return nil
 		},
 		ApplyLocale: func(tag string) error {
@@ -63,10 +83,15 @@ func (g *valleyApp) settingsTargets() save.SettingsTargets {
 			if g.settingsMenu != nil {
 				g.settingsMenu.SetText(g.settingsText())
 			}
+			log.Printf("settings applied: locale=%s", valleyLocale(tag))
 			return nil
 		},
 		ApplyAccessibility: func(a save.AccessibilitySettings) error {
-			return g.assist.ApplySettings(a)
+			if err := g.assist.ApplySettings(a); err != nil {
+				return err
+			}
+			log.Printf("settings applied: accessibility captions=%v highcontrast=%v reducemotion=%v textscale=%.2f", a.Captions, a.HighContrast, a.ReduceMotion, a.CaptionScale)
+			return nil
 		},
 	}
 }
@@ -89,27 +114,8 @@ func (g *valleyApp) initSettings(cx *core.Scope) {
 	}
 	g.video.Run(cx)
 
-	actions := g.settingsActions()
-	defaults := g.defaultSettings(actions)
-	g.settingsMenu = gameui.NewSettingsMenu(gameui.SettingsMenuConfig{
-		Store:    g.settingsStore,
-		Targets:  g.settingsTargets(),
-		Video:    g.video,
-		Env:      cx.Env(),
-		Scope:    cx,
-		Initial:  &defaults,
-		Defaults: &defaults,
-		Actions:  actions,
-		Locales: []gameui.SettingsLocale{
-			{Tag: ""},
-			{Tag: "en", Label: "English"},
-			{Tag: "zh-Hans", Label: "简体中文"},
-		},
-		AutoSave: true,
-		Theme:    valleySettingsTheme(),
-		OnBack:   g.closeSettings,
-	})
-	g.settingsMenu.SetText(g.settingsText())
+	defaults := g.defaultSettings(g.settingsActions())
+	g.buildSettingsMenu(cx)
 	if g.settingsStore.Exists() {
 		_ = save.Apply(g.settingsMenu.Settings(), g.settingsTargets())
 	}
@@ -170,6 +176,7 @@ func (g *valleyApp) completeFirstLaunch() bool {
 		return false
 	}
 	g.actions.Reset()
+	log.Printf("first launch complete")
 	return true
 }
 
@@ -179,6 +186,9 @@ func (g *valleyApp) openSettingsTab(tab gameui.SettingsTab) {
 	if g.settingsOpen.GetUntracked() {
 		return
 	}
+	if valleyLocale(g.currentLocale()) != g.settingsBuiltLocale {
+		g.buildSettingsMenu(g.cx)
+	}
 	pads := g.actions.Gamepads()
 	g.actions.Reset()
 	g.settingsMenu.SetText(g.settingsText())
@@ -186,6 +196,7 @@ func (g *valleyApp) openSettingsTab(tab gameui.SettingsTab) {
 	g.settingsMenu.SyncGamepad(pads)
 	g.settingsOpen.Set(true)
 	g.bumpSettings()
+	log.Printf("settings opened: tab=%s", tab.String())
 }
 
 func (g *valleyApp) closeSettings() {
@@ -194,35 +205,50 @@ func (g *valleyApp) closeSettings() {
 	}
 	g.settingsOpen.Set(false)
 	g.actions.Reset()
+	log.Printf("settings closed")
 }
 
 func (g *valleyApp) bumpSettings() { g.settingsTick.Update(func(n uint64) uint64 { return n + 1 }) }
 
-// valleySettingsTheme maps the shared NSGo settings widgets onto the warm
-// paper and pine palette used by the HUD.
-func valleySettingsTheme() *gameui.Theme {
-	th := gameui.DefaultTheme()
-	th.PanelBackground = core.RGB(ui.Paper)
-	th.PanelBorder = core.RGB(ui.Brass)
-	th.Background = core.RGB(ui.PaperLight)
-	th.Hover = core.RGB(0xf1e2c6)
-	th.Active = core.RGB(ui.Mint)
-	th.FocusedBorder = core.RGB(ui.Gold)
-	th.Disabled = core.RGB(0xe9dfcd)
-	th.Border = core.RGB(ui.Brass)
-	th.Text = core.RGB(ui.Pine)
-	th.DisabledText = core.RGB(ui.BrownMuted)
-	th.MutedText = core.RGB(ui.Brown)
-	th.Accent = core.RGB(ui.Accent)
-	th.AccentHover = core.RGB(0x5b9b80)
-	th.AccentActive = core.RGB(0x356c56)
-	th.Track = core.RGB(ui.Track)
-	th.Padding = 12
-	th.CornerRadius = 12
-	th.BorderWidth = 1.5
-	th.FocusWidth = 2.5
-	th.Font = core.Font{Size: 14, Weight: core.FontWeightMedium}
-	return &th
+// buildSettingsMenu constructs the shared settings menu dressed in the paper
+// theme, with option lists localized for the active locale. It is called once at
+// startup and again when the modal is reopened after a language change.
+func (g *valleyApp) buildSettingsMenu(cx *core.Scope) {
+	actions := g.settingsActions()
+	defaults := g.defaultSettings(actions)
+	loc := valleyLocale(g.currentLocale())
+	buses, scale, qual, blind, capSize, capBg, capText, res := localizedSettingsOptions(loc)
+	g.settingsMenu = gameui.NewSettingsMenu(gameui.SettingsMenuConfig{
+		Store:    g.settingsStore,
+		Targets:  g.settingsTargets(),
+		Video:    g.video,
+		Env:      cx.Env(),
+		Scope:    cx,
+		Initial:  &defaults,
+		Defaults: &defaults,
+		Actions:  actions,
+		Locales: []gameui.SettingsLocale{
+			{Tag: ""},
+			{Tag: "en", Label: "English"},
+			{Tag: "zh-Hans", Label: "简体中文"},
+		},
+		AudioBuses:         buses,
+		ScaleModes:         scale,
+		QualityPresets:     qual,
+		ColorBlindModes:    blind,
+		CaptionSizes:       capSize,
+		CaptionBackgrounds: capBg,
+		CaptionTextColors:  capText,
+		Resolutions:        res,
+		UseDropdowns:       true,
+		AutoSave:           true,
+		Theme:              valleySettingsTheme(),
+		OnBack:             g.closeSettings,
+		OnReset:            func(save.Settings) { log.Printf("settings reset to defaults") },
+	})
+	g.settingsMenu.SetText(g.settingsText())
+	g.settingsBuiltLocale = loc
+	g.styleSettingsChromeOnce()
 }
 
 // settingsText localizes the high-level menu chrome while leaving longer
@@ -380,6 +406,7 @@ func (g *valleyApp) settingsView() core.Node {
 						Draw: func(d *core.Drawing, size core.Size) {
 							_ = g.frame.Get()
 							_ = g.settingsTick.Get()
+							g.polishSettingsChrome()
 							g.settingsMenu.Draw(d, core.Bounds{Size: size})
 						},
 					},

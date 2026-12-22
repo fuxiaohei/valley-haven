@@ -3,6 +3,7 @@ package app
 import (
 	"image/png"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -48,6 +49,16 @@ func TestValleyRenders(t *testing.T) {
 	app, _ := startValley(t, testSize(t))
 	app.Find("id:valley-gpu")
 	app.Find("id:hud-overlay")
+	if os.Getenv("VALLEYHAVEN_SETTINGS") != "" {
+		app.Press("id:open-settings")
+		app.Advance(32 * time.Millisecond)
+		app.Find("id:settings-menu")
+		if n, _ := strconv.Atoi(os.Getenv("VALLEYHAVEN_SETTINGS_TAB")); n > 0 {
+			for range n {
+				keyStep(app, "]")
+			}
+		}
+	}
 	app.Advance(32 * time.Millisecond)
 	if st := app.Query("id:gpu-status"); st != nil {
 		t.Fatalf("gpu status shown: %+v", st)

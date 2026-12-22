@@ -147,6 +147,9 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.loop.Run(cx)
 
 	node := a.view(cx, debug)
+	log.Printf("startup: %s v%s window=%dx%d locale=%s seed=%d season=%s",
+		cfg.Name, cfg.Version, int(cfg.WindowWidth), int(cfg.WindowHeight),
+		a.locale.GetUntracked(), a.params.Seed, seasonName(a.params.Season))
 	if ready != nil {
 		ready(a)
 	}
@@ -212,18 +215,19 @@ type valleyApp struct {
 	seedReplace bool
 
 	// Settings / accessibility plumbing kept from the NSGo template.
-	actions         *input.Actions
-	loop            *gameloop.Loop
-	quality         *quality.Selector
-	settingsStore   *save.DefaultSettingsStore
-	settingsMenu    *gameui.SettingsMenu
-	firstLaunch     *gameui.FirstLaunchSettings
-	assist          *a11y.Assist
-	captions        *a11y.CaptionTrack
-	video           *screen.Video
-	firstLaunchOpen *core.Signal[bool]
-	settingsOpen    *core.Signal[bool]
-	settingsTick    *core.Signal[uint64]
+	actions             *input.Actions
+	loop                *gameloop.Loop
+	quality             *quality.Selector
+	settingsStore       *save.DefaultSettingsStore
+	settingsMenu        *gameui.SettingsMenu
+	firstLaunch         *gameui.FirstLaunchSettings
+	assist              *a11y.Assist
+	captions            *a11y.CaptionTrack
+	video               *screen.Video
+	firstLaunchOpen     *core.Signal[bool]
+	settingsOpen        *core.Signal[bool]
+	settingsTick        *core.Signal[uint64]
+	settingsBuiltLocale string
 }
 
 func newValleyApp(cfg Config) *valleyApp {
@@ -250,7 +254,19 @@ func newValleyApp(cfg Config) *valleyApp {
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
 	a.mapRev = 1
+	a.logMap("map generated", "initial")
 	return a
+}
+
+// logMap reports a completed generation with its headline stats and cost.
+func (a *valleyApp) logMap(verb, tag string) {
+	s := a.mapData.Stats
+	if tag != "" {
+		tag = " (" + tag + ")"
+	}
+	log.Printf("%s: seed=%d season=%s trees=%d rocks=%d fields=%d water=%.0f%% peak=%.0fm generate=%s%s",
+		verb, a.params.Seed, seasonName(a.params.Season), s.Trees, s.Rocks, s.Fields,
+		s.WaterFraction*100, s.PeakHeight, a.mapDuration.Round(time.Millisecond), tag)
 }
 
 func (a *valleyApp) t(key string, args ...l10n.Arg) string {
@@ -275,6 +291,7 @@ func (a *valleyApp) regenerate() {
 	if a.mapTick != nil {
 		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
+	a.logMap("map regenerated", "")
 }
 
 // switchSeason regenerates with a new season and crossfades from the old map
@@ -584,10 +601,13 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 		Style:           ui.Fill(),
 		OnReady: func(dev *gpu.Device) {
 			w, h := dev.SurfaceSize()
+			start := time.Now()
 			if err := a.render.Setup(cx, dev, w, h); err != nil {
+				log.Printf("gpu setup failed: %v", err)
 				a.gpuStatus.Set(fmt.Sprintf("GPU setup: %v", err))
 				return
 			}
+			log.Printf("gpu ready: surface=%dx%d setup=%s", w, h, time.Since(start).Round(time.Millisecond))
 			a.gpuStatus.Set("")
 		},
 		OnFrame: func(frame *gpu.Frame) {
@@ -601,6 +621,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 			}
 		},
 		OnError: func(err gpu.Error) {
+			log.Printf("gpu error: code=%v %v", err.Code, err)
 			if err.Code == gpu.ErrUnsupported {
 				a.gpuStatus.Set(a.t("gpu.unsupported"))
 				return
