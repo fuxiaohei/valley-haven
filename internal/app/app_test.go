@@ -194,6 +194,16 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 	if math.Abs(float64(t1-want)) > 0.002 {
 		t.Fatalf("time after 1.2s = %v, want ~%v", t1, want)
 	}
+	// The clock updates every game minute (~83 ms), but the toggle button
+	// itself must stay mounted so a press spanning a clock tick still fires.
+	id, clock := app.Find("id:toggle-time-play").ID, app.Find("id:time-clock").Text
+	app.Advance(200 * time.Millisecond)
+	if got := app.Find("id:toggle-time-play").ID; got != id {
+		t.Fatalf("time toggle remounted on clock tick: node %d -> %d", id, got)
+	}
+	if got := app.Find("id:time-clock").Text; got == clock {
+		t.Fatalf("clock text did not update after clock tick: %q", got)
+	}
 
 	// Pressing any part of the clock pill (sun, clock digits, padding or the
 	// play/pause glyph) toggles time, not just the small state icon.

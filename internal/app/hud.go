@@ -215,63 +215,82 @@ func (a *valleyApp) seasonTrigger(showName bool) core.Node {
 // current sun/moon icon, clock time and play/pause state; pressing it pauses
 // or resumes the time flow.
 func (a *valleyApp) timeToggle(showName bool) core.Node {
-	return core.Dynamic(func(*core.Scope) core.Node {
+	sunMoon := core.Dynamic(func(*core.Scope) core.Node {
 		if a.timeTick != nil {
 			_ = a.timeTick.Get()
 		}
-		playing := a.isTimePlaying()
-		tod := a.timeOfDay
 		icon := ui.Moon
-		if render.IsDayTime(tod) {
+		if render.IsDayTime(a.timeOfDay) {
 			icon = ui.Sun
 		}
-		children := []core.Node{icon.Icon(21)}
-		if showName {
-			children = append(children, core.Text{
-				TestID:      "time-clock",
-				ContentFunc: func() string { return render.FormatClock(a.timeOfDay) },
-				Style:       core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
-			})
-			stateIcon := ui.Pause
-			if !playing {
-				stateIcon = ui.Play
-			}
-			children = append(children, stateIcon.Icon(11))
-		}
-		st := row(0)
-		st.Height, st.MinWidth = core.Pt(32), core.Pt(32)
-		st.JustifyContent = core.JustifyCenter
-		st.Padding = core.Symmetric(0, 8)
-		st.CornerRadius = 9
-		st.Background = core.RGBA(ui.PineLight, 0.38)
-		st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
-		st.Active = &core.Style{Opacity: core.Alpha(0.75)}
-		if !playing {
-			st.Background = core.RGBA(ui.Brass, 0.30)
-			st.BorderWidth = 1
-			st.BorderColor = core.RGBA(ui.Gold, 0.45)
-		}
-		key := "button.pauseTime"
-		if !playing {
-			key = "button.playTime"
-		}
-		// Keep the whole pill as one hit target: the icon/clock/state glyphs
-		// are display-only and must never swallow presses meant for the
-		// play/pause toggle.
-		content := core.View{
-			PointerEvents: core.PointerEventsNone,
-			Style:         row(6),
-			Children:      children,
-		}
-		return base.Button{
-			TestID:    "toggle-time-play",
-			LabelFunc: func() string { return a.t(key) },
-			OnPress:   func(core.PressEvent) { a.toggleTimePlay() },
-			Style:     st,
-			Desktop:   core.DesktopViewProps{WindowDrag: core.WindowDragOff},
-			Children:  []core.Node{content},
-		}
+		return icon.Icon(21)
 	})
+	children := []core.Node{sunMoon}
+	if showName {
+		children = append(children, core.Text{
+			TestID: "time-clock",
+			ContentFunc: func() string {
+				if a.timeTick != nil {
+					_ = a.timeTick.Get()
+				}
+				return render.FormatClock(a.timeOfDay)
+			},
+			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
+		})
+		stateIcon := core.Dynamic(func(*core.Scope) core.Node {
+			icon := ui.Pause
+			if !a.isTimePlayingReactive() {
+				icon = ui.Play
+			}
+			return icon.Icon(11)
+		})
+		children = append(children, stateIcon)
+	}
+	st := row(0)
+	st.Height, st.MinWidth = core.Pt(32), core.Pt(32)
+	st.JustifyContent = core.JustifyCenter
+	st.Padding = core.Symmetric(0, 8)
+	st.CornerRadius = 9
+	st.Background = core.RGBA(ui.PineLight, 0.38)
+	st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
+	st.Active = &core.Style{Opacity: core.Alpha(0.75)}
+	// Keep the whole pill as one hit target: the icon/clock/state glyphs
+	// are display-only and must never swallow presses meant for the
+	// play/pause toggle.
+	content := core.View{
+		PointerEvents: core.PointerEventsNone,
+		Style:         row(6),
+		Children:      children,
+	}
+	// Build the button once instead of inside a Dynamic: timeTick bumps every
+	// displayed game minute (~83 ms), and rebuilding the button between press
+	// down and up drops the native pressed state, so OnPress never fires.
+	// Only the clock/icon children update reactively.
+	return base.Button{
+		TestID: "toggle-time-play",
+		LabelFunc: func() string {
+			if a.isTimePlayingReactive() {
+				return a.t("button.pauseTime")
+			}
+			return a.t("button.playTime")
+		},
+		OnPressDown: func(ev core.PressEvent) {
+			log.Printf("time control press down: playing=%v at=(%.1f,%.1f)", a.isTimePlaying(), ev.Position.X, ev.Position.Y)
+		},
+		OnPress: func(core.PressEvent) { a.toggleTimePlay() },
+		Style:   st,
+		StyleFunc: func() core.Style {
+			s := st
+			if !a.isTimePlayingReactive() {
+				s.Background = core.RGBA(ui.Brass, 0.30)
+				s.BorderWidth = 1
+				s.BorderColor = core.RGBA(ui.Gold, 0.45)
+			}
+			return s
+		},
+		Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+		Children: []core.Node{content},
+	}
 }
 
 func (a *valleyApp) hudView(cx *core.Scope) core.Node {

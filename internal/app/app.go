@@ -660,6 +660,15 @@ func (a *valleyApp) isTimePlaying() bool {
 	return a.timePlayingDefault
 }
 
+// isTimePlayingReactive is isTimePlaying for StyleFunc/LabelFunc/Dynamic
+// builders, subscribing them to play/pause changes.
+func (a *valleyApp) isTimePlayingReactive() bool {
+	if a.timePlaying != nil {
+		return a.timePlaying.Get()
+	}
+	return a.timePlayingDefault
+}
+
 // advanceTime moves the day/night clock when playback is enabled and bumps
 // the HUD tick only when the displayed clock minute changes.
 func (a *valleyApp) advanceTime(dt time.Duration) {
@@ -714,7 +723,11 @@ func (a *valleyApp) toggleTimePlay() {
 	if a.timeTick != nil {
 		a.timeTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
-	log.Printf("time flow: playing=%v time=%s", a.isTimePlaying(), render.FormatClock(a.timeOfDay))
+	if a.isTimePlaying() {
+		log.Printf("time control clicked: play playing=true time=%s", render.FormatClock(a.timeOfDay))
+	} else {
+		log.Printf("time control clicked: pause playing=false time=%s", render.FormatClock(a.timeOfDay))
+	}
 }
 
 func seasonName(season int) string {
