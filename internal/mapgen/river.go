@@ -29,7 +29,7 @@ func (r River) bend(s float32) float32 {
 
 func (r River) Point(s float32) Vec2 {
 	b := r.bend(s)
-	return Vec2{r.Mouth.X + s*r.Direction.X + b*r.Direction.Z, r.Mouth.Z + s*r.Direction.Z - b*r.Direction.X}
+	return Vec2{X: r.Mouth.X + s*r.Direction.X + b*r.Direction.Z, Z: r.Mouth.Z + s*r.Direction.Z - b*r.Direction.X}
 }
 
 func (r River) lift(s float32) float32 {
@@ -47,7 +47,7 @@ func (m *Map) WaterAt(x, z float32) float32 {
 }
 
 func (m *Map) carveRiver(lake, dir Vec2, lakeRadius float32) {
-	r := River{Mouth: Vec2{lake.X * WorldHalf, lake.Z * WorldHalf}, Direction: dir, phase: float32(m.Params.Seed % 17)}
+	r := River{Mouth: Vec2{X: lake.X * WorldHalf, Z: lake.Z * WorldHalf}, Direction: dir, phase: float32(m.Params.Seed % 17)}
 	// Trace the undisturbed slope before changing any height. Stop at a
 	// spring on the shoulder, not at a fixed contour cut down to lake level.
 	goal := clampRange(m.Params.MountainHeight*0.39, 6, 12)

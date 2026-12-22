@@ -1,7 +1,8 @@
-package assets
+package buildmesh
 
 import (
 	"math"
+	"valleyhaven/internal/mesh"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
@@ -9,11 +10,11 @@ import (
 // A shallow reed canopy on the work end of the house. Posts sit on stone
 // shoes; knee braces meet the outer beam in both directions.
 func (b *structureBuilder) leanTo(seed uint64) {
-	wood := HexLinear(0x9b5f38)
+	wood := mesh.HexLinear(0x9b5f38)
 	for _, s := range []float32{-1, 1} {
 		z := s * 0.644
 		shoe := len(b.m.Vertices)
-		b.box(1.91, -0.15, z-0.067, 2.045, 0.14, z+0.067, HexLinear(0xc0b099))
+		b.box(1.91, -0.15, z-0.067, 2.045, 0.14, z+0.067, mesh.HexLinear(0xc0b099))
 		b.gradeY(shoe, len(b.m.Vertices), math3d.Vec3{X: 0.93, Y: 0.96, Z: 1.02}, math3d.Vec3{X: 1.05, Y: 1.02, Z: 0.94})
 		b.mark(shoe, len(b.m.Vertices), matStone)
 		post := len(b.m.Vertices)
@@ -22,18 +23,18 @@ func (b *structureBuilder) leanTo(seed uint64) {
 		joint := math3d.Vec3{X: 1.97, Y: 0.94, Z: z}
 		b.beam(joint, math3d.Vec3{X: 1.97, Y: 1.27, Z: z * 0.53}, 0.055, 0.055, wood)
 		b.beam(joint, math3d.Vec3{X: 1.65, Y: 1.34, Z: z}, 0.055, 0.055, wood)
-		b.beam(math3d.Vec3{X: 1.35, Y: 1.4, Z: z}, math3d.Vec3{X: 2.09, Y: 1.265, Z: z}, 0.074, 0.078, HexLinear(0xa5683e))
+		b.beam(math3d.Vec3{X: 1.35, Y: 1.4, Z: z}, math3d.Vec3{X: 2.09, Y: 1.265, Z: z}, 0.074, 0.078, mesh.HexLinear(0xa5683e))
 		// Pale rope lashing where the brace meets the post.
 		lashing := len(b.m.Vertices)
-		appendLimb(b.m, math3d.Vec3{X: 1.973, Y: 0.925, Z: z}, math3d.Vec3{X: 1.973, Y: 0.963, Z: z}, 0.052, 0.052, 7, HexLinear(0xf1d29a))
+		mesh.AppendLimb(b.m, math3d.Vec3{X: 1.973, Y: 0.925, Z: z}, math3d.Vec3{X: 1.973, Y: 0.963, Z: z}, 0.052, 0.052, 7, mesh.HexLinear(0xf1d29a))
 		b.mark(lashing, len(b.m.Vertices), matRope)
 	}
-	b.box(1.93, 1.238, -0.76, 2.01, 1.31, 0.76, HexLinear(0x8f5834))
-	b.beam(math3d.Vec3{X: 1.35, Y: 1.43, Z: 0}, math3d.Vec3{X: 2.06, Y: 1.28, Z: 0}, 1.50, 0.065, HexLinear(0x86512d))
+	b.box(1.93, 1.238, -0.76, 2.01, 1.31, 0.76, mesh.HexLinear(0x8f5834))
+	b.beam(math3d.Vec3{X: 1.35, Y: 1.43, Z: 0}, math3d.Vec3{X: 2.06, Y: 1.28, Z: 0}, 1.50, 0.065, mesh.HexLinear(0x86512d))
 
 	const cols = 60
 	const halfW = float32(0.765)
-	strawBase := shadeLin(HexLinear(0xfacb70), 0.95+0.08*mapgenHash(seed+513))
+	strawBase := shadeLin(mesh.HexLinear(0xfacb70), 0.95+0.08*mesh.Hash(seed+513))
 	first := len(b.m.Vertices)
 	// Three overlapping courses, sloping out from the wall to a thick
 	// drooping lip. Each starts in the dark shadow under the previous lip.
@@ -56,7 +57,7 @@ func (b *structureBuilder) leanTo(seed uint64) {
 		var lastRoot, lastEdge, lastLip math3d.Vec3
 		for i := 0; i <= cols; i++ {
 			z := -halfW + 2*halfW*float32(i)/cols
-			hash := func(k uint64) float32 { return mapgenHash(seed + uint64(ci)*1013 + uint64(i)*137 + k*977) }
+			hash := func(k uint64) float32 { return mesh.Hash(seed + uint64(ci)*1013 + uint64(i)*137 + k*977) }
 			if i > 0 && i < cols {
 				z += 0.015 * (hash(11) - 0.5)
 			}
@@ -115,7 +116,7 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	canopyAt := func(ci int, x, z float32) math3d.Vec3 {
 		spec := courses[ci]
 		edgeX := spec.edgeX + edgeWobble(ci, z)
-		t := clamp01((x - spec.rootX) / (edgeX - spec.rootX))
+		t := mesh.Clamp01((x - spec.rootX) / (edgeX - spec.rootX))
 		droop := 0.024 * (z / halfW) * (z / halfW)
 		return math3d.Vec3{X: x, Y: spec.rootY + (spec.edgeY-spec.rootY)*t + waveAt(ci, z) - 0.010*t*t - droop*t, Z: z}
 	}
@@ -123,7 +124,7 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	for ci, spec := range courses {
 		spanX := spec.edgeX - spec.rootX
 		for k := 0; k < 15; k++ {
-			fn := func(n uint64) float32 { return mapgenHash(seed + uint64(ci)*1777 + uint64(k)*347 + n*977) }
+			fn := func(n uint64) float32 { return mesh.Hash(seed + uint64(ci)*1777 + uint64(k)*347 + n*977) }
 			h1, h2, h3 := fn(1), fn(2), fn(3)
 			zc := -0.66 + 1.32*h1
 			xa := spec.rootX + 0.055 + max(0.01, spanX-0.16)*h2
@@ -159,18 +160,18 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	// Hooped water butt under the canopy.
 	center := math3d.Vec3{X: 1.69, Z: -0.37}
 	ring := func(y float32) math3d.Vec3 { return center.Add(math3d.Vec3{Y: y}) }
-	appendLimb(b.m, ring(-0.07), ring(0.185), 0.138, 0.163, 10, wood)
-	appendLimb(b.m, ring(0.185), ring(0.37), 0.163, 0.143, 10, wood)
+	mesh.AppendLimb(b.m, ring(-0.07), ring(0.185), 0.138, 0.163, 10, wood)
+	mesh.AppendLimb(b.m, ring(0.185), ring(0.37), 0.163, 0.143, 10, wood)
 	for _, y := range []float32{0.09, 0.28} {
-		appendLimb(b.m, ring(y), ring(y+0.025), 0.16, 0.16, 10, HexLinear(0x413126))
+		mesh.AppendLimb(b.m, ring(y), ring(y+0.025), 0.16, 0.16, 10, mesh.HexLinear(0x413126))
 	}
-	appendLimb(b.m, ring(0.37), ring(0.33), 0.143, 0.002, 10, HexLinear(0x38271d))
+	mesh.AppendLimb(b.m, ring(0.37), ring(0.33), 0.143, 0.002, 10, mesh.HexLinear(0x38271d))
 }
 
 // A low bench and planted trough flank the stone steps, leaving the yard
 // itself free. All details live in the house mesh, not the vegetation layer.
 func (b *structureBuilder) doorstepProps(seed uint64) {
-	wood := HexLinear(0xb17a49)
+	wood := mesh.HexLinear(0xb17a49)
 	for _, s := range []float32{-1, 1} {
 		for _, x := range []float32{0.62, 1.14} {
 			leg := len(b.m.Vertices)
@@ -184,7 +185,7 @@ func (b *structureBuilder) doorstepProps(seed uint64) {
 		b.box(-1.23, 0.21, z, -0.53, 0.265, z+0.113, wood)
 		b.gradeY(start, len(b.m.Vertices), math3d.Vec3{X: 0.96, Y: 0.94, Z: 0.89}, math3d.Vec3{X: 1.04, Y: 1.02, Z: 0.95})
 	}
-	b.box(0.554, 0.17, 0.898, 1.225, 0.319, 1.117, HexLinear(0x47321a))
+	b.box(0.554, 0.17, 0.898, 1.225, 0.319, 1.117, mesh.HexLinear(0x47321a))
 	for _, x := range []float32{0.54, 1.24} {
 		b.box(x-0.021, 0.152, 0.869, x+0.021, 0.355, 1.149, wood)
 	}
@@ -192,9 +193,9 @@ func (b *structureBuilder) doorstepProps(seed uint64) {
 		b.box(0.524, 0.152, z-0.019, 1.256, 0.355, z+0.019, wood)
 	}
 	for i := 0; i < 22; i++ {
-		v := mapgenHash(seed + uint64(i)*73)
+		v := mesh.Hash(seed + uint64(i)*73)
 		p := math3d.Vec3{X: 0.61 + float32(i)*0.026, Y: 0.314, Z: 0.945 + 0.105*v}
-		tip := p.Add(math3d.Vec3{X: 0.12 * (v - 0.5), Y: 0.08 + 0.13*mapgenHash(seed+uint64(i)*31), Z: 0.13 * (v - 0.5)})
-		b.triRaw(p, p.Add(math3d.Vec3{X: 0.056}), tip, math3d.Vec3Up(), shadeLin(HexLinear(0x90963b), 0.59+0.74*v))
+		tip := p.Add(math3d.Vec3{X: 0.12 * (v - 0.5), Y: 0.08 + 0.13*mesh.Hash(seed+uint64(i)*31), Z: 0.13 * (v - 0.5)})
+		b.triRaw(p, p.Add(math3d.Vec3{X: 0.056}), tip, math3d.Vec3Up(), shadeLin(mesh.HexLinear(0x90963b), 0.59+0.74*v))
 	}
 }

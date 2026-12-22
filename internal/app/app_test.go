@@ -13,8 +13,10 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"valleyhaven/internal/build"
+	"valleyhaven/internal/environment"
+	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
-	"valleyhaven/internal/render"
 )
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
@@ -190,7 +192,7 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 	t0 := a.timeOfDay
 	app.Advance(1200 * time.Millisecond)
 	t1 := a.timeOfDay
-	want := t0 + float32(1.2/render.DayLengthSeconds)
+	want := t0 + float32(1.2/environment.DayLengthSeconds)
 	if math.Abs(float64(t1-want)) > 0.002 {
 		t.Fatalf("time after 1.2s = %v, want ~%v", t1, want)
 	}
@@ -245,8 +247,8 @@ func TestTimeEnvDefaults(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_TIME", "")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
 	a := newValleyApp(Config{})
-	if a.timeOfDay != render.DefaultTimeOfDay {
-		t.Fatalf("default time = %v, want %v", a.timeOfDay, render.DefaultTimeOfDay)
+	if a.timeOfDay != environment.DefaultTimeOfDay {
+		t.Fatalf("default time = %v, want %v", a.timeOfDay, environment.DefaultTimeOfDay)
 	}
 	if a.timePlayingDefault || a.isTimePlaying() {
 		t.Fatal("VALLEYHAVEN_TIME_PLAY=0 should start paused")
@@ -349,7 +351,7 @@ func TestValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
 	app.Press("id:edit-terrain")
 	app.Advance(16 * time.Millisecond)
 	before := a.params.ValleyRelief
-	a.params.Sites = &mapgen.Sites{}
+	a.params.Sites = &build.Sites{}
 	rev := a.mapRev
 	app.DragAt("id:slider-track-valley-relief", core.Point{X: 30, Y: 12}, core.Point{X: 140, Y: 0})
 	app.Advance(64 * time.Millisecond)
@@ -401,65 +403,65 @@ func min32F(a, b float32) float32 {
 }
 
 // Demo shapes specify brush anchors, not individual modules.
-func irregularBuildingCells() []mapgen.GridCell {
-	return []mapgen.GridCell{
+func irregularBuildingCells() []build.GridCell {
+	return []build.GridCell{
 		{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0},
 		{X: 0, Z: 1}, {X: 0, Z: 2},
 	}
 }
 
 // Farm brush path with a notched bottom-right corner.
-func irregularFarmCells() []mapgen.GridCell {
-	return []mapgen.GridCell{
+func irregularFarmCells() []build.GridCell {
+	return []build.GridCell{
 		{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0},
 		{X: 0, Z: 1}, {X: 1, Z: 1}, {X: 2, Z: 1}, {X: 3, Z: 1},
 		{X: 0, Z: 2}, {X: 1, Z: 2}, {X: 2, Z: 2},
 	}
 }
 
-func cellsBounds(cells []mapgen.GridCell) (minX, minZ, maxX, maxZ float32) {
+func cellsBounds(cells []build.GridCell) (minX, minZ, maxX, maxZ float32) {
 	first := cells[0]
-	minX, minZ = float32(first.X)*mapgen.BuildingModule, float32(first.Z)*mapgen.BuildingModule
-	maxX, maxZ = minX+mapgen.BuildingModule, minZ+mapgen.BuildingModule
+	minX, minZ = float32(first.X)*build.BuildingModule, float32(first.Z)*build.BuildingModule
+	maxX, maxZ = minX+build.BuildingModule, minZ+build.BuildingModule
 	for _, c := range cells[1:] {
-		x0, z0 := float32(c.X)*mapgen.BuildingModule, float32(c.Z)*mapgen.BuildingModule
+		x0, z0 := float32(c.X)*build.BuildingModule, float32(c.Z)*build.BuildingModule
 		if x0 < minX {
 			minX = x0
 		}
 		if z0 < minZ {
 			minZ = z0
 		}
-		if x0+mapgen.BuildingModule > maxX {
-			maxX = x0 + mapgen.BuildingModule
+		if x0+build.BuildingModule > maxX {
+			maxX = x0 + build.BuildingModule
 		}
-		if z0+mapgen.BuildingModule > maxZ {
-			maxZ = z0 + mapgen.BuildingModule
+		if z0+build.BuildingModule > maxZ {
+			maxZ = z0 + build.BuildingModule
 		}
 	}
 	return
 }
 
 // Walk the brush anchors whose entire stamp fits the requested footprint.
-func paintWalk(cells []mapgen.GridCell) []mapgen.GridCell {
-	full := make(map[mapgen.GridCell]bool)
+func paintWalk(cells []build.GridCell) []build.GridCell {
+	full := make(map[build.GridCell]bool)
 	for _, c := range cells {
 		full[c] = true
 	}
-	set := make(map[mapgen.GridCell]struct{}, len(cells))
+	set := make(map[build.GridCell]struct{}, len(cells))
 	for _, c := range cells {
-		v := brushCells(c)
+		v := build.BrushCells(c)
 		if full[v[1]] && full[v[2]] && full[v[3]] {
 			set[c] = struct{}{}
 		}
 	}
-	visited := make(map[mapgen.GridCell]struct{}, len(cells))
-	var walk []mapgen.GridCell
-	var dfs func(c mapgen.GridCell)
-	dfs = func(c mapgen.GridCell) {
+	visited := make(map[build.GridCell]struct{}, len(cells))
+	var walk []build.GridCell
+	var dfs func(c build.GridCell)
+	dfs = func(c build.GridCell) {
 		visited[c] = struct{}{}
 		walk = append(walk, c)
-		for _, d := range [...]mapgen.GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
-			n := mapgen.GridCell{X: c.X + d.X, Z: c.Z + d.Z}
+		for _, d := range [...]build.GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+			n := build.GridCell{X: c.X + d.X, Z: c.Z + d.Z}
 			if _, ok := set[n]; !ok {
 				continue
 			}
@@ -475,7 +477,7 @@ func paintWalk(cells []mapgen.GridCell) []mapgen.GridCell {
 	if len(cells) < 20 {
 		return walk
 	}
-	var turns []mapgen.GridCell
+	var turns []build.GridCell
 	for i, c := range walk {
 		if i > 0 && i+1 < len(walk) && walk[i-1].X+walk[i+1].X == 2*c.X && walk[i-1].Z+walk[i+1].Z == 2*c.Z {
 			continue
@@ -485,8 +487,8 @@ func paintWalk(cells []mapgen.GridCell) []mapgen.GridCell {
 	return turns
 }
 
-func structuresOf(m *mapgen.Map, kind mapgen.StructureKind) []*mapgen.Structure {
-	var out []*mapgen.Structure
+func structuresOf(m *mapgen.Map, kind build.StructureKind) []*build.Structure {
+	var out []*build.Structure
 	for i := range m.Structures {
 		if m.Structures[i].Kind == kind {
 			out = append(out, &m.Structures[i])
@@ -495,11 +497,11 @@ func structuresOf(m *mapgen.Map, kind mapgen.StructureKind) []*mapgen.Structure 
 	return out
 }
 
-func siteStructures(s *mapgen.Sites, kind mapgen.StructureKind) []mapgen.StructureSite {
+func siteStructures(s *build.Sites, kind build.StructureKind) []build.StructureSite {
 	if s == nil {
 		return nil
 	}
-	var out []mapgen.StructureSite
+	var out []build.StructureSite
 	for _, st := range s.Structures {
 		if st.Kind == kind {
 			out = append(out, st)
@@ -508,52 +510,52 @@ func siteStructures(s *mapgen.Sites, kind mapgen.StructureKind) []mapgen.Structu
 	return out
 }
 
-func stampedCells(anchors []mapgen.GridCell) []mapgen.GridCell {
-	var cells []mapgen.GridCell
+func stampedCells(anchors []build.GridCell) []build.GridCell {
+	var cells []build.GridCell
 	for _, c := range anchors {
-		v := brushCells(c)
+		v := build.BrushCells(c)
 		cells = append(cells, v[:]...)
 	}
 	return cells
 }
 
 // Scan for a dry irregular L footprint and a separate clear farm.
-func findValidSites(a *valleyApp, demo bool) (mapgen.StructureSite, mapgen.StructureSite, bool) {
+func findValidSites(a *valleyApp, demo bool) (build.StructureSite, build.StructureSite, bool) {
 	bRel := stampedCells(irregularBuildingCells())
 	fRel := stampedCells(irregularFarmCells())
 	if demo {
 		// A larger yard with two wings, a broad shared court and a notch.
-		var anchors []mapgen.GridCell
+		var anchors []build.GridCell
 		for z := 0; z < 4; z++ {
 			for x := 0; x < 7; x++ {
 				if z < 2 || x < 3 || x > 4 {
-					anchors = append(anchors, mapgen.GridCell{X: x, Z: z})
+					anchors = append(anchors, build.GridCell{X: x, Z: z})
 				}
 			}
 		}
 		bRel = stampedCells(anchors)
 	}
-	var bSite mapgen.StructureSite
+	var bSite build.StructureSite
 	foundB := false
 	for r := float32(0); r < 75 && !foundB; r += 3 {
 		for ang := 0.0; ang < 2*math.Pi; ang += math.Pi / 10 {
 			cx := r * float32(math.Cos(ang))
 			cz := r * float32(math.Sin(ang))
-			anchor := mapgen.BuildingCellAt(cx, cz)
+			anchor := build.BuildingCellAt(cx, cz)
 			if demo && a.params.Seed == 427 && r == 0 {
-				anchor = mapgen.GridCell{X: -10, Z: 10} // showcase clearing
+				anchor = build.GridCell{X: -10, Z: 10} // showcase clearing
 			}
-			cells := make([]mapgen.GridCell, len(bRel))
+			cells := make([]build.GridCell, len(bRel))
 			for i, rc := range bRel {
-				cells[i] = mapgen.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
+				cells[i] = build.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
 			}
-			bs, ok := mapgen.NewStructureSite(mapgen.StructureCottage, cells)
+			bs, ok := build.NewStructureSite(build.StructureCottage, cells)
 			if !ok || !a.mapData.CanPlaceStructure(bs) {
 				continue
 			}
 			allOK := true
 			for _, c := range bs.Cells {
-				if !a.mapData.CellPlaceable(c, mapgen.StructureCottage) {
+				if !a.mapData.CellPlaceable(c, build.StructureCottage) {
 					allOK = false
 					break
 				}
@@ -565,21 +567,21 @@ func findValidSites(a *valleyApp, demo bool) (mapgen.StructureSite, mapgen.Struc
 		}
 	}
 	if !foundB {
-		return mapgen.StructureSite{}, mapgen.StructureSite{}, false
+		return build.StructureSite{}, build.StructureSite{}, false
 	}
 	bx0, bz0, bx1, bz1 := cellsBounds(bSite.Cells)
 	bcx, bcz := (bx0+bx1)*0.5, (bz0+bz1)*0.5
 	for fr := float32(10); fr < 70; fr += 4 {
 		for fa := 0.0; fa < 2*math.Pi; fa += math.Pi / 10 {
-			anchor := mapgen.BuildingCellAt(bcx+fr*float32(math.Cos(fa)), bcz+fr*float32(math.Sin(fa)))
+			anchor := build.BuildingCellAt(bcx+fr*float32(math.Cos(fa)), bcz+fr*float32(math.Sin(fa)))
 			if demo && a.params.Seed == 427 && fr == 10 && fa == 0 {
-				anchor = mapgen.GridCell{X: 0, Z: 10}
+				anchor = build.GridCell{X: 0, Z: 10}
 			}
-			cells := make([]mapgen.GridCell, len(fRel))
+			cells := make([]build.GridCell, len(fRel))
 			for i, rc := range fRel {
-				cells[i] = mapgen.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
+				cells[i] = build.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
 			}
-			fs, ok := mapgen.NewStructureSite(mapgen.StructureFarm, cells)
+			fs, ok := build.NewStructureSite(build.StructureFarm, cells)
 			if !ok || !a.mapData.CanPlaceStructure(fs) {
 				continue
 			}
@@ -590,7 +592,7 @@ func findValidSites(a *valleyApp, demo bool) (mapgen.StructureSite, mapgen.Struc
 			}
 			allOK := true
 			for _, c := range fs.Cells {
-				if !a.mapData.CellPlaceable(c, mapgen.StructureFarm) {
+				if !a.mapData.CellPlaceable(c, build.StructureFarm) {
 					allOK = false
 					break
 				}
@@ -600,7 +602,7 @@ func findValidSites(a *valleyApp, demo bool) (mapgen.StructureSite, mapgen.Struc
 			}
 		}
 	}
-	return mapgen.StructureSite{}, mapgen.StructureSite{}, false
+	return build.StructureSite{}, build.StructureSite{}, false
 }
 
 func screenWorld(a *valleyApp, x, z float32) (core.Point, bool) {
@@ -616,8 +618,8 @@ func screenWorld(a *valleyApp, x, z float32) (core.Point, bool) {
 	return core.Point{X: core.Points(p.X), Y: core.Points(p.Y)}, true
 }
 
-func cellScreenPoint(a *valleyApp, c mapgen.GridCell) (core.Point, bool) {
-	return screenWorld(a, float32(c.X+1)*mapgen.BuildingModule, float32(c.Z+1)*mapgen.BuildingModule)
+func cellScreenPoint(a *valleyApp, c build.GridCell) (core.Point, bool) {
+	return screenWorld(a, float32(c.X+1)*build.BuildingModule, float32(c.Z+1)*build.BuildingModule)
 }
 
 func albedoPixel(m *mapgen.Map, x, z float32) [3]byte {
@@ -643,7 +645,7 @@ func albedoPixel(m *mapgen.Map, x, z float32) [3]byte {
 // paintCellsWithInput drives the real toolbar tool with mouse input on the app
 // goroutine: press the tool button, hold left at the first cell, drag through
 // the connected paint walk, then release to build/plant.
-func paintCellsWithInput(t *testing.T, app *nsgotest.App, a *valleyApp, buttonID string, cells []mapgen.GridCell) bool {
+func paintCellsWithInput(t *testing.T, app *nsgotest.App, a *valleyApp, buttonID string, cells []build.GridCell) bool {
 	t.Helper()
 	minX, minZ, maxX, maxZ := cellsBounds(cells)
 	a.cam.TargetX, a.cam.TargetZ = (minX+maxX)*0.5, (minZ+maxZ)*0.5
@@ -653,9 +655,9 @@ func paintCellsWithInput(t *testing.T, app *nsgotest.App, a *valleyApp, buttonID
 	app.Advance(32 * time.Millisecond)
 	app.Press("id:" + buttonID)
 	app.Advance(16 * time.Millisecond)
-	wantKind := mapgen.StructureCottage
+	wantKind := build.StructureCottage
 	if buttonID == "place-farm" {
-		wantKind = mapgen.StructureFarm
+		wantKind = build.StructureFarm
 	}
 	if !a.placeActive || a.placeKind != wantKind {
 		return false
@@ -739,23 +741,23 @@ func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	if !ok {
 		t.Fatal("could not find demo sites")
 	}
-	farmsBefore := len(structuresOf(a.mapData, mapgen.StructureFarm))
+	farmsBefore := len(structuresOf(a.mapData, build.StructureFarm))
 	if !paintCellsWithInput(t, app, a, "place-farm", fs.Cells) {
 		t.Fatalf("demo farm paint rejected at cells=%d", len(fs.Cells))
 	}
-	if len(structuresOf(a.mapData, mapgen.StructureFarm)) != farmsBefore+1 {
-		t.Fatalf("demo farm was not added incrementally: farms=%d", len(structuresOf(a.mapData, mapgen.StructureFarm)))
+	if len(structuresOf(a.mapData, build.StructureFarm)) != farmsBefore+1 {
+		t.Fatalf("demo farm was not added incrementally: farms=%d", len(structuresOf(a.mapData, build.StructureFarm)))
 	}
 	if !paintCellsWithInput(t, app, a, "place-building", bs.Cells) {
 		t.Fatalf("demo building paint rejected at cells=%d", len(bs.Cells))
 	}
-	cottages := structuresOf(a.mapData, mapgen.StructureCottage)
+	cottages := structuresOf(a.mapData, build.StructureCottage)
 	if len(cottages) == 0 {
 		t.Fatal("demo building was not added to map")
 	}
 	bx0, bz0, bx1, bz1 := cellsBounds(cottages[0].Cells)
 	bcx, bcz := (bx0+bx1)*0.5, (bz0+bz1)*0.5
-	farms := structuresOf(a.mapData, mapgen.StructureFarm)
+	farms := structuresOf(a.mapData, build.StructureFarm)
 	farm := farms[len(farms)-1]
 	fx0, fz0, fx1, fz1 := cellsBounds(farm.Cells)
 	fcx, fcz := (fx0+fx1)*0.5, (fz0+fz1)*0.5
@@ -778,7 +780,7 @@ func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
 
 // pointInPolyForTest mirrors mapgen's point-in-polygon rule for asserting that
 // a placed yard contains no surviving natural props.
-func pointInPolyForTest(x, z float32, poly []mapgen.Vec2) bool {
+func pointInPolyForTest(x, z float32, poly []geom.Vec2) bool {
 	inside := false
 	j := len(poly) - 1
 	for i := range poly {
@@ -791,7 +793,7 @@ func pointInPolyForTest(x, z float32, poly []mapgen.Vec2) bool {
 	return inside
 }
 
-func yardPropCounts(m *mapgen.Map, poly []mapgen.Vec2) (trees, bushes, rocks, flowers, weeds int) {
+func yardPropCounts(m *mapgen.Map, poly []geom.Vec2) (trees, bushes, rocks, flowers, weeds int) {
 	for _, p := range m.Trees {
 		if pointInPolyForTest(p.Pos.X, p.Pos.Z, poly) {
 			trees++
@@ -839,7 +841,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	rocksBeforeBuild := mapBefore.Stats.Rocks
 	tuftsBeforeBuild := mapBefore.Stats.Tufts
 	fieldsBefore := mapBefore.Stats.Fields
-	yardPoly := mapgen.StructurePolygonForCells(bSite.Cells, bSite.Boundary)
+	yardPoly := build.StructurePolygonForCells(bSite.Cells, bSite.Boundary)
 	yardTrees, yardBushes, yardRocks, yardFlowers, yardWeeds := yardPropCounts(mapBefore, yardPoly)
 	if yardTrees+yardBushes+yardRocks+yardFlowers+yardWeeds == 0 {
 		t.Fatal("test yard had no natural props to filter")
@@ -850,7 +852,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	seqBefore := a.genSeq.Load()
 	app.Press("id:place-building")
 	app.Advance(16 * time.Millisecond)
-	if !a.placeActive || a.placeKind != mapgen.StructureCottage {
+	if !a.placeActive || a.placeKind != build.StructureCottage {
 		t.Fatalf("building tool = active:%v kind:%v, want cottage active", a.placeActive, a.placeKind)
 	}
 	app.Find("id:place-hint")
@@ -892,7 +894,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	app.MouseUpAt("id:valley-root", pts[len(pts)-1], core.MouseButtonLeft)
 	app.Advance(16 * time.Millisecond)
 
-	cottageSites := siteStructures(a.params.Sites, mapgen.StructureCottage)
+	cottageSites := siteStructures(a.params.Sites, build.StructureCottage)
 	if len(cottageSites) != 1 {
 		t.Fatalf("sites cottages = %d, want one", len(cottageSites))
 	}
@@ -912,7 +914,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if a.genSeq.Load() != seqBefore {
 		t.Fatal("building placement queued a background map regeneration")
 	}
-	cottages := structuresOf(a.mapData, mapgen.StructureCottage)
+	cottages := structuresOf(a.mapData, build.StructureCottage)
 	if len(cottages) != 1 || a.mapData.Stats.Buildings != 1 {
 		t.Fatalf("map cottages = %d stats=%d", len(cottages), a.mapData.Stats.Buildings)
 	}
@@ -942,7 +944,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if a.mapData != mapBefore || a.mapRev != rev+1 || a.genSeq.Load() != seqBefore || a.mapData.Stats.Trees != postBuildingTrees {
 		t.Fatal("building placement caused a later map refresh")
 	}
-	if !a.placeActive || a.placeKind != mapgen.StructureCottage {
+	if !a.placeActive || a.placeKind != build.StructureCottage {
 		t.Fatalf("building tool exited after placement: active=%v kind=%v", a.placeActive, a.placeKind)
 	}
 
@@ -953,7 +955,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	app.MouseUpAt("id:valley-root", pts[0], core.MouseButtonLeft)
 	app.Advance(16 * time.Millisecond)
-	if len(structuresOf(a.mapData, mapgen.StructureCottage)) != 1 || a.placeError == "" {
+	if len(structuresOf(a.mapData, build.StructureCottage)) != 1 || a.placeError == "" {
 		t.Fatalf("overlapping stamp not rejected cleanly: err=%q", a.placeError)
 	}
 	app.HoverAt("id:valley-root", pts[0])
@@ -964,7 +966,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	app.Advance(8 * time.Millisecond)
 	app.MouseUpAt("id:valley-root", pts[1], core.MouseButtonLeft)
 	app.Advance(16 * time.Millisecond)
-	if len(structuresOf(a.mapData, mapgen.StructureCottage)) != 1 || a.placeError == "" {
+	if len(structuresOf(a.mapData, build.StructureCottage)) != 1 || a.placeError == "" {
 		t.Fatalf("overlapping footprint not rejected cleanly: err=%q", a.placeError)
 	}
 
@@ -974,7 +976,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	rocksBefore := a.mapData.Stats.Rocks
 	tuftsBefore := a.mapData.Stats.Tufts
 	fieldsBefore = a.mapData.Stats.Fields
-	farmPoly := mapgen.StructurePolygonForCells(fSite.Cells, fSite.Boundary)
+	farmPoly := build.StructurePolygonForCells(fSite.Cells, fSite.Boundary)
 	farmTrees, farmBushes, farmRocks, farmFlowers, farmWeeds := yardPropCounts(a.mapData, farmPoly)
 	if farmTrees+farmBushes+farmRocks+farmFlowers+farmWeeds == 0 {
 		t.Fatal("test farm had no natural props to replace")
@@ -985,7 +987,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	seqBefore = a.genSeq.Load()
 	app.Press("id:place-farm")
 	app.Advance(16 * time.Millisecond)
-	if !a.placeActive || a.placeKind != mapgen.StructureFarm {
+	if !a.placeActive || a.placeKind != build.StructureFarm {
 		t.Fatalf("farm tool = active:%v kind:%v, want farm active", a.placeActive, a.placeKind)
 	}
 	farmWalk := paintWalk(fSite.Cells)
@@ -1022,8 +1024,8 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	app.MouseUpAt("id:valley-root", farmPts[len(farmPts)-1], core.MouseButtonLeft)
 	app.Advance(16 * time.Millisecond)
 
-	if len(siteStructures(a.params.Sites, mapgen.StructureFarm)) != 1 {
-		t.Fatalf("site farms = %d, want one", len(siteStructures(a.params.Sites, mapgen.StructureFarm)))
+	if len(siteStructures(a.params.Sites, build.StructureFarm)) != 1 {
+		t.Fatalf("site farms = %d, want one", len(siteStructures(a.params.Sites, build.StructureFarm)))
 	}
 	if a.mapData != mapBefore {
 		t.Fatal("farm placement replaced the generated map")
@@ -1050,15 +1052,15 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 			rocksBefore, a.mapData.Stats.Rocks, farmRocks, tuftsBefore, a.mapData.Stats.Tufts, farmFlowers+farmWeeds)
 	}
 	postFarmTrees := treesBefore - farmTrees
-	if len(structuresOf(a.mapData, mapgen.StructureCottage)) != 1 {
-		t.Fatalf("farm placement dropped the cottage: %d", len(structuresOf(a.mapData, mapgen.StructureCottage)))
+	if len(structuresOf(a.mapData, build.StructureCottage)) != 1 {
+		t.Fatalf("farm placement dropped the cottage: %d", len(structuresOf(a.mapData, build.StructureCottage)))
 	}
-	farms := structuresOf(a.mapData, mapgen.StructureFarm)
+	farms := structuresOf(a.mapData, build.StructureFarm)
 	if len(farms) != 1 {
 		t.Fatalf("farm structures = %d, want one", len(farms))
 	}
 	last := farms[0]
-	if last.Kind != mapgen.StructureFarm || len(last.Cells) != len(fSite.Cells) || len(last.Poly) < 4 {
+	if last.Kind != build.StructureFarm || len(last.Cells) != len(fSite.Cells) || len(last.Poly) < 4 {
 		t.Fatalf("farm structure missing irregular cell/polygon data: %+v", last)
 	}
 	if albedoPixel(a.mapData, fx, fz) == albedoBefore {
@@ -1097,16 +1099,16 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	}
 	a.commitSliderGeneration()
 	waitForMapRev(t, app, a, rev)
-	if len(structuresOf(a.mapData, mapgen.StructureCottage)) != 0 || a.mapData.Stats.Buildings != 0 {
-		t.Fatalf("map still has cottages after terrain change: %d", len(structuresOf(a.mapData, mapgen.StructureCottage)))
+	if len(structuresOf(a.mapData, build.StructureCottage)) != 0 || a.mapData.Stats.Buildings != 0 {
+		t.Fatalf("map still has cottages after terrain change: %d", len(structuresOf(a.mapData, build.StructureCottage)))
 	}
-	if len(structuresOf(a.mapData, mapgen.StructureFarm)) != 0 {
+	if len(structuresOf(a.mapData, build.StructureFarm)) != 0 {
 		t.Fatal("map still has a farm after terrain change")
 	}
 }
 
-func mathgenCellCenter(c mapgen.GridCell) (float32, float32) {
-	return mapgen.BuildingCellCenter(c)
+func mathgenCellCenter(c build.GridCell) (float32, float32) {
+	return build.BuildingCellCenter(c)
 }
 
 // waitForMapRev pumps the app loop until a background generated map arrives.

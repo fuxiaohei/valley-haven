@@ -9,8 +9,8 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"valleyhaven/internal/mapgen"
-	"valleyhaven/internal/render"
+	"valleyhaven/internal/build"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/ui"
 )
 
@@ -220,7 +220,7 @@ func (a *valleyApp) timeToggle(showName bool) core.Node {
 			_ = a.timeTick.Get()
 		}
 		icon := ui.Moon
-		if render.IsDayTime(a.timeOfDay) {
+		if environment.IsDayTime(a.timeOfDay) {
 			icon = ui.Sun
 		}
 		return icon.Icon(21)
@@ -233,7 +233,7 @@ func (a *valleyApp) timeToggle(showName bool) core.Node {
 				if a.timeTick != nil {
 					_ = a.timeTick.Get()
 				}
-				return render.FormatClock(a.timeOfDay)
+				return environment.FormatClock(a.timeOfDay)
 			},
 			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
 		})
@@ -378,9 +378,9 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 	}
 	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st,
 		button("edit-terrain", "panel.title", "", ui.Atlas, func() { a.showPanel(panelTerrain) }, nil),
-		button("place-building", "button.build", "", ui.Cottage, func() { a.togglePlaceTool(mapgen.StructureCottage) }, a.isToolSelected(mapgen.StructureCottage)),
-		button("place-farm", "button.farm", "", ui.Farm, func() { a.togglePlaceTool(mapgen.StructureFarm) }, a.isToolSelected(mapgen.StructureFarm)),
-		button("place-road", "button.road", "", ui.Road, func() { a.togglePlaceTool(mapgen.StructureRoad) }, a.isToolSelected(mapgen.StructureRoad)),
+		button("place-building", "button.build", "", ui.Cottage, func() { a.togglePlaceTool(build.StructureCottage) }, a.isToolSelected(build.StructureCottage)),
+		button("place-farm", "button.farm", "", ui.Farm, func() { a.togglePlaceTool(build.StructureFarm) }, a.isToolSelected(build.StructureFarm)),
+		button("place-road", "button.road", "", ui.Road, func() { a.togglePlaceTool(build.StructureRoad) }, a.isToolSelected(build.StructureRoad)),
 		button("random-seed", "button.random", actionRegenerate, ui.Die, func() { a.seedFocused.Set(false); a.randomizeSeed() }, nil),
 		divider(),
 		button("reset-camera", "button.resetCamera", actionResetCamera, ui.Compass, a.resetCamera, nil),

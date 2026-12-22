@@ -3,6 +3,7 @@ package mapgen
 import (
 	"math"
 	"sort"
+	"valleyhaven/internal/build"
 )
 
 // paintBaseTile paints the untouched natural ground for [px0,px1) × [py0,py1).
@@ -40,7 +41,7 @@ func paintTuftShadowsTile(albedo []byte, size int, m *Map, gp *groundStyle, px0,
 
 // paintFreshTile rebuilds one complete albedo tile from current map state:
 // natural ground, farm wheat, remaining tuft shadows and dirt-road overlays.
-func paintFreshTile(albedo []byte, size int, m *Map, gp *groundStyle, fields []tileField, c1, c2 rgb, seed uint64, roads map[GridCell]struct{}, tx, ty, tilePx int) {
+func paintFreshTile(albedo []byte, size int, m *Map, gp *groundStyle, fields []tileField, c1, c2 rgb, seed uint64, roads map[build.GridCell]struct{}, tx, ty, tilePx int) {
 	px0, py0 := tx*tilePx, ty*tilePx
 	px1, py1 := px0+tilePx, py0+tilePx
 	paintBaseTile(albedo, size, m, gp, px0, py0, px1, py1, nil)
@@ -74,7 +75,7 @@ func (m *Map) repaintTilesFresh(tiles []int) {
 
 // structureAlbedoTiles returns every tile that can change when st is appended:
 // its own paint, cleared prop shadows (including spill) and nearby overlays.
-func structureAlbedoTiles(m *Map, st *Structure) []int {
+func structureAlbedoTiles(m *Map, st *build.Structure) []int {
 	size := m.AlbedoResolution()
 	if size <= 0 || st == nil || len(st.Cells) == 0 {
 		return nil
@@ -100,15 +101,15 @@ func structureAlbedoTiles(m *Map, st *Structure) []int {
 		}
 	}
 	const margin = float32(3.0)
-	if st.Kind == StructureRoad {
-		half := BuildingModule / 2
+	if st.Kind == build.StructureRoad {
+		half := build.BuildingModule / 2
 		for _, c := range st.Cells {
-			cx := (float32(c.X) + 0.5) * BuildingModule
-			cz := (float32(c.Z) + 0.5) * BuildingModule
+			cx := (float32(c.X) + 0.5) * build.BuildingModule
+			cz := (float32(c.Z) + 0.5) * build.BuildingModule
 			mark(cx-half-margin, cz-half-margin, cx+half+margin, cz+half+margin)
 		}
 	} else if len(st.Poly) >= 3 {
-		minX, minZ, maxX, maxZ := polyBounds(st.Poly)
+		minX, minZ, maxX, maxZ := build.PolyBounds(st.Poly)
 		mark(minX-margin, minZ-margin, maxX+margin, maxZ+margin)
 	}
 	tiles := make([]int, 0, len(seen))
@@ -121,7 +122,7 @@ func structureAlbedoTiles(m *Map, st *Structure) []int {
 
 // repaintStructureAlbedo updates the existing albedo tiles touched by st and
 // returns their indices for incremental GPU upload.
-func (m *Map) repaintStructureAlbedo(st *Structure) []int {
+func (m *Map) repaintStructureAlbedo(st *build.Structure) []int {
 	tiles := structureAlbedoTiles(m, st)
 	m.repaintTilesFresh(tiles)
 	return tiles

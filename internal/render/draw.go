@@ -1,0 +1,329 @@
+package render
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+	"valleyhaven/internal/environment"
+	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/mesh"
+)
+
+func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod float32) {
+	var data [sceneUniformSize]byte
+	put4 := func(off int, x, y, z, w float32) {
+		binary.LittleEndian.PutUint32(data[off+0:], math.Float32bits(x))
+		binary.LittleEndian.PutUint32(data[off+4:], math.Float32bits(y))
+		binary.LittleEndian.PutUint32(data[off+8:], math.Float32bits(z))
+		binary.LittleEndian.PutUint32(data[off+12:], math.Float32bits(w))
+	}
+	light := environment.LightingAt(tod, res.season)
+	put4(0, light.SunDir[0], light.SunDir[1], light.SunDir[2], light.SunIntensity) // sun_dir.w = direct light intensity
+	put4(16, light.SunColor[0], light.SunColor[1], light.SunColor[2], 0)           // linear direct light color
+	// ambient.rgb holds the already-combined linear ambient vector; alpha = 1.
+	put4(32, light.Ambient[0], light.Ambient[1], light.Ambient[2], 1.0)
+	sky := mesh.SRGBLinear(light.Sky)
+	put4(48, sky.X, sky.Y, sky.Z, light.FogRate) // sky/fog color (linear) + fog rate
+	put4(64, elapsed, res.waterY, res.riverX, res.riverZ)
+	put4(80, fade, float32(res.season), 0, 0) // crossfade progress + season for shader details
+	put4(96, light.ShadowTint[0], light.ShadowTint[1], light.ShadowTint[2], light.ShadowOpacity)
+	dev.WriteBuffer(buf, 0, data[:])
+}
+
+// BeginTransition keeps the currently uploaded map GPU resources alive when
+// the next map revision arrives, so Draw can crossfade from it to the new map.
+func (r *Renderer) BeginTransition() {
+	if r != nil {
+		r.keepPreviousOnUpload = true
+	}
+}
+
+// CancelTransition clears a pending transition request without touching the
+// currently uploaded map.
+func (r *Renderer) CancelTransition() {
+	if r != nil {
+		r.keepPreviousOnUpload = false
+	}
+}
+
+func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup *gpu.BindGroup) {
+	// Terrain (opaque, writes depth).
+	if res.terrainMesh != nil && res.terrainMesh.Valid() && res.albedo.valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
+		pass.SetPipeline(r.terrainPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.SetBindGroup(2, res.albedo.bg)
+		res.terrainMesh.Draw(pass)
+	}
+	// Water (opaque, depth-tested against the terrain).
+	if res.waterMesh != nil && res.waterMesh.Valid() && res.waterBG != nil && res.waterBG.Valid() && r.waterPipe != nil && r.waterPipe.Valid() {
+		pass.SetPipeline(r.waterPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.SetBindGroup(2, res.waterBG)
+		res.waterMesh.Draw(pass)
+	}
+	// Dynamic ground shadows (alpha-blended decals over terrain/water). Natural
+	// props and buildings have separate buffers so adding a cottage does not
+	// rebuild the forest's shadows.
+	if r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil &&
+		((res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0) ||
+			(res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0)) {
+		pass.SetPipeline(r.shadowPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.SetVertexBuffer(0, r.shadowMeshVB, 0)
+		pass.SetIndexBuffer(r.shadowMeshIB, gpu.IndexUint32, 0)
+		if res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0 {
+			pass.SetVertexBuffer(1, res.shadows.Buffer(), 0)
+			pass.DrawIndexedInstanced(r.shadowIndices, res.shadowCount, 0, 0, 0)
+		}
+		if res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0 {
+			pass.SetVertexBuffer(1, res.buildingShadows.Buffer(), 0)
+			pass.DrawIndexedInstanced(r.shadowIndices, res.buildingShadowCount, 0, 0, 0)
+		}
+	}
+	// Instanced props.
+	if r.propsPipe != nil && r.propsPipe.Valid() {
+		pass.SetPipeline(r.propsPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		for i := range r.propMeshes {
+			if i >= len(res.instances) || res.instances[i] == nil || res.instCounts[i] == 0 {
+				continue
+			}
+			pm := &r.propMeshes[i]
+			if pm.vb == nil || pm.ib == nil || !pm.vb.Valid() || !pm.ib.Valid() {
+				continue
+			}
+			pass.SetVertexBuffer(0, pm.vb, 0)
+			pass.SetVertexBuffer(1, res.instances[i].Buffer(), 0)
+			pass.SetIndexBuffer(pm.ib, gpu.IndexUint32, 0)
+			pass.DrawIndexedInstanced(pm.indexCount, res.instCounts[i], 0, 0, 0)
+		}
+		for _, cp := range res.custom {
+			if cp == nil || cp.count == 0 || cp.vb == nil || cp.ib == nil || cp.instances == nil || cp.instances.Buffer() == nil {
+				continue
+			}
+			if !cp.vb.Valid() || !cp.ib.Valid() {
+				continue
+			}
+			pass.SetVertexBuffer(0, cp.vb, 0)
+			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
+			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
+			pass.DrawIndexedInstanced(cp.indexCount, cp.count, 0, 0, 0)
+		}
+		for _, cp := range res.buildings {
+			if cp == nil || cp.count == 0 || cp.vb == nil || cp.ib == nil || cp.instances == nil || cp.instances.Buffer() == nil {
+				continue
+			}
+			if !cp.vb.Valid() || !cp.ib.Valid() {
+				continue
+			}
+			pass.SetVertexBuffer(0, cp.vb, 0)
+			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
+			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
+			pass.DrawIndexedInstanced(cp.indexCount, cp.count, 0, 0, 0)
+		}
+	}
+}
+
+func (r *Renderer) ensureTransitionTargets(w, h int) error {
+	if r.transW == w && r.transH == h && r.transOld != nil && r.transOld.Valid() && r.transNew != nil && r.transNew.Valid() && r.transBG != nil && r.transBG.Valid() {
+		return nil
+	}
+	r.closeTransitionTargets()
+	oldRT, err := r.dev.CreateRenderTarget(r.cx, gpu.RenderTargetDesc{
+		Label:       "valley.transition.old",
+		Width:       uint32(w),
+		Height:      uint32(h),
+		ColorFormat: r.dev.SurfaceFormat(),
+		DepthFormat: DepthFormat,
+		Retained:    true,
+	})
+	if err != nil {
+		return fmt.Errorf("transition old target: %w", err)
+	}
+	newRT, err := r.dev.CreateRenderTarget(r.cx, gpu.RenderTargetDesc{
+		Label:       "valley.transition.new",
+		Width:       uint32(w),
+		Height:      uint32(h),
+		ColorFormat: r.dev.SurfaceFormat(),
+		DepthFormat: DepthFormat,
+		Retained:    true,
+	})
+	if err != nil {
+		_ = oldRT.Close()
+		return fmt.Errorf("transition new target: %w", err)
+	}
+	bg, err := r.dev.CreateBindGroupDesc(r.cx, gpu.BindGroupDesc{
+		Label:  "valley.transition_bind",
+		Layout: r.compositeLB,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, Texture: oldRT.Color},
+			{Binding: 1, Texture: newRT.Color},
+			{Binding: 2, Sampler: r.sampler.Sampler()},
+		},
+	})
+	if err != nil {
+		_ = oldRT.Close()
+		_ = newRT.Close()
+		return fmt.Errorf("transition bind group: %w", err)
+	}
+	r.transOld = oldRT
+	r.transNew = newRT
+	r.transBG = bg
+	r.transW, r.transH = w, h
+	return nil
+}
+
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod float32) error {
+	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
+		return errors.New("valley: transition composite pipeline unavailable")
+	}
+	if err := r.ensureTransitionTargets(w, h); err != nil {
+		return err
+	}
+	clear := core.RGB(environment.LightingAt(tod, r.current.season).ClearColor)
+	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod)
+	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod)
+
+	oldPass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		Label: "valley.transition.old",
+		ColorAttachments: []gpu.ColorAttachment{{
+			Texture:    r.transOld.Color,
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: clear,
+		}},
+		DepthStencil: &gpu.DepthStencilAttachment{
+			Texture:       r.transOld.Depth,
+			DepthLoadOp:   gpu.LoadClear,
+			DepthStoreOp:  gpu.StoreStore,
+			ClearDepth:    1,
+			StencilLoadOp: gpu.LoadClear,
+		},
+	})
+	if oldPass == nil {
+		return errors.New("valley: begin old transition pass failed")
+	}
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup)
+	oldPass.End()
+
+	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		Label: "valley.transition.new",
+		ColorAttachments: []gpu.ColorAttachment{{
+			Texture:    r.transNew.Color,
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: clear,
+		}},
+		DepthStencil: &gpu.DepthStencilAttachment{
+			Texture:       r.transNew.Depth,
+			DepthLoadOp:   gpu.LoadClear,
+			DepthStoreOp:  gpu.StoreStore,
+			ClearDepth:    1,
+			StencilLoadOp: gpu.LoadClear,
+		},
+	})
+	if newPass == nil {
+		return errors.New("valley: begin new transition pass failed")
+	}
+	r.drawScene(newPass, &r.current, r.sceneGroup)
+	newPass.End()
+
+	compPass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		Label: "valley.transition.composite",
+		ColorAttachments: []gpu.ColorAttachment{{
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: clear,
+		}},
+	})
+	if compPass == nil {
+		return errors.New("valley: begin composite pass failed")
+	}
+	compPass.SetPipeline(r.compositePipe)
+	compPass.SetBindGroup(0, r.sceneGroup)
+	compPass.SetBindGroup(1, r.transBG)
+	compPass.SetVertexBuffer(0, r.compositeVB, 0)
+	compPass.Draw(3, 0)
+	compPass.End()
+
+	frame.Submit()
+	r.frames++
+	return nil
+}
+
+// Draw renders one frame of the valley. elapsed is the animation clock and m
+// is the current generated map; rev lets the renderer avoid re-uploading the
+// same map twice. fade < 1 blends from the previously uploaded map to m.
+func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32, fade float32, tod float32) error {
+	if r == nil || !r.ready || r.dev == nil || frame == nil || cam == nil || m == nil {
+		return nil
+	}
+	dev := frame.Device()
+	if dev == nil {
+		return nil
+	}
+	w, h := frame.Size()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	r.width, r.height = w, h
+	if r.uploadedRev != rev {
+		fast := false
+		if !r.keepPreviousOnUpload && !r.hasPrevious {
+			fast = r.updateMap(dev, m, rev)
+		}
+		if !fast {
+			if r.keepPreviousOnUpload && r.uploadedRev != 0 {
+				r.previous.close()
+				r.previous = r.current
+				r.current = mapResources{}
+				r.hasPrevious = true
+			} else {
+				r.previous.close()
+				r.previous = mapResources{}
+				r.hasPrevious = false
+				r.current.close()
+				r.current = mapResources{}
+			}
+			r.keepPreviousOnUpload = false
+			r.uploadMap(dev, m, rev)
+		}
+	}
+	if fade >= 1 && r.hasPrevious {
+		r.previous.close()
+		r.hasPrevious = false
+	}
+	cam.SetViewport(float32(w), float32(h))
+	r.camBuf.WriteCamera(cam)
+
+	if fade < 1 && r.hasPrevious {
+		if err := r.drawTransition(frame, w, h, elapsed, fade, tod); err == nil {
+			return nil
+		} else {
+			r.lastErr = err
+		}
+	}
+
+	light := environment.LightingAt(tod, r.current.season)
+	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1, tod)
+	pass := frame.BeginRenderPass(gpu.RenderPassDesc{Label: "valley.forward"})
+	if pass == nil {
+		return errors.New("valley: begin render pass failed")
+	}
+	pass.ClearColor(core.RGB(light.ClearColor))
+	pass.ClearDepth(1)
+	r.drawScene(pass, &r.current, r.sceneGroup)
+	pass.End()
+	frame.Submit()
+	r.frames++
+	return nil
+}

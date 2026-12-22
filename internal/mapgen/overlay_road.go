@@ -1,21 +1,25 @@
 package mapgen
 
-import "math"
+import (
+	"math"
+
+	"valleyhaven/internal/build"
+)
 
 const roadSeed = uint64(0x7d1a9e4c3b2f)
 
 // roadCellSet returns the union of all player-built dirt road cells. Roads may
 // be drawn in several overlapping strokes; painting uses this set so overlays
 // never double-darken crossings or retraced segments.
-func roadCellSet(m *Map) map[GridCell]struct{} {
-	var cells map[GridCell]struct{}
+func roadCellSet(m *Map) map[build.GridCell]struct{} {
+	var cells map[build.GridCell]struct{}
 	for i := range m.Structures {
 		st := &m.Structures[i]
-		if st.Kind != StructureRoad {
+		if st.Kind != build.StructureRoad {
 			continue
 		}
 		if cells == nil {
-			cells = make(map[GridCell]struct{}, 128)
+			cells = make(map[build.GridCell]struct{}, 128)
 		}
 		for _, c := range st.Cells {
 			cells[c] = struct{}{}
@@ -27,32 +31,32 @@ func roadCellSet(m *Map) map[GridCell]struct{} {
 // roadCoverage returns the dirt-path coverage (0..1) and signed distance to the
 // road body at world point x,z. The road is a wobbly ribbon through the 1×1
 // cells with a ragged, bristly edge and noise-driven worn gaps.
-func roadCoverage(x, z float32, roads map[GridCell]struct{}) (float32, float32) {
-	cx := int(math.Floor(float64(x / BuildingModule)))
-	cz := int(math.Floor(float64(z / BuildingModule)))
+func roadCoverage(x, z float32, roads map[build.GridCell]struct{}) (float32, float32) {
+	cx := int(math.Floor(float64(x / build.BuildingModule)))
+	cz := int(math.Floor(float64(z / build.BuildingModule)))
 	const radius = float32(0.66)
 	d := float32(9)
 	found := false
-	dirs := [...]GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}}
+	dirs := [...]build.GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}}
 	for dz := -1; dz <= 1; dz++ {
 		for dx := -1; dx <= 1; dx++ {
-			c := GridCell{X: cx + dx, Z: cz + dz}
+			c := build.GridCell{X: cx + dx, Z: cz + dz}
 			if _, ok := roads[c]; !ok {
 				continue
 			}
-			px := (float32(c.X) + 0.5) * BuildingModule
-			pz := (float32(c.Z) + 0.5) * BuildingModule
+			px := (float32(c.X) + 0.5) * build.BuildingModule
+			pz := (float32(c.Z) + 0.5) * build.BuildingModule
 			dd := float32(math.Sqrt(float64((x-px)*(x-px)+(z-pz)*(z-pz)))) - radius
 			if dd < d {
 				d, found = dd, true
 			}
 			for _, dir := range dirs {
-				n := GridCell{X: c.X + dir.X, Z: c.Z + dir.Z}
+				n := build.GridCell{X: c.X + dir.X, Z: c.Z + dir.Z}
 				if _, ok := roads[n]; !ok {
 					continue
 				}
-				nx := (float32(n.X) + 0.5) * BuildingModule
-				nz := (float32(n.Z) + 0.5) * BuildingModule
+				nx := (float32(n.X) + 0.5) * build.BuildingModule
+				nz := (float32(n.Z) + 0.5) * build.BuildingModule
 				sd := pointSegmentDistance(x, z, px, pz, nx, nz) - radius
 				if sd < d {
 					d = sd
@@ -122,7 +126,7 @@ func roadDirtColor(x, z, d float32) rgb {
 // paintRoadTile overlays all dirt roads onto albedo in [px0,px1) × [py0,py1).
 // Only pixels near road cells are evaluated; the union map prevents overlaps
 // from double-painting.
-func paintRoadTile(albedo []byte, size int, cells map[GridCell]struct{}, px0, py0, px1, py1 int) {
+func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, px0, py0, px1, py1 int) {
 	if len(cells) == 0 || px0 >= px1 || py0 >= py1 {
 		return
 	}
@@ -131,10 +135,10 @@ func paintRoadTile(albedo []byte, size int, cells map[GridCell]struct{}, px0, py
 	maxX := ((float32(px1-1)+0.5)/float32(size)*2-1)*WorldHalf + reach
 	minZ := ((float32(py0)+0.5)/float32(size)*2-1)*WorldHalf - reach
 	maxZ := ((float32(py1-1)+0.5)/float32(size)*2-1)*WorldHalf + reach
-	local := make([]GridCell, 0, 16)
+	local := make([]build.GridCell, 0, 16)
 	for c := range cells {
-		cx := (float32(c.X) + 0.5) * BuildingModule
-		cz := (float32(c.Z) + 0.5) * BuildingModule
+		cx := (float32(c.X) + 0.5) * build.BuildingModule
+		cz := (float32(c.Z) + 0.5) * build.BuildingModule
 		if cx < minX || cx > maxX || cz < minZ || cz > maxZ {
 			continue
 		}
@@ -146,8 +150,8 @@ func paintRoadTile(albedo []byte, size int, cells map[GridCell]struct{}, px0, py
 	w, h := px1-px0, py1-py0
 	near := make([]bool, w*h)
 	for _, c := range local {
-		cx := (float32(c.X) + 0.5) * BuildingModule
-		cz := (float32(c.Z) + 0.5) * BuildingModule
+		cx := (float32(c.X) + 0.5) * build.BuildingModule
+		cz := (float32(c.Z) + 0.5) * build.BuildingModule
 		bx0 := max(px0, int(math.Floor(float64((cx-reach+WorldHalf)/WorldSize*float32(size)))))
 		bx1 := min(px1-1, int(math.Ceil(float64((cx+reach+WorldHalf)/WorldSize*float32(size)))))
 		bz0 := max(py0, int(math.Floor(float64((cz-reach+WorldHalf)/WorldSize*float32(size)))))

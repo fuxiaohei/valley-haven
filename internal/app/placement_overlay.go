@@ -3,7 +3,8 @@ package app
 import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
-	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/build"
+	"valleyhaven/internal/geom"
 	"valleyhaven/internal/ui"
 )
 
@@ -39,7 +40,7 @@ func (a *valleyApp) drawPlacementOverlay(d *core.Drawing, _ core.Size) {
 		}
 		d.ClosePath()
 	}
-	draw := func(poly []mapgen.Vec2, blocked, brush bool) {
+	draw := func(poly []geom.Vec2, blocked, brush bool) {
 		if len(poly) < 3 {
 			return
 		}
@@ -54,9 +55,9 @@ func (a *valleyApp) drawPlacementOverlay(d *core.Drawing, _ core.Size) {
 		}
 		col, edge := uint32(0xffdc53), uint32(0xfff3b4)
 		switch a.placeKind {
-		case mapgen.StructureFarm:
+		case build.StructureFarm:
 			col = 0xecf063
-		case mapgen.StructureRoad:
+		case build.StructureRoad:
 			col, edge = 0xd7a45e, 0xffe5b0
 		}
 		if blocked {
@@ -76,11 +77,11 @@ func (a *valleyApp) drawPlacementOverlay(d *core.Drawing, _ core.Size) {
 	if a.paintActive {
 		draw(a.paintPoly, a.placeError != "", false)
 		for c := range a.paintBlocked {
-			bounds := mapgen.BoundaryOptions{Smooth: true}
-			if a.placeKind == mapgen.StructureRoad {
-				bounds = mapgen.BoundaryOptions{}
+			bounds := build.BoundaryOptions{Smooth: true}
+			if a.placeKind == build.StructureRoad {
+				bounds = build.BoundaryOptions{}
 			}
-			draw(mapgen.StructurePolygonForCells([]mapgen.GridCell{c}, bounds), true, false)
+			draw(build.StructurePolygonForCells([]build.GridCell{c}, bounds), true, false)
 		}
 	}
 	if a.hoverCellActive {

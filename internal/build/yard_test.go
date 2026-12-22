@@ -1,4 +1,4 @@
-package mapgen
+package build
 
 import (
 	"math"
@@ -6,8 +6,14 @@ import (
 	"testing"
 )
 
+type flatField struct{}
+
+func (flatField) HeightAt(x, z float32) float32 { return 0 }
+func (flatField) WaterAt(x, z float32) float32  { return -10 }
+func (flatField) SlopeAt(x, z float32) float32  { return 0 }
+
 func TestCourtyardLayout(t *testing.T) {
-	m := GeneratePreview(DefaultParams())
+	field := flatField{}
 	for _, tc := range []struct {
 		name  string
 		w, d  int
@@ -30,8 +36,8 @@ func TestCourtyardLayout(t *testing.T) {
 			if !ok {
 				t.Fatal("invalid site")
 			}
-			st := m.resolveStructure(ss)
-			if !slices.Equal(st.Huts, m.resolveStructure(ss).Huts) || len(st.Huts) != tc.want {
+			st := ResolveStructure(field, nil, ss)
+			if !slices.Equal(st.Huts, ResolveStructure(field, nil, ss).Huts) || len(st.Huts) != tc.want {
 				t.Fatalf("unexpected cottage layout: %+v", st.Huts)
 			}
 			var covered float32
@@ -40,9 +46,10 @@ func TestCourtyardLayout(t *testing.T) {
 				for _, sign := range []float32{-1, 1} {
 					for j := -10; j <= 10; j++ {
 						u := float32(j) / 20
-						for _, p := range []Vec2{h.point(h.Width*sign/2, h.Depth*u), h.point(h.Width*u, h.Depth*sign/2)} {
-							if !pointInPoly(p.X, p.Z, st.Poly) || polygonEdgeDistance(p.X, p.Z, st.Poly) < 0.1 {
-								t.Fatalf("roof meets fence at %+v", p)
+						for _, p := range []struct{ x, z float32 }{{h.Width * sign / 2, h.Depth * u}, {h.Width * u, h.Depth * sign / 2}} {
+							q := h.point(p.x, p.z)
+							if !PointInPoly(q.X, q.Z, st.Poly) || PolygonEdgeDistance(q.X, q.Z, st.Poly) < 0.1 {
+								t.Fatalf("roof meets fence at %+v", q)
 							}
 						}
 					}
@@ -80,7 +87,7 @@ func TestOrganicLongEdges(t *testing.T) {
 	}
 	for _, c := range cells {
 		x, z := BuildingCellCenter(c)
-		if !pointInPoly(x, z, poly) {
+		if !PointInPoly(x, z, poly) {
 			t.Fatalf("lost cell %v", c)
 		}
 	}

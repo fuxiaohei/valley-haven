@@ -1,6 +1,10 @@
 package mapgen
 
-import "math"
+import (
+	"math"
+
+	"valleyhaven/internal/build"
+)
 
 // AlbedoTileGrid splits the albedo image into a grid×grid set of square world
 // tiles. Tile size is derived from the texture resolution so preview and full
@@ -125,13 +129,13 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 	// Player-painted farm overlays.
 	for si := range m.Structures {
 		st := &m.Structures[si]
-		if st.Kind != StructureFarm || len(st.Poly) < 3 {
+		if st.Kind != build.StructureFarm || len(st.Poly) < 3 {
 			continue
 		}
-		minX, minZ, maxX, maxZ := polyBounds(st.Poly)
+		minX, minZ, maxX, maxZ := build.PolyBounds(st.Poly)
 		fh := uint64(0x7b1a37c2d9e40715)
 		fh = keyMix(fh, st.Seed)
-		fh = hashBoundaryOptions(fh, st.Boundary)
+		fh = build.HashBoundaryOptions(fh, st.Boundary)
 		for _, pt := range st.Poly {
 			fh = keyFloat(fh, pt.X)
 			fh = keyFloat(fh, pt.Z)
@@ -148,17 +152,17 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 	// cells (plus bristle/shadow margin) can touch.
 	for si := range m.Structures {
 		st := &m.Structures[si]
-		if st.Kind != StructureRoad || len(st.Cells) == 0 {
+		if st.Kind != build.StructureRoad || len(st.Cells) == 0 {
 			continue
 		}
 		rh := uint64(0x2f8e6a17c4b90d53)
 		rh = keyMix(rh, st.Seed)
-		rh = hashBoundaryOptions(rh, st.Boundary)
+		rh = build.HashBoundaryOptions(rh, st.Boundary)
 		const margin = float32(3.0)
-		half := BuildingModule / 2
+		half := build.BuildingModule / 2
 		for _, c := range st.Cells {
-			cx := (float32(c.X) + 0.5) * BuildingModule
-			cz := (float32(c.Z) + 0.5) * BuildingModule
+			cx := (float32(c.X) + 0.5) * build.BuildingModule
+			cz := (float32(c.Z) + 0.5) * build.BuildingModule
 			tx0, tx1, ty0, ty1 := hashTileRange(cx-half-margin, cx+half+margin, cz-half-margin, cz+half+margin)
 			for ty := ty0; ty <= ty1; ty++ {
 				for tx := tx0; tx <= tx1; tx++ {

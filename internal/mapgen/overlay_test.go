@@ -4,50 +4,51 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"valleyhaven/internal/build"
 )
 
-func findCottageSite(t *testing.T, m *Map) StructureSite {
+func findCottageSite(t *testing.T, m *Map) build.StructureSite {
 	t.Helper()
-	rel := []GridCell{{0, 0}, {1, 0}, {2, 0}, {3, 0}, {0, 1}, {0, 2}}
+	rel := []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0}, {X: 0, Z: 1}, {X: 0, Z: 2}}
 	for r := float32(0); r < 80; r += 3 {
 		for a := 0.0; a < math.Pi*2; a += math.Pi / 12 {
-			anchor := BuildingCellAt(r*float32(math.Cos(a)), r*float32(math.Sin(a)))
-			cells := make([]GridCell, len(rel))
+			anchor := build.BuildingCellAt(r*float32(math.Cos(a)), r*float32(math.Sin(a)))
+			cells := make([]build.GridCell, len(rel))
 			for i, rc := range rel {
-				cells[i] = GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
+				cells[i] = build.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
 			}
-			site, ok := NewStructureSite(StructureCottage, cells)
+			site, ok := build.NewStructureSite(build.StructureCottage, cells)
 			if ok && m.CanPlaceStructure(site) {
 				return site
 			}
 		}
 	}
 	t.Fatal("could not find dry irregular cottage spot")
-	return StructureSite{}
+	return build.StructureSite{}
 }
 
-func findFarmSite(t *testing.T, m *Map) StructureSite {
+func findFarmSite(t *testing.T, m *Map) build.StructureSite {
 	t.Helper()
-	rel := []GridCell{{0, 0}, {1, 0}, {2, 0}, {0, 1}, {1, 1}}
+	rel := []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 0, Z: 1}, {X: 1, Z: 1}}
 	for r := float32(0); r < 80; r += 3 {
 		for a := 0.0; a < math.Pi*2; a += math.Pi / 12 {
-			anchor := BuildingCellAt(r*float32(math.Cos(a)), r*float32(math.Sin(a)))
-			cells := make([]GridCell, len(rel))
+			anchor := build.BuildingCellAt(r*float32(math.Cos(a)), r*float32(math.Sin(a)))
+			cells := make([]build.GridCell, len(rel))
 			for i, rc := range rel {
-				cells[i] = GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
+				cells[i] = build.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
 			}
-			site, ok := NewStructureSite(StructureFarm, cells)
+			site, ok := build.NewStructureSite(build.StructureFarm, cells)
 			if ok && m.CanPlaceStructure(site) {
 				return site
 			}
 		}
 	}
 	t.Fatal("could not find any farmable spot")
-	return StructureSite{}
+	return build.StructureSite{}
 }
 
-func findStructures(m *Map, kind StructureKind) []*Structure {
-	var out []*Structure
+func findStructures(m *Map, kind build.StructureKind) []*build.Structure {
+	var out []*build.Structure
 	for i := range m.Structures {
 		if m.Structures[i].Kind == kind {
 			out = append(out, &m.Structures[i])
@@ -68,24 +69,24 @@ func sameTerrainAndWater(a, b *Map) bool {
 		reflect.DeepEqual(a.WaterMap, b.WaterMap)
 }
 
-func propsInYard(m *Map, st *Structure) (trees, bushes, rocks, flowers, weeds int) {
+func propsInYard(m *Map, st *build.Structure) (trees, bushes, rocks, flowers, weeds int) {
 	for _, p := range m.Trees {
-		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+		if build.PointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
 			trees++
 		}
 	}
 	for _, p := range m.Bushes {
-		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+		if build.PointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
 			bushes++
 		}
 	}
 	for _, p := range m.Rocks {
-		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+		if build.PointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
 			rocks++
 		}
 	}
 	for _, p := range m.Tufts {
-		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+		if build.PointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
 			if p.Kind == 1 {
 				flowers++
 			} else {
@@ -98,11 +99,11 @@ func propsInYard(m *Map, st *Structure) (trees, bushes, rocks, flowers, weeds in
 
 // assertOnlyYardPropsRemoved verifies that every retained item matches the
 // original order/value and that only props inside the yard were dropped.
-func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before, after []T, pos func(T) Vec3, st *Structure) {
+func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before, after []T, pos func(T) Vec3, st *build.Structure) {
 	t.Helper()
 	j := 0
 	for _, item := range after {
-		for j < len(before) && pointInPoly(pos(before[j]).X, pos(before[j]).Z, st.Poly) && before[j] != item {
+		for j < len(before) && build.PointInPoly(pos(before[j]).X, pos(before[j]).Z, st.Poly) && before[j] != item {
 			j++
 		}
 		if j >= len(before) || before[j] != item {
@@ -112,7 +113,7 @@ func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before,
 	}
 	for ; j < len(before); j++ {
 		p := pos(before[j])
-		if !pointInPoly(p.X, p.Z, st.Poly) {
+		if !build.PointInPoly(p.X, p.Z, st.Poly) {
 			t.Fatalf("%s: dropped outside prop %+v", name, before[j])
 		}
 	}
@@ -121,7 +122,7 @@ func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before,
 // assertYardRules checks the yard contract: trees, bushes, rocks and flowers are
 // gone inside the fence, roughly half of the non-flower weeds survive, and all
 // props outside the fence keep their order and values.
-func assertYardRules(t *testing.T, before, after *Map, st *Structure) {
+func assertYardRules(t *testing.T, before, after *Map, st *build.Structure) {
 	t.Helper()
 	at, ab, ar, af, aw := propsInYard(after, st)
 	if at != 0 || ab != 0 || ar != 0 || af != 0 {
@@ -143,7 +144,7 @@ func assertYardRules(t *testing.T, before, after *Map, st *Structure) {
 
 // assertAllPropsCleared verifies that every natural prop class is gone inside a
 // farm/yard polygon and that all removals stayed inside that polygon.
-func assertAllPropsCleared(t *testing.T, before, after *Map, area *Structure) {
+func assertAllPropsCleared(t *testing.T, before, after *Map, area *build.Structure) {
 	t.Helper()
 	at, ab, ar, af, aw := propsInYard(after, area)
 	if at+ab+ar+af+aw != 0 {
@@ -160,50 +161,50 @@ func assertAllPropsCleared(t *testing.T, before, after *Map, area *Structure) {
 }
 
 func TestStructureGridAndFarmPolygon(t *testing.T) {
-	cells := []GridCell{{1, 0}, {0, 0}, {1, 1}, {1, 0}}
-	site, ok := NewStructureSite(StructureCottage, cells)
-	if !ok || site.Kind != StructureCottage || len(site.Cells) != 3 || site.Seed == 0 {
+	cells := []build.GridCell{{X: 1, Z: 0}, {X: 0, Z: 0}, {X: 1, Z: 1}, {X: 1, Z: 0}}
+	site, ok := build.NewStructureSite(build.StructureCottage, cells)
+	if !ok || site.Kind != build.StructureCottage || len(site.Cells) != 3 || site.Seed == 0 {
 		t.Fatalf("cottage site = %+v ok=%v, want 3 sorted cells", site, ok)
 	}
-	want := []GridCell{{0, 0}, {1, 0}, {1, 1}}
+	want := []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 1, Z: 1}}
 	for i := range want {
 		if site.Cells[i] != want[i] {
 			t.Fatalf("normalized cells = %+v, want %+v", site.Cells, want)
 		}
 	}
-	if _, ok := NewStructureSite(StructureCottage, []GridCell{{0, 0}}); ok {
+	if _, ok := build.NewStructureSite(build.StructureCottage, []build.GridCell{{X: 0, Z: 0}}); ok {
 		t.Fatal("single cell should be below the minimum cottage footprint")
 	}
-	var tooMany []GridCell
-	for i := 0; i <= CottageMaxCells; i++ {
-		tooMany = append(tooMany, GridCell{X: i, Z: 0})
+	var tooMany []build.GridCell
+	for i := 0; i <= build.CottageMaxCells; i++ {
+		tooMany = append(tooMany, build.GridCell{X: i, Z: 0})
 	}
-	if _, ok := NewStructureSite(StructureCottage, tooMany); ok {
+	if _, ok := build.NewStructureSite(build.StructureCottage, tooMany); ok {
 		t.Fatal("footprint above the maximum cottage cell count should be rejected")
 	}
-	if BuildingCellAt(0.2, 0.2) != BuildingCellAt(1.4, 1.4) {
+	if build.BuildingCellAt(0.2, 0.2) != build.BuildingCellAt(1.4, 1.4) {
 		t.Fatal("points inside one module on the same side should share a cell")
 	}
-	if c := BuildingCellAt(4.2, -0.1); c.X != 2 || c.Z != -1 {
-		t.Fatalf("BuildingCellAt(4.2,-0.1) = %+v, want (2,-1)", c)
+	if c := build.BuildingCellAt(4.2, -0.1); c.X != 2 || c.Z != -1 {
+		t.Fatalf("build.BuildingCellAt(4.2,-0.1) = %+v, want (2,-1)", c)
 	}
 
-	fCells := []GridCell{{0, 0}, {1, 0}, {2, 0}, {0, 1}, {1, 1}, {1, 1}}
-	f, ok := NewStructureSite(StructureFarm, fCells)
-	if !ok || f.Kind != StructureFarm || len(f.Cells) != 5 || f.Seed == 0 {
+	fCells := []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 0, Z: 1}, {X: 1, Z: 1}, {X: 1, Z: 1}}
+	f, ok := build.NewStructureSite(build.StructureFarm, fCells)
+	if !ok || f.Kind != build.StructureFarm || len(f.Cells) != 5 || f.Seed == 0 {
 		t.Fatalf("farm site = %+v ok=%v, want 5 unique cells", f, ok)
 	}
 	if f.Seed == site.Seed {
 		t.Fatal("cottage and farm seeds should incorporate kind")
 	}
-	if _, ok := NewStructureSite(StructureFarm, []GridCell{{0, 0}}); ok {
+	if _, ok := build.NewStructureSite(build.StructureFarm, []build.GridCell{{X: 0, Z: 0}}); ok {
 		t.Fatal("single cell farm should be rejected")
 	}
-	poly := FarmPolygonForCells(f.Cells)
+	poly := build.FarmPolygonForCells(f.Cells)
 	if len(poly) < 4 {
 		t.Fatalf("farm polygon has %d vertices, want >= 4", len(poly))
 	}
-	minX, minZ, maxX, maxZ := polyBounds(poly)
+	minX, minZ, maxX, maxZ := build.PolyBounds(poly)
 	if minX < -0.2 || minZ < -0.2 || maxX > 4.7 || maxZ > 3.2 {
 		t.Fatalf("smoothed farm polygon escaped raw bounds: [%v,%v]-[%v,%v]", minX, minZ, maxX, maxZ)
 	}
@@ -223,36 +224,36 @@ func TestStructureGridAndFarmPolygon(t *testing.T) {
 		t.Fatalf("farm boundary is still a rigid rectangle: verts=%d nonAxis=%v", len(poly), nonAxis)
 	}
 	// Boundary smoothing is an option: Smooth=false keeps strict 90° grid edges.
-	gridPoly := StructurePolygonForCells(f.Cells, BoundaryOptions{Smooth: false})
+	gridPoly := build.StructurePolygonForCells(f.Cells, build.BoundaryOptions{Smooth: false})
 	for i := range gridPoly {
 		a, b := gridPoly[i], gridPoly[(i+1)%len(gridPoly)]
 		if abs32(b.X-a.X) > 0.001 && abs32(b.Z-a.Z) > 0.001 {
 			t.Fatalf("Smooth=false polygon has diagonal edge %+v -> %+v", a, b)
 		}
 	}
-	gridSite, ok := NewStructureSiteWithBoundary(StructureCottage, []GridCell{{0, 0}, {1, 0}, {0, 1}}, BoundaryOptions{Smooth: false})
+	gridSite, ok := build.NewStructureSiteWithBoundary(build.StructureCottage, []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 0, Z: 1}}, build.BoundaryOptions{Smooth: false})
 	if !ok || gridSite.Boundary.Smooth {
 		t.Fatalf("explicit Smooth=false option not preserved: %+v", gridSite)
 	}
-	smoothSite, _ := NewStructureSite(StructureCottage, []GridCell{{0, 0}, {1, 0}, {0, 1}})
+	smoothSite, _ := build.NewStructureSite(build.StructureCottage, []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 0, Z: 1}})
 	if !smoothSite.Boundary.Smooth || smoothSite.Boundary == gridSite.Boundary {
 		t.Fatalf("default smooth boundary not enabled: %+v", smoothSite)
 	}
-	cotGridPoly := StructurePolygonForCells(gridSite.Cells, gridSite.Boundary)
+	cotGridPoly := build.StructurePolygonForCells(gridSite.Cells, gridSite.Boundary)
 	for i := range cotGridPoly {
 		a, b := cotGridPoly[i], cotGridPoly[(i+1)%len(cotGridPoly)]
 		if abs32(b.X-a.X) > 0.001 && abs32(b.Z-a.Z) > 0.001 {
 			t.Fatalf("cottage Smooth=false polygon has diagonal edge %+v -> %+v", a, b)
 		}
 	}
-	cx, cz := BuildingCellCenter(GridCell{X: 0, Z: 0})
-	if !pointInPoly(cx+BuildingModule, cz+BuildingModule*0.5, poly) {
+	cx, cz := build.BuildingCellCenter(build.GridCell{X: 0, Z: 0})
+	if !build.PointInPoly(cx+build.BuildingModule, cz+build.BuildingModule*0.5, poly) {
 		t.Fatal("farm polygon center cell is outside its boundary")
 	}
-	if pointInPoly(float32(3)*BuildingModule-0.05, float32(2)*BuildingModule-0.05, poly) {
+	if build.PointInPoly(float32(3)*build.BuildingModule-0.05, float32(2)*build.BuildingModule-0.05, poly) {
 		t.Fatal("unpainted corner cell should not be inside the farm polygon")
 	}
-	poly2 := FarmPolygonForCells(f.Cells)
+	poly2 := build.FarmPolygonForCells(f.Cells)
 	for i := range poly {
 		if poly2[i] != poly[i] {
 			t.Fatal("farm polygon is not deterministic")
@@ -266,9 +267,9 @@ func TestGenerateWithStructures(t *testing.T) {
 	fSite := findFarmSite(t, base)
 
 	pBuilding := DefaultParams()
-	pBuilding.Sites = (&Sites{}).WithStructure(bSite)
+	pBuilding.Sites = (&build.Sites{}).WithStructure(bSite)
 	buildingOnly := Generate(pBuilding)
-	cottages := findStructures(buildingOnly, StructureCottage)
+	cottages := findStructures(buildingOnly, build.StructureCottage)
 	if len(cottages) != 1 || buildingOnly.Stats.Buildings != 1 {
 		t.Fatalf("building-only cottages = %d/%d", len(cottages), buildingOnly.Stats.Buildings)
 	}
@@ -298,18 +299,18 @@ func TestGenerateWithStructures(t *testing.T) {
 		t.Fatal("clean cottage yard did not change props or albedo")
 	}
 	pFarm := DefaultParams()
-	pFarm.Sites = (&Sites{}).WithStructure(fSite)
+	pFarm.Sites = (&build.Sites{}).WithStructure(fSite)
 	if pFarm.GeometryKey() != DefaultParams().GeometryKey() || pBuilding.GeometryKey() != DefaultParams().GeometryKey() {
 		t.Fatal("structure overlays must not change GeometryKey")
 	}
 
 	p := DefaultParams()
-	p.Sites = (&Sites{}).WithStructure(bSite).WithStructure(fSite)
+	p.Sites = (&build.Sites{}).WithStructure(bSite).WithStructure(fSite)
 	m := Generate(p)
-	if m.Stats.Buildings != 1 || len(findStructures(m, StructureCottage)) != 1 {
-		t.Fatalf("cottage structures = %d stats=%d", len(findStructures(m, StructureCottage)), m.Stats.Buildings)
+	if m.Stats.Buildings != 1 || len(findStructures(m, build.StructureCottage)) != 1 {
+		t.Fatalf("cottage structures = %d stats=%d", len(findStructures(m, build.StructureCottage)), m.Stats.Buildings)
 	}
-	farms := findStructures(m, StructureFarm)
+	farms := findStructures(m, build.StructureFarm)
 	if len(farms) != 1 || m.Stats.Fields != base.Stats.Fields+1 {
 		t.Fatalf("farm structures = %d fields=%d base=%d", len(farms), m.Stats.Fields, base.Stats.Fields)
 	}
@@ -328,7 +329,7 @@ func TestGenerateWithStructures(t *testing.T) {
 	}
 
 	// Farm paints wheat into albedo and generates deterministic wheat stalks.
-	fx, fz := BuildingCellCenter(farm.Cells[0])
+	fx, fz := build.BuildingCellCenter(farm.Cells[0])
 	px := int((fx + WorldHalf) / WorldSize * float32(AlbedoSize))
 	pz := int((fz + WorldHalf) / WorldSize * float32(AlbedoSize))
 	i := (pz*AlbedoSize + px) * 4
@@ -340,7 +341,7 @@ func TestGenerateWithStructures(t *testing.T) {
 		t.Fatalf("only %d wheat stalks generated for the farm", len(wheat))
 	}
 	for _, w := range wheat {
-		if !pointInPoly(w.Pos.X, w.Pos.Z, farm.Poly) || w.Kind != 2 {
+		if !build.PointInPoly(w.Pos.X, w.Pos.Z, farm.Poly) || w.Kind != 2 {
 			t.Fatalf("invalid wheat stalk: %+v", w)
 		}
 	}
@@ -361,24 +362,24 @@ func TestGenerateWithStructures(t *testing.T) {
 	}
 }
 
-func findRoadSite(t *testing.T, m *Map) StructureSite {
+func findRoadSite(t *testing.T, m *Map) build.StructureSite {
 	t.Helper()
-	rel := []GridCell{{0, 0}, {1, 0}, {2, 0}, {3, 0}, {4, 0}, {5, 0}}
+	rel := []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0}, {X: 4, Z: 0}, {X: 5, Z: 0}}
 	for r := float32(0); r < 80; r += 3 {
 		for a := 0.0; a < math.Pi*2; a += math.Pi / 12 {
-			anchor := BuildingCellAt(r*float32(math.Cos(a)), r*float32(math.Sin(a)))
-			cells := make([]GridCell, len(rel))
+			anchor := build.BuildingCellAt(r*float32(math.Cos(a)), r*float32(math.Sin(a)))
+			cells := make([]build.GridCell, len(rel))
 			for i, rc := range rel {
-				cells[i] = GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
+				cells[i] = build.GridCell{X: anchor.X + rc.X, Z: anchor.Z + rc.Z}
 			}
-			site, ok := NewStructureSite(StructureRoad, cells)
+			site, ok := build.NewStructureSite(build.StructureRoad, cells)
 			if ok && m.CanPlaceStructure(site) {
 				return site
 			}
 		}
 	}
 	t.Fatal("could not find a dry road strip")
-	return StructureSite{}
+	return build.StructureSite{}
 }
 
 func TestRoadPlacementAndPaint(t *testing.T) {
@@ -386,10 +387,10 @@ func TestRoadPlacementAndPaint(t *testing.T) {
 	m := Generate(DefaultParams())
 	site := findRoadSite(t, base)
 	st, dirty, ok := m.PlaceStructure(site)
-	if !ok || len(dirty) == 0 || st.Kind != StructureRoad || m.Stats.Roads != 1 {
+	if !ok || len(dirty) == 0 || st.Kind != build.StructureRoad || m.Stats.Roads != 1 {
 		t.Fatalf("PlaceStructure(road) failed: ok=%v dirty=%v kind=%v roads=%d", ok, len(dirty), st.Kind, m.Stats.Roads)
 	}
-	m.Params.Sites = (&Sites{}).WithStructure(site)
+	m.Params.Sites = (&build.Sites{}).WithStructure(site)
 	if !sameTerrainAndWater(base, m) {
 		t.Fatal("road placement changed terrain or water layers")
 	}
@@ -399,7 +400,7 @@ func TestRoadPlacementAndPaint(t *testing.T) {
 	}
 	// The middle of the first road cell must show dirt colour, while a point
 	// far away keeps its original albedo.
-	fx, fz := BuildingCellCenter(st.Cells[0])
+	fx, fz := build.BuildingCellCenter(st.Cells[0])
 	px := int((fx + WorldHalf) / WorldSize * float32(AlbedoSize))
 	pz := int((fz + WorldHalf) / WorldSize * float32(AlbedoSize))
 	i := (pz*AlbedoSize + px) * 4
@@ -437,8 +438,8 @@ func TestRoadPlacementAndPaint(t *testing.T) {
 		t.Fatalf("wet cell %+v reported roadable", wet)
 	}
 	if len(st.Cells) > 0 {
-		extra := append(append([]GridCell(nil), site.Cells...), GridCell{X: site.Cells[len(site.Cells)-1].X + 1, Z: site.Cells[len(site.Cells)-1].Z})
-		if retrace, ok := NewStructureSite(StructureRoad, extra); ok && m.CanPlaceStructure(retrace) {
+		extra := append(append([]build.GridCell(nil), site.Cells...), build.GridCell{X: site.Cells[len(site.Cells)-1].X + 1, Z: site.Cells[len(site.Cells)-1].Z})
+		if retrace, ok := build.NewStructureSite(build.StructureRoad, extra); ok && m.CanPlaceStructure(retrace) {
 			if _, _, ok := m.PlaceStructure(retrace); !ok {
 				t.Fatal("retracing/extending a road was rejected")
 			}
@@ -450,28 +451,28 @@ func TestRoadPlacementAndPaint(t *testing.T) {
 	}
 }
 
-func findWetCell(m *Map) (GridCell, bool) {
+func findWetCell(m *Map) (build.GridCell, bool) {
 	for z := -78; z < 78; z += 2 {
 		for x := -78; x < 78; x += 2 {
-			c := GridCell{X: x, Z: z}
+			c := build.GridCell{X: x, Z: z}
 			if !m.cellDry(c) {
 				return c, true
 			}
 		}
 	}
-	return GridCell{}, false
+	return build.GridCell{}, false
 }
 
 func TestPlaceCottageIncremental(t *testing.T) {
 	base := Generate(DefaultParams())
 	m := Generate(DefaultParams())
-	beforeKey := m.StructureKey(StructureCottage)
+	beforeKey := m.StructureKey(build.StructureCottage)
 	site := findCottageSite(t, base)
 	st, dirty, ok := m.PlaceStructure(site)
-	if !ok || len(dirty) == 0 || len(findStructures(m, StructureCottage)) != 1 || m.Stats.Buildings != 1 {
+	if !ok || len(dirty) == 0 || len(findStructures(m, build.StructureCottage)) != 1 || m.Stats.Buildings != 1 {
 		t.Fatalf("PlaceStructure(cottage) failed: ok=%v dirty=%v buildings=%d", ok, len(dirty), m.Stats.Buildings)
 	}
-	m.Params.Sites = (&Sites{}).WithStructure(site)
+	m.Params.Sites = (&build.Sites{}).WithStructure(site)
 	if !sameTerrainAndWater(base, m) {
 		t.Fatal("incremental cottage changed terrain or water layers")
 	}
@@ -482,19 +483,19 @@ func TestPlaceCottageIncremental(t *testing.T) {
 	if len(st.Cells) != len(site.Cells) || st.Width != 6 || st.Depth != 4.5 {
 		t.Fatalf("resolved cottage = cells:%d bbox:%vx%v", len(st.Cells), st.Width, st.Depth)
 	}
-	if m.StructureKey(StructureCottage) == beforeKey {
+	if m.StructureKey(build.StructureCottage) == beforeKey {
 		t.Fatal("cottage StructureKey did not change")
 	}
-	gridSite, _ := NewStructureSiteWithBoundary(StructureCottage, site.Cells, BoundaryOptions{Smooth: false})
+	gridSite, _ := build.NewStructureSiteWithBoundary(build.StructureCottage, site.Cells, build.BoundaryOptions{Smooth: false})
 	mGrid := Generate(DefaultParams())
-	beforeGridKey := mGrid.StructureKey(StructureCottage)
+	beforeGridKey := mGrid.StructureKey(build.StructureCottage)
 	if _, _, ok := mGrid.PlaceStructure(gridSite); !ok {
 		t.Fatal("grid-boundary cottage option could not be placed")
 	}
-	if mGrid.StructureKey(StructureCottage) == beforeGridKey || mGrid.StructureKey(StructureCottage) == m.StructureKey(StructureCottage) {
+	if mGrid.StructureKey(build.StructureCottage) == beforeGridKey || mGrid.StructureKey(build.StructureCottage) == m.StructureKey(build.StructureCottage) {
 		t.Fatal("StructureKey does not distinguish boundary options")
 	}
-	if m.StructureKey(StructureFarm) != base.StructureKey(StructureFarm) {
+	if m.StructureKey(build.StructureFarm) != base.StructureKey(build.StructureFarm) {
 		t.Fatal("adding a cottage must not change farm key")
 	}
 	if digestMap(m) == digestMap(base) {
@@ -508,14 +509,14 @@ func TestPlaceCottageIncremental(t *testing.T) {
 	}
 	// Water blocks cottages now.
 	if wet, ok := findWetCell(base); ok {
-		if c, ok2 := NewStructureSite(StructureCottage, []GridCell{wet, {X: wet.X + 1, Z: wet.Z}}); ok2 {
+		if c, ok2 := build.NewStructureSite(build.StructureCottage, []build.GridCell{wet, {X: wet.X + 1, Z: wet.Z}}); ok2 {
 			if base.CanPlaceStructure(c) {
 				t.Fatalf("cottage over water cell %+v was accepted", wet)
 			}
 		}
 	}
 	// Disconnected cells fail connectivity.
-	if disc, ok := NewStructureSite(StructureCottage, []GridCell{{20, 20}, {22, 20}}); ok {
+	if disc, ok := build.NewStructureSite(build.StructureCottage, []build.GridCell{{X: 20, Z: 20}, {X: 22, Z: 20}}); ok {
 		if base.CanPlaceStructure(disc) {
 			t.Fatal("disconnected cottage cells were accepted")
 		}
@@ -534,8 +535,8 @@ func TestYardClearsNaturalPropsInsideOnly(t *testing.T) {
 	inside := false
 	var ix, iz float32
 	for _, c := range site.Cells {
-		x, z := BuildingCellCenter(c)
-		if pointInPoly(x, z, probe.Poly) {
+		x, z := build.BuildingCellCenter(c)
+		if build.PointInPoly(x, z, probe.Poly) {
 			ix, iz, inside = x, z, true
 			break
 		}
@@ -544,13 +545,13 @@ func TestYardClearsNaturalPropsInsideOnly(t *testing.T) {
 		t.Fatal("no cell centre inside resolved cottage yard")
 	}
 	ox, oz := ix+24, iz+18
-	if pointInPoly(ox, oz, probe.Poly) {
+	if build.PointInPoly(ox, oz, probe.Poly) {
 		ox += 8
 	}
 	if abs32(ox) > WorldHalf-2 || abs32(oz) > WorldHalf-2 {
 		ox, oz = ix-24, iz-18
 	}
-	if pointInPoly(ox, oz, probe.Poly) {
+	if build.PointInPoly(ox, oz, probe.Poly) {
 		t.Fatal("failed to place outside marker clear of yard")
 	}
 	insidePos := func(dx, dz float32) Vec3 { return Vec3{X: ix + dx, Y: m.HeightAt(ix+dx, iz+dz), Z: iz + dz} }
@@ -614,25 +615,25 @@ func TestPlaceFarmIncremental(t *testing.T) {
 	base := Generate(DefaultParams())
 	m := Generate(DefaultParams())
 	fSite := findFarmSite(t, m)
-	beforeKey := m.StructureKey(StructureFarm)
+	beforeKey := m.StructureKey(build.StructureFarm)
 	st, dirty, ok := m.PlaceStructure(fSite)
 	if !ok || len(dirty) == 0 {
 		t.Fatalf("PlaceStructure(farm) failed: ok=%v dirty=%v", ok, dirty)
 	}
-	farms := findStructures(m, StructureFarm)
+	farms := findStructures(m, build.StructureFarm)
 	if len(farms) != 1 || m.Stats.Fields != base.Stats.Fields+1 {
 		t.Fatalf("farm structures=%d fields=%d", len(farms), m.Stats.Fields)
 	}
-	if st.Kind != StructureFarm || len(st.Poly) < 4 {
+	if st.Kind != build.StructureFarm || len(st.Poly) < 4 {
 		t.Fatalf("resolved farm = %+v", st)
 	}
-	if m.StructureKey(StructureFarm) == beforeKey {
+	if m.StructureKey(build.StructureFarm) == beforeKey {
 		t.Fatal("farm StructureKey did not change")
 	}
-	if m.StructureKey(StructureCottage) != base.StructureKey(StructureCottage) {
+	if m.StructureKey(build.StructureCottage) != base.StructureKey(build.StructureCottage) {
 		t.Fatal("adding a farm must not change cottage key")
 	}
-	m.Params.Sites = (&Sites{}).WithStructure(fSite)
+	m.Params.Sites = (&build.Sites{}).WithStructure(fSite)
 	if !sameTerrainAndWater(base, m) {
 		t.Fatal("incremental farm changed terrain or water layers")
 	}
@@ -640,7 +641,7 @@ func TestPlaceFarmIncremental(t *testing.T) {
 	if fresh := Generate(m.Params); digestMap(m) != digestMap(fresh) {
 		t.Fatal("incremental farm placement differs from fresh Generate")
 	}
-	fx, fz := BuildingCellCenter(st.Cells[0])
+	fx, fz := build.BuildingCellCenter(st.Cells[0])
 	px := int((fx + WorldHalf) / WorldSize * float32(AlbedoSize))
 	pz := int((fz + WorldHalf) / WorldSize * float32(AlbedoSize))
 	i := (pz*AlbedoSize + px) * 4
@@ -653,8 +654,8 @@ func TestPlaceFarmIncremental(t *testing.T) {
 	// Natural trees/bushes/rocks no longer block farmland; water and cottages do.
 	farmableTree := false
 	for _, tr := range base.Trees {
-		c := BuildingCellAt(tr.Pos.X, tr.Pos.Z)
-		x, z := BuildingCellCenter(c)
+		c := build.BuildingCellAt(tr.Pos.X, tr.Pos.Z)
+		x, z := build.BuildingCellCenter(c)
 		if base.cellDry(c) && base.SampleGrid(base.Slope, x, z) <= 1.25 {
 			if !base.CellFarmable(c) {
 				t.Fatalf("dry tree cell %+v should be farmable", c)
@@ -666,12 +667,12 @@ func TestPlaceFarmIncremental(t *testing.T) {
 	if !farmableTree {
 		t.Fatal("no dry tree cell found to test farmable natural ground")
 	}
-	if wet, ok := findWetCell(m); ok && m.CellPlaceable(wet, StructureFarm) {
+	if wet, ok := findWetCell(m); ok && m.CellPlaceable(wet, build.StructureFarm) {
 		t.Fatalf("wet cell %+v reported farmable", wet)
 	}
 	bSite := findCottageSite(t, base)
 	if st, _, ok := base.PlaceStructure(bSite); ok {
-		if site, ok := NewStructureSite(StructureFarm, []GridCell{st.Cells[0], st.Cells[1]}); ok && base.CanPlaceStructure(site) {
+		if site, ok := build.NewStructureSite(build.StructureFarm, []build.GridCell{st.Cells[0], st.Cells[1]}); ok && base.CanPlaceStructure(site) {
 			t.Fatal("farm over a cottage was accepted")
 		}
 	}

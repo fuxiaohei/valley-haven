@@ -6,7 +6,8 @@ import (
 	"slices"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/build"
+	"valleyhaven/internal/geom"
 	"valleyhaven/internal/ui"
 )
 
@@ -16,7 +17,7 @@ func (a *valleyApp) bumpPlace() {
 	}
 }
 
-func (a *valleyApp) togglePlaceTool(kind mapgen.StructureKind) {
+func (a *valleyApp) togglePlaceTool(kind build.StructureKind) {
 	if a.placeActive && a.placeKind == kind {
 		a.cancelPlaceTool()
 		return
@@ -51,7 +52,7 @@ func (a *valleyApp) cancelPlacementSelection() {
 	a.bumpPlace()
 }
 
-func (a *valleyApp) isToolSelected(kind mapgen.StructureKind) func() bool {
+func (a *valleyApp) isToolSelected(kind build.StructureKind) func() bool {
 	return func() bool {
 		if a.placeTick != nil {
 			_ = a.placeTick.Get()
@@ -67,37 +68,14 @@ func (a *valleyApp) viewAspect() float32 {
 	return a.viewW / a.viewH
 }
 
-func (a *valleyApp) groundAt(pos core.Point) (mapgen.Vec3, bool) {
+func (a *valleyApp) groundAt(pos core.Point) (geom.Vec3, bool) {
 	if a.mapData == nil || a.viewW <= 0 || a.viewH <= 0 {
-		return mapgen.Vec3{}, false
+		return geom.Vec3{}, false
 	}
 	return a.cam.GroundPoint(float32(pos.X), float32(pos.Y), a.viewW, a.viewH, a.viewAspect(), a.mapData)
 }
 
-// Stamps slide by a single module so even a fast diagonal stroke overlaps
-// its previous stamp. Cottages and farms center a 2×2 brush on the nearest
-// grid intersection; roads paint only the 1×1 cell under the pointer.
-func brushCells(c mapgen.GridCell) [4]mapgen.GridCell {
-	return [4]mapgen.GridCell{c, {X: c.X + 1, Z: c.Z}, {X: c.X, Z: c.Z + 1}, {X: c.X + 1, Z: c.Z + 1}}
-}
-
-func stampCells(kind mapgen.StructureKind, c mapgen.GridCell) []mapgen.GridCell {
-	if kind == mapgen.StructureRoad {
-		return []mapgen.GridCell{c}
-	}
-	cells := brushCells(c)
-	return cells[:]
-}
-
-func placementCell(kind mapgen.StructureKind, x, z float32) mapgen.GridCell {
-	if kind == mapgen.StructureRoad {
-		return mapgen.BuildingCellAt(x, z)
-	}
-	half := mapgen.BuildingModule / 2
-	return mapgen.BuildingCellAt(x-half, z-half)
-}
-
-func (a *valleyApp) cellBlocked(c mapgen.GridCell) bool {
+func (a *valleyApp) cellBlocked(c build.GridCell) bool {
 	if a.mapData == nil {
 		return true
 	}
@@ -120,13 +98,13 @@ func (a *valleyApp) updatePlaceHover(pos core.Point) {
 		}
 		return
 	}
-	c := placementCell(a.placeKind, p.X, p.Z)
+	c := build.PlacementCell(a.placeKind, p.X, p.Z)
 	if a.hoverCellActive && c == a.hoverCell && a.placeCheckRev == a.mapRev {
 		return
 	}
 	a.hoverCellActive, a.hoverCell = true, c
-	cells := stampCells(a.placeKind, c)
-	a.brushPoly = mapgen.StructurePolygonForCells(cells, a.placeKind.DefaultBoundary())
+	cells := build.StampCells(a.placeKind, c)
+	a.brushPoly = build.StructurePolygonForCells(cells, a.placeKind.DefaultBoundary())
 	a.hoverCellBlocked = false
 	for _, v := range cells {
 		if a.cellBlocked(v) {
@@ -140,107 +118,25 @@ func (a *valleyApp) updatePlaceHover(pos core.Point) {
 	a.bumpPlace()
 }
 
-// rasterRoadLine turns a diagonal Bresenham step into a 4-connected stair of
-// 1×1 road cells; roads do not have a 2×2 stamp to hide corner gaps.
-func rasterRoadLine(a, b mapgen.GridCell) []mapgen.GridCell {
-	line := rasterCellLine(a, b)
-	if len(line) < 2 {
-		return line
-	}
-	out := make([]mapgen.GridCell, 0, len(line)*2)
-	out = append(out, line[0])
-	for _, c := range line[1:] {
-		prev := out[len(out)-1]
-		if prev.X != c.X && prev.Z != c.Z {
-			out = append(out, mapgen.GridCell{X: c.X, Z: prev.Z})
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-// Bresenham with overlapping 2×2 stamps, including both endpoints.
-func rasterCellLine(a, b mapgen.GridCell) []mapgen.GridCell {
-	dx, dz := b.X-a.X, b.Z-a.Z
-	sx, sz := 1, 1
-	if dx < 0 {
-		sx, dx = -1, -dx
-	}
-	if dz < 0 {
-		sz, dz = -1, -dz
-	}
-	var out []mapgen.GridCell
-	err := dx - dz
-	for {
-		out = append(out, a)
-		if a == b {
-			return out
-		}
-		e2 := err * 2
-		if e2 > -dz {
-			err -= dz
-			a.X += sx
-		}
-		if e2 < dx {
-			err += dx
-			a.Z += sz
-		}
-	}
-}
-
-// Flood only the outside. Closing a loop selects its interior, including any
-// obstacles there; open notches in L/U-shaped strokes remain unselected.
-func fillEnclosed(cells map[mapgen.GridCell]struct{}, start mapgen.GridCell) {
-	x0, x1, z0, z1 := start.X, start.X, start.Z, start.Z
-	for c := range cells {
-		x0 = min(x0, c.X-1)
-		x1 = max(x1, c.X+1)
-		z0 = min(z0, c.Z-1)
-		z1 = max(z1, c.Z+1)
-	}
-	corner := mapgen.GridCell{X: x0, Z: z0}
-	queue := []mapgen.GridCell{corner}
-	outside := map[mapgen.GridCell]bool{corner: true}
-	for i := 0; i < len(queue); i++ {
-		c := queue[i]
-		for _, d := range [...]mapgen.GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
-			p := mapgen.GridCell{X: c.X + d.X, Z: c.Z + d.Z}
-			if _, in := cells[p]; in || p.X < x0 || p.X > x1 || p.Z < z0 || p.Z > z1 || outside[p] {
-				continue
-			}
-			outside[p] = true
-			queue = append(queue, p)
-		}
-	}
-	for z := z0 + 1; z < z1; z++ {
-		for x := x0 + 1; x < x1; x++ {
-			c := mapgen.GridCell{X: x, Z: z}
-			if !outside[c] {
-				cells[c] = struct{}{}
-			}
-		}
-	}
-}
-
-func (a *valleyApp) startPaint(c mapgen.GridCell) {
+func (a *valleyApp) startPaint(c build.GridCell) {
 	a.paintActive = true
-	a.paintCells = make(map[mapgen.GridCell]struct{})
+	a.paintCells = make(map[build.GridCell]struct{})
 	a.paintLastCell = c
 	a.placeError = ""
 	a.paintToCell(c)
 }
 
-func (a *valleyApp) paintToCell(cell mapgen.GridCell) {
+func (a *valleyApp) paintToCell(cell build.GridCell) {
 	if !a.paintActive || a.placeError != "" {
 		return
 	}
 	before := len(a.paintCells)
-	line := rasterCellLine(a.paintLastCell, cell)
-	if a.placeKind == mapgen.StructureRoad {
-		line = rasterRoadLine(a.paintLastCell, cell)
+	line := build.RasterLine(a.paintLastCell, cell)
+	if a.placeKind == build.StructureRoad {
+		line = build.RasterRoadLine(a.paintLastCell, cell)
 	}
 	for _, c := range line {
-		for _, v := range stampCells(a.placeKind, c) {
+		for _, v := range build.StampCells(a.placeKind, c) {
 			a.paintCells[v] = struct{}{}
 		}
 		if len(a.paintCells) > a.placeKind.MaxCells() {
@@ -251,20 +147,20 @@ func (a *valleyApp) paintToCell(cell mapgen.GridCell) {
 		a.paintLastCell = cell
 		return
 	}
-	if a.placeKind != mapgen.StructureRoad {
-		fillEnclosed(a.paintCells, a.paintLastCell)
+	if a.placeKind != build.StructureRoad {
+		build.FillEnclosed(a.paintCells, a.paintLastCell)
 	}
 	a.paintLastCell = cell
 	if len(a.paintCells) > a.placeKind.MaxCells() {
 		a.placeError = a.t("hint.placeTooLarge")
 	}
-	a.paintBlocked = make(map[mapgen.GridCell]bool)
+	a.paintBlocked = make(map[build.GridCell]bool)
 	for c := range a.paintCells {
 		if a.cellBlocked(c) {
 			a.paintBlocked[c] = true
 		}
 	}
-	a.paintPoly = mapgen.StructurePolygonForCells(slices.Collect(maps.Keys(a.paintCells)), a.placeKind.DefaultBoundary())
+	a.paintPoly = build.StructurePolygonForCells(slices.Collect(maps.Keys(a.paintCells)), a.placeKind.DefaultBoundary())
 	a.bumpPlace()
 }
 
@@ -281,12 +177,12 @@ func (a *valleyApp) finishPaint() {
 	if a.placeError != "" {
 		return
 	}
-	site, ok := mapgen.NewStructureSite(a.placeKind, cells)
+	site, ok := build.NewStructureSite(a.placeKind, cells)
 	if !ok || !a.placeStructureSite(site) {
 		switch a.placeKind {
-		case mapgen.StructureFarm:
+		case build.StructureFarm:
 			a.placeError = a.t("hint.placeFarmBlocked")
-		case mapgen.StructureRoad:
+		case build.StructureRoad:
 			a.placeError = a.t("hint.placeRoadBlocked")
 		default:
 			a.placeError = a.t("hint.placeBuildingBlocked")
@@ -298,7 +194,7 @@ func (a *valleyApp) finishPaint() {
 
 // Keep the immutable snapshot and live overlay in sync without regenerating
 // the map, moving natural props or uploading unaffected ground tiles.
-func (a *valleyApp) placeStructureSite(site mapgen.StructureSite) bool {
+func (a *valleyApp) placeStructureSite(site build.StructureSite) bool {
 	if a.mapData == nil {
 		return false
 	}
@@ -329,9 +225,9 @@ func (a *valleyApp) placementHint() core.Node {
 		}
 		key, title := "hint.placeBuilding", "button.build"
 		switch a.placeKind {
-		case mapgen.StructureFarm:
+		case build.StructureFarm:
 			key, title = "hint.placeFarm", "button.farm"
-		case mapgen.StructureRoad:
+		case build.StructureRoad:
 			key, title = "hint.placeRoad", "button.road"
 		}
 		text := a.t(title) + "  ·  " + a.t(key)

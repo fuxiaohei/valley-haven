@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"testing"
+	"valleyhaven/internal/build"
 )
 
 func digestMap(m *Map) [32]byte {
@@ -336,11 +337,11 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 		t.Fatal("valley relief does not invalidate geometry/surface/prop keys")
 	}
 
-	// Cottage yards change natural props inside their fence, so adding sites
+	// build.Cottage yards change natural props inside their fence, so adding sites
 	// must invalidate prop caching and regenerate clean yards at full quality.
 	bSite := findCottageSite(t, base)
 	pSite := p1
-	pSite.Sites = (&Sites{}).WithStructure(bSite)
+	pSite.Sites = (&build.Sites{}).WithStructure(bSite)
 	withYard := Generate(pSite)
 	if pSite.PropKey() == p1.PropKey() {
 		t.Fatal("cottage yard site did not change PropKey")
@@ -357,7 +358,7 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 	}
 	fSite := findFarmSite(t, base)
 	pFarmSite := p1
-	pFarmSite.Sites = (&Sites{}).WithStructure(fSite)
+	pFarmSite.Sites = (&build.Sites{}).WithStructure(fSite)
 	if pFarmSite.PropKey() == p1.PropKey() {
 		t.Fatal("farm site did not change PropKey")
 	}
@@ -368,7 +369,7 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 	}
 	roadSite := findRoadSite(t, base)
 	pRoadSite := p1
-	pRoadSite.Sites = (&Sites{}).WithStructure(roadSite)
+	pRoadSite.Sites = (&build.Sites{}).WithStructure(roadSite)
 	if pRoadSite.PropKey() == p1.PropKey() {
 		t.Fatal("road site did not change PropKey")
 	}

@@ -14,18 +14,18 @@ type Pass struct {
 func (p Pass) point(distance float32) Vec2 {
 	sway := float32(math.Sin(float64(distance)*0.19+float64(p.phase)))*4.5 + float32(math.Sin(float64(distance)*0.34))*1.65
 	sway *= smoothstep(0, 9, distance)
-	return Vec2{p.Exit.X - distance*p.outward.X - sway*p.outward.Z, p.Exit.Z - distance*p.outward.Z + sway*p.outward.X}
+	return Vec2{X: p.Exit.X - distance*p.outward.X - sway*p.outward.Z, Z: p.Exit.Z - distance*p.outward.Z + sway*p.outward.X}
 }
 
 func (m *Map) buildPasses(streamDir Vec2) {
 	r := newRNG(m.Params.Seed ^ 0xae08)
-	for _, axis := range [...]Vec2{{1, 0}, {0, 1}, {-1, 0}, {0, -1}} {
+	for _, axis := range [...]Vec2{{X: 1, Z: 0}, {X: 0, Z: 1}, {X: -1, Z: 0}, {X: 0, Z: -1}} {
 		// Keep the headwaters on a high shoulder, away from pass cuts.
 		if axis.X*streamDir.X+axis.Z*streamDir.Z > 0.68 {
 			continue
 		}
 		offset := r.rangeFloat(-0.38, 0.38) * WorldHalf
-		p := Pass{Exit: Vec2{axis.X*WorldHalf - axis.Z*offset, axis.Z*WorldHalf + axis.X*offset}, outward: axis, phase: r.rangeFloat(0, 2*math.Pi)}
+		p := Pass{Exit: Vec2{X: axis.X*WorldHalf - axis.Z*offset, Z: axis.Z*WorldHalf + axis.X*offset}, outward: axis, phase: r.rangeFloat(0, 2*math.Pi)}
 		m.Passes = append(m.Passes, p)
 	}
 	// Choose distinct exits before carving saddles. Trimming
@@ -113,7 +113,7 @@ func (m *Map) dressUplands() {
 		if y < m.WaterAt(x, z)-0.05 {
 			return
 		}
-		m.Rocks = append(m.Rocks, Rock{Pos: Vec3{x, y, z}, Scale: scale, RotY: r.float() * 2 * math.Pi, Variant: uint8(variant), Color: pickColor(&r, 0xb1ada2, 0x9a998c, 0xc6bca5, 0x97988f)})
+		m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: x, Y: y, Z: z}, Scale: scale, RotY: r.float() * 2 * math.Pi, Variant: uint8(variant), Color: pickColor(&r, 0xb1ada2, 0x9a998c, 0xc6bca5, 0x97988f)})
 	}
 	// A broken outcrop behind the spring and smaller flanking boulders.
 	stream := m.River

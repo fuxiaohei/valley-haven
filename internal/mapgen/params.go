@@ -1,6 +1,10 @@
 package mapgen
 
-import "math"
+import (
+	"math"
+
+	"valleyhaven/internal/build"
+)
 
 func keyMix(h, v uint64) uint64 {
 	h ^= v
@@ -34,9 +38,9 @@ func (p Params) SurfaceKey() uint64 {
 // fenced cottage yards and farms that clear natural props inside their polygons.
 func (p Params) PropKey() uint64 {
 	h := keyFloat(p.SurfaceKey(), p.ForestDensity)
-	h = hashStructureSites(h, StructureCottage, p.Sites)
-	h = hashStructureSites(h, StructureFarm, p.Sites)
-	return hashStructureSites(h, StructureRoad, p.Sites)
+	h = build.HashStructureSites(h, build.StructureCottage, p.Sites)
+	h = build.HashStructureSites(h, build.StructureFarm, p.Sites)
+	return build.HashStructureSites(h, build.StructureRoad, p.Sites)
 }
 
 // Map dimensions. GridResolution is the number of height cells per side, so
@@ -82,7 +86,7 @@ type Params struct {
 	// Sites are player-drawn buildings and farms layered on the generated
 	// terrain. Immutable snapshots keep Params comparable while background
 	// jobs read their own copy.
-	Sites *Sites `json:"-"`
+	Sites *build.Sites `json:"-"`
 }
 
 // DefaultParams returns the tuned valley settings used on first launch.

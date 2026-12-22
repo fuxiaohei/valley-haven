@@ -17,7 +17,7 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 - 初始化：`game new` starter 模板，固定 `nsgo` / `nsgo-game` `v0.7.0`；保留模板的设置 / 无障碍 / 本地化基础。
 - 生成层：`internal/mapgen` 纯 Go、可确定性复现（同一个 seed 得到同一张图），负责高度场、水分 / 温度、生态分区、水系、植被与岩石布点，以及 3072×3072 地表贴图（预览 1024）与 1024×1024 水体深度图；初始地图不预生成田地与道路，农田由沙盒工具人工铺设。
-- 工程分层（2026-12-21 重构）：根目录只留 `main.go`/`project.go` 与项目配置；代码全部进 `internal/`——`mapgen`（纯生成核心）、`assets`（程序化网格/GPU 打包）、`render`（GPU 渲染器/着色器/地形网格/相机）、`ui`（纸质主题 tokens/按钮/切换/滑杆）、`app`（循环/输入/界面装配/设置/文案嵌入）。规则见 `AGENTS.md`。
+- 工程分层（2026-12-23 再分层）：根目录只留 `main.go`/`project.go` 与项目配置；代码全部进 `internal/`——`geom`（共享向量类型）、`build`（建设机制：格子/站点/结构、边界多边形、放置校验、院落布局、门朝路、笔刷栅格算法）、`mapgen`（纯自然生成核心 + 把站点写成地图叠加层/重绘地表）、`mesh`（网格底层打包与颜色/RNG）、`assets`（自然素材网格）、`buildmesh`（建筑/院落网格）、`environment`（日夜与季节光照、时钟）、`render`（GPU 渲染器/着色器/地形网格/相机）、`ui`（纸质主题 tokens/按钮/切换/滑杆）、`app`（循环/输入/界面装配/设置/文案嵌入）。规则见 `AGENTS.md`。
 - 渲染层：NSGo `gpu.View` + 自定义 WGSL 管线。
   - 地形：高度场生成 192×192 网格，`render3d.Mesh` + 贴图，光照/雾在 `terrainWGSL` 内完成。
   - 水面：水平面 + 深度/岸线贴图，`waterWGSL` 绘制青绿→青蓝→深蓝渐变、浅水波光、细岸线泡沫与稀疏闪光。
@@ -90,6 +90,13 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 - 全部运行时素材为程序化生成，未接入外部 GLB 素材管线。
 
 ## 进度记录
+
+- 2026-12-23：按职责拆分过度集中的包，保持行为与确定性输出不变：
+  - 新增 `internal/build`：从 `mapgen` 迁出建设领域模型与规则（`GridCell`、`StructureKind/Site/Sites/Structure`、`Cottage`、`BoundaryOptions`、边界多边形平滑/RDP、`World` 放置校验、`ResolveStructure`、院落布局与门朝路规则、站点/边界哈希）；从 `app` 迁出笔刷/栅格/闭合填充算法（`BrushCells`/`StampCells`/`PlacementCell`/`RasterLine`/`RasterRoadLine`/`FillEnclosed`）。`mapgen` 仅保留地图生成与叠加层写入（清理自然物、麦田/土路绘制、`Map.PlaceStructure`/`StructureKey`）。
+  - 新增 `internal/geom` 共享 `Vec2/Vec3`；`internal/mapgen` 保留类型别名兼容现有调用；`Params.Sites` / `Map.Structures` 改用 `build` 类型。
+  - 新增 `internal/environment`：`render/lighting.go` 迁出为独立时间/季节光照与时钟模块；`renderer.go` 按设备管线、地图资源上传、绘制/转场拆成 `renderer.go`/`resources.go`/`draw.go`。
+  - `assets` 再分层：`internal/mesh` 提供网格打包/线性色/RNG/`AppendLimb` 等公共能力；`internal/assets` 只保留自然素材，建筑、茅草、围栏、院落细节移入 `internal/buildmesh`。
+  - `app/app.go` 按生成 worker、时间季节、参数种子、主循环、视图、输入拆成 `generation.go`/`time.go`/`params.go`/`loop.go`/`view.go`/`input.go`；测试随包迁移/更新（新增 `build` 院落布局与长边弯曲测试），同步更新 `README.md`、`AGENTS.md`。`nsgo check`/`game check`/`game project check` 与全集测试通过。
 
 - 2026-12-22：新增「地形起伏」参数（`Params.ValleyRelief`，滑杆 `0.2–1.6×`，默认 `1.0×`），控制谷底小山头、小山坡与阶地状短崖的**数量**而非整体抬升：
   - `ridges.go:valleyLandform` 以 `fbm(u*8.5, v*8.5)` 候选场 + 随起伏倍率下移的阈值决定覆盖范围；两次阈值 `smoothstep` 形成低/高两级平顶台地，1–2 格宽的边缘由坡度着色画成浅灰断崖，台顶仍是草地/树林。

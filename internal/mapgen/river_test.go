@@ -93,7 +93,7 @@ func TestMountainStreamsAndPasses(t *testing.T) {
 				c := r.Point(s)
 				for k := -30; k <= 30; k++ {
 					off := float32(k) * 0.1
-					pt := Vec2{c.X + off*r.Direction.Z, c.Z - off*r.Direction.X}
+					pt := Vec2{X: c.X + off*r.Direction.Z, Z: c.Z - off*r.Direction.X}
 					if surfaceSample(m.Heights, pt) < surfaceSample(m.WaterSurface, pt) {
 						width += 0.1
 					}

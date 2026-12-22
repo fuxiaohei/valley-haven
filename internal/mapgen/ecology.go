@@ -152,7 +152,7 @@ func (m *Map) placeGroundCover(p Params) {
 				if y < m.WaterAt(px, pz)+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 {
 					continue
 				}
-				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{px, y, pz}, Scale: scale * r.rangeFloat(0.64, 1.26), RotY: r.rangeFloat(0, 2*math.Pi), Kind: kind, Color: color})
+				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: scale * r.rangeFloat(0.64, 1.26), RotY: r.rangeFloat(0, 2*math.Pi), Kind: kind, Color: color})
 			}
 		}
 	}
@@ -195,9 +195,9 @@ func (m *Map) dressBanks() {
 				if high {
 					s *= 1.4
 				}
-				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{px, y, pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0xb8b3a1, 0x9e9d90, 0xd6c7ae)})
+				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0xb8b3a1, 0x9e9d90, 0xd6c7ae)})
 			} else {
-				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{px, y, pz}, Scale: r.rangeFloat(1.15, 2.3), RotY: angle, Color: pickColor(&r, reeds...)})
+				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: r.rangeFloat(1.15, 2.3), RotY: angle, Color: pickColor(&r, reeds...)})
 			}
 		}
 	}

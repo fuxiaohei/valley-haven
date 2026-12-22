@@ -5,6 +5,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
+	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
 )
 
@@ -152,9 +153,9 @@ func (c *Camera) Frame(aspect, viewW, viewH float32) *scene3d.Camera {
 // of m. screenX,screenY are view-space logical points; viewW,viewH are the
 // logical view size and aspect its width/height ratio. It returns false when
 // the ray misses the map.
-func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *mapgen.Map) (mapgen.Vec3, bool) {
+func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *mapgen.Map) (geom.Vec3, bool) {
 	if m == nil || viewW <= 0 || viewH <= 0 {
-		return mapgen.Vec3{}, false
+		return geom.Vec3{}, false
 	}
 	if aspect <= 0 {
 		aspect = viewW / viewH
@@ -181,7 +182,7 @@ func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *
 			gap := p.Y - surface(p.X, p.Z)
 			if gap <= 0 {
 				if !havePrev {
-					return mapgen.Vec3{X: p.X, Y: surface(p.X, p.Z), Z: p.Z}, true
+					return geom.Vec3{X: p.X, Y: surface(p.X, p.Z), Z: p.Z}, true
 				}
 				lo, hi := prevT, t
 				for i := 0; i < 14; i++ {
@@ -195,7 +196,7 @@ func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *
 					}
 				}
 				hit := origin.Add(dir.Scale((lo + hi) * 0.5))
-				return mapgen.Vec3{X: hit.X, Y: surface(hit.X, hit.Z), Z: hit.Z}, true
+				return geom.Vec3{X: hit.X, Y: surface(hit.X, hit.Z), Z: hit.Z}, true
 			}
 			prevT = t
 			havePrev = true
@@ -203,7 +204,7 @@ func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *
 			havePrev = false
 		}
 	}
-	return mapgen.Vec3{}, false
+	return geom.Vec3{}, false
 }
 
 // groundBasis returns the camera's screen-right and screen-up (away from the

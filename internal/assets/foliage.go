@@ -2,6 +2,7 @@ package assets
 
 import (
 	"math"
+	"valleyhaven/internal/mesh"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
@@ -13,14 +14,14 @@ func radial(a float32) math3d.Vec3 {
 // A spray is a continuous umbrella of foliage. Each sector has a broad shoulder
 // and a scalloped overhang. Only the perimeter needs the extra vertices: the
 // interior shares a smooth, much coarser dome. Pines have longer, split tips.
-func spray(m *PropMesh, rng *mapgenRand, center math3d.Vec3, radius, height, light float32, sectors int, pine bool) {
+func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height, light float32, sectors int, pine bool) {
 	up := math3d.Vec3Up()
-	phase := rng.rangeFloat(0, 2*math.Pi)
-	lean := radial(phase).Scale(radius * rng.rangeFloat(0.04, 0.20))
+	phase := rng.Range(0, 2*math.Pi)
+	lean := radial(phase).Scale(radius * rng.Range(0.04, 0.20))
 	vertex := func(p, n math3d.Vec3, brightness float32) uint32 {
 		shade := brightness * light
 		col := math3d.Vec4{X: shade * (0.79 + 0.23*brightness), Y: shade, Z: shade * (1.18 - 0.22*brightness), W: 1}
-		m.Vertices = append(m.Vertices, PropVertex{Pos: center.Add(p), Normal: n.Norm(), Color: col})
+		m.Vertices = append(m.Vertices, mesh.PropVertex{Pos: center.Add(p), Normal: n.Norm(), Color: col})
 		return uint32(len(m.Vertices) - 1)
 	}
 	top := vertex(up.Scale(height).Add(lean), up, 1.13)
@@ -33,16 +34,16 @@ func spray(m *PropMesh, rng *mapgenRand, center math3d.Vec3, radius, height, lig
 	for i := 0; i < sectors; i++ {
 		a := phase + 2*math.Pi*float32(i)/float32(sectors)
 		dir := radial(a)
-		size := rng.rangeFloat(0.86, 1.13)
-		rise := rng.rangeFloat(-0.125, 0.125)
-		shade := rng.rangeFloat(0.91, 1.06)
+		size := rng.Range(0.86, 1.13)
+		rise := rng.Range(-0.125, 0.125)
+		shade := rng.Range(0.91, 1.06)
 		p := dir.Scale(shoulder * size * radius).Add(lean.Scale(0.55))
 		p.Y = height * (0.56 + rise*0.67)
 		vertex(p, dir.Scale(0.86).Add(up), shade*0.96)
 		for j := 0; j < teeth; j++ {
 			d := radial(a + (float32(j)-3)*2*math.Pi/float32(teeth*sectors))
 			// The small notches break up the silhouette without alpha cards.
-			tip := [...]float32{0, 0.84, 0.46, 1, 0.39, 0.75}[j] + rng.rangeFloat(-0.16, 0.16)
+			tip := [...]float32{0, 0.84, 0.46, 1, 0.39, 0.75}[j] + rng.Range(-0.16, 0.16)
 			extent, drop := float32(0.145), float32(0.142)
 			if pine {
 				extent, drop = 0.32, 0.36
@@ -75,34 +76,34 @@ func spray(m *PropMesh, rng *mapgenRand, center math3d.Vec3, radius, height, lig
 
 // BroadleafVariants mixes spreading oaks, slender trees and low, asymmetric
 // crowns. Staggered forks carry their own side canopies below the sunlit top.
-func BroadleafVariants() []*PropMesh {
-	wood := HexLinear(0x94613b)
-	var out []*PropMesh
+func BroadleafVariants() []*mesh.PropMesh {
+	wood := mesh.HexLinear(0x94613b)
+	var out []*mesh.PropMesh
 	for i, spec := range []struct {
 		height, width float32
 		forks, tiers  int
 	}{
 		{8.2, 2.35, 3, 3}, {9.2, 2.05, 3, 3}, {7.4, 2.55, 4, 2}, {8.6, 2.2, 3, 2},
 	} {
-		m := &PropMesh{}
-		rng := mapgenRand{state: uint64(117 + i*319)}
+		m := &mesh.PropMesh{}
+		rng := mesh.Rand{State: uint64(117 + i*319)}
 		h, w := spec.height, spec.width
 		fork := math3d.Vec3{Y: h * 0.34}
 		appendTrunk(m, 0.265, 0.16, -0.19, fork.Y+0.1, 8, wood)
 		peak := radial(float32(i) * 1.8).Scale(0.21 * w)
 		peak.Y = h * 0.69
-		appendLimb(m, fork, peak, 0.18, 0.085, 7, wood)
+		mesh.AppendLimb(m, fork, peak, 0.18, 0.085, 7, wood)
 		for j := 0; j < spec.forks; j++ {
-			d := radial(2*math.Pi*float32(j)/float32(spec.forks) + rng.rangeFloat(-0.32, 0.32))
-			branch := d.Scale(w * rng.rangeFloat(0.54, 0.76))
-			branch.Y = h * rng.rangeFloat(0.46, 0.65)
-			appendLimb(m, fork, branch, 0.13, 0.058, 5, wood)
-			spray(m, &rng, branch, w*rng.rangeFloat(0.54, 0.71), h*0.16, 0.82, 7, false)
+			d := radial(2*math.Pi*float32(j)/float32(spec.forks) + rng.Range(-0.32, 0.32))
+			branch := d.Scale(w * rng.Range(0.54, 0.76))
+			branch.Y = h * rng.Range(0.46, 0.65)
+			mesh.AppendLimb(m, fork, branch, 0.13, 0.058, 5, wood)
+			spray(m, &rng, branch, w*rng.Range(0.54, 0.71), h*0.16, 0.82, 7, false)
 		}
 		for j := 0; j < spec.tiers; j++ {
 			t := float32(j) / float32(spec.tiers-1)
 			center := peak.Add(radial(float32(i+j) * 2.4).Scale(w * 0.16))
-			center.Y = h*(0.63+0.265*t) + rng.rangeFloat(-0.062, 0.062)
+			center.Y = h*(0.63+0.265*t) + rng.Range(-0.062, 0.062)
 			radius, height := w*(1-0.41*t), h*(0.174-0.069*t)
 			if spec.tiers == 2 {
 				// A low spreading crown with two offset, overlapping lobes.
@@ -117,12 +118,12 @@ func BroadleafVariants() []*PropMesh {
 	return out
 }
 
-func ConiferVariants() []*PropMesh {
-	var out []*PropMesh
+func ConiferVariants() []*mesh.PropMesh {
+	var out []*mesh.PropMesh
 	for i, h := range []float32{9.8, 11.2} {
-		m := &PropMesh{}
-		rng := mapgenRand{state: uint64(9101 + i)}
-		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, HexLinear(0x895939))
+		m := &mesh.PropMesh{}
+		rng := mesh.Rand{State: uint64(9101 + i)}
+		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, mesh.HexLinear(0x895939))
 		for j := 0; j < 5; j++ {
 			t := float32(j) / 4
 			y := h * (0.36 + 0.455*t)
@@ -134,15 +135,15 @@ func ConiferVariants() []*PropMesh {
 	return out
 }
 
-func BushVariants() []*PropMesh {
-	var out []*PropMesh
+func BushVariants() []*mesh.PropMesh {
+	var out []*mesh.PropMesh
 	for i := 0; i < 2; i++ {
-		m := &PropMesh{}
-		rng := mapgenRand{state: uint64(7701 + i)}
+		m := &mesh.PropMesh{}
+		rng := mesh.Rand{State: uint64(7701 + i)}
 		for j := 0; j < 3; j++ {
 			p := radial(float32(j) * 2.1).Scale(0.32)
 			p.Y = 0.19
-			spray(m, &rng, p, rng.rangeFloat(0.42, 0.65), rng.rangeFloat(0.41, 0.75), 0.83, 6, false)
+			spray(m, &rng, p, rng.Range(0.42, 0.65), rng.Range(0.41, 0.75), 0.83, 6, false)
 		}
 		spray(m, &rng, math3d.Vec3{Y: 0.56}, 0.57, 0.47+float32(i)*0.24, 1.1, 8, false)
 		out = append(out, m)

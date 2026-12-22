@@ -1,7 +1,8 @@
-package assets
+package buildmesh
 
 import (
 	"math"
+	"valleyhaven/internal/mesh"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
@@ -22,7 +23,7 @@ func roofNormal(side float32) math3d.Vec3 {
 }
 
 func (b *structureBuilder) thatch(seed uint64) {
-	straw := shadeLin(HexLinear(0xfacb70), 0.96+0.07*mapgenHash(seed))
+	straw := shadeLin(mesh.HexLinear(0xfacb70), 0.96+0.07*mesh.Hash(seed))
 	first := len(b.m.Vertices)
 	for _, s := range []float32{-1, 1} {
 		b.reeds(seed, s, straw)
@@ -47,7 +48,7 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 	type strand [6]math3d.Vec3
 	var prev strand
 	for i := 0; i <= count; i++ {
-		hash := func(k uint64) float32 { return mapgenHash(seed + uint64(i)*137 + k*977) }
+		hash := func(k uint64) float32 { return mesh.Hash(seed + uint64(i)*137 + k*977) }
 		u := float32(i) / count
 		if i > 0 && i < count {
 			u += 0.60 * (hash(81) - 0.5) / count
@@ -66,7 +67,7 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 			a[1+j] = p
 		}
 		// The lower corners droop and flare like deeply layered eaves.
-		corner := clamp01((abs32(x)/span - 0.70) / 0.30)
+		corner := mesh.Clamp01((mesh.Abs32(x)/span - 0.70) / 0.30)
 		corner = corner * corner * (3 - 2*corner)
 		a[4].Y -= 0.078 * corner
 		a[4].Z += side * 0.024 * corner
@@ -88,7 +89,7 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 				b.quadRaw(l, r, r.Add(shift), l.Add(shift), math3d.Vec3{Y: -1}, shadeLin(straw, 0.23))
 			}
 			// Exposed rafter tails under the two corners.
-			b.beam(math3d.Vec3{X: x * 0.81, Y: 1.455, Z: side * 0.949}, math3d.Vec3{X: x * 1.024, Y: 1.455, Z: side * 0.949}, 0.112, 0.108, HexLinear(0x99603a))
+			b.beam(math3d.Vec3{X: x * 0.81, Y: 1.455, Z: side * 0.949}, math3d.Vec3{X: x * 1.024, Y: 1.455, Z: side * 0.949}, 0.112, 0.108, mesh.HexLinear(0x99603a))
 		}
 		if i > 0 {
 			tone := 0.91 + 0.16*hash(17)
@@ -141,7 +142,7 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 						drop += 0.052 * corner * (0.45 + 0.55*hash(uint64(75+k)))
 					}
 					mid.Y -= drop
-					ext := min(1.175-abs32(mid.Z), drop*0.90)
+					ext := min(1.175-mesh.Abs32(mid.Z), drop*0.90)
 					if ext > 0 {
 						mid.Z += side * ext
 					} else {
@@ -173,9 +174,9 @@ func (b *structureBuilder) roofTufts(seed uint64, side, span float32, straw math
 	bands := [3][2]float32{{0.10, 0.29}, {0.42, 0.60}, {0.72, 0.90}}
 	n := roofNormal(side)
 	for k := 0; k < 48; k++ {
-		ha := mapgenHash(seed + uint64(k)*317 + 11)
-		hb := mapgenHash(seed + uint64(k)*491 + 29)
-		hc := mapgenHash(seed + uint64(k)*617 + 53)
+		ha := mesh.Hash(seed + uint64(k)*317 + 11)
+		hb := mesh.Hash(seed + uint64(k)*491 + 29)
+		hc := mesh.Hash(seed + uint64(k)*617 + 53)
 		band := bands[k%3]
 		x := -1.47 + 2.94*ha
 		t0 := band[0] + (band[1]-band[0])*hb
@@ -211,7 +212,7 @@ func (b *structureBuilder) roofTufts(seed uint64, side, span float32, straw math
 // A curved ridge log with continuous bark strips, circular end grain and
 // crossed cream rope lashings. The grass is attached to the roof, not terrain.
 func (b *structureBuilder) ridge(seed uint64) {
-	wood := HexLinear(0xa4653c)
+	wood := mesh.HexLinear(0xa4653c)
 	const radius = float32(0.089)
 	const end = float32(1.83)
 	center := func(x float32) math3d.Vec3 { return math3d.Vec3{X: x, Y: ridgeY(x) + 0.066} }
@@ -219,14 +220,14 @@ func (b *structureBuilder) ridge(seed uint64) {
 	for i, n := range ring {
 		m := ring[(i+1)%len(ring)]
 		a, c := n.Scale(radius), m.Scale(radius)
-		col := shadeLin(wood, 0.76+0.34*mapgenHash(seed+uint64(i)*6))
+		col := shadeLin(wood, 0.76+0.34*mesh.Hash(seed+uint64(i)*6))
 		for j := -7; j < 7; j++ {
 			p, q := center(end*float32(j)/7), center(end*float32(j+1)/7)
 			b.quadRaw(p.Add(a), q.Add(a), q.Add(c), p.Add(c), n.Add(m), col)
 		}
 		for _, s := range []float32{-1, 1} {
 			p := center(end * s)
-			b.triRaw(p, p.Add(a), p.Add(c), math3d.Vec3{X: s}, HexLinear(0x8f5835))
+			b.triRaw(p, p.Add(a), p.Add(c), math3d.Vec3{X: s}, mesh.HexLinear(0x8f5835))
 		}
 	}
 	// Concentric end-grain rings give the cut pole ends some age and weight.
@@ -246,7 +247,7 @@ func (b *structureBuilder) ridge(seed uint64) {
 			}
 		}
 	}
-	rope := HexLinear(0xf1d29a)
+	rope := mesh.HexLinear(0xf1d29a)
 	ropeFrom := len(b.m.Vertices)
 	for _, anchor := range []float32{-1.58, -0.55, 0.54, 1.57} {
 		for _, tilt := range []float32{-0.048, 0.048} {
@@ -255,14 +256,14 @@ func (b *structureBuilder) ridge(seed uint64) {
 				m := ring[(i+1)%len(ring)]
 				from := p.Add(n.Scale(0.098)).Add(math3d.Vec3{X: n.Z * tilt})
 				to := p.Add(m.Scale(0.098)).Add(math3d.Vec3{X: m.Z * tilt})
-				appendLimb(b.m, from, to, 0.0125, 0.0125, 6, rope)
+				mesh.AppendLimb(b.m, from, to, 0.0125, 0.0125, 6, rope)
 			}
 			// Short tucked-under tails keep the lashings reading as cord,
 			// not guy-wires stretched across the whole roof.
 			for _, s := range []float32{-1, 1} {
 				from := p.Add(math3d.Vec3{X: s * tilt, Z: s * 0.098})
 				to := roofPoint(anchor+s*tilt*0.8, 0.082, s).Add(roofNormal(s).Scale(0.030))
-				appendLimb(b.m, from, to, 0.012, 0.009, 6, rope)
+				mesh.AppendLimb(b.m, from, to, 0.012, 0.009, 6, rope)
 			}
 		}
 	}
@@ -274,14 +275,14 @@ func (b *structureBuilder) ridge(seed uint64) {
 		var lastRoot, lastEdge math3d.Vec3
 		for i := 0; i <= 116; i++ {
 			x := -1.65 + 3.30*float32(i)/116
-			v := mapgenHash(seed + uint64(i)*47)
+			v := mesh.Hash(seed + uint64(i)*47)
 			swell := 0.48 + 0.52*(0.5+0.5*float32(math.Sin(float64(x*2.8+s*0.8+float32(seed%7)*0.4))))
-			green := mixLin(HexLinear(0x748233), HexLinear(0xb7bb55), 0.28+0.64*v)
+			green := mixLin(mesh.HexLinear(0x748233), mesh.HexLinear(0xb7bb55), 0.28+0.64*v)
 			green = shadeLin(green, 0.82+0.24*swell)
 			root := math3d.Vec3{X: x, Y: ridgeY(x) + 0.018, Z: s * 0.046}
 			edge := root.Add(math3d.Vec3{Y: -0.042 - 0.100*swell*(0.62+0.38*v), Z: s * (0.045 + 0.075*swell + 0.024*v)})
 			if i > 0 {
-				lean := mapgenHash(seed+uint64(i)*97) - 0.5
+				lean := mesh.Hash(seed+uint64(i)*97) - 0.5
 				n := math3d.Vec3{Y: 1, Z: 0.68 * s}
 				first := len(b.m.Vertices)
 				b.quadRaw(lastRoot, root, edge, lastEdge, n, green)

@@ -1,0 +1,117 @@
+package app
+
+import (
+	"math"
+	"slices"
+	"time"
+
+	"github.com/nsgo-dev/nsgo-game/pkg/gameui"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+func (a *valleyApp) stepLoop(dt time.Duration) {
+	a.elapsed += dt
+	a.advanceSeasonTransition()
+	a.advanceTime(dt)
+	a.pumpGeneration()
+	if a.actions != nil {
+		a.actions.Step()
+	}
+	if a.settingsOpen.GetUntracked() {
+		if a.settingsMenu.StepGamepad(a.actions.Gamepads()) {
+			a.bumpSettings()
+		}
+		return
+	}
+	if a.firstLaunchOpen.GetUntracked() {
+		switch {
+		case a.actions.JustPressed(actionSettings):
+			if a.completeFirstLaunch() {
+				a.openSettingsTab(gameui.SettingsTabAccessibility)
+			}
+		case a.actions.JustPressed(actionRegenerate):
+			a.completeFirstLaunch()
+		}
+		return
+	}
+
+	// Raw key presses for seed editing and shortcuts that do not pass through
+	// the action map while a text field is focused.
+	keys := core.KeysDown(a.cx)
+	pressed := make([]string, 0, 4)
+	for _, k := range keys {
+		if !a.prevKeys[k] {
+			pressed = append(pressed, k)
+		}
+	}
+	nextHeld := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		nextHeld[k] = true
+	}
+	a.prevKeys = nextHeld
+
+	if a.seedFocused.GetUntracked() {
+		a.handleSeedKeys(pressed)
+	} else {
+		if a.actions.JustPressed(actionSettings) {
+			a.openSettings()
+			return
+		}
+		if a.actions.JustPressed(actionHud) {
+			a.toggleHUD()
+		}
+		if slices.Contains(pressed, "escape") {
+			if a.placeActive || a.paintActive {
+				a.cancelPlaceTool()
+			} else if a.panel.GetUntracked() != panelNone {
+				a.showPanel(panelNone)
+			}
+		}
+		if a.actions.JustPressed(actionRegenerate) {
+			a.randomizeSeed()
+		}
+		if a.actions.JustPressed(actionResetCamera) {
+			a.resetCamera()
+		}
+	}
+
+	// Continuous camera keyboard panning / rotation when not typing.
+	if !a.seedFocused.GetUntracked() {
+		dtSec := float32(dt.Seconds())
+		var dx, dy float32
+		if nextHeld["w"] || nextHeld["up"] {
+			dy++
+		}
+		if nextHeld["s"] || nextHeld["down"] {
+			dy--
+		}
+		if nextHeld["a"] || nextHeld["left"] {
+			dx--
+		}
+		if nextHeld["d"] || nextHeld["right"] {
+			dx++
+		}
+		if dx != 0 || dy != 0 {
+			const panSpeed = float32(560) // screen points per second
+			a.cam.Pan(dx*panSpeed*dtSec, dy*panSpeed*dtSec)
+		}
+		if nextHeld["q"] {
+			a.cam.Yaw -= dtSec * 1.2
+			a.cam.Clamp()
+		}
+		if nextHeld["e"] {
+			a.cam.Yaw += dtSec * 1.2
+			a.cam.Clamp()
+		}
+		if nextHeld["="] || nextHeld["+"] {
+			a.cam.ZoomScale(float32(math.Exp(float64(dtSec * keyZoomRate))))
+		}
+		if nextHeld["-"] {
+			a.cam.ZoomScale(float32(math.Exp(float64(-dtSec * keyZoomRate))))
+		}
+	}
+
+	if a.captions != nil {
+		a.captions.Update(dt)
+	}
+}

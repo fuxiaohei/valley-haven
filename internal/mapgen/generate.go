@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"valleyhaven/internal/build"
 )
 
 // TreeKind distinguishes the two tree families.
@@ -14,16 +16,6 @@ const (
 	TreeBroadleaf TreeKind = iota
 	TreeConifer
 )
-
-// Vec2 is a ground-plane point (X east, Z south).
-type Vec2 struct {
-	X, Z float32
-}
-
-// Vec3 is a point in world space (Y up).
-type Vec3 struct {
-	X, Y, Z float32
-}
 
 // Tree is one placed tree. Color is the foliage tint in sRGB 0..1; the mesh's
 // baked vertex colors carry the trunk and shading gradient.
@@ -126,7 +118,7 @@ type Map struct {
 	Rocks      []Rock
 	Bushes     []Bush
 	Tufts      []Tuft
-	Structures []Structure
+	Structures []build.Structure
 
 	Stats Stats
 }
@@ -171,6 +163,11 @@ func (m *Map) HeightAt(x, z float32) float32 {
 	a := lerp(m.Heights[i00], m.Heights[i10], tx)
 	b := lerp(m.Heights[i01], m.Heights[i11], tx)
 	return lerp(a, b, tz)
+}
+
+// SlopeAt samples the terrain slope grid at world coordinates.
+func (m *Map) SlopeAt(x, z float32) float32 {
+	return m.SampleGrid(m.Slope, x, z)
 }
 
 // SampleGrid bilinearly samples a grid field at world coordinates.
@@ -305,12 +302,12 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 	}
 	baseGeom := base.Params.GeometryKey()
 	if baseGeom != p.GeometryKey() || base.Params.Season != p.Season ||
-		hashStructureSites(0x51a7, StructureFarm, base.Params.Sites) !=
-			hashStructureSites(0x51a7, StructureFarm, p.Sites) ||
-		hashStructureSites(0x51a7, StructureCottage, base.Params.Sites) !=
-			hashStructureSites(0x51a7, StructureCottage, p.Sites) ||
-		hashStructureSites(0x51a7, StructureRoad, base.Params.Sites) !=
-			hashStructureSites(0x51a7, StructureRoad, p.Sites) {
+		build.HashStructureSites(0x51a7, build.StructureFarm, base.Params.Sites) !=
+			build.HashStructureSites(0x51a7, build.StructureFarm, p.Sites) ||
+		build.HashStructureSites(0x51a7, build.StructureCottage, base.Params.Sites) !=
+			build.HashStructureSites(0x51a7, build.StructureCottage, p.Sites) ||
+		build.HashStructureSites(0x51a7, build.StructureRoad, base.Params.Sites) !=
+			build.HashStructureSites(0x51a7, build.StructureRoad, p.Sites) {
 		return generate(p, detail, cancelled, base, onTile)
 	}
 	sameRes := base.AlbedoResolution() == detail.albedoSize() && base.WaterMapResolution() == detail.waterMapSize()
@@ -774,9 +771,9 @@ func (m *Map) placeProps(p Params, r rng) {
 func (m *Map) computeStats(start time.Time) {
 	s := Stats{
 		Duration:  time.Since(start),
-		Fields:    countStructures(m.Structures, StructureFarm),
-		Buildings: countStructures(m.Structures, StructureCottage),
-		Roads:     countStructures(m.Structures, StructureRoad),
+		Fields:    countStructures(m.Structures, build.StructureFarm),
+		Buildings: countStructures(m.Structures, build.StructureCottage),
+		Roads:     countStructures(m.Structures, build.StructureRoad),
 	}
 	s.Trees = len(m.Trees)
 	for _, t := range m.Trees {

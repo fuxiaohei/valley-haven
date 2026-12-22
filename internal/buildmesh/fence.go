@@ -1,22 +1,23 @@
-package assets
+package buildmesh
 
 import (
 	"math"
+	"valleyhaven/internal/mesh"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 
-	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/build"
 )
 
 // FenceMesh is the closed version used by fields. A yard replaces one span
 // facing the principal cottage with a cross-braced wooden gate.
-func FenceMesh(poly [][2]float32, heightAt func(float32, float32) float32) *PropMesh {
-	b := structureBuilder{&PropMesh{}}
+func FenceMesh(poly [][2]float32, heightAt func(float32, float32) float32) *mesh.PropMesh {
+	b := structureBuilder{&mesh.PropMesh{}}
 	b.fence(poly, heightAt, nil)
 	return b.m
 }
 
-func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float32) float32, huts []mapgen.Cottage) {
+func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float32) float32, huts []build.Cottage) {
 	if len(poly) < 3 || heightAt == nil {
 		return
 	}
@@ -58,21 +59,21 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 			x, z := p.X-h.Pos.X, p.Z-h.Pos.Z
 			side := x*h.Right.X + z*h.Right.Z - h.Width*frameOffset/4
 			front := z*h.Right.X - x*h.Right.Z
-			if score := front + 4*abs32(side); front > h.Depth/2 && score < best {
+			if score := front + 4*mesh.Abs32(side); front > h.Depth/2 && score < best {
 				best, gate = score, i
 			}
 		}
 	}
-	wood := HexLinear(0x985635)
+	wood := mesh.HexLinear(0x985635)
 	for i, p := range nodes {
-		tint := mapgenHash(uint64(i)*97 + 81)
+		tint := mesh.Hash(uint64(i)*97 + 81)
 		w, top := float32(0.057), p.Y+0.71+0.07*tint
 		if i == gate || (i+n-1)%n == gate {
 			w = 0.08
 			top += 0.09
 		}
 		b.box(p.X-w, p.Y-0.28, p.Z-w, p.X+w, top, p.Z+w, shadeLin(wood, 0.82+0.28*tint))
-		b.box(p.X-w, top, p.Z-w, p.X+w, top+0.042, p.Z+w, HexLinear(0xdfb675))
+		b.box(p.X-w, top, p.Z-w, p.X+w, top+0.042, p.Z+w, mesh.HexLinear(0xdfb675))
 		if i == gate {
 			b.yardGate(p, nodes[(i+1)%n])
 			continue
@@ -104,14 +105,14 @@ func (b *structureBuilder) yardGate(a, c math3d.Vec3) {
 		p.Y += h
 		return p
 	}
-	oak := HexLinear(0x90522b)
+	oak := mesh.HexLinear(0x90522b)
 	for i := 0; i < 7; i++ {
 		t := float32(i) / 7
-		b.beam(at(t+0.006, 0.40), at(t+0.137, 0.40), 0.054, 0.51, shadeLin(oak, 0.75+0.30*mapgenHash(uint64(i))))
+		b.beam(at(t+0.006, 0.40), at(t+0.137, 0.40), 0.054, 0.51, shadeLin(oak, 0.75+0.30*mesh.Hash(uint64(i))))
 	}
 	for _, h := range []float32{0.15, 0.66} {
 		b.beam(at(0, h), at(1, h), 0.097, 0.072, oak)
 	}
-	b.beam(at(0, 0.16), at(1, 0.65), 0.088, 0.06, HexLinear(0xc08a4a))
-	b.beam(at(0.8, 0.55), at(1, 0.55), 0.112, 0.049, HexLinear(0x413325))
+	b.beam(at(0, 0.16), at(1, 0.65), 0.088, 0.06, mesh.HexLinear(0xc08a4a))
+	b.beam(at(0.8, 0.55), at(1, 0.55), 0.112, 0.049, mesh.HexLinear(0x413325))
 }

@@ -1,6 +1,9 @@
-package assets
+package buildmesh
 
-import "github.com/nsgo-dev/nsgo-game/pkg/math3d"
+import (
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"valleyhaven/internal/mesh"
+)
 
 // structureBuilder accumulates flat-shaded, vertex-colored world/local
 // geometry for player-placed structures. Vertex alpha defaults to zero.
@@ -16,7 +19,7 @@ const (
 )
 
 type structureBuilder struct {
-	m *PropMesh
+	m *mesh.PropMesh
 }
 
 // tintLin scales linear RGB per channel, allowing warm highlights and cool
@@ -53,7 +56,7 @@ func (b *structureBuilder) gradeY(from, to int, low, high math3d.Vec3) {
 	rangeY := max(hi-lo, 1e-5)
 	for i := from; i < to; i++ {
 		v := &b.m.Vertices[i].Color
-		t := clamp01((b.m.Vertices[i].Pos.Y - lo) / rangeY)
+		t := mesh.Clamp01((b.m.Vertices[i].Pos.Y - lo) / rangeY)
 		k := mixLin(low, high, t)
 		v.X *= k.X
 		v.Y *= k.Y
@@ -70,7 +73,7 @@ func (b *structureBuilder) quadRaw(p0, p1, p2, p3 math3d.Vec3, n math3d.Vec3, c 
 	n = n.Norm()
 	col := math3d.Vec4{X: c.X, Y: c.Y, Z: c.Z, W: 0}
 	for _, p := range [...]math3d.Vec3{p0, p1, p2, p3} {
-		b.m.Vertices = append(b.m.Vertices, PropVertex{Pos: p, Normal: n, Color: col})
+		b.m.Vertices = append(b.m.Vertices, mesh.PropVertex{Pos: p, Normal: n, Color: col})
 	}
 	b.m.Indices = append(b.m.Indices, base, base+1, base+2, base, base+2, base+3)
 }
@@ -81,7 +84,7 @@ func (b *structureBuilder) quadGrad(p0, p1, p2, p3 math3d.Vec3, n math3d.Vec3, c
 	n = n.Norm()
 	for i, p := range [...]math3d.Vec3{p0, p1, p2, p3} {
 		c := [...]math3d.Vec3{c0, c1, c2, c3}[i]
-		b.m.Vertices = append(b.m.Vertices, PropVertex{Pos: p, Normal: n, Color: math3d.Vec4{X: c.X, Y: c.Y, Z: c.Z, W: 0}})
+		b.m.Vertices = append(b.m.Vertices, mesh.PropVertex{Pos: p, Normal: n, Color: math3d.Vec4{X: c.X, Y: c.Y, Z: c.Z, W: 0}})
 	}
 	b.m.Indices = append(b.m.Indices, base, base+1, base+2, base, base+2, base+3)
 }
@@ -91,7 +94,7 @@ func (b *structureBuilder) triRaw(p0, p1, p2, n math3d.Vec3, c math3d.Vec3) {
 	n = n.Norm()
 	col := math3d.Vec4{X: c.X, Y: c.Y, Z: c.Z, W: 0}
 	for _, p := range [...]math3d.Vec3{p0, p1, p2} {
-		b.m.Vertices = append(b.m.Vertices, PropVertex{Pos: p, Normal: n, Color: col})
+		b.m.Vertices = append(b.m.Vertices, mesh.PropVertex{Pos: p, Normal: n, Color: col})
 	}
 	b.m.Indices = append(b.m.Indices, base, base+1, base+2)
 }

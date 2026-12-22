@@ -1,17 +1,21 @@
 package mapgen
 
-import "math"
+import (
+	"math"
 
-func pointInAnyArea(x, z float32, yards []*Structure) bool {
+	"valleyhaven/internal/build"
+)
+
+func pointInAnyArea(x, z float32, yards []*build.Structure) bool {
 	for _, st := range yards {
-		if len(st.Poly) >= 3 && pointInPoly(x, z, st.Poly) {
+		if len(st.Poly) >= 3 && build.PointInPoly(x, z, st.Poly) {
 			return true
 		}
 	}
 	return false
 }
 
-func filterOutsideAreas[T any](items []T, pos func(T) Vec3, yards []*Structure) ([]T, bool) {
+func filterOutsideAreas[T any](items []T, pos func(T) Vec3, yards []*build.Structure) ([]T, bool) {
 	if len(items) == 0 || len(yards) == 0 {
 		return items, false
 	}
@@ -50,7 +54,7 @@ func keepYardTuft(t Tuft) bool {
 	return h&1 == 0
 }
 
-func filterYardWeeds(items []Tuft, yards []*Structure) ([]Tuft, bool) {
+func filterYardWeeds(items []Tuft, yards []*build.Structure) ([]Tuft, bool) {
 	if len(items) == 0 || len(yards) == 0 {
 		return items, false
 	}
@@ -76,7 +80,7 @@ func filterYardWeeds(items []Tuft, yards []*Structure) ([]Tuft, bool) {
 // cottage yards, and thins the remaining non-flower weeds to about half. Every
 // surviving prop keeps its original order, coordinates and colours; the weeds
 // that stay are still baked as normal ground-level tufts and shadows.
-func (m *Map) removeYardProps(yards []*Structure) bool {
+func (m *Map) removeYardProps(yards []*build.Structure) bool {
 	if len(yards) == 0 {
 		return false
 	}
@@ -97,16 +101,16 @@ func (m *Map) removeYardProps(yards []*Structure) bool {
 	return changed
 }
 
-func (m *Map) clearYardProps(st *Structure) bool {
-	if st == nil || st.Kind != StructureCottage || len(st.Poly) < 3 {
+func (m *Map) clearYardProps(st *build.Structure) bool {
+	if st == nil || st.Kind != build.StructureCottage || len(st.Poly) < 3 {
 		return false
 	}
-	return m.removeYardProps([]*Structure{st})
+	return m.removeYardProps([]*build.Structure{st})
 }
 
 // removeAllPropsIn clears every natural tree, bush, rock and tuft whose base
 // lies inside one of the given areas. Surviving props outside keep their order.
-func (m *Map) removeAllPropsIn(areas []*Structure) bool {
+func (m *Map) removeAllPropsIn(areas []*build.Structure) bool {
 	if len(areas) == 0 {
 		return false
 	}
@@ -129,20 +133,20 @@ func (m *Map) removeAllPropsIn(areas []*Structure) bool {
 
 // clearFarmProps removes all natural props inside one farm polygon; crops are
 // painted afterwards in place of the cleared ground cover.
-func (m *Map) clearFarmProps(st *Structure) bool {
-	if st == nil || st.Kind != StructureFarm || len(st.Poly) < 3 {
+func (m *Map) clearFarmProps(st *build.Structure) bool {
+	if st == nil || st.Kind != build.StructureFarm || len(st.Poly) < 3 {
 		return false
 	}
-	return m.removeAllPropsIn([]*Structure{st})
+	return m.removeAllPropsIn([]*build.Structure{st})
 }
 
 // clearFarmPropsAll clears every resolved farm during full generation before
 // tile signatures, shadows and albedo overlays are computed.
 func (m *Map) clearFarmPropsAll() bool {
-	var farms []*Structure
+	var farms []*build.Structure
 	for i := range m.Structures {
 		st := &m.Structures[i]
-		if st.Kind == StructureFarm && len(st.Poly) >= 3 {
+		if st.Kind == build.StructureFarm && len(st.Poly) >= 3 {
 			farms = append(farms, st)
 		}
 	}
@@ -150,19 +154,19 @@ func (m *Map) clearFarmPropsAll() bool {
 }
 
 // clearRoadProps clears every natural prop inside one road footprint.
-func (m *Map) clearRoadProps(st *Structure) bool {
-	if st == nil || st.Kind != StructureRoad || len(st.Poly) < 3 {
+func (m *Map) clearRoadProps(st *build.Structure) bool {
+	if st == nil || st.Kind != build.StructureRoad || len(st.Poly) < 3 {
 		return false
 	}
-	return m.removeAllPropsIn([]*Structure{st})
+	return m.removeAllPropsIn([]*build.Structure{st})
 }
 
 // clearRoadPropsAll clears all resolved road footprints during generation.
 func (m *Map) clearRoadPropsAll() bool {
-	var roads []*Structure
+	var roads []*build.Structure
 	for i := range m.Structures {
 		st := &m.Structures[i]
-		if st.Kind == StructureRoad && len(st.Poly) >= 3 {
+		if st.Kind == build.StructureRoad && len(st.Poly) >= 3 {
 			roads = append(roads, st)
 		}
 	}
@@ -172,10 +176,10 @@ func (m *Map) clearRoadPropsAll() bool {
 // clearYardPropsAll is called after natural placement during generation so
 // every resolved cottage yard starts clean and no tuft shadows are baked there.
 func (m *Map) clearYardPropsAll() bool {
-	var yards []*Structure
+	var yards []*build.Structure
 	for i := range m.Structures {
 		st := &m.Structures[i]
-		if st.Kind == StructureCottage && len(st.Poly) >= 3 {
+		if st.Kind == build.StructureCottage && len(st.Poly) >= 3 {
 			yards = append(yards, st)
 		}
 	}

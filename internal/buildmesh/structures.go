@@ -1,9 +1,10 @@
-package assets
+package buildmesh
 
 import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"valleyhaven/internal/mesh"
 
-	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/build"
 )
 
 // The entire cottage including its lean-to, steps and ridge pole must fit
@@ -19,7 +20,7 @@ const (
 
 // AppendYard emits world-space geometry. Each cottage has a level foundation
 // at its own elevation, while the fence follows the ground all the way around.
-func AppendYard(mesh *PropMesh, st *mapgen.Structure, heightAt func(float32, float32) float32) {
+func AppendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32) {
 	b := structureBuilder{mesh}
 	poly := make([][2]float32, len(st.Poly))
 	for i, p := range st.Poly {
@@ -50,20 +51,20 @@ func AppendYard(mesh *PropMesh, st *mapgen.Structure, heightAt func(float32, flo
 
 func (b *structureBuilder) cottage(seed uint64) {
 	first := len(b.m.Vertices)
-	oak := HexLinear(0x9f643b)
+	oak := mesh.HexLinear(0x9f643b)
 	foundation := len(b.m.Vertices)
-	b.box(-wallX, -0.86, -wallZ, wallX, sill, wallZ, HexLinear(0x7e6d5a))
+	b.box(-wallX, -0.86, -wallZ, wallX, sill, wallZ, mesh.HexLinear(0x7e6d5a))
 	b.mark(foundation, len(b.m.Vertices), matStone)
 	// Interior lining behind the plank joints. Leave a recessed vestibule
 	// rather than exposing the terrain and grass behind the open doorway.
-	inside := HexLinear(0x291b13)
+	inside := mesh.HexLinear(0x291b13)
 	b.box(-wallX+0.01, sill, -wallZ+0.01, wallX-0.01, plate, 0.605, inside)
 	for _, s := range []float32{-1, 1} {
 		b.box(0.325*s, sill, 0.50, (wallX-0.01)*s, plate, wallZ-0.01, inside)
 		x := s * wallX
 		for _, z := range []float32{-wallZ, wallZ} {
 			foot := len(b.m.Vertices)
-			b.box(x-0.112, -0.14, z-0.112, x+0.112, sill, z+0.112, HexLinear(0xc0b19a))
+			b.box(x-0.112, -0.14, z-0.112, x+0.112, sill, z+0.112, mesh.HexLinear(0xc0b19a))
 			b.gradeY(foot, len(b.m.Vertices), math3d.Vec3{X: 0.94, Y: 0.96, Z: 1.02}, math3d.Vec3{X: 1.04, Y: 1.01, Z: 0.95})
 			b.mark(foot, len(b.m.Vertices), matStone)
 			post := len(b.m.Vertices)
@@ -86,7 +87,7 @@ func (b *structureBuilder) cottage(seed uint64) {
 					f.sideDoor(seed)
 				} else {
 					trim := len(b.m.Vertices)
-					f.box(-0.74, 0.86, 0.74, 0.94, 0.046, HexLinear(0xb2794c))
+					f.box(-0.74, 0.86, 0.74, 0.94, 0.046, mesh.HexLinear(0xb2794c))
 					b.gradeY(trim, len(b.m.Vertices), math3d.Vec3{X: 1.05, Y: 1.03, Z: 0.95}, math3d.Vec3{X: 1.05, Y: 1.03, Z: 0.95})
 				}
 			case s > 0:
@@ -136,14 +137,14 @@ func (f facade) box(u0, y0, u1, y1, depth float32, col math3d.Vec3) {
 // outward faces and bevels are needed against the solid stone foundation.
 func (f facade) footing(seed uint64) {
 	n := int(f.half*4) + 1
-	palette := [...]math3d.Vec3{HexLinear(0xc8b99f), HexLinear(0xb8b4a5), HexLinear(0xc5af92)}
+	palette := [...]math3d.Vec3{mesh.HexLinear(0xc8b99f), mesh.HexLinear(0xb8b4a5), mesh.HexLinear(0xc5af92)}
 	normal := f.point(0, 0, 1).Sub(f.point(0, 0, 0))
 	first := len(f.b.m.Vertices)
 	for row := 0; row < 2; row++ {
 		step := 2 * f.half / float32(n)
 		y := float32(row) * sill / 2
 		for i := 0; i <= n; i++ {
-			v := mapgenHash(seed + uint64(i*139+row*13))
+			v := mesh.Hash(seed + uint64(i*139+row*13))
 			start := -f.half + (float32(i)-0.5*float32(row))*step
 			l, r := max(-f.half, start+0.007), min(f.half, start+step-0.007)
 			if r-l < 0.05 {
@@ -159,7 +160,7 @@ func (f facade) footing(seed uint64) {
 				top += (v - 0.5) * 0.022
 			}
 			d := 0.052 + 0.032*v
-			base := shadeLin(palette[int(v*31+float32(row)*2)%3], 0.78+0.30*mapgenHash(seed+uint64(i*29+row*101)))
+			base := shadeLin(palette[int(v*31+float32(row)*2)%3], 0.78+0.30*mesh.Hash(seed+uint64(i*29+row*101)))
 			bottomCol := tintLin(base, math3d.Vec3{X: 0.60, Y: 0.63, Z: 0.70})
 			topCol := tintLin(base, math3d.Vec3{X: 1.08, Y: 1.04, Z: 0.94})
 			corners := [4]math3d.Vec3{f.point(l, bottom, 0.012), f.point(r, bottom, 0.012), f.point(r, top, 0.012), f.point(l, top, 0.012)}
@@ -201,9 +202,9 @@ func (f facade) boards(seed uint64) {
 			continue
 		}
 		l := -f.half + float32(i)*step
-		v := mapgenHash(seed + uint64(i)*59)
-		warm := mapgenHash(seed + uint64(i)*37 + 11)
-		col := shadeLin(HexLinear(0xd9a368), 0.80+0.31*v)
+		v := mesh.Hash(seed + uint64(i)*59)
+		warm := mesh.Hash(seed + uint64(i)*37 + 11)
+		col := shadeLin(mesh.HexLinear(0xd9a368), 0.80+0.31*v)
 		if warm > 0.55 {
 			col = tintLin(col, math3d.Vec3{X: 1.045, Y: 1.0, Z: 0.91})
 		} else {
@@ -226,23 +227,23 @@ func (f facade) boards(seed uint64) {
 	}
 	if front {
 		trim := len(f.b.m.Vertices)
-		f.box(-0.42, 1.27, 0.42, plate, 0.035, HexLinear(0x77482b))
+		f.box(-0.42, 1.27, 0.42, plate, 0.035, mesh.HexLinear(0x77482b))
 		f.b.gradeY(trim, len(f.b.m.Vertices), math3d.Vec3{X: 1.04, Y: 1.02, Z: 0.96}, math3d.Vec3{X: 0.72, Y: 0.68, Z: 0.61})
 		for _, s := range []float32{-1, 1} {
-			f.box(0.34*s, sill, 1.33*s, sill+0.065, 0.04, HexLinear(0xa2693d))
+			f.box(0.34*s, sill, 1.33*s, sill+0.065, 0.04, mesh.HexLinear(0xa2693d))
 		}
 	} else {
-		f.box(-f.half, sill, f.half, sill+0.074, 0.042, HexLinear(0xa2693d))
+		f.box(-f.half, sill, f.half, sill+0.074, 0.042, mesh.HexLinear(0xa2693d))
 	}
 }
 
 func (f facade) gable(seed uint64) {
 	n := math3d.Vec3{X: f.sign}
-	peak := func(z float32) float32 { return 2.69 - 1.02*abs32(z) }
+	peak := func(z float32) float32 { return 2.69 - 1.02*mesh.Abs32(z) }
 	for i := 0; i < 12; i++ {
 		l, r := float32(i-6)*0.14, float32(i-5)*0.14
-		tone := 0.76 + 0.31*mapgenHash(seed+uint64(i)*23)
-		col := shadeLin(HexLinear(0xa56a42), tone)
+		tone := 0.76 + 0.31*mesh.Hash(seed+uint64(i)*23)
+		col := shadeLin(mesh.HexLinear(0xa56a42), tone)
 		if i%2 == 0 {
 			col = tintLin(col, math3d.Vec3{X: 1.035, Y: 1.0, Z: 0.93})
 		}
@@ -254,19 +255,19 @@ func (f facade) gable(seed uint64) {
 			bottom, bottom, top, top,
 		)
 	}
-	f.box(-0.62, 1.91, 0.62, 1.99, 0.063, HexLinear(0xa3683f))
+	f.box(-0.62, 1.91, 0.62, 1.99, 0.063, mesh.HexLinear(0xa3683f))
 	for _, s := range []float32{-1, 1} {
-		f.b.beam(f.point(0, 2.58, 0.042), f.point(0.87*s, 1.64, 0.042), 0.115, 0.115, HexLinear(0x9c603a))
+		f.b.beam(f.point(0, 2.58, 0.042), f.point(0.87*s, 1.64, 0.042), 0.115, 0.115, mesh.HexLinear(0x9c603a))
 	}
 }
 
 func (f facade) window(u float32) {
-	wood := HexLinear(0xa86b40)
-	trim := HexLinear(0xbd8050)
+	wood := mesh.HexLinear(0xa86b40)
+	trim := mesh.HexLinear(0xbd8050)
 	normal := f.point(0, 0, 1).Sub(f.point(0, 0, 0))
 	// Four deep panes. A cool sky tint at the top fades into a warm, dim
 	// interior at the sill; the glass sits behind a heavy projecting frame.
-	top, bottom := HexLinear(0x222a32), HexLinear(0x463124)
+	top, bottom := mesh.HexLinear(0x222a32), mesh.HexLinear(0x463124)
 	pane := len(f.b.m.Vertices)
 	f.b.quadGrad(
 		f.point(u-0.232, 1.154, 0.036), f.point(u+0.232, 1.154, 0.036),
@@ -279,19 +280,19 @@ func (f facade) window(u float32) {
 	}
 	f.box(u-0.018, 0.72, u+0.018, 1.157, 0.086, wood)
 	f.box(u-0.232, 0.922, u+0.232, 0.957, 0.086, wood)
-	f.box(u-0.338, 0.642, u+0.338, 0.727, 0.148, HexLinear(0x9f673d))
+	f.box(u-0.338, 0.642, u+0.338, 0.727, 0.148, mesh.HexLinear(0x9f673d))
 	f.box(u-0.335, 0.636, u+0.335, 0.662, 0.136, trim)
-	f.box(u-0.328, 1.154, u+0.328, 1.216, 0.11, HexLinear(0x98603a))
+	f.box(u-0.328, 1.154, u+0.328, 1.216, 0.11, mesh.HexLinear(0x98603a))
 	f.box(u-0.324, 1.214, u+0.324, 1.235, 0.125, trim)
 }
 
 func (f facade) sideDoor(seed uint64) {
-	wood := HexLinear(0xa4683e)
-	f.box(-0.39, sill, 0.39, 1.32, 0.033, HexLinear(0x41291e))
+	wood := mesh.HexLinear(0xa4683e)
+	f.box(-0.39, sill, 0.39, 1.32, 0.033, mesh.HexLinear(0x41291e))
 	normal := f.point(0, 0, 1).Sub(f.point(0, 0, 0))
 	for i := 0; i < 6; i++ {
 		x := float32(i-3) * 0.11
-		col := shadeLin(HexLinear(0xba7c4b), 0.68+0.30*mapgenHash(seed+uint64(i)))
+		col := shadeLin(mesh.HexLinear(0xba7c4b), 0.68+0.30*mesh.Hash(seed+uint64(i)))
 		if i%2 == 0 {
 			col = tintLin(col, math3d.Vec3{X: 1.04, Y: 1.0, Z: 0.92})
 		}
@@ -303,35 +304,35 @@ func (f facade) sideDoor(seed uint64) {
 	for _, x := range []float32{-0.37, 0.37} {
 		f.box(x-0.042, sill, x+0.042, 1.33, 0.084, wood)
 	}
-	f.box(-0.44, 1.27, 0.44, 1.35, 0.109, HexLinear(0xba7c4b))
+	f.box(-0.44, 1.27, 0.44, 1.35, 0.109, mesh.HexLinear(0xba7c4b))
 	// Forged strap hinges and a latch plate.
 	for _, y := range []float32{0.62, 1.03} {
-		f.box(-0.345, y, -0.21, y+0.052, 0.095, HexLinear(0x3d2d23))
+		f.box(-0.345, y, -0.21, y+0.052, 0.095, mesh.HexLinear(0x3d2d23))
 	}
-	f.box(-0.26, 0.74, -0.21, 0.8, 0.086, HexLinear(0x382517))
+	f.box(-0.26, 0.74, -0.21, 0.8, 0.086, mesh.HexLinear(0x382517))
 	step := len(f.b.m.Vertices)
-	f.box(-0.45, -0.09, 0.45, 0.18, 0.17, HexLinear(0xc3b199))
-	f.box(-0.47, -0.1, 0.47, 0.094, 0.30, HexLinear(0xb0a08a))
+	f.box(-0.45, -0.09, 0.45, 0.18, 0.17, mesh.HexLinear(0xc3b199))
+	f.box(-0.47, -0.1, 0.47, 0.094, 0.30, mesh.HexLinear(0xb0a08a))
 	f.b.gradeY(step, len(f.b.m.Vertices), math3d.Vec3{X: 0.95, Y: 0.97, Z: 1.02}, math3d.Vec3{X: 1.04, Y: 1.01, Z: 0.96})
 	f.b.mark(step, len(f.b.m.Vertices), matStone)
 }
 
 func (b *structureBuilder) entrance() {
-	wood := HexLinear(0x9f6239)
+	wood := mesh.HexLinear(0x9f6239)
 	for _, s := range []float32{-1, 1} {
 		x := 0.36 * s
 		frame := len(b.m.Vertices)
-		b.box(x-0.060, sill, 0.65, x+0.060, 1.35, 0.918, HexLinear(0x8f5732))
+		b.box(x-0.060, sill, 0.65, x+0.060, 1.35, 0.918, mesh.HexLinear(0x8f5732))
 		b.gradeY(frame, len(b.m.Vertices), math3d.Vec3{X: 1.04, Y: 1.02, Z: 0.95}, math3d.Vec3{X: 0.73, Y: 0.67, Z: 0.59})
 	}
 	b.box(-0.46, 1.26, 0.75, 0.46, 1.37, 0.95, wood)
-	b.box(-0.49, 1.35, 0.76, 0.49, 1.39, 0.968, HexLinear(0xbb7c49))
+	b.box(-0.49, 1.35, 0.76, 0.49, 1.39, 0.968, mesh.HexLinear(0xbb7c49))
 	// Actual opening: a dim, graded vestibule, floorboards and a recessed leaf.
 	back := len(b.m.Vertices)
 	b.quadGrad(
 		math3d.Vec3{X: -0.325, Y: 1.30, Z: 0.609}, math3d.Vec3{X: 0.325, Y: 1.30, Z: 0.609},
 		math3d.Vec3{X: 0.325, Y: sill, Z: 0.609}, math3d.Vec3{X: -0.325, Y: sill, Z: 0.609}, math3d.Vec3{Z: 1},
-		HexLinear(0x20242b), HexLinear(0x20242b), HexLinear(0x4a3224), HexLinear(0x4a3224),
+		mesh.HexLinear(0x20242b), mesh.HexLinear(0x20242b), mesh.HexLinear(0x4a3224), mesh.HexLinear(0x4a3224),
 	)
 	b.mark(back, len(b.m.Vertices), matPane)
 	// A second, deeper gradient gives the middle of the room its own shadow.
@@ -339,33 +340,33 @@ func (b *structureBuilder) entrance() {
 	b.quadGrad(
 		math3d.Vec3{X: -0.24, Y: 1.00, Z: 0.606}, math3d.Vec3{X: 0.24, Y: 1.00, Z: 0.606},
 		math3d.Vec3{X: 0.24, Y: 0.38, Z: 0.606}, math3d.Vec3{X: -0.24, Y: 0.38, Z: 0.606}, math3d.Vec3{Z: 1},
-		HexLinear(0x2d241f), HexLinear(0x2d241f), HexLinear(0x3d2b21), HexLinear(0x3d2b21),
+		mesh.HexLinear(0x2d241f), mesh.HexLinear(0x2d241f), mesh.HexLinear(0x3d2b21), mesh.HexLinear(0x3d2b21),
 	)
 	b.mark(mid, len(b.m.Vertices), matPane)
 	// Planked door leaf swung inward against the left jamb.
 	for i := 0; i < 3; i++ {
 		x := -0.305 + float32(i)*0.032
-		col := shadeLin(HexLinear(0x7a4a2d), 0.76+0.19*float32(i))
+		col := shadeLin(mesh.HexLinear(0x7a4a2d), 0.76+0.19*float32(i))
 		b.box(x, sill, 0.57, x+0.030, 1.24, 0.73, col)
 	}
-	b.box(-0.315, 0.86, 0.57, -0.205, 0.918, 0.744, HexLinear(0x3e2d22))
+	b.box(-0.315, 0.86, 0.57, -0.205, 0.918, 0.744, mesh.HexLinear(0x3e2d22))
 	for _, y := range []float32{0.62, 1.04} {
-		b.box(-0.312, y, 0.72, -0.21, y+0.046, 0.766, HexLinear(0x342820))
+		b.box(-0.312, y, 0.72, -0.21, y+0.046, 0.766, mesh.HexLinear(0x342820))
 	}
 	// Threshold, trodden boards and a stone step.
-	b.box(-0.32, 0.27, 0.82, 0.32, 0.357, 0.864, HexLinear(0x98613b))
-	b.box(-0.34, sill, 0.60, 0.34, 0.35, 0.84, HexLinear(0x4b3424))
+	b.box(-0.32, 0.27, 0.82, 0.32, 0.357, 0.864, mesh.HexLinear(0x98613b))
+	b.box(-0.34, sill, 0.60, 0.34, 0.35, 0.84, mesh.HexLinear(0x4b3424))
 	for i := 0; i < 5; i++ {
 		x := float32(i)*0.126 - 0.315
-		b.box(x, 0.349, 0.60, x+0.12, 0.36, 0.82, shadeLin(HexLinear(0x805235), 0.72+0.16*float32(i%2)))
+		b.box(x, 0.349, 0.60, x+0.12, 0.36, 0.82, shadeLin(mesh.HexLinear(0x805235), 0.72+0.16*float32(i%2)))
 	}
 	steps := len(b.m.Vertices)
-	b.box(-0.42, -0.12, 0.80, 0.42, 0.245, 0.947, HexLinear(0xcbbba1))
-	b.box(-0.45, -0.12, 0.94, 0.45, 0.15, 1.062, HexLinear(0xc1af95))
+	b.box(-0.42, -0.12, 0.80, 0.42, 0.245, 0.947, mesh.HexLinear(0xcbbba1))
+	b.box(-0.45, -0.12, 0.94, 0.45, 0.15, 1.062, mesh.HexLinear(0xc1af95))
 	b.gradeY(steps, len(b.m.Vertices), math3d.Vec3{X: 0.77, Y: 0.80, Z: 0.84}, math3d.Vec3{X: 1.06, Y: 1.03, Z: 0.96})
 	b.mark(steps, len(b.m.Vertices), matStone)
 	for j := 0; j < 2; j++ {
 		z := 1.062 + 0.059*float32(j)
-		b.box(-0.46, -0.12, z, 0.46, 0.061, z+0.055, shadeLin(HexLinear(0xba8750), 1.0-0.09*float32(j)))
+		b.box(-0.46, -0.12, z, 0.46, 0.061, z+0.055, shadeLin(mesh.HexLinear(0xba8750), 1.0-0.09*float32(j)))
 	}
 }
