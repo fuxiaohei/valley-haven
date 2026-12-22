@@ -240,7 +240,7 @@ func newValleyApp(cfg Config) *valleyApp {
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SEASON")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= mapgen.SeasonSummer && n <= mapgen.SeasonSpring {
+		if n, err := strconv.Atoi(v); err == nil && n >= mapgen.SeasonSummer && n <= mapgen.SeasonDeepWinter {
 			params.Season = n
 		}
 	}
@@ -336,6 +336,10 @@ func seasonName(season int) string {
 		return "early-autumn"
 	case mapgen.SeasonLate:
 		return "late-autumn"
+	case mapgen.SeasonEarlyWinter:
+		return "early-winter"
+	case mapgen.SeasonDeepWinter:
+		return "deep-winter"
 	default:
 		return strconv.Itoa(season)
 	}

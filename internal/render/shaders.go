@@ -58,6 +58,36 @@ fn hash21(p: vec2<f32>) -> f32 {
 	return fract(q.x * q.y);
 }
 
+fn hash22(p: vec2<f32>) -> vec2<f32> {
+	var q = fract(p * vec2<f32>(123.34, 456.21));
+	q += dot(q, q + 45.32);
+	return fract(q * vec2<f32>(q.x + q.y + 0.7, 31.4));
+}
+
+// Distance to the nearest Voronoi cell border. Thresholding small values
+// produces straight angular plates, useful for stylized ice fractures.
+fn voronoi_edge(p: vec2<f32>) -> f32 {
+	let n = floor(p);
+	let f = fract(p);
+	var d1 = 8.0;
+	var d2 = 8.0;
+	for (var j = -1; j <= 1; j = j + 1) {
+		for (var i = -1; i <= 1; i = i + 1) {
+			let g = vec2<f32>(f32(i), f32(j));
+			let o = hash22(n + g);
+			let r = g + o - f;
+			let d = dot(r, r);
+			if (d < d1) {
+				d2 = d1;
+				d1 = d;
+			} else if (d < d2) {
+				d2 = d;
+			}
+		}
+	}
+	return sqrt(d2) - sqrt(d1);
+}
+
 fn value_noise2(p: vec2<f32>) -> f32 {
 	let i = floor(p);
 	let f = fract(p);
@@ -127,6 +157,15 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	// Slight warm/cool drift with macro noise so open ground is never flat.
 	let drift = value_noise2(wp * 0.16 + vec2<f32>(2.4, 5.1)) - 0.5;
 	base = base * vec3<f32>(1.0 + drift * 0.07, 1.0 + drift * 0.04, 1.0 - drift * 0.03);
+	let season = scene.fade.y;
+	if (season > 5.5) {
+		// Wind ripples and sparse glints across the snowfield.
+		let ripple = value_noise2(wp * vec2<f32>(0.22, 1.35) + vec2<f32>(4.3, 1.1));
+		base *= 0.975 + 0.05 * ripple;
+		let snowUV = wp * 7.0;
+		let glint = smoothstep(0.90, 0.99, value_noise2(snowUV + vec2<f32>(2.7, 8.2))) * (1.0 - smoothstep(0.42, 1.65, length(fwidth(snowUV))));
+		base += vec3<f32>(0.035, 0.042, 0.05) * glint;
+	}
 	// The albedo alpha marks unpainted grass only. Fine tapered strokes
 	// disappear into the base texture once they become smaller than a pixel.
 	let grassUV = vec2<f32>(wp.x*14.0 + wp.y*4.0, wp.y*5.0 - wp.x*1.5);
@@ -183,8 +222,64 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let maps = textureSample(water_tex, water_samp, in.uv);
 	let depth = clamp(maps.r, 0.0, 1.0);
 	let shore = maps.g;
+	let season = scene.fade.y;
 	let t = scene.misc.x;
 	let wp = in.world_pos.xz;
+
+	if (season > 5.5) {
+		// Deep winter: a frozen lake built in layers — smooth depth-tinted ice,
+		// angular Voronoi fracture plates, soft frost bloom and elongated
+		// wind-blown snow drifts that gather along the banks.
+		let iceT = smoothstep(0.06, 0.88, depth);
+		var ice = mix(vec3<f32>(0.36, 0.58, 0.67), vec3<f32>(0.032, 0.16, 0.27), iceT);
+		ice = mix(ice, vec3<f32>(0.16, 0.36, 0.47), 0.42 * smoothstep(0.25, 0.75, 1.0 - depth));
+		// Broad, soft color bloom inside the thick ice instead of fine noise.
+		let bloom = value_noise2(wp * 0.075 + vec2<f32>(1.7, 4.9));
+		let bloom2 = value_noise2(wp * 0.19 + vec2<f32>(5.6, 2.4));
+		ice *= 0.88 + 0.15 * bloom + 0.07 * bloom2;
+		// Angular ice plates: large primary cracks are broken into zones so the
+		// lake never reads as one uniform polygon net; smaller fractures stay
+		// mostly near the shallow margins and selected stress patches.
+		let jitter = vec2<f32>(value_noise2(wp * 0.06 + vec2<f32>(4.1, 2.3)), value_noise2(wp * 0.06 + vec2<f32>(8.7, 6.1))) - 0.5;
+		let edgeA = voronoi_edge(wp * 0.075 + jitter * 0.62 + vec2<f32>(3.7, 1.3));
+		let edgeB = voronoi_edge(wp * 0.235 + jitter * 0.40 + vec2<f32>(8.1, 5.9));
+		let wA = clamp(fwidth(edgeA), 0.0012, 0.030);
+		let wB = clamp(fwidth(edgeB), 0.0010, 0.028);
+		let crackA = 1.0 - smoothstep(wA * 0.65, wA * 2.4, edgeA);
+		let crackB = 1.0 - smoothstep(wB * 0.60, wB * 2.2, edgeB);
+		let zoneA = smoothstep(0.36, 0.66, value_noise2(wp * 0.052 + vec2<f32>(6.2, 5.4)));
+		let zoneB = smoothstep(0.48, 0.76, value_noise2(wp * 0.10 + vec2<f32>(1.9, 7.3)));
+		let edgeBias = 0.55 + 0.45 * zoneA;
+		let crack = clamp(crackA * edgeBias * 0.50 + crackB * (0.14 + 0.34 * zoneB + 0.26 * smoothstep(0.55, 0.95, shore)), 0.0, 0.72);
+		ice = mix(ice, vec3<f32>(0.12, 0.28, 0.38), crack);
+		// Subtle pale halo where fractures catch frost and light.
+		let haloA = (1.0 - smoothstep(wA * 1.2, wA * 6.0, edgeA)) * (1.0 - crackA) * zoneA;
+		ice = mix(ice, vec3<f32>(0.62, 0.77, 0.84), haloA * 0.17);
+		// Pale frosted sheen over shallow ice and around frost bloom.
+		let frost = value_noise2(wp * 0.44 + vec2<f32>(2.8, 9.1));
+		let bloomFrost = smoothstep(0.48, 0.80, 0.52 * value_noise2(wp * 0.31 + vec2<f32>(5.1, 2.2)) + 0.48 * frost) * (1.0 - iceT * 0.50);
+		ice = mix(ice, vec3<f32>(0.58, 0.73, 0.80), bloomFrost * 0.36);
+		// Wind-aligned snow drifts elongated along the prevailing wind; they
+		// gather against the banks and leave broad clear-ice windows open.
+		let wAxis = vec2<f32>(dot(wp, vec2<f32>(0.81, 0.59)), dot(wp, vec2<f32>(-0.59, 0.81)));
+		let driftA = 0.62 * value_noise2(wAxis * vec2<f32>(0.11, 0.34) + vec2<f32>(2.3, 7.1)) + 0.38 * value_noise2(wAxis * vec2<f32>(0.27, 0.86) + vec2<f32>(6.6, 3.9));
+		let driftB = value_noise2(wAxis * vec2<f32>(0.36, 1.25) + vec2<f32>(9.2, 1.4));
+		let snowGrain = value_noise2(wAxis * vec2<f32>(1.35, 4.4) + vec2<f32>(4.8, 3.3));
+		let wisp = value_noise2(wAxis * vec2<f32>(0.22, 1.35) + vec2<f32>(4.4, 9.7));
+		let shoreSnow = smoothstep(0.44, 0.88, shore + 0.16 * (driftA - 0.5) + 0.05 * (snowGrain - 0.5));
+		let driftField = driftA + 0.30 * shoreSnow + 0.10 * (driftB - 0.5) + 0.14 * (wisp - 0.5);
+		let snowDepth = smoothstep(0.55, 0.77, driftField);
+		let snowAlpha = snowDepth * (0.80 + 0.16 * smoothstep(0.32, 0.78, snowGrain));
+		let snowShade = mix(vec3<f32>(0.66, 0.78, 0.88), vec3<f32>(0.93, 0.95, 0.95), smoothstep(0.28, 0.78, 0.55 * driftB + 0.45 * snowGrain));
+		ice = mix(ice, snowShade, clamp(snowAlpha, 0.0, 0.96));
+		// Feather the snow into the bank.
+		ice = mix(ice, vec3<f32>(0.84, 0.90, 0.94), smoothstep(0.84, 0.99, shore + 0.08 * (driftA - 0.5)) * 0.50);
+		let v = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
+		let fresnel = pow(1.0 - clamp(v.y, 0.0, 1.0), 3.0);
+		ice = mix(ice, scene.sky.rgb, fresnel * 0.16);
+		ice = sky_distance_fog(ice, in.world_pos);
+		return vec4<f32>(linear_to_srgb(ice), 1.0);
+	}
 
 	// Depth governs absorption, while distance to the bank gives the shallows
 	// a consistent width on both the steep creek bed and the flat lake floor.
@@ -202,7 +297,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let chop = value_noise2(q * 0.51 + vec2<f32>(0.42*t,-0.6*t));
 	let v = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 	let fresnel = pow(1.0-clamp(v.y,0.0,1.0),3.0);
-	let glint = smoothstep(0.86,0.97,0.72*wave+0.28*chop);
+	let glint = smoothstep(0.86,0.97,0.72*wave+0.28*chop) * (1.0 - 0.55*smoothstep(4.2, 4.9, season));
 	col *= 0.88 + 0.14*surface + 0.11*wave;
 	col = mix(col,scene.sky.rgb,fresnel*(0.32+0.24*chop));
 	col += vec3<f32>(0.76,0.96,1.0) * (0.34*glint + 0.018*smoothstep(0.70,0.94,wave));
@@ -224,6 +319,16 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let spray = smoothstep(0.42,0.79,0.54*streak+0.46*crest);
 	let white = run*(0.035+0.10*spray) + rapid*(0.21+0.65*spray);
 	col = mix(col,vec3<f32>(0.78,0.96,1.0),clamp(white,0.0,0.95));
+
+	if (season > 4.5) {
+		// Early winter: cold slate-blue water with a thin skim of ice along
+		// the shallow banks and duller highlights.
+		let luma = dot(col, vec3<f32>(0.30, 0.59, 0.11));
+		col = mix(vec3<f32>(luma), col, 0.64) * vec3<f32>(0.72, 0.84, 0.98);
+		let skimNoise = value_noise2(wp * 0.9 + vec2<f32>(2.6, 5.8));
+		let skim = smoothstep(0.24, 0.76, shore + 0.24 * (depth - 0.3) + 0.16 * (skimNoise - 0.5));
+		col = mix(col, vec3<f32>(0.62, 0.78, 0.86), clamp(skim, 0.0, 1.0) * 0.78);
+	}
 
 	col = sky_distance_fog(col, in.world_pos);
 	return vec4<f32>(linear_to_srgb(col), 1.0);
@@ -253,6 +358,7 @@ struct PropOut {
 	@location(2) color: vec3<f32>,
 	@location(3) leaf: f32,
 	@location(4) local: vec3<f32>,
+	@location(5) stone: f32,
 }
 
 @vertex
@@ -272,12 +378,14 @@ fn vs_main(in: PropIn) -> PropOut {
 	out.color = in.color.rgb * mix(vec3<f32>(1.0), in.inst_color.rgb, in.color.a);
 	out.leaf = in.color.a * in.custom.x;
 	out.local = in.pos;
+	out.stone = in.custom.z;
 	return out;
 }
 
 @fragment
 fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let n = normalize(in.normal);
+	let season = scene.fade.y;
 	var lit = stylized_light(in.color, n, 0.22, 0.03);
 	if (in.leaf > 0.5) {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use
@@ -291,7 +399,31 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let detail = 0.85 + patch*0.16 + dabs*0.24;
 		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 		let rim = pow(1.0-clamp(dot(n,eye),0.0,1.0),3.0);
-		lit = in.color * (shade*detail + vec3<f32>(0.24,0.16,0.06)*rim*sun);
+		var leafBase = in.color;
+		if (season > 4.5) {
+			let snowNoise = value_noise2(in.local.xz * 2.7 + vec2<f32>(in.local.y * 1.9, 3.1));
+			if (season > 5.5) {
+				// Deep winter: snow settles on upward leaf faces, turning
+				// broadleaf crowns white and dusting the conifer tiers. Warm
+				// copper crowns resist the snow so they still read as foliage.
+				let warm = clamp((leafBase.r - leafBase.b) * 2.4, 0.0, 1.0);
+				let snowAmt = smoothstep(0.26, 0.80, n.y + 0.24 * (snowNoise - 0.5)) * 0.78 * (1.0 - 0.72 * warm);
+				leafBase = mix(leafBase, vec3<f32>(0.70, 0.79, 0.88), snowAmt);
+			} else {
+				// Early winter: a light hoarfrost rimes upward leaf faces,
+				// strongest on the high slopes.
+				let high = smoothstep(11.0, 21.0, in.world_pos.y - scene.misc.y);
+				let rime = smoothstep(0.55, 0.95, n.y + 0.2 * (snowNoise - 0.5)) * (0.16 + 0.40 * high);
+				leafBase = mix(leafBase, vec3<f32>(0.62, 0.72, 0.80), rime);
+			}
+		}
+		lit = leafBase * (shade*detail + vec3<f32>(0.24,0.16,0.06)*rim*sun);
+	} else if (in.stone > 0.5 && season > 5.5) {
+		// Snow caps on boulders; trunks keep their bark color.
+		let snowNoise = value_noise2(in.local.xz * 3.1 + vec2<f32>(in.local.y * 2.3, 1.7));
+		let cap = smoothstep(0.42, 0.88, n.y + 0.22 * (snowNoise - 0.5)) * 0.88;
+		let snowLit = stylized_light(vec3<f32>(0.70, 0.79, 0.89), n, 0.22, 0.03);
+		lit = mix(lit, snowLit, cap);
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);

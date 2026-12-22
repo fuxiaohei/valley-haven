@@ -638,7 +638,14 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
-				color := pickColor(&r, 0x77a934, 0x6d9f31, 0x98b93c, 0x82b540, 0x589637)
+				bushPalette := []uint32{0x77a934, 0x6d9f31, 0x98b93c, 0x82b540, 0x589637}
+				switch p.Season {
+				case SeasonEarlyWinter:
+					bushPalette = []uint32{0x8a8763, 0x7c7a5a, 0x998a60, 0xa17c56, 0x6e7257}
+				case SeasonDeepWinter:
+					bushPalette = []uint32{0xe9eef0, 0xdbe4e8, 0xf4f5f2, 0xcfdbdf}
+				}
+				color := pickColor(&r, bushPalette...)
 				m.Bushes = append(m.Bushes, Bush{
 					Pos:   Vec3{X: x, Y: h, Z: z},
 					Scale: r.rangeFloat(0.64, 1.42),

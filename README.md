@@ -1,10 +1,10 @@
 # Valleyhaven
 
-Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个种子和几组参数，生成一张被高山环抱的低多边形谷地地图，带有湖泊与溪流、麦田与耕地、土路、草丛野花、阔叶树与针叶林、岩石及雪线山峰。`docs/refs/` 下的 `lk-*` 和 `foundation-*` 分别用作色彩、轮廓和植被分布参考。
+Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个种子和几组参数，生成一张被高山环抱的低多边形谷地地图，带有湖泊与溪流、麦田与耕地、土路、草丛野花、阔叶树与针叶林、岩石及雪线山峰。`docs/refs/` 下的 `lk-*` 和 `foundation-*` 分别用作色彩、轮廓和植被分布参考。季节包含春季、盛夏、初秋、深秋、初冬与深冬。
 
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
-[沙盒全景](docs/screenshots/valley-overview.webp) · [塑造山谷](docs/screenshots/valley-terrain.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [林缘近景](docs/screenshots/valley-forest.webp) · [湖岸近景](docs/screenshots/valley-lake.webp) · [山泉跌水](docs/screenshots/valley-spring.webp) · [山口小径](docs/screenshots/valley-pass.webp) · [山脊远景](docs/screenshots/valley-ridges.webp)
+[沙盒全景](docs/screenshots/valley-overview.webp) · [塑造山谷](docs/screenshots/valley-terrain.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [初冬](docs/screenshots/valley-early-winter.webp) · [深冬](docs/screenshots/valley-deep-winter.webp) · [冰湖近景](docs/screenshots/valley-frozen-lake.webp) · [林缘近景](docs/screenshots/valley-forest.webp) · [湖岸近景](docs/screenshots/valley-lake.webp) · [山泉跌水](docs/screenshots/valley-spring.webp) · [山口小径](docs/screenshots/valley-pass.webp) · [山脊远景](docs/screenshots/valley-ridges.webp)
 
 ## 是什么 / 不是什么
 
@@ -44,7 +44,7 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要�
 | H | 显示/隐藏界面（隐藏后按 H 恢复） |
 | O | 设置菜单 |
 
-底部工具栏提供「塑造山谷」「随机山谷」「重置视角」「隐藏界面」。点「塑造山谷」打开种子与地形面板：输入数字后按 Enter 或点「生成」，拖动滑杆松开后重建地图。Esc 取消输入或收起面板。点顶栏的叶片切换盛夏、初秋、深秋，问号查看操作指南，齿轮打开设置。
+底部工具栏提供「塑造山谷」「随机山谷」「重置视角」「隐藏界面」。点「塑造山谷」打开种子与地形面板：输入数字后按 Enter 或点「生成」，拖动滑杆松开后重建地图。Esc 取消输入或收起面板。点顶栏的叶片切换春季、盛夏、初秋、深秋、初冬、深冬，问号查看操作指南，齿轮打开设置。
 
 桌面窗口模式下，顶栏为系统窗口按钮留位，拖动空白处可移动窗口。隐藏 HUD 后仍保留原生按钮的衬底和「显示界面」，全屏模式下按 H 可完全隐藏 HUD。
 
@@ -54,7 +54,8 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要�
 - **地表绘制**：3072×3072 的 sRGB 地形贴图（Alpha 通道标记需要叠加细草纹理的区域），逐像素混合草甸、裸露土路、麦田/菜地/休耕地条纹、岸线沙地、岩层与雪盖；树木、灌木和岩石的柔和地面阴影也在 CPU 上烘焙进贴图。
 - **水体**：1024×1024 水体贴图分别存储水深、近岸程度和湖区权重。一条溪流从山坡泉眼出发，经三段跌水和渐宽的入湖口汇入谷底唯一的大湖。水位滑杆改变湖岸范围，湖盆外的低洼草甸保持干燥。水面网格和地形使用相同的三角剖分，坡度控制急流白沫，局部水位决定水深和植被避让。沙岸和岸边高草、碎石按距实际水线的距离生成。
 - **植被与岩石**：`internal/assets` 在代码中生成低多边形网格——四种阔叶树、两种松树、两种灌木、四种岩石，以及草簇、花丛和金色草穗。树冠由边缘起伏的多层枝叶组成，林间留有空地；草叶和同色野花成簇分布，随风轻摆。季节切换会改变树叶和草甸的配色。
-- **光照与雾**：自定义 WGSL 着色器实现暖色主光 + 半球环境光 + 轻微距离雾；水面另带动态波纹高光。
+- **季节**：春季清亮黄绿并带成片粉白花冠与野花；盛夏浓绿；初秋/深秋逐步转为金黄、橙红与锈色；**初冬**为灰白霜地、冷灰蓝水面与浅岸薄冰，树冠转为冷灰绿、枯草与暗锈色，雪线降至山腰；**深冬**为蓝白积雪谷地、蓝灰雪影、雪盖阔叶与铜色残叶、挂雪针叶、雪帽巨石，湖面冻结成带裂纹与风吹雪斑的冰面，并切换为冷色天光/环境光与雾。
+- **光照与雾**：自定义 WGSL 着色器实现主光 + 半球环境光 + 轻微距离雾，并按季节调整光色、环境光与雾浓度（冬季为冷色天光/蓝灰雪影）；水面另带动态波纹高光或结冰着色。
 - **界面**：松绿色状态栏（树木/水域/山峰/田地）、底部工具栏与可收起的纸质面板，图标由 `core.Canvas` 绘制，中英文文案在 `internal/app/strings/` 中。
 
 ## 目录
@@ -84,7 +85,7 @@ go tool nsgo test -target macos -run TestValleyRenders \
 ```
 
 - `VALLEYHAVEN_SEED`：覆盖初始种子。
-- `VALLEYHAVEN_SEASON`：`1` 盛夏、`2` 初秋、`3` 深秋、`4` 春季。
+- `VALLEYHAVEN_SEASON`：`1` 盛夏、`2` 初秋、`3` 深秋、`4` 春季、`5` 初冬、`6` 深冬。
 - `VALLEYHAVEN_SHOT`：把测试截图写到指定路径（同时启用 1280×720 测试尺寸）。
 
 ## 素材与许可

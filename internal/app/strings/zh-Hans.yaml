@@ -22,6 +22,8 @@ strings:
   season.summer: 盛夏
   season.early: 初秋
   season.late: 深秋
+  season.earlyWinter: 初冬
+  season.deepWinter: 深冬
   stat.trees: 树木
   stat.water: 水域
   stat.peak: 山峰

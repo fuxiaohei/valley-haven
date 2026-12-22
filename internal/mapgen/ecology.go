@@ -18,6 +18,26 @@ func foliageColor(r *rng, season int, grove float32) [3]float32 {
 			return pickColor(r, 0xc7dc5b, 0xd3e46a, 0xb9d24f, 0xdfe97c)
 		}
 	}
+	switch season {
+	case SeasonEarlyWinter:
+		// Frost has dulled the canopy: cold sage, faded straw and a little rust.
+		switch {
+		case x < 0.56:
+			return pickColor(r, 0x7f8d7b, 0x738374, 0x8b9885, 0x6b7b6e, 0x89927f)
+		case x < 0.84:
+			return pickColor(r, 0xb4aa8c, 0xa89e80, 0xc0b596, 0x9b9174)
+		default:
+			return pickColor(r, 0x97745d, 0x8b6955, 0xa27d65, 0x81614f)
+		}
+	case SeasonDeepWinter:
+		// Snow-laden crowns; a fifth of the trees still holds copper leaves.
+		switch {
+		case x < 0.80:
+			return pickColor(r, 0xf2f4f2, 0xe5ecef, 0xf8f7f1, 0xdce5eb, 0xeff2f3)
+		default:
+			return pickColor(r, 0xb8895c, 0xaa7850, 0xc49668, 0x9f7049)
+		}
+	}
 	green, gold := float32(0.72), float32(0.855)
 	switch season {
 	case SeasonSummer:
@@ -36,8 +56,13 @@ func foliageColor(r *rng, season int, grove float32) [3]float32 {
 }
 
 func pickConiferColor(r *rng, season int) [3]float32 {
-	if season == SeasonSpring {
+	switch season {
+	case SeasonSpring:
 		return pickColor(r, 0x5aa36b, 0x64ae74, 0x69b57b, 0x4f9a65, 0x76bd82)
+	case SeasonEarlyWinter:
+		return pickColor(r, 0x547663, 0x4b6d5a, 0x5f7f6b, 0x456753, 0x5a7c67)
+	case SeasonDeepWinter:
+		return pickColor(r, 0x396558, 0x335e52, 0x416e62, 0x2e564b, 0x3c6a5c)
 	}
 	return pickColor(r, 0x49905c, 0x529966, 0x539e70, 0x3f835a, 0x67ab72)
 }
@@ -55,10 +80,20 @@ func (m *Map) placeGroundCover(p Params) {
 	grassPalette := []uint32{0x8cb93e, 0xa6c849, 0x77aa36, 0xadc04c, 0x90b743}
 	flowerPalette := []uint32{0xfff9db, 0xfff8ee, 0xfbd04b, 0xff8867, 0x9f9afa, 0x8cb6fc}
 	flowerChance, stalkChance, flowerScale := float32(0.031), float32(0.055), float32(0.92)
-	if p.Season == SeasonSpring {
+	coverFactor := float32(1)
+	switch p.Season {
+	case SeasonSpring:
 		grassPalette = []uint32{0xa9d953, 0xb9e060, 0x96cd4a, 0xc4e46d, 0xa2d456}
 		flowerPalette = []uint32{0xfff7f2, 0xffd7e4, 0xf7a8c4, 0xfff1b8, 0xfbd04b, 0xd9c4ff, 0xb8d4ff, 0xff9f8a}
 		flowerChance, stalkChance, flowerScale = 0.095, 0.022, 1.0
+	case SeasonEarlyWinter:
+		grassPalette = []uint32{0xaba57c, 0xb9b288, 0x959571, 0xc3ba90, 0x8e916f}
+		flowerChance, stalkChance = 0, 0.085
+		coverFactor = 0.56
+	case SeasonDeepWinter:
+		grassPalette = []uint32{0xd2d7d3, 0xc4cdce, 0xdfe2db, 0xbcc6c7}
+		flowerChance, stalkChance = 0, 0.34
+		coverFactor = 0.20
 	}
 	const step = float32(0.88)
 	half := float32(WorldHalf * 0.88)
@@ -70,7 +105,7 @@ func (m *Map) placeGroundCover(p Params) {
 				continue
 			}
 			patch := smoothstep(0.31, 0.72, fbm(x*0.18, z*0.18, p.Seed^0x419, 2))
-			if !r.chance(0.075 + 0.66*patch) {
+			if !r.chance((0.075 + 0.66*patch) * coverFactor) {
 				continue
 			}
 			kind := uint8(0)
@@ -85,6 +120,12 @@ func (m *Map) placeGroundCover(p Params) {
 			} else if r.chance(stalkChance) {
 				kind = 2
 				color = pickColor(&r, 0xefd374, 0xdbc251, 0xf8de72)
+				switch p.Season {
+				case SeasonEarlyWinter:
+					color = pickColor(&r, 0xb9a676, 0xa79668, 0xc8b585)
+				case SeasonDeepWinter:
+					color = pickColor(&r, 0xb3a07b, 0xa3906c, 0xc2b08b)
+				}
 				scale = 0.92
 			}
 			for i := 0; i < count; i++ {
@@ -106,8 +147,13 @@ func (m *Map) placeGroundCover(p Params) {
 func (m *Map) dressBanks() {
 	r := newRNG(m.Params.Seed ^ 0x7127)
 	reeds := []uint32{0x7daa40, 0x699944, 0xa1b943}
-	if m.Params.Season == SeasonSpring {
+	switch m.Params.Season {
+	case SeasonSpring:
 		reeds = []uint32{0x8cc44d, 0x7ab348, 0xb0d85c}
+	case SeasonEarlyWinter:
+		reeds = []uint32{0xb5a980, 0xa59973, 0xc3b78d}
+	case SeasonDeepWinter:
+		reeds = []uint32{0xc4baa0, 0xb5ab92, 0xd0c7af}
 	}
 	for i, dist := range m.bankDistance {
 		high := m.WaterSurface[i] > m.WaterY+0.05

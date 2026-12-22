@@ -41,6 +41,8 @@ var seasons = [...]struct {
 	{"season-summer", "season.summer", mapgen.SeasonSummer, ui.LeafSummer},
 	{"season-early", "season.early", mapgen.SeasonEarly, ui.LeafEarly},
 	{"season-late", "season.late", mapgen.SeasonLate, ui.LeafLate},
+	{"season-early-winter", "season.earlyWinter", mapgen.SeasonEarlyWinter, ui.LeafEarlyWinter},
+	{"season-deep-winter", "season.deepWinter", mapgen.SeasonDeepWinter, ui.LeafWinter},
 }
 
 func (a *valleyApp) seasonPanel() core.Node {

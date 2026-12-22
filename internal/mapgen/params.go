@@ -15,12 +15,15 @@ const (
 )
 
 // Seasons select the tree and ground palette. Spring keeps its own value so
-// existing screenshot/env numeric values for the other seasons stay stable.
+// existing screenshot/env numeric values for the other seasons stay stable;
+// the two winter values were appended after it for the same reason.
 const (
-	SeasonSummer = 1 // lush greens with a few lime tones
-	SeasonEarly  = 2 // greens mixed with golden and orange trees
-	SeasonLate   = 3 // deep autumn: lots of gold, orange and rust
-	SeasonSpring = 4 // fresh greens, scattered blossoms and wildflower drifts
+	SeasonSummer      = 1 // lush greens with a few lime tones
+	SeasonEarly       = 2 // greens mixed with golden and orange trees
+	SeasonLate        = 3 // deep autumn: lots of gold, orange and rust
+	SeasonSpring      = 4 // fresh greens, scattered blossoms and wildflower drifts
+	SeasonEarlyWinter = 5 // first frost: muted tawny woods, frosted grass, snowy peaks
+	SeasonDeepWinter  = 6 // snowbound valley, snow-laden crowns, frozen lake
 )
 
 // Params controls one generated map. Zero values are filled in by Normalize,
@@ -31,7 +34,7 @@ type Params struct {
 	MountainHeight float32 `json:"mountainHeight"` // rim peak scale in meters: 12..36
 	WaterLevel     float32 `json:"waterLevel"`     // slider 0..1 mapped to lake height
 	ForestDensity  float32 `json:"forestDensity"`  // 0.2..1.6
-	Season         int     `json:"season"`         // SeasonSpring / SeasonSummer / SeasonEarly / SeasonLate
+	Season         int     `json:"season"`         // SeasonSpring / SeasonSummer / SeasonEarly / SeasonLate / SeasonEarlyWinter / SeasonDeepWinter
 }
 
 // DefaultParams returns the tuned valley settings used on first launch.
@@ -69,7 +72,7 @@ func (p Params) Normalize() Params {
 		p.ForestDensity = d.ForestDensity
 	}
 	p.ForestDensity = clampRange(p.ForestDensity, 0.2, 1.6)
-	if p.Season < SeasonSummer || p.Season > SeasonSpring {
+	if p.Season < SeasonSummer || p.Season > SeasonDeepWinter {
 		p.Season = d.Season
 	}
 	return p

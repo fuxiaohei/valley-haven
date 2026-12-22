@@ -56,6 +56,7 @@ type mapResources struct {
 	instances   []*render3d.InstanceBuffer
 	instCounts  []uint32
 	rev         uint64
+	season      int
 	waterY      float32
 	riverX      float32
 	riverZ      float32
@@ -486,6 +487,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	r.dev = dev
 	res := &r.current
 	res.rev = rev
+	res.season = m.Params.Season
 	res.waterY = m.WaterY
 	res.riverX = m.River.Direction.X
 	res.riverZ = m.River.Direction.Z
@@ -552,13 +554,16 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		tf := math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, math3d.Vec3{X: scale, Y: scale, Z: scale})
 		lists[idx].transforms = append(lists[idx].transforms, tf)
 		lists[idx].colors = append(lists[idx].colors, assets.LinearInstanceColor(color))
-		// x: leafy crowns and shrubs; y: flexible meadow plants. Stone and
-		// wood must not inherit leaf highlights or wind from their tint.
+		// x: leafy crowns and shrubs; y: flexible meadow plants; z: stone
+		// (snow-capped in deep winter). Wood and stone must not inherit leaf
+		// highlights or wind from their tint.
 		var material math3d.Vec4
 		if idx < r.layouts.rockStart {
 			material.X = 1
 		} else if idx >= r.layouts.grass {
 			material.Y = 1
+		} else {
+			material.Z = 1
 		}
 		lists[idx].material = append(lists[idx].material, material)
 	}
@@ -664,13 +669,37 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 	sx, sy, sz := mapgen.SunDir[0], mapgen.SunDir[1], mapgen.SunDir[2]
 	l := float32(math.Sqrt(float64(sx*sx + sy*sy + sz*sz)))
 	sx, sy, sz = sx/l, sy/l, sz/l
-	put4(0, sx, sy, sz, 0.74)       // sun_dir.w = sun intensity
-	put4(16, 1.0, 0.94, 0.82, 0)    // warm sunlight color (linear)
-	put4(32, 1.0, 0.97, 0.93, 0.47) // warm ambient color + intensity
-	sky := assets.SRGBLinear([3]float32{0.78, 0.87, 0.86})
-	put4(48, sky.X, sky.Y, sky.Z, 0.00082) // sky/fog color + fog rate
+	// Per-season lighting: winter uses a cooler, softer sun and blue ambient
+	// light so snow shadows read cold while the sunlit snow stays bright.
+	sunColor := [3]float32{1.0, 0.94, 0.82}
+	sunIntensity := float32(0.74)
+	ambientColor := [3]float32{1.0, 0.97, 0.93}
+	ambientIntensity := float32(0.47)
+	skyColor := [3]float32{0.78, 0.87, 0.86}
+	fogRate := float32(0.00082)
+	switch res.season {
+	case mapgen.SeasonEarlyWinter:
+		sunColor = [3]float32{1.0, 0.95, 0.87}
+		sunIntensity = 0.64
+		ambientColor = [3]float32{0.86, 0.93, 1.0}
+		ambientIntensity = 0.46
+		skyColor = [3]float32{0.76, 0.82, 0.87}
+		fogRate = 0.0010
+	case mapgen.SeasonDeepWinter:
+		sunColor = [3]float32{0.98, 0.97, 0.96}
+		sunIntensity = 0.70
+		ambientColor = [3]float32{0.78, 0.88, 1.0}
+		ambientIntensity = 0.52
+		skyColor = [3]float32{0.80, 0.87, 0.94}
+		fogRate = 0.00115
+	}
+	put4(0, sx, sy, sz, sunIntensity) // sun_dir.w = sun intensity
+	put4(16, sunColor[0], sunColor[1], sunColor[2], 0)
+	put4(32, ambientColor[0], ambientColor[1], ambientColor[2], ambientIntensity)
+	sky := assets.SRGBLinear(skyColor)
+	put4(48, sky.X, sky.Y, sky.Z, fogRate) // sky/fog color + fog rate
 	put4(64, elapsed, res.waterY, res.riverX, res.riverZ)
-	put4(80, fade, 0, 0, 0) // crossfade progress used by the composite shader
+	put4(80, fade, float32(res.season), 0, 0) // crossfade progress + season for shader details
 	dev.WriteBuffer(buf, 0, data[:])
 }
 

@@ -22,6 +22,8 @@ strings:
   season.summer: Summer
   season.early: Early Autumn
   season.late: Deep Autumn
+  season.earlyWinter: Early Winter
+  season.deepWinter: Deep Winter
   stat.trees: Trees
   stat.water: Water
   stat.peak: Peak

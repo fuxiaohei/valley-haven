@@ -189,6 +189,86 @@ func TestParamsNormalize(t *testing.T) {
 	if p.Normalize().Season != SeasonSpring {
 		t.Fatal("spring season was not preserved by Normalize")
 	}
+	for _, season := range []int{SeasonEarlyWinter, SeasonDeepWinter} {
+		p.Season = season
+		if got := p.Normalize().Season; got != season {
+			t.Fatalf("winter season %d normalized to %d", season, got)
+		}
+	}
+}
+
+func meanAlbedoLuma(m *Map) float64 {
+	var sum float64
+	var n int
+	for i := 0; i+2 < len(m.Albedo); i += 4 * 97 {
+		sum += 0.2126*float64(m.Albedo[i]) + 0.7152*float64(m.Albedo[i+1]) + 0.0722*float64(m.Albedo[i+2])
+		n++
+	}
+	return sum / float64(n)
+}
+
+func TestWinterSeasonsGenerateSnowyValley(t *testing.T) {
+	autumn := Generate(DefaultParams())
+
+	earlyP := DefaultParams()
+	earlyP.Season = SeasonEarlyWinter
+	early := Generate(earlyP)
+	deepP := DefaultParams()
+	deepP.Season = SeasonDeepWinter
+	deep := Generate(deepP)
+
+	if early.Params.Season != SeasonEarlyWinter || deep.Params.Season != SeasonDeepWinter {
+		t.Fatalf("winter seasons normalized to %d/%d", early.Params.Season, deep.Params.Season)
+	}
+	if early.Stats.Trees == 0 || deep.Stats.Trees == 0 || deep.Stats.Fields == 0 {
+		t.Fatalf("winter maps missing trees or fields: early=%+v deep=%+v", early.Stats, deep.Stats)
+	}
+	if digestMap(early) == digestMap(deep) {
+		t.Fatal("early and deep winter produced identical maps")
+	}
+
+	// Neither winter keeps meadow flowers; deep winter thins the ground cover
+	// much further than early winter.
+	for name, m := range map[string]*Map{"early": early, "deep": deep} {
+		for _, tu := range m.Tufts {
+			if tu.Kind == 1 {
+				t.Fatalf("%s winter still contains meadow flowers", name)
+			}
+		}
+	}
+	if deep.Stats.Tufts >= early.Stats.Tufts || early.Stats.Tufts >= autumn.Stats.Tufts {
+		t.Fatalf("winter cover not thinned: autumn=%d early=%d deep=%d", autumn.Stats.Tufts, early.Stats.Tufts, deep.Stats.Tufts)
+	}
+	if early.Stats.Tufts == 0 {
+		t.Fatal("early winter lost all meadow cover")
+	}
+
+	// Deep winter broadleaf crowns read as snow (pale, cool whites), and the
+	// painted ground is much brighter than autumn.
+	pale := 0
+	broadleaf := 0
+	for _, tr := range deep.Trees {
+		if tr.Kind != TreeBroadleaf {
+			continue
+		}
+		broadleaf++
+		if tr.Color[0] > 0.82 && tr.Color[1] > 0.84 && tr.Color[2] > 0.84 {
+			pale++
+		}
+	}
+	if broadleaf == 0 || pale*100 < broadleaf*70 {
+		t.Fatalf("deep winter snow crowns too rare: %d of %d", pale, broadleaf)
+	}
+	autumnLuma := meanAlbedoLuma(autumn)
+	earlyLuma := meanAlbedoLuma(early)
+	deepLuma := meanAlbedoLuma(deep)
+	t.Logf("mean albedo luma: autumn=%.1f earlyW=%.1f deepW=%.1f", autumnLuma, earlyLuma, deepLuma)
+	if deepLuma < autumnLuma+20 {
+		t.Fatalf("deep winter albedo is not snow-bright: %.1f vs autumn %.1f", deepLuma, autumnLuma)
+	}
+	if earlyLuma == autumnLuma {
+		t.Fatal("early winter ground palette did not change")
+	}
 }
 
 func TestSpringAddsBlossomsAndMoreFlowers(t *testing.T) {

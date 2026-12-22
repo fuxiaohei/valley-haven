@@ -124,6 +124,37 @@ func TestRandomSeedRegeneratesMap(t *testing.T) {
 	if a.params.Season != mapgen.SeasonLate {
 		t.Fatalf("season = %d, want late autumn", a.params.Season)
 	}
+	for _, want := range []struct {
+		id     string
+		season int
+	}{
+		{"season-early-winter", mapgen.SeasonEarlyWinter},
+		{"season-deep-winter", mapgen.SeasonDeepWinter},
+	} {
+		app.Press("id:choose-season")
+		app.Advance(16 * time.Millisecond)
+		app.Press("id:" + want.id)
+		app.Advance(32 * time.Millisecond)
+		if a.params.Season != want.season {
+			t.Fatalf("%s selected season = %d, want %d", want.id, a.params.Season, want.season)
+		}
+	}
+}
+
+func TestWinterSeasonEnvOverride(t *testing.T) {
+	t.Setenv("VALLEYHAVEN_SEASON", "6")
+	a := newValleyApp(Config{})
+	if a.params.Season != mapgen.SeasonDeepWinter {
+		t.Fatalf("env season = %d, want deep winter", a.params.Season)
+	}
+	if seasonName(a.params.Season) != "deep-winter" {
+		t.Fatalf("seasonName = %q", seasonName(a.params.Season))
+	}
+	t.Setenv("VALLEYHAVEN_SEASON", "5")
+	a = newValleyApp(Config{})
+	if a.params.Season != mapgen.SeasonEarlyWinter || seasonName(a.params.Season) != "early-winter" {
+		t.Fatalf("env season = %d (%q), want early winter", a.params.Season, seasonName(a.params.Season))
+	}
 }
 
 func TestSeasonSwitchCrossfades(t *testing.T) {

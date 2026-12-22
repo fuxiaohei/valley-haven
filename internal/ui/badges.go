@@ -27,6 +27,8 @@ const (
 	Gear
 	Down
 	Close
+	LeafEarlyWinter
+	LeafWinter
 )
 
 func (b Badge) Icon(size core.Points) core.Node {
@@ -74,7 +76,7 @@ func (b Badge) Icon(size core.Points) core.Node {
 				poly(sun, 8, y, 14, y+3, 16, y+8, 10, y+6)
 				poly(0xffdf83, 24, y, 18, y+3, 16, y+8, 22, y+6)
 			}
-		case LeafSpring, LeafSummer, LeafEarly, LeafLate:
+		case LeafSpring, LeafSummer, LeafEarly, LeafLate, LeafEarlyWinter, LeafWinter:
 			var c uint32
 			switch b {
 			case LeafSpring:
@@ -83,14 +85,30 @@ func (b Badge) Icon(size core.Points) core.Node {
 				c = 0x9fd967
 			case LeafEarly:
 				c = 0xffbf4b
+			case LeafEarlyWinter:
+				c = 0xa9bec4
+			case LeafWinter:
+				c = 0x8fb6d1
 			default:
 				c = 0xff7952
 			}
 			d.SetFillColor(core.RGB(c)).BeginPath().MoveTo(28, 3).QuadTo(30, 29, 8, 25).QuadTo(0, 6, 28, 3).Fill()
-			if b == LeafSpring {
+			switch b {
+			case LeafSpring:
 				poly(0xffc6dc, 16, 9, 20, 13, 16, 18, 12, 13)
 				dot(0xfff4cc, 16, 13, 2.4)
-			} else {
+			case LeafEarlyWinter:
+				// Frost on the upper edge and a faint tawny vein.
+				poly(0xf2f6f7, 9, 7, 22, 8, 26, 14, 15, 12)
+				poly(0xe6c48f, 2, 28, 23, 9, 5, 30)
+				dot(0xf7fbfc, 20, 20, 2.0)
+			case LeafWinter:
+				// Snow-laden icy leaf with a soft snow flake.
+				poly(0xf7fbfd, 8, 7, 22, 6, 27, 13, 15, 13)
+				poly(0x6f97b5, 2, 28, 23, 9, 5, 30)
+				dot(0xffffff, 20, 19, 2.2)
+				dot(0xffffff, 13, 14, 1.5)
+			default:
 				poly(0xffe8a8, 2, 28, 23, 9, 5, 30)
 			}
 		case Atlas:

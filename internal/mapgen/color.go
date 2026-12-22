@@ -30,23 +30,50 @@ func (m *Map) renderAlbedo(p Params) {
 	seed := p.Seed
 	waterY := m.WaterY
 	snowLine := waterY + p.MountainHeight*0.78
+	snowRimMin := float32(0.35)
+	slopeCut := float32(0.58)
+	winter := p.Season == SeasonEarlyWinter || p.Season == SeasonDeepWinter
+	earlyWinter := p.Season == SeasonEarlyWinter
+	deepWinter := p.Season == SeasonDeepWinter
+	if earlyWinter {
+		snowLine = waterY + p.MountainHeight*0.50
+		snowRimMin = 0.20
+		slopeCut = 0.72
+	} else if deepWinter {
+		snowLine = waterY + p.MountainHeight*0.20
+		snowRimMin = 0.08
+		slopeCut = 0.80
+	}
 
 	cDry := rgb{0.778, 0.806, 0.406}
 	cLight := rgb{0.691, 0.784, 0.354}
 	cMid := rgb{0.577, 0.731, 0.315}
 	cLush := rgb{0.441, 0.672, 0.293}
 	cDeep := rgb{0.346, 0.582, 0.259}
-	if p.Season == SeasonSpring {
+	switch p.Season {
+	case SeasonSpring:
 		cDry = rgb{0.760, 0.842, 0.431}
 		cLight = rgb{0.682, 0.828, 0.392}
 		cMid = rgb{0.561, 0.773, 0.341}
 		cLush = rgb{0.396, 0.686, 0.298}
 		cDeep = rgb{0.302, 0.592, 0.267}
-	} else if p.Season == SeasonLate {
+	case SeasonLate:
 		cLight = rgb{0.754, 0.750, 0.367}
 		cMid = rgb{0.646, 0.707, 0.314}
-	} else if p.Season == SeasonSummer {
+	case SeasonSummer:
 		cMid = rgb{0.546, 0.781, 0.301}
+	case SeasonEarlyWinter:
+		cDry = rgb{0.760, 0.752, 0.700}
+		cLight = rgb{0.704, 0.728, 0.682}
+		cMid = rgb{0.626, 0.674, 0.640}
+		cLush = rgb{0.548, 0.620, 0.596}
+		cDeep = rgb{0.466, 0.552, 0.542}
+	case SeasonDeepWinter:
+		cDry = rgb{0.800, 0.846, 0.886}
+		cLight = rgb{0.880, 0.912, 0.940}
+		cMid = rgb{0.916, 0.938, 0.956}
+		cLush = rgb{0.854, 0.896, 0.934}
+		cDeep = rgb{0.774, 0.842, 0.900}
 	}
 
 	cSand := rgb{0.851, 0.796, 0.588} // #d9cb96
@@ -68,6 +95,49 @@ func (m *Map) renderAlbedo(p Params) {
 	cRockDark := rgb{0.435, 0.416, 0.373}  // #6f6a5f
 	cSnow := rgb{0.965, 0.957, 0.929}
 	cSnowShade := rgb{0.831, 0.843, 0.847}
+
+	if earlyWinter {
+		cSand = rgb{0.820, 0.800, 0.722}
+		cWetSand = rgb{0.640, 0.642, 0.604}
+		cUnder = rgb{0.228, 0.360, 0.392}
+		cPath = rgb{0.722, 0.662, 0.560}
+		cPathLight = rgb{0.818, 0.778, 0.690}
+		cFieldWheat = rgb{0.800, 0.756, 0.618}
+		cFieldWheat2 = rgb{0.690, 0.650, 0.532}
+		cFieldCrop = rgb{0.640, 0.706, 0.640}
+		cFieldCrop2 = rgb{0.548, 0.618, 0.566}
+		cFieldFallow = rgb{0.716, 0.688, 0.616}
+		cFieldFallow2 = rgb{0.626, 0.600, 0.542}
+		cRockLight = rgb{0.822, 0.804, 0.764}
+		cRockMid = rgb{0.622, 0.624, 0.594}
+		cRockDark = rgb{0.420, 0.432, 0.420}
+		cSnow = rgb{0.944, 0.952, 0.958}
+		cSnowShade = rgb{0.804, 0.852, 0.900}
+	} else if deepWinter {
+		cSand = rgb{0.840, 0.872, 0.892}
+		cWetSand = rgb{0.672, 0.742, 0.800}
+		cUnder = rgb{0.402, 0.562, 0.662}
+		cPath = rgb{0.790, 0.822, 0.850}
+		cPathLight = rgb{0.880, 0.902, 0.922}
+		cFieldWheat = rgb{0.900, 0.912, 0.922}
+		cFieldWheat2 = rgb{0.790, 0.832, 0.872}
+		cFieldCrop = rgb{0.852, 0.882, 0.870}
+		cFieldCrop2 = rgb{0.752, 0.812, 0.840}
+		cFieldFallow = rgb{0.880, 0.902, 0.922}
+		cFieldFallow2 = rgb{0.782, 0.822, 0.862}
+		cRockLight = rgb{0.860, 0.860, 0.852}
+		cRockMid = rgb{0.642, 0.672, 0.702}
+		cRockDark = rgb{0.422, 0.452, 0.492}
+		cSnow = rgb{0.970, 0.974, 0.976}
+		cSnowShade = rgb{0.820, 0.880, 0.940}
+	}
+
+	shadowTint := [3]byte{52, 78, 48}
+	if earlyWinter {
+		shadowTint = [3]byte{58, 72, 84}
+	} else if deepWinter {
+		shadowTint = [3]byte{92, 122, 170}
+	}
 
 	// Per-pixel base pass: grass / underwater / shore / rock / snow. Rows are
 	// independent, so painting runs on a handful of goroutines with identical
@@ -126,9 +196,15 @@ func (m *Map) renderAlbedo(p Params) {
 						// Short oblique brush marks break up the broad meadow washes.
 						stroke := valueNoise(6*x+2*z, 3*z-x, seed^0xdb3)
 						blade := (stroke-0.5)*0.093 + grain*0.38
-						col.r += blade
-						col.g += blade * 0.83
-						col.b += blade * 0.44
+						bladeR, bladeG, bladeB := float32(1), float32(0.83), float32(0.44)
+						if winter {
+							// Frosted grass and snow drifts take cool blue shadows
+							// rather than the warm straw tint used by the other seasons.
+							bladeR, bladeG, bladeB = 0.56, 0.66, 0.80
+						}
+						col.r += blade * bladeR
+						col.g += blade * bladeG
+						col.b += blade * bladeB
 
 						distance := m.SampleGrid(m.bankDistance, x, z)
 						shoreNoise := (nMeso-0.5)*1.6 + (nFine-0.5)*0.77 + (stroke-0.5)*0.24
@@ -139,6 +215,27 @@ func (m *Map) renderAlbedo(p Params) {
 							sc.r += grain * 0.6
 							sc.g += grain * 0.6
 							col = mixRGB(col, sc, sand)
+						}
+						if earlyWinter {
+							// First hoarfrost: patchy pale films on low meadows and
+							// rising ground, denser toward the foot of the rim.
+							frostNoise := valueNoise(x*0.07+2.7, z*0.07+6.2, seed^0x707)
+							frost := smoothstep(0.42, 0.72, 0.48*frostNoise+0.24*nMeso+0.16*nMacro+0.20*smoothstep(0.06, 0.52, rim)+0.12*smoothstep(3, 12, h-waterY))
+							if frost > 0 {
+								fr := mixRGB(cSnowShade, cSnow, smoothstep(0.35, 0.80, nFine*0.5+frostNoise*0.5))
+								col = mixRGB(col, fr, frost*0.68)
+							}
+						} else if deepWinter {
+							// Wind-packed drifts and faint melt hollows keep the
+							// snowfield from reading as a flat white fill.
+							drift := valueNoise(x*0.055+5.3, z*0.055+1.7, seed^0x808)
+							col = mixRGB(col, rgb{0.860, 0.906, 0.946}, smoothstep(0.50, 0.84, drift)*0.46)
+							hollow := valueNoise(x*0.12+8.4, z*0.12+2.9, seed^0x818)
+							col = mixRGB(col, rgb{0.776, 0.836, 0.886}, smoothstep(0.58, 0.86, hollow)*0.30)
+							spark := valueNoise(x*1.7+3.1, z*1.7+6.7, seed^0x909)
+							col.r += (spark - 0.5) * 0.020
+							col.g += (spark - 0.5) * 0.020
+							col.b += (spark - 0.5) * 0.016
 						}
 					}
 
@@ -155,9 +252,9 @@ func (m *Map) renderAlbedo(p Params) {
 						rc.b += (nMeso - 0.5) * 0.05
 						col = mixRGB(col, rc, rockAmt*0.96)
 					}
-					if h > snowLine-1.5 && rim > 0.35 {
+					if h > snowLine-1.5 && rim > snowRimMin {
 						snowAmt := smoothstep(snowLine-2.0, snowLine+2.5, h+(nMeso-0.5)*1.5)
-						snowAmt *= 1 - 0.58*smoothstep(0.95, 1.65, slope)
+						snowAmt *= 1 - slopeCut*smoothstep(0.95, 1.65, slope)
 						if snowAmt > 0 {
 							sn := mixRGB(cSnowShade, cSnow, smoothstep(0.35, 0.85, nFine*0.5+nMeso*0.5))
 							col = mixRGB(col, sn, snowAmt)
@@ -170,11 +267,17 @@ func (m *Map) renderAlbedo(p Params) {
 					col.g *= shade
 					col.b *= shade
 
+					detail := float32(1)
+					if earlyWinter {
+						detail = 0.42
+					} else if deepWinter {
+						detail = 0
+					}
 					i := (py*size + px) * 4
 					albedo[i+0] = colorByte(col.r)
 					albedo[i+1] = colorByte(col.g)
 					albedo[i+2] = colorByte(col.b)
-					albedo[i+3] = colorByte(meadow * (1 - rockAmt))
+					albedo[i+3] = colorByte(meadow * detail * (1 - rockAmt))
 				}
 			}
 		}(worker)
@@ -314,25 +417,25 @@ func (m *Map) renderAlbedo(p Params) {
 		}
 		dx, dz := shadowOffsetWorld(2.92 * t.Scale)
 		// Orient cast shadows with the sun, not the tree's random yaw.
-		paintSoftShadow(albedo, size, t.Pos.X+dx, t.Pos.Z+dz, rad+0.64*t.Scale, rad, shadowAngle, 0.27)
-		paintSoftShadow(albedo, size, t.Pos.X+dx*0.38, t.Pos.Z+dz*0.38, 1.44*t.Scale, 0.55*t.Scale, shadowAngle, 0.14)
-		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, 0.46*t.Scale, 0.46*t.Scale, 0, 0.30)
+		paintSoftShadow(albedo, size, t.Pos.X+dx, t.Pos.Z+dz, rad+0.64*t.Scale, rad, shadowAngle, 0.27, shadowTint)
+		paintSoftShadow(albedo, size, t.Pos.X+dx*0.38, t.Pos.Z+dz*0.38, 1.44*t.Scale, 0.55*t.Scale, shadowAngle, 0.14, shadowTint)
+		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, 0.46*t.Scale, 0.46*t.Scale, 0, 0.30, shadowTint)
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
 		rad := 0.55 * b.Scale
 		dx, dz := shadowOffsetWorld(0.55 * b.Scale)
-		paintSoftShadow(albedo, size, b.Pos.X+dx, b.Pos.Z+dz, rad*1.3, rad*1.1, b.RotY, 0.18)
+		paintSoftShadow(albedo, size, b.Pos.X+dx, b.Pos.Z+dz, rad*1.3, rad*1.1, b.RotY, 0.18, shadowTint)
 	}
 	for i := range m.Rocks {
 		r := &m.Rocks[i]
 		rad := 0.6 * r.Scale
 		dx, dz := shadowOffsetWorld(0.45 * r.Scale)
-		paintSoftShadow(albedo, size, r.Pos.X+dx, r.Pos.Z+dz, rad*1.25, rad*1.0, r.RotY, 0.22)
+		paintSoftShadow(albedo, size, r.Pos.X+dx, r.Pos.Z+dz, rad*1.25, rad*1.0, r.RotY, 0.22, shadowTint)
 	}
 	for _, tuft := range m.Tufts {
 		radius := 0.24 * tuft.Scale
-		paintSoftShadow(albedo, size, tuft.Pos.X-0.07, tuft.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075)
+		paintSoftShadow(albedo, size, tuft.Pos.X-0.07, tuft.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, shadowTint)
 	}
 
 	m.Albedo = albedo
@@ -410,8 +513,9 @@ func (m *Map) pathMaskAt(x, z float32) float32 {
 }
 
 // paintSoftShadow darkens a soft ellipse in the albedo buffer around world
-// position (wx,wz). The ellipse is rotated by rot (radians).
-func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength float32) {
+// position (wx,wz). The ellipse is rotated by rot (radians) and lerps toward
+// tint, which lets winter snow keep cool blue shadows instead of green ones.
+func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength float32, tint [3]byte) {
 	cs := float32(math.Cos(float64(rot)))
 	sn := float32(math.Sin(float64(rot)))
 	rad := max32(rx, rz) * 1.25
@@ -453,9 +557,9 @@ func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength floa
 			// multiplying an already shaded forest floor down to black.
 			i := (py*size + px) * 4
 			amt := strength * fall * 1.45
-			albedo[i] = clampByte(lerp(float32(albedo[i]), 52, amt))
-			albedo[i+1] = clampByte(lerp(float32(albedo[i+1]), 78, amt))
-			albedo[i+2] = clampByte(lerp(float32(albedo[i+2]), 48, amt))
+			albedo[i] = clampByte(lerp(float32(albedo[i]), float32(tint[0]), amt))
+			albedo[i+1] = clampByte(lerp(float32(albedo[i+1]), float32(tint[1]), amt))
+			albedo[i+2] = clampByte(lerp(float32(albedo[i+2]), float32(tint[2]), amt))
 		}
 	}
 }
