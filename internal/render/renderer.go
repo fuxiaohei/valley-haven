@@ -919,7 +919,7 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 	clearBuildingResources(res)
 	mesh := &assets.PropMesh{}
 	white := assets.LinearInstanceColor([3]float32{1, 1, 1})
-	structureMaterial := math3d.Vec4{Z: 1, W: 1} // snow receiver, yard with thatch coordinates
+	structureMaterial := math3d.Vec4{Z: 1, W: 1} // snow receiver, yard with material/roof codes
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
 	for i := range m.Structures {

@@ -17,7 +17,7 @@ func TestCottageEnvelope(t *testing.T) {
 		h := mapgen.Cottage{Pos: mapgen.Vec3{X: -41, Y: 2, Z: 63}, Right: right, Width: width, Depth: 0.59 * width, Seed: uint64(seed)}
 		var mesh PropMesh
 		AppendYard(&mesh, &mapgen.Structure{Huts: []mapgen.Cottage{h}}, nil)
-		straw := 0
+		var straw, wood, stone, pane, rope, grass int
 		for _, v := range mesh.Vertices {
 			dx, dz := v.Pos.X-h.Pos.X, v.Pos.Z-h.Pos.Z
 			x, z := dx*right.X+dz*right.Z, dz*right.X-dx*right.Z
@@ -27,12 +27,25 @@ func TestCottageEnvelope(t *testing.T) {
 			if abs32(v.Normal.Dot(v.Normal)-1) > 1e-4 || v.Color.W < 0 || v.Color.W > 1 {
 				t.Fatalf("seed %d: invalid normal or material coordinate: %+v", seed, v)
 			}
-			if v.Color.W > 0 {
+			switch {
+			case v.Color.W > 0.6:
 				straw++
+			case v.Color.W > 0.45:
+				grass++
+			case v.Color.W > 0.41:
+				rope++
+			case v.Color.W > 0.30:
+				pane++
+			case v.Color.W > 0.17:
+				wood++
+			case v.Color.W > 0.04:
+				stone++
+			default:
+				t.Fatalf("seed %d: untagged yard vertex alpha=%g", seed, v.Color.W)
 			}
 		}
-		if straw == 0 || straw == len(mesh.Vertices) {
-			t.Fatalf("seed %d: missing thatch or frame", seed)
+		if straw == 0 || wood == 0 || stone == 0 || pane == 0 || rope == 0 || grass == 0 {
+			t.Fatalf("seed %d: incomplete materials straw=%d wood=%d stone=%d pane=%d rope=%d grass=%d", seed, straw, wood, stone, pane, rope, grass)
 		}
 		if seed == 0 {
 			t.Logf("cottage: %d vertices, %d triangles", len(mesh.Vertices), len(mesh.Indices)/3)

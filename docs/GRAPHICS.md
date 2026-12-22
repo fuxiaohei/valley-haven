@@ -53,7 +53,7 @@ internal/render  ── WGSL 管线 ──────────────�
 - 顶点色的 **rgb 是烘焙好明暗的基色**，**alpha 是实例染色的权重**：
   - `alpha = 1`：叶片、花瓣、整株草本，使用实例颜色着色；
   - `alpha = 0`：树干、枝杈、花茎等，保持固定木质/茎叶色，不参与实例染色。
-  - 例外：院落批次不做实例染色，用 alpha 保存茅草横向坐标（见「围栏院子与小屋」）。
+  - 例外：院落批次不做实例染色，用 alpha 保存材质标签和茅草坐标（`0.10` 石、`0.25` 木、`0.375` 深色门窗/室内、`0.4375` 绳、`0.46875` 脊草；`> 0.5` 为茅草，按 `0.75 ± 0.05 × 局部横向米数` 编码，范围 `[0.5, 1]`，见「围栏院子与小屋」）。
 - 所有调色板先经 sRGB → 线性转换，避免在着色阶段直接混合 sRGB 造成暗部脏灰。
 
 ### 3.2 `spray`：一片连续伞盖
@@ -343,14 +343,14 @@ internal/render  ── WGSL 管线 ──────────────�
 - **建筑资源独立**：`mapResources.buildings` + `buildingShadows`，用 `Map.StructureKey(StructureCottage)` 跟踪；`updateMap` 在 `buildingKey` 变化时只调用 `uploadBuildingResources` 重建草屋网格/实例/建筑阴影，不动地形、贴图、自然物、农田。实测日志：`site placed: building cells=6 ... incremental (no regenerate)` → `map updated: ... textures=false instances=false buildings=true farms=false ... upload=1ms`。
 - **农田资源与局部 albedo 更新**：`Map.StructureKey(StructureFarm)` 哈希季节 + 农田结构格子；`render.UpdateAlbedoTiles(m, dirty)` 用 `WriteTextureRegion` 只把受影响 albedo 瓦片写回当前 GPU 纹理的 mip0，再用 `writeMipChain(... includeBase=false)` 重建 mip 链，不重建地形/水体/自然物实例。`uploadFarmResources` 从农田 `Structures` 重建围栏网格（`FenceMesh` 沿 `Structure.Poly` 贴合地形生成木桩+双横栏）与一块独立的麦穗实例批次（`assets.StalkMesh()` + `Map.FarmWheat(st)` 的位置/颜色/风动材质），放入 `res.custom`；`updateMap` 在 `farmKey` 变化时只调用它。实测日志：`site placed: farm cells=11 ... incremental (no regenerate, tiles=1)` → `map updated: ... textures=false instances=false buildings=false farms=true albedo=3072 upload=0s`。自然树木/灌木/岩石/草丛实例 buffer 完全不动。
 - **围栏院子与小屋**：`mapgen.layoutYard` 按地势与门前净空选择 1–3 间房的落点和朝向。用分离轴检测完整屋顶与凹边的相交，屋顶面积预算为院子的 46%，屋顶外接圆之间留 1.4 m。`assets.AppendYard` 将整座院落合成一批世界空间网格。围栏沿 `Structure.Poly` 贴地，转弯处增加横杆中间采样，朝主屋门口的一跨换成带斜撑的木栅门。每间独立采样高度并投影，深冬沿用 `stone` 材质挂雪。
-  - `structures.go` 和 `cottage_details.go`：错缝石基承托角柱、竖板墙和带横梁的山墙。正门留出凹入的门洞与地板，台阶两侧摆长凳和花槽；一端山墙开木门，另一端伸出带斜撑和木桶的侧棚。主体偏移，为侧棚让位，所有部件随房宽等比缩放，仍收在原布局校验的 4 × 2.36 局部包围框内。
-  - `thatch.go`：双坡各铺三层错落的草束，几何草尖、厚檐底和封边构成轮廓；微弯的脊木用双股绳圈固定在草脊上。合批前将局部横向坐标编码到顶点 alpha（主顶用 X，侧棚用 Z），旋转后纤维仍顺坡。`propsWGSL` 用 `fwidth` 淡出远处的细纤维；院落中 alpha 为 0 的木石表面使用另一组纹理噪声。
+  - `structures.go` 和 `cottage_details.go`：错缝石基承托角柱、竖板墙和带横梁的山墙。正门留出凹入的门洞、渐变暗室与地板，台阶两侧摆长凳和花槽；一端山墙开木门，另一端伸出带斜撑、三层叠草和木桶的侧棚。竖板墙用四段顶点色做出接地微暗、中段受光与檐下冷阴影，石基按高度和冷暖石色变化，门窗有厚木框、2×2 格栅及暖冷渐变玻璃，门前木阶与室内地板均独立着色。主体偏移，为侧棚让位，所有部件随房宽等比缩放，仍收在原布局校验的 4 × 2.36 局部包围框内。
+  - `thatch.go`：双坡各铺三层错落的草束，每束由深琥珀色根部过渡到受光草尖，檐口用长短不一的草尖和角部下垂构成参差轮廓；表面散布两片折面的金褐色草簇。微弯脊木带年轮切面，两组斜向交叉的浅色绳圈贴住原木并把短绳尾压进草里，脊上草带按低频起伏变化宽高。合批前将材质标签与局部横向坐标写入顶点 alpha（主顶用 X，侧棚用 Z），旋转后纤维仍顺坡。`propsWGSL` 按材质分别绘制：茅草/绳/脊草/木纹/石基各自使用方向性噪声与冷暖染色，并用 `fwidth` 淡出远处高频细节，不叠加任何外部贴图。
 - **农田渲染**：`renderAlbedo` 按农田结构平滑 `Poly` 逐像素绘制地表；增量 `paintFarmAlbedo(st)` 使用同一 `fieldWheatColors(season)` 配色与条纹/垄沟/边缘羽化公式直接混合进现有 albedo（`Map.Albedo` Alpha 清零）；`Structure.Cells` 同时用于 `StructureKey` 与渲染围栏；`FenceMesh` 改为沿整圈多边形边界按总弧长均匀重采样（目标间距约 1.24 m）而非逐边各自取整，避免平滑折线产生密集桩，并贴合地形连双横栏，因此围栏与预览都支持非直角转弯和圆弧边。
 
 ### 13.4 验证
 
 - `mapgen`：`TestStructureGridAndFarmPolygon` 验证统一 StructureSite 归一化/去重/排序、数量上下限、草屋/农田不同 kind 与种子、平滑边界保持在原始格子范围内且确定性、包含中心、外围未涂格仍在外部并确实存在非直角斜边；验证 `Smooth:false` 轮廓严格只有轴对齐边、`NewStructureSiteWithBoundary` 保留开关与 `DefaultBoundary` 默认值；`TestGenerateWithStructures` 验证草屋/农田均不改变 GeometryKey、统一 Structure 解析（含草屋平滑 `Poly` 的非直角边）、初始地图 `Stats.Fields == 0`、结构叠加层不改动自然物数量和树坐标、麦浪改变 albedo、`FarmWheat` 在农田内生成、季节/预览一致；`TestPlaceCottageIncremental` 验证草屋只追加 Structure 叠加层、`StructureKey(StructureCottage)` 随边界选项区分且农田 key 不变、默认平滑与 `Smooth:false` 均可放置、拒绝重叠/不连通/水域格子；`TestPlaceFarmIncremental` 验证增量农田只追加 Structure 与瓦片、`StructureKey(StructureFarm)` 变化而草屋 key 不变、自然物数量与树坐标完全不变、拒绝重叠/树/水/草屋。
-- `TestCourtyardLayout` 验证小院、狭长地块、凹院和大院的房屋数、边界和间距；`TestOrganicLongEdges` 检查远离拐角的长边仍会弯曲；`TestProceduralMeshesAreValidAndDeterministic` 验证茅草屋与围栏网格；`TestCottageEnvelope` 检查旋转缩放后整屋不越界、法线和材质坐标有效。
+- `TestCourtyardLayout` 验证小院、狭长地块、凹院和大院的房屋数、边界和间距；`TestOrganicLongEdges` 检查远离拐角的长边仍会弯曲；`TestProceduralMeshesAreValidAndDeterministic` 验证茅草屋与围栏网格；`TestCottageEnvelope` 检查旋转缩放后整屋不越界、法线和材质标签（茅草、木、石、玻璃、绳、脊草）齐全有效。
 - `app`：`TestBrushPolygon` 覆盖单击、斜拖、边界、上限和圈内障碍；`TestPlaceBuildingAndFarm` 用真实鼠标输入分别涂选 14 格 L 形建筑和 19 格缺角农田：验证 2×2 笔刷、选区增长、曲边叠加层 `place-overlay`、松开后 map 指针不变、`mapRev` 仅 +1、`genSeq` 不变且无延迟后台生成；建筑/农田统计更新，树木/灌木/岩石/草丛数量完全不变，农田麦浪改变 albedo、已放置农田/建筑格子变红被拒绝；Esc 退出、地形滑杆清空站点。`keyStep` 按住 32 ms 修复 60 Hz 下偶发漏键；`TestWindowedHUD` 保持工具栏宽度回归。
 - 截图验证：`VALLEYHAVEN_DEMO_SITES=1` 通过真实鼠标输入先增量放置缺口农田再增量放置带凹口的院子；`VALLEYHAVEN_DEMO_CAM=building|farm` 取近景；`VALLEYHAVEN_DEMO_HOVER=1|farm` 截取建筑/农田圆角涂选覆盖层；测试辅助环境变量 `VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch"` 与 `VALLEYHAVEN_PANEL=terrain` 用于复现近景/全景与塑造山谷面板截图。截图策略：`scripts/shots.sh` 默认将全部 20 种画面（初秋默认、全景、深秋、正午/日落/夜晚、初冬/深冬/冰湖、林缘/湖岸/山泉/山口/山脊/塑造山谷面板及建筑/农田预览与组合）渲染到 `.gitignore` 忽略的 `.shots/`；`docs/screenshots/` 仅保留 6 张精选主图（默认、全景、深秋、草屋、围栏麦田、手绘组合），只在意向性视觉/UI 更新时手动更新，避免重复提交二进制大文件。当前初始地图均不含自动生成的田地与道路。
 

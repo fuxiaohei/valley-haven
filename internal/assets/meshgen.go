@@ -12,7 +12,8 @@ import (
 
 // PropVertexLayout is the vertex layout for procedural low-poly props:
 // location 0 position, 1 normal, 2 linear RGBA color whose alpha is the
-// instance-tint weight (or the ridge coordinate in untinted yard batches).
+// instance-tint weight (or a material tag / thatch coordinate in untinted
+// yard batches).
 func PropVertexLayout() gpu.VertexBufferLayout {
 	return gpu.VertexBufferLayout{
 		Stride:   40,

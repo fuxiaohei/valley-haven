@@ -370,6 +370,7 @@ struct PropOut {
 	@location(4) local: vec3<f32>,
 	@location(5) stone: f32,
 	@location(6) straw_u: f32,
+	@location(7) yard: f32,
 }
 
 @vertex
@@ -387,6 +388,7 @@ fn vs_main(in: PropIn) -> PropOut {
 	// Yards have baked colors: use the spare tint channel for the coordinate
 	// along each roof's ridge, preserved across world-space mesh batching.
 	out.straw_u = select(-1.0, in.color.a, in.custom.w > 0.5);
+	out.yard = in.custom.w;
 	let tint = (1.0 - in.custom.w) * in.color.a;
 	out.color = in.color.rgb * mix(vec3<f32>(1.0), in.inst_color.rgb, tint);
 	out.leaf = in.color.a * in.custom.x;
@@ -400,21 +402,69 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let n = normalize(in.normal);
 	let season = scene.fade.y;
 	var lit = stylized_light(in.color, n, 0.22, 0.03);
-	let grainFootprint = fwidth(in.straw_u) * 4.0;
-	if (in.straw_u > 0.0) {
-		let u = 4.0 * in.straw_u;
-		let h = in.world_pos.y;
-		let clump = value_noise2(vec2<f32>(u*9.0, h*2.8));
-		let fibre = value_noise2(vec2<f32>(u*95.0+clump*2.4, h*8.0));
-		let fade = 1.0-smoothstep(0.008,0.03,grainFootprint);
-		lit *= 0.89+0.22*clump+0.61*(fibre-0.5)*fade;
-	} else if (in.straw_u == 0.0) {
-		// Grain on upright timbers, with coarser mottling on the masonry.
+	let yardMat = in.straw_u;
+	if (in.yard > 0.5) {
 		let p = in.world_pos;
-		let knots = value_noise2(p.xz*4.0+vec2<f32>(p.y*3.5, p.y*2.6));
-		let grain = value_noise2(p.xz*36.0+vec2<f32>(knots, p.y*2.1));
-		let timber = smoothstep(0.05,0.18,in.color.r-in.color.b);
-		lit *= 0.91+0.2*knots+0.28*timber*(grain-0.5);
+		if (yardMat > 0.6) {
+			// Combed thatch. Alpha stores the local across-slope coordinate in
+			// metres; the downslope run follows world Y on the main roof and
+			// world X on the lean-to, matching the normals of each roof.
+			let u = (yardMat - 0.75) * 20.0;
+			let along = select(p.y, p.x, abs(n.x) > abs(n.z));
+			let pixelU = fwidth(u);
+			let fibreFade = 1.0 - smoothstep(0.45, 1.5, pixelU*72.0);
+			let fineFade = 1.0 - smoothstep(0.55, 1.6, pixelU*150.0);
+			let warp = value_noise2(vec2<f32>(u*2.7, along*2.1));
+			let clump = value_noise2(vec2<f32>(u*7.5+warp*1.5, along*3.2));
+			let patch = value_noise2(vec2<f32>(u*1.55+3.7+warp*0.4, along*0.92));
+			let fibre = value_noise2(vec2<f32>(u*72.0+clump*2.8, along*6.2));
+			let fine = value_noise2(vec2<f32>(u*150.0+clump*4.2, along*10.5));
+			let streak = value_noise2(vec2<f32>(u*24.0+clump*1.5, along*1.8));
+			let groove = smoothstep(0.54, 0.76, streak);
+			lit *= 0.87 + 0.25*clump + 0.11*(patch-0.5)
+				+ 0.42*fibreFade*(fibre-0.5) + 0.18*fineFade*(fine-0.5)
+				- 0.13*groove*(0.5+0.5*(1.0-clump));
+			lit *= mix(vec3<f32>(1.04,0.99,0.88), vec3<f32>(1.04,1.02,0.97), smoothstep(0.25,0.82,clump));
+		} else if (yardMat > 0.45) {
+			// Ridge sod: tiny chlorophyl variation, no timber grain.
+			let bladeN = value_noise2(vec2<f32>(p.x*38.0+p.z*19.0, p.y*22.0+p.z*37.0));
+			lit *= 0.90 + 0.22*(bladeN-0.5);
+			lit *= vec3<f32>(1.02,1.03,0.94);
+		} else if (yardMat > 0.41) {
+			// Twisted pale cord: light fibres catch the sun on the ridge.
+			let strand = value_noise2(vec2<f32>(p.x*74.0+p.z*38.0, p.y*48.0-p.x*17.0));
+			lit *= 0.92 + 0.28*(strand-0.5);
+			lit *= vec3<f32>(1.07,1.02,0.90);
+		} else if (yardMat > 0.30) {
+			// Deep window panes and the vestibule: soft reflected sky sheen.
+			let sheen = value_noise2(vec2<f32>(p.x*2.4+p.z*1.6, p.y*4.2+p.z*0.8));
+			let glint = smoothstep(0.62, 0.88, sheen);
+			lit += vec3<f32>(0.040,0.036,0.030) * glint;
+			lit *= 0.92 + 0.15*value_noise2(vec2<f32>(p.x*1.3, p.y*1.8));
+		} else if (yardMat > 0.17) {
+			// Timber grain runs across each board and stretches along it.
+			let vertical = 1.0 - smoothstep(0.4, 0.9, abs(n.y));
+			let across = select(p.x, p.z, abs(n.x) > abs(n.z));
+			let warp = value_noise2(vec2<f32>(across*4.0, p.y*1.2));
+			let streak = value_noise2(vec2<f32>(across*24.0+warp*2.4, p.y*2.6));
+			let fine = value_noise2(vec2<f32>(across*57.0+warp*1.8, p.y*6.0));
+			let rings = value_noise2(vec2<f32>(across*7.0+warp, p.y*3.4));
+			let horiz = value_noise2(vec2<f32>(p.x*21.0+p.z*5.0, p.z*2.8-p.x*1.6));
+			let grain = mix(horiz, streak, vertical);
+			let grainFine = mix(value_noise2(vec2<f32>(p.x*61.0+p.z*17.0, p.z*7.0-p.x*3.0)), fine, vertical);
+			let woodFade = 1.0 - smoothstep(0.45, 1.4, fwidth(p.y)*6.0);
+			lit *= 0.90 + 0.17*(rings-0.5) + 0.22*(grain-0.5) + 0.13*woodFade*(grainFine-0.5);
+			let warm = smoothstep(0.35, 0.80, value_noise2(vec2<f32>(across*2.2+1.3, p.y*1.3)));
+			lit *= mix(vec3<f32>(0.95,0.975,1.02), vec3<f32>(1.055,1.015,0.94), warm);
+		} else if (yardMat > 0.04) {
+			// Limestone aggregate with warm and cool mottling.
+			let broad = value_noise2(vec2<f32>(p.x*2.2+p.z*1.3, p.y*4.4));
+			let mid = value_noise2(vec2<f32>((p.x-p.z)*11.0, p.y*14.0+broad*2.1));
+			let speck = value_noise2(vec2<f32>((p.x+p.z)*43.0, p.y*47.0));
+			let stoneFade = 1.0 - smoothstep(0.6, 2.0, fwidth(p.y*47.0));
+			lit *= 0.88 + 0.23*broad + 0.20*(mid-0.5) + 0.29*stoneFade*(speck-0.5);
+			lit *= mix(vec3<f32>(0.94,0.97,1.025), vec3<f32>(1.045,1.015,0.955), smoothstep(0.32,0.78,broad));
+		}
 	}
 	if (in.leaf > 0.5) {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use

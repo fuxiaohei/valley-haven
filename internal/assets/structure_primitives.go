@@ -3,10 +3,62 @@ package assets
 import "github.com/nsgo-dev/nsgo-game/pkg/math3d"
 
 // structureBuilder accumulates flat-shaded, vertex-colored world/local
-// geometry for player-placed structures. Vertex alpha defaults to zero;
-// the yard shader uses nonzero values only for combed thatch.
+// geometry for player-placed structures. Vertex alpha defaults to zero.
+// Untinted yard batches reuse alpha as a material tag (wood, stone, glazing)
+// or as the roof coordinate of thatch, preserving it across world batching.
+const (
+	matDefault = float32(0)
+	matStone   = float32(0.10)
+	matWood    = float32(0.25)
+	matPane    = float32(0.375)
+	matRope    = float32(0.4375)
+	matGrass   = float32(0.46875)
+)
+
 type structureBuilder struct {
 	m *PropMesh
+}
+
+// tintLin scales linear RGB per channel, allowing warm highlights and cool
+// shadows without leaving linear color space.
+func tintLin(c, k math3d.Vec3) math3d.Vec3 {
+	return math3d.Vec3{X: c.X * k.X, Y: c.Y * k.Y, Z: c.Z * k.Z}
+}
+
+func mixLin(a, b math3d.Vec3, t float32) math3d.Vec3 {
+	return a.Add(b.Sub(a).Scale(t))
+}
+
+// mark tags the alpha channel of a finished vertex range with a material.
+func (b *structureBuilder) mark(from, to int, material float32) {
+	for i := from; i < to; i++ {
+		b.m.Vertices[i].Color.W = material
+	}
+}
+
+// setRGB recolours one built vertex while leaving its material tag alone.
+func (b *structureBuilder) setRGB(index int, c math3d.Vec3) {
+	v := &b.m.Vertices[index].Color
+	v.X, v.Y, v.Z = c.X, c.Y, c.Z
+}
+
+// gradeY bakes a vertical light-to-shadow transition into a finished range.
+// low applies at the lowest vertex, high at the highest; values between blend.
+func (b *structureBuilder) gradeY(from, to int, low, high math3d.Vec3) {
+	lo, hi := b.m.Vertices[from].Pos.Y, b.m.Vertices[from].Pos.Y
+	for i := from + 1; i < to; i++ {
+		lo = min(lo, b.m.Vertices[i].Pos.Y)
+		hi = max(hi, b.m.Vertices[i].Pos.Y)
+	}
+	rangeY := max(hi-lo, 1e-5)
+	for i := from; i < to; i++ {
+		v := &b.m.Vertices[i].Color
+		t := clamp01((b.m.Vertices[i].Pos.Y - lo) / rangeY)
+		k := mixLin(low, high, t)
+		v.X *= k.X
+		v.Y *= k.Y
+		v.Z *= k.Z
+	}
 }
 
 func shadeLin(c math3d.Vec3, f float32) math3d.Vec3 {
@@ -19,6 +71,17 @@ func (b *structureBuilder) quadRaw(p0, p1, p2, p3 math3d.Vec3, n math3d.Vec3, c 
 	col := math3d.Vec4{X: c.X, Y: c.Y, Z: c.Z, W: 0}
 	for _, p := range [...]math3d.Vec3{p0, p1, p2, p3} {
 		b.m.Vertices = append(b.m.Vertices, PropVertex{Pos: p, Normal: n, Color: col})
+	}
+	b.m.Indices = append(b.m.Indices, base, base+1, base+2, base, base+2, base+3)
+}
+
+// quadGrad emits an indexed quad with a linear colour at each corner.
+func (b *structureBuilder) quadGrad(p0, p1, p2, p3 math3d.Vec3, n math3d.Vec3, c0, c1, c2, c3 math3d.Vec3) {
+	base := uint32(len(b.m.Vertices))
+	n = n.Norm()
+	for i, p := range [...]math3d.Vec3{p0, p1, p2, p3} {
+		c := [...]math3d.Vec3{c0, c1, c2, c3}[i]
+		b.m.Vertices = append(b.m.Vertices, PropVertex{Pos: p, Normal: n, Color: math3d.Vec4{X: c.X, Y: c.Y, Z: c.Z, W: 0}})
 	}
 	b.m.Indices = append(b.m.Indices, base, base+1, base+2, base, base+2, base+3)
 }
@@ -44,6 +107,15 @@ func (b *structureBuilder) quadHint(p0, p1, p2, p3 math3d.Vec3, hint math3d.Vec3
 		n = n.Neg()
 	}
 	b.quadRaw(p0, p1, p2, p3, n, c)
+}
+
+// triHint adds a triangle whose normal is flipped to agree with hint.
+func (b *structureBuilder) triHint(p0, p1, p2 math3d.Vec3, hint math3d.Vec3, c math3d.Vec3) {
+	n := faceNormal(p0, p1, p2)
+	if n.Dot(hint) < 0 {
+		n = n.Neg()
+	}
+	b.triRaw(p0, p1, p2, n, c)
 }
 
 // box adds an axis-aligned box with a slight baked face shading difference so
