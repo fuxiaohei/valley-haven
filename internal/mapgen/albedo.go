@@ -9,11 +9,6 @@ import (
 
 type tileField struct {
 	center   Vec2
-	halfW    float32
-	halfH    float32
-	kind     int
-	seed     uint64
-	cs, sn   float32
 	poly     []Vec2
 	px0, px1 int
 	pz0, pz1 int
@@ -95,14 +90,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	cWetSand := rgb{0.741, 0.686, 0.502}
 	cUnder := rgb{0.204, 0.384, 0.353}
 
-	cPath := rgb{0.788, 0.667, 0.443}
-	cPathLight := rgb{0.855, 0.753, 0.541}
-
 	cFieldWheat, cFieldWheat2 := fieldWheatColors(p.Season)
-	cFieldCrop := rgb{0.565, 0.753, 0.286}
-	cFieldCrop2 := rgb{0.475, 0.663, 0.235}
-	cFieldFallow := rgb{0.757, 0.663, 0.400}
-	cFieldFallow2 := rgb{0.678, 0.588, 0.341}
 
 	cRockLight := rgb{0.824, 0.788, 0.714}
 	cRockMid := rgb{0.647, 0.616, 0.553}
@@ -114,12 +102,6 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		cSand = rgb{0.820, 0.800, 0.722}
 		cWetSand = rgb{0.640, 0.642, 0.604}
 		cUnder = rgb{0.228, 0.360, 0.392}
-		cPath = rgb{0.722, 0.662, 0.560}
-		cPathLight = rgb{0.818, 0.778, 0.690}
-		cFieldCrop = rgb{0.640, 0.706, 0.640}
-		cFieldCrop2 = rgb{0.548, 0.618, 0.566}
-		cFieldFallow = rgb{0.716, 0.688, 0.616}
-		cFieldFallow2 = rgb{0.626, 0.600, 0.542}
 		cRockLight = rgb{0.822, 0.804, 0.764}
 		cRockMid = rgb{0.622, 0.624, 0.594}
 		cRockDark = rgb{0.420, 0.432, 0.420}
@@ -129,12 +111,6 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		cSand = rgb{0.840, 0.872, 0.892}
 		cWetSand = rgb{0.672, 0.742, 0.800}
 		cUnder = rgb{0.402, 0.562, 0.662}
-		cPath = rgb{0.790, 0.822, 0.850}
-		cPathLight = rgb{0.880, 0.902, 0.922}
-		cFieldCrop = rgb{0.852, 0.882, 0.870}
-		cFieldCrop2 = rgb{0.752, 0.812, 0.840}
-		cFieldFallow = rgb{0.880, 0.902, 0.922}
-		cFieldFallow2 = rgb{0.782, 0.822, 0.862}
 		cRockLight = rgb{0.860, 0.860, 0.852}
 		cRockMid = rgb{0.642, 0.672, 0.702}
 		cRockDark = rgb{0.422, 0.452, 0.492}
@@ -179,9 +155,18 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	}
 	m.AlbedoReusedTiles = reused
 
-	// Precompute natural field + painted farm overlays with pixel bounding boxes.
-	fields := make([]tileField, 0, len(m.Fields)+len(m.Structures))
-	clampTileBox := func(tf *tileField, minX, minZ, maxX, maxZ float32) {
+	// Precompute player-built farm overlays with pixel bounding boxes.
+	fields := make([]tileField, 0, len(m.Structures))
+	for si := range m.Structures {
+		st := &m.Structures[si]
+		if st.Kind != StructureFarm || len(st.Poly) < 3 {
+			continue
+		}
+		minX, minZ, maxX, maxZ := polyBounds(st.Poly)
+		tf := tileField{
+			center: Vec2{X: st.Pos.X, Z: st.Pos.Z},
+			poly:   st.Poly,
+		}
 		tf.px0 = int((minX+WorldHalf)/WorldSize*float32(size)) - 1
 		tf.px1 = int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
 		tf.pz0 = int((minZ+WorldHalf)/WorldSize*float32(size)) - 1
@@ -198,36 +183,8 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		if tf.pz1 >= size {
 			tf.pz1 = size - 1
 		}
-	}
-	for fi := range m.Fields {
-		f := &m.Fields[fi]
-		cs := float32(math.Cos(float64(f.Rot)))
-		sn := float32(math.Sin(float64(f.Rot)))
-		ex := abs32(cs)*f.HalfW + abs32(sn)*f.HalfH
-		ez := abs32(sn)*f.HalfW + abs32(cs)*f.HalfH
-		tf := tileField{
-			center: f.Center, halfW: f.HalfW, halfH: f.HalfH,
-			kind: f.Kind, seed: f.Seed, cs: cs, sn: sn,
-		}
-		clampTileBox(&tf, f.Center.X-ex, f.Center.Z-ez, f.Center.X+ex, f.Center.Z+ez)
 		fields = append(fields, tf)
 	}
-	for si := range m.Structures {
-		st := &m.Structures[si]
-		if st.Kind != StructureFarm || len(st.Poly) < 3 {
-			continue
-		}
-		minX, minZ, maxX, maxZ := polyBounds(st.Poly)
-		tf := tileField{
-			center: Vec2{X: st.Pos.X, Z: st.Pos.Z},
-			kind:   0, seed: st.Seed, cs: 1, sn: 0, poly: st.Poly,
-		}
-		clampTileBox(&tf, minX, minZ, maxX, maxZ)
-		fields = append(fields, tf)
-	}
-
-	// Path mask pixels bucketed by tile, preserving original touch order.
-	pathMask, pathByTile := m.buildPathMaskBuckets(size, grid)
 
 	// Tuft shadow indices bucketed by the tiles they can touch.
 	tuftByTile := make([][]int, tileCount)
@@ -405,7 +362,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 						}
 					}
 
-					// Crop field overlays clipped to this tile.
+					// Player-built farm wheat overlays clipped to this tile.
 					for fi := range fields {
 						if m.aborted() {
 							return
@@ -414,7 +371,6 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 						if fd.px0 >= px1 || fd.px1 < px0 || fd.pz0 >= py1 || fd.pz1 < py0 {
 							continue
 						}
-						cs, sn := fd.cs, fd.sn
 						fpz0 := max(fd.pz0, py0)
 						fpz1 := min(fd.pz1, py1-1)
 						fpx0 := max(fd.px0, px0)
@@ -425,55 +381,19 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 							for px := fpx0; px <= fpx1; px++ {
 								u := (float32(px)+0.5)/float32(size)*2 - 1
 								x := u * WorldHalf
-								if m.HeightAt(x, z) <= m.WaterAt(x, z)+0.12 {
+								if !pointInPoly(x, z, fd.poly) {
 									continue
 								}
-								dx := x - fd.center.X
-								dz := z - fd.center.Z
-								lx := dx*cs + dz*sn
-								lz := -dx*sn + dz*cs
-								var fade float32
-								if len(fd.poly) > 0 {
-									if !pointInPoly(x, z, fd.poly) {
-										continue
-									}
-									dist := polygonEdgeDistance(x, z, fd.poly)
-									fade = 0.52 + 0.48*smoothstep(0, 0.32, dist)
-								} else {
-									qx := abs32(lx) / fd.halfW
-									qz := abs32(lz) / fd.halfH
-									edge := max32(qx, qz)
-									if edge >= 1.0 {
-										continue
-									}
-									fade = 1 - smoothstep(0.95, 1.0, edge)
-									if fade <= 0 {
-										continue
-									}
-								}
-								var fc rgb
-								switch fd.kind {
-								case 0:
-									nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
-									s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.1+lz*0.35)*3.4)))
-									fc = mixRGB(cFieldWheat, cFieldWheat2, s*0.8+0.1*(nFine-0.5))
-									furrow := float32(math.Abs(math.Sin(float64((lx*1.1 + lz*0.35) * 5.2))))
-									if furrow < 0.22 {
-										fc = rgb{fc.r * 0.88, fc.g * 0.86, fc.b * 0.80}
-									}
-								case 1:
-									s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.4+lz*0.3)*3.1)))
-									fc = mixRGB(cFieldCrop, cFieldCrop2, s)
-									furrow := float32(math.Abs(math.Sin(float64((lx*1.4 + lz*0.3) * 5.6))))
-									if furrow < 0.25 {
-										fc = rgb{fc.r * 0.86, fc.g * 0.88, fc.b * 0.82}
-									}
-								default:
-									s := fbm(x*0.4+3.1, z*0.4+7.7, fd.seed, 2)
-									fc = mixRGB(cFieldFallow, cFieldFallow2, s)
-									row := float32(math.Sin(float64(lx*4.2+lz*1.1))) * 0.5
-									fc.r += row * 0.025
-									fc.g += row * 0.025
+								dist := polygonEdgeDistance(x, z, fd.poly)
+								fade := 0.52 + 0.48*smoothstep(0, 0.32, dist)
+								lx := x - fd.center.X
+								lz := z - fd.center.Z
+								nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
+								s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.1+lz*0.35)*3.4)))
+								fc := mixRGB(cFieldWheat, cFieldWheat2, s*0.8+0.1*(nFine-0.5))
+								furrow := float32(math.Abs(math.Sin(float64((lx*1.1 + lz*0.35) * 5.2))))
+								if furrow < 0.22 {
+									fc = rgb{fc.r * 0.88, fc.g * 0.86, fc.b * 0.80}
 								}
 								i := (py*size + px) * 4
 								baseCol := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}
@@ -484,48 +404,6 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 								albedo[i+3] = 0
 							}
 						}
-					}
-
-					// Dirt trail pixels belonging to this tile.
-					for j, pi := range pathByTile[ti] {
-						if j&255 == 255 && m.aborted() {
-							return
-						}
-						px := int(pi) % size
-						py := int(pi) / size
-						u := (float32(px)+0.5)/float32(size)*2 - 1
-						v := (float32(py)+0.5)/float32(size)*2 - 1
-						x := u * WorldHalf
-						z := v * WorldHalf
-						h := m.HeightAt(x, z)
-						slope := m.SampleGrid(m.Slope, x, z)
-						if h <= m.WaterAt(x, z)+0.15 || slope >= 1.2 {
-							continue
-						}
-						mask := float32(pathMask[pi]) / 255
-						if mask <= 0 {
-							continue
-						}
-						pn := fbm(x*0.5+2.2, z*0.5+9.4, seed^0x404, 2)
-						pc := mixRGB(cPath, cPathLight, smoothstep(0.35, 0.75, pn))
-						grain := (valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303) - 0.5) * 0.10
-						pc.r += grain * 0.8
-						pc.g += grain * 0.8
-						pc.b += grain * 0.5
-						edge := smoothstep(70, 91, max(abs32(x), abs32(z)))
-						if edge > 0 {
-							chips := valueNoise(x*4.6, z*4.6, seed^0x197)
-							stone := smoothstep(0.55, 0.85, chips)
-							gravel := mixRGB(rgb{0.59, 0.49, 0.34}, rgb{0.92, 0.85, 0.68}, stone)
-							pc = mixRGB(pc, gravel, edge*(0.33+0.54*(1-mask)))
-						}
-						i := int(pi) * 4
-						baseCol := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}
-						out := mixRGB(baseCol, pc, mask*0.90)
-						albedo[i] = colorByte(out.r)
-						albedo[i+1] = colorByte(out.g)
-						albedo[i+2] = colorByte(out.b)
-						albedo[i+3] = 0
 					}
 
 					// Tuft contact shadows clipped to this tile.

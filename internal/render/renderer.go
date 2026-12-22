@@ -847,7 +847,7 @@ func clearFarmResources(res *mapResources) {
 }
 
 // uploadFarmResources rebuilds only the farm overlay batches (fence meshes and
-// instanced wheat stalks) from custom Fields. Natural prop instance buffers
+// instanced wheat stalks) from custom structures. Natural prop instance buffers
 // stay untouched so placing a farm never rearranges trees, rocks or ground cover.
 func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
 	clearFarmResources(res)

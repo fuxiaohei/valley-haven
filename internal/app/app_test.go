@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,11 +65,34 @@ func TestValleyRenders(t *testing.T) {
 			}
 		}
 	}
+	if os.Getenv("VALLEYHAVEN_PANEL") == "terrain" {
+		app.Press("id:edit-terrain")
+		app.Advance(120 * time.Millisecond)
+	}
 	if os.Getenv("VALLEYHAVEN_DEMO_SITES") != "" {
 		placeDemoSites(t, app, a)
 	}
 	if os.Getenv("VALLEYHAVEN_DEMO_HOVER") != "" {
 		placeDemoHover(t, app, a)
+	}
+	// Optional reproducible camera framing for documentation screenshots:
+	// VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch".
+	if v := os.Getenv("VALLEYHAVEN_CAM"); v != "" {
+		parts := strings.Split(v, ",")
+		if len(parts) != 5 {
+			t.Fatalf("VALLEYHAVEN_CAM needs 5 comma-separated values, got %q", v)
+		}
+		var vals [5]float32
+		for i, part := range parts {
+			f, err := strconv.ParseFloat(strings.TrimSpace(part), 32)
+			if err != nil {
+				t.Fatalf("VALLEYHAVEN_CAM[%d]: %v", i, err)
+			}
+			vals[i] = float32(f)
+		}
+		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch = vals[0], vals[1], vals[2], vals[3], vals[4]
+		a.cam.Clamp()
+		app.Advance(120 * time.Millisecond)
 	}
 	app.Advance(32 * time.Millisecond)
 	if st := app.Query("id:gpu-status"); st != nil {

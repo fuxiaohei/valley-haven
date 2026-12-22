@@ -61,23 +61,6 @@ type Tuft struct {
 	Color [3]float32
 }
 
-// Path is a packed dirt trail drawn onto the terrain.
-type Path struct {
-	Points []Vec2
-	Width  float32 // half width in world units
-}
-
-// Field is a natural generated crop patch: a rotated rectangle painted onto
-// flat valley floor. Player-painted farms live in Map.Structures instead.
-type Field struct {
-	Center Vec2
-	HalfW  float32
-	HalfH  float32
-	Rot    float32 // radians
-	Kind   int     // 0 wheat, 1 crop, 2 fallow
-	Seed   uint64
-}
-
 // Stats summarizes a generated map for HUD readouts and tests.
 type Stats struct {
 	Trees          int
@@ -98,9 +81,9 @@ type Stats struct {
 }
 
 // Map is the complete generated map: height grid, derived fields, painted
-// textures, and placed props. Generated layers and slices are treated as
-// immutable by callers; Structures is the overlay slice appended incrementally
-// by PlaceStructure while the map is live.
+// textures, placed props and player-built structure overlays. Initial maps
+// contain no auto-generated fields or roads; crop fields are Structures built
+// incrementally by PlaceStructure while the map is live.
 type Map struct {
 	Params       Params
 	WaterY       float32   // lake datum
@@ -142,8 +125,6 @@ type Map struct {
 	Rocks      []Rock
 	Bushes     []Bush
 	Tufts      []Tuft
-	Paths      []Path
-	Fields     []Field
 	Structures []Structure
 
 	Stats Stats
@@ -379,7 +360,6 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 	if m.aborted() {
 		return nil, false
 	}
-	m.generateFields(p, structRNG)
 	m.applySites()
 	m.buildBankDistance()
 	m.propRNG = structRNG
@@ -414,7 +394,6 @@ func (m *Map) buildLandform() rng {
 	streamAngle := ang + structRNG.rangeFloat(0.7, 1.8)
 	streamDir := Vec2{X: float32(math.Cos(float64(streamAngle))), Z: float32(math.Sin(float64(streamAngle)))}
 
-	m.Paths = buildPaths(p, structRNG)
 	m.buildPasses(streamDir)
 	m.generateHeights(lake, lakeR, streamDir)
 	return structRNG
@@ -533,61 +512,6 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 	wg.Wait()
 }
 
-// buildPaths creates two meandering dirt trails across the valley floor.
-func buildPaths(p Params, r rng) []Path {
-	seed := p.Seed
-	var paths []Path
-	scale := clampRange(p.ValleySize, 0.75, 1.15)
-
-	// Trail 1: west-to-east with rolling curves, offset north or south.
-	baseZ := r.rangeFloat(-0.16, 0.16) * WorldHalf
-	phase := r.rangeFloat(0, 6.28)
-	pts1 := make([]Vec2, 0, 17)
-	for i := 0; i <= 16; i++ {
-		t := float32(i) / 16
-		x := lerp(-0.62*WorldHalf*scale, 0.62*WorldHalf*scale, t)
-		u := x / WorldHalf
-		curvy := float32(math.Sin(float64(t*8.5+phase)))*5.5 + (fbm(u*2.4+6.2, 1.7, seed^0x77aa, 3)-0.5)*18
-		z := baseZ + curvy
-		z = clampRange(z, -0.46*WorldHalf*scale, 0.46*WorldHalf*scale)
-		pts1 = append(pts1, Vec2{X: x, Z: z})
-	}
-	paths = append(paths, Path{Points: pts1, Width: 1.25})
-
-	// Trail 2: a diagonal branch crossing the first near the middle.
-	dir := r.rangeFloat(0, 1)
-	startSide := float32(1)
-	if dir < 0.5 {
-		startSide = -1
-	}
-	phase2 := r.rangeFloat(0, 6.28)
-	pts2 := make([]Vec2, 0, 13)
-	for i := 0; i <= 12; i++ {
-		t := float32(i) / 12
-		x := lerp(-0.46*WorldHalf*scale*startSide, 0.46*WorldHalf*scale*startSide, t)
-		u := x / WorldHalf
-		z := lerp(-0.40*WorldHalf*scale, 0.40*WorldHalf*scale, t) + float32(math.Sin(float64(t*6.5+phase2)))*4.0 + (fbm(u*2.8+3.1, t*3.0+2.2, seed^0x88bb, 3)-0.5)*14
-		z = clampRange(z, -0.46*WorldHalf*scale, 0.46*WorldHalf*scale)
-		pts2 = append(pts2, Vec2{X: x, Z: z})
-	}
-	paths = append(paths, Path{Points: pts2, Width: 1.05})
-	return paths
-}
-
-// PathDistance returns the distance in world units to the nearest trail center.
-func (m *Map) PathDistance(x, z float32) float32 {
-	best := float32(1e9)
-	for _, path := range m.Paths {
-		for i := 0; i+1 < len(path.Points); i++ {
-			d := pointSegmentDistance(x, z, path.Points[i].X, path.Points[i].Z, path.Points[i+1].X, path.Points[i+1].Z)
-			if d < best {
-				best = d
-			}
-		}
-	}
-	return best
-}
-
 func pointSegmentDistance(px, pz, ax, az, bx, bz float32) float32 {
 	vx := bx - ax
 	vz := bz - az
@@ -601,88 +525,6 @@ func pointSegmentDistance(px, pz, ax, az, bx, bz float32) float32 {
 	dx := px - (ax + vx*t)
 	dz := pz - (az + vz*t)
 	return float32(math.Sqrt(float64(dx*dx + dz*dz)))
-}
-
-// generateFields scatters rectangular crop patches across flat valley floor.
-func (m *Map) generateFields(p Params, r rng) {
-	scale := p.ValleySize
-	tryLimit := 2600
-	for tries := 0; tries < tryLimit && len(m.Fields) < 22; tries++ {
-		if tries&31 == 0 && m.aborted() {
-			return
-		}
-		ang := r.rangeFloat(0, 2*math.Pi)
-		rad := r.rangeFloat(0.05, 0.40) * scale
-		cx := float32(math.Cos(float64(ang))) * rad * WorldHalf
-		cz := float32(math.Sin(float64(ang))) * rad * WorldHalf
-		halfW := r.rangeFloat(3.0, 6.0) * clampRange(scale, 0.8, 1.15)
-		halfH := r.rangeFloat(2.6, 5.0) * clampRange(scale, 0.8, 1.15)
-		rot := r.rangeFloat(-0.55, 0.55)
-		if r.intn(3) == 0 {
-			rot += math.Pi / 2
-		}
-		// Validate corners: above water, gentle slope, not in the lake, inside valley.
-		ok := true
-		for _, c := range [][2]float32{{-halfW, -halfH}, {halfW, -halfH}, {halfW, halfH}, {-halfW, halfH}, {0, 0}} {
-			x := cx + c[0]*float32(math.Cos(float64(rot))) - c[1]*float32(math.Sin(float64(rot)))
-			z := cz + c[0]*float32(math.Sin(float64(rot))) + c[1]*float32(math.Cos(float64(rot)))
-			h := m.HeightAt(x, z)
-			if h < m.WaterAt(x, z)+0.22 || m.SampleGrid(m.Slope, x, z) > 1.05 || m.SampleGrid(m.Rim, x, z) > 0.34 || m.SampleGrid(m.Lake, x, z) > 0.06 {
-				ok = false
-				break
-			}
-		}
-		if !ok {
-			continue
-		}
-		// Do not overlap existing fields.
-		for _, f := range m.Fields {
-			dx := f.Center.X - cx
-			dz := f.Center.Z - cz
-			if float32(math.Sqrt(float64(dx*dx+dz*dz))) < (halfW+halfH)*0.40 {
-				ok = false
-				break
-			}
-		}
-		if !ok {
-			continue
-		}
-		kind := 0
-		switch r.intn(5) {
-		case 0, 1:
-			kind = 0 // wheat
-		case 2, 3:
-			kind = 1 // green crop
-		default:
-			kind = 2 // fallow
-		}
-		m.Fields = append(m.Fields, Field{
-			Center: Vec2{X: cx, Z: cz},
-			HalfW:  halfW,
-			HalfH:  halfH,
-			Rot:    rot,
-			Kind:   kind,
-			Seed:   r.nextUint64(),
-		})
-	}
-}
-
-// FieldAt returns the natural crop field containing (x,z) with the given
-// margin (world units), or nil when the point is outside every field.
-func (m *Map) FieldAt(x, z, margin float32) *Field {
-	for i := range m.Fields {
-		f := &m.Fields[i]
-		dx := x - f.Center.X
-		dz := z - f.Center.Z
-		c := float32(math.Cos(float64(f.Rot)))
-		s := float32(math.Sin(float64(f.Rot)))
-		lx := dx*c + dz*s
-		lz := -dx*s + dz*c
-		if abs32(lx) <= f.HalfW+margin && abs32(lz) <= f.HalfH+margin {
-			return f
-		}
-	}
-	return nil
 }
 
 // placeProps scatters trees, rocks, bushes and grass tufts.
@@ -739,12 +581,6 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob * (0.07 + 1.12*smoothstep(0.31, 0.61, grove))) {
 					continue
 				}
-				if m.PathDistance(x, z) < canopyClearance(x, z) {
-					continue
-				}
-				if m.FieldAt(x, z, 1.0) != nil {
-					continue
-				}
 				t := Tree{
 					Pos:   Vec3{X: x, Y: h, Z: z},
 					Scale: r.rangeFloat(0.65, 1.18) * (0.84 + 0.32*grove),
@@ -799,9 +635,6 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
-				if m.PathDistance(x, z) < canopyClearance(x, z) || m.FieldAt(x, z, 1.0) != nil {
-					continue
-				}
 				m.Trees = append(m.Trees, Tree{
 					Pos:   Vec3{X: x, Y: h, Z: z},
 					Scale: r.rangeFloat(0.88, 1.36),
@@ -835,12 +668,6 @@ func (m *Map) placeProps(p Params, r rng) {
 				}
 				rim := m.SampleGrid(m.Rim, x, z)
 				if rim > 0.5 {
-					continue
-				}
-				if m.PathDistance(x, z) < 0.8+1.1*smoothstep(68, 75, max(abs32(x), abs32(z))) {
-					continue
-				}
-				if f := m.FieldAt(x, z, 0.2); f != nil {
 					continue
 				}
 				forest := m.SampleGrid(m.Forest, x, z)
@@ -903,9 +730,6 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
-				if m.PathDistance(x, z) < 1.0+1.2*smoothstep(68, 75, max(abs32(x), abs32(z))) || m.FieldAt(x, z, 0.4) != nil {
-					continue
-				}
 				if h < waterY+0.8 && slope > 0.35 {
 					continue
 				}
@@ -929,7 +753,7 @@ func (m *Map) placeProps(p Params, r rng) {
 func (m *Map) computeStats(start time.Time) {
 	s := Stats{
 		Duration:  time.Since(start),
-		Fields:    len(m.Fields) + countStructures(m.Structures, StructureFarm),
+		Fields:    countStructures(m.Structures, StructureFarm),
 		Buildings: countStructures(m.Structures, StructureCottage),
 	}
 	s.Trees = len(m.Trees)

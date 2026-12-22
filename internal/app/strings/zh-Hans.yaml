@@ -43,7 +43,7 @@ strings:
   hint.placeBuildingBlocked: 选中的方块压到了水域或已有建筑
   hint.placeBuildingTooSmall: 至少涂选 2 个相连方块
   hint.placeFarm: 移动光标高亮方块，按住左键涂选相连农田，松开生成
-  hint.placeFarmBlocked: 农田需要干燥陆地，且不能盖住树木、灌木、岩石、建筑、道路或已有田地
+  hint.placeFarmBlocked: 农田需要干燥陆地，且不能盖住树木、灌木、岩石、建筑或已有农田
   hint.placeFarmTooSmall: 至少涂选 2 个相连方块
-  hint.placeInvalid: 需要平坦的干燥陆地，且不能压到田地、道路或建筑
+  hint.placeInvalid: 需要平坦的干燥陆地，且不能压到建筑
   gpu.unsupported: 此设备没有可绘制 3D 视图的 GPU。

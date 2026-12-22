@@ -122,28 +122,6 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 		return
 	}
 
-	// Natural crop field overlays.
-	for fi := range m.Fields {
-		f := &m.Fields[fi]
-		cs := float32(math.Cos(float64(f.Rot)))
-		sn := float32(math.Sin(float64(f.Rot)))
-		ex := abs32(cs)*f.HalfW + abs32(sn)*f.HalfH
-		ez := abs32(sn)*f.HalfW + abs32(cs)*f.HalfH
-		fh := uint64(0x9e3779b97f4a7c15)
-		fh = keyFloat(fh, f.Center.X)
-		fh = keyFloat(fh, f.Center.Z)
-		fh = keyFloat(fh, f.HalfW)
-		fh = keyFloat(fh, f.HalfH)
-		fh = keyFloat(fh, f.Rot)
-		fh = keyMix(fh, uint64(f.Kind))
-		fh = keyMix(fh, f.Seed)
-		tx0, tx1, ty0, ty1 := hashTileRange(f.Center.X-ex-1, f.Center.X+ex+1, f.Center.Z-ez-1, f.Center.Z+ez+1)
-		for ty := ty0; ty <= ty1; ty++ {
-			for tx := tx0; tx <= tx1; tx++ {
-				m.AlbedoTileSigs[ty*grid+tx] = keyMix(m.AlbedoTileSigs[ty*grid+tx], fh)
-			}
-		}
-	}
 	// Player-painted farm overlays.
 	for si := range m.Structures {
 		st := &m.Structures[si]
@@ -153,7 +131,7 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 		minX, minZ, maxX, maxZ := polyBounds(st.Poly)
 		fh := uint64(0x7b1a37c2d9e40715)
 		fh = keyMix(fh, st.Seed)
-		fh = keyMix(fh, 1)
+		fh = hashBoundaryOptions(fh, st.Boundary)
 		for _, pt := range st.Poly {
 			fh = keyFloat(fh, pt.X)
 			fh = keyFloat(fh, pt.Z)
@@ -162,26 +140,6 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 		for ty := ty0; ty <= ty1; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
 				m.AlbedoTileSigs[ty*grid+tx] = keyMix(m.AlbedoTileSigs[ty*grid+tx], fh)
-			}
-		}
-	}
-
-	// Trail overlays.
-	for _, path := range m.Paths {
-		pad := path.Width + 1.5
-		for i := 0; i+1 < len(path.Points); i++ {
-			a, b := path.Points[i], path.Points[i+1]
-			ph := uint64(0xd6e8feb86659fd93)
-			ph = keyFloat(ph, a.X)
-			ph = keyFloat(ph, a.Z)
-			ph = keyFloat(ph, b.X)
-			ph = keyFloat(ph, b.Z)
-			ph = keyFloat(ph, path.Width)
-			tx0, tx1, ty0, ty1 := hashTileRange(min32(a.X, b.X)-pad, max32(a.X, b.X)+pad, min32(a.Z, b.Z)-pad, max32(a.Z, b.Z)+pad)
-			for ty := ty0; ty <= ty1; ty++ {
-				for tx := tx0; tx <= tx1; tx++ {
-					m.AlbedoTileSigs[ty*grid+tx] = keyMix(m.AlbedoTileSigs[ty*grid+tx], ph)
-				}
 			}
 		}
 	}

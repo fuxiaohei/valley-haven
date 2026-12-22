@@ -28,19 +28,12 @@ func (m *Map) buildPasses(streamDir Vec2) {
 		p := Pass{Exit: Vec2{axis.X*WorldHalf - axis.Z*offset, axis.Z*WorldHalf + axis.X*offset}, outward: axis, phase: r.rangeFloat(0, 2*math.Pi)}
 		m.Passes = append(m.Passes, p)
 	}
-	// Choose distinct exits before carving saddles or laying trails. Trimming
+	// Choose distinct exits before carving saddles. Trimming
 	// randomly avoids favoring the first eligible side of the map.
 	count := 1 + r.intn(2)
 	for len(m.Passes) > count {
 		i := r.intn(len(m.Passes))
 		m.Passes = append(m.Passes[:i], m.Passes[i+1:]...)
-	}
-	for _, p := range m.Passes {
-		trail := Path{Width: 1.29}
-		for d := 48; d >= 0; d -= 2 {
-			trail.Points = append(trail.Points, p.point(float32(d)))
-		}
-		m.Paths = append(m.Paths, trail)
 	}
 }
 
@@ -91,15 +84,11 @@ func (m *Map) ridgeAt(u, v, floor float32) (height, rim float32) {
 	return height, rim
 }
 
-func canopyClearance(x, z float32) float32 {
-	return 1.15 + 2.5*smoothstep(68, 76, max(abs32(x), abs32(z)))
-}
-
 func (m *Map) dressUplands() {
 	r := newRNG(m.Params.Seed ^ 0x8d329)
 	stone := func(x, z, scale float32, variant int) {
 		y := m.HeightAt(x, z)
-		if y < m.WaterAt(x, z)-0.05 || m.PathDistance(x, z) < 0.94 {
+		if y < m.WaterAt(x, z)-0.05 {
 			return
 		}
 		m.Rocks = append(m.Rocks, Rock{Pos: Vec3{x, y, z}, Scale: scale, RotY: r.float() * 2 * math.Pi, Variant: uint8(variant), Color: pickColor(&r, 0xb1ada2, 0x9a998c, 0xc6bca5, 0x97988f)})
@@ -121,22 +110,6 @@ func (m *Map) dressUplands() {
 				size *= 1.65
 			}
 			stone(x, z, size, r.intn(3))
-		}
-	}
-	// Intermittent pale scree on the shoulders, not a continuous curb.
-	for _, pass := range m.Passes {
-		for d := float32(1); d < 47; d += r.rangeFloat(1.4, 4.5) {
-			p := pass.point(d)
-			side := float32(1)
-			if r.chance(0.5) {
-				side = -1
-			}
-			for j := 0; j < 5; j++ {
-				off := r.rangeFloat(1.25, 2.23) * side
-				x := p.X + off*pass.outward.Z + r.rangeFloat(-0.5, 0.5)
-				z := p.Z - off*pass.outward.X + r.rangeFloat(-0.5, 0.5)
-				stone(x, z, r.rangeFloat(0.13, 0.46), r.intn(4))
-			}
 		}
 	}
 }

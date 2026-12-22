@@ -98,7 +98,7 @@ func TestValleyIsEnclosedByMountains(t *testing.T) {
 	}
 }
 
-func TestMapHasWaterFieldsAndForest(t *testing.T) {
+func TestMapHasWaterForestAndProps(t *testing.T) {
 	m := Generate(DefaultParams())
 	s := m.Stats
 	if s.WaterFraction <= 0.008 {
@@ -119,8 +119,8 @@ func TestMapHasWaterFieldsAndForest(t *testing.T) {
 	if s.Bushes == 0 || s.Tufts == 0 {
 		t.Fatalf("missing small props: bushes=%d tufts=%d", s.Bushes, s.Tufts)
 	}
-	if s.Fields == 0 {
-		t.Fatal("no crop fields generated")
+	if s.Fields != 0 {
+		t.Fatalf("initial map should not generate crop fields, got %d", s.Fields)
 	}
 	if len(m.Albedo) != AlbedoSize*AlbedoSize*4 {
 		t.Fatalf("albedo size = %d", len(m.Albedo))
@@ -159,14 +159,10 @@ func TestBankDistanceFollowsWaterline(t *testing.T) {
 	}
 }
 
-func TestGroundCoverAvoidsCropsAndTrails(t *testing.T) {
+func TestGroundCoverHasAllKinds(t *testing.T) {
 	m := Generate(DefaultParams())
 	var counts [3]int
 	for _, tuft := range m.Tufts {
-		x, z := tuft.Pos.X, tuft.Pos.Z
-		if m.PathDistance(x, z) < 1 || m.FieldAt(x, z, 0.25) != nil {
-			t.Fatalf("plant in trail or crop at %v", tuft.Pos)
-		}
 		counts[tuft.Kind]++
 	}
 	for kind, n := range counts {
@@ -220,8 +216,8 @@ func TestWinterSeasonsGenerateSnowyValley(t *testing.T) {
 	if early.Params.Season != SeasonEarlyWinter || deep.Params.Season != SeasonDeepWinter {
 		t.Fatalf("winter seasons normalized to %d/%d", early.Params.Season, deep.Params.Season)
 	}
-	if early.Stats.Trees == 0 || deep.Stats.Trees == 0 || deep.Stats.Fields == 0 {
-		t.Fatalf("winter maps missing trees or fields: early=%+v deep=%+v", early.Stats, deep.Stats)
+	if early.Stats.Trees == 0 || deep.Stats.Trees == 0 {
+		t.Fatalf("winter maps missing trees: early=%+v deep=%+v", early.Stats, deep.Stats)
 	}
 	if digestMap(early) == digestMap(deep) {
 		t.Fatal("early and deep winter produced identical maps")

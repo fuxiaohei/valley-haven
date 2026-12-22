@@ -136,7 +136,7 @@ func (m *Map) placeGroundCover(p Params) {
 				d := r.rangeFloat(0.16, 0.39) * float32(math.Sqrt(float64(i)))
 				px, pz := x+d*float32(math.Cos(float64(a))), z+d*float32(math.Sin(float64(a)))
 				y := m.HeightAt(px, pz)
-				if y < m.WaterAt(px, pz)+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 || m.PathDistance(px, pz) < 1 || m.FieldAt(px, pz, 0.25) != nil {
+				if y < m.WaterAt(px, pz)+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 {
 					continue
 				}
 				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{px, y, pz}, Scale: scale * r.rangeFloat(0.64, 1.26), RotY: r.rangeFloat(0, 2*math.Pi), Kind: kind, Color: color})
@@ -170,7 +170,7 @@ func (m *Map) dressBanks() {
 			px, pz := x+r.rangeFloat(-0.85, 0.85), z+r.rangeFloat(-0.85, 0.85)
 			y := m.HeightAt(px, pz)
 			level := m.WaterAt(px, pz)
-			if y < level-0.12 || y > level+0.55 || m.FieldAt(px, pz, 0.35) != nil || m.PathDistance(px, pz) < 1.1 {
+			if y < level-0.12 || y > level+0.55 {
 				continue
 			}
 			angle := r.rangeFloat(0, 2*math.Pi)

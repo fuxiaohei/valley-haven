@@ -13,7 +13,7 @@ func keyFloat(h uint64, v float32) uint64 {
 	return keyMix(h, uint64(math.Float32bits(v)))
 }
 
-// GeometryKey identifies the terrain, water and field/path layout. Season and
+// GeometryKey identifies the terrain, water and shore layout. Season and
 // ForestDensity do not change these grids, so they can be updated in place.
 func (p Params) GeometryKey() uint64 {
 	h := uint64(0x243f6a8885a308d3)

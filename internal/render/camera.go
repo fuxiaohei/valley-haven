@@ -15,8 +15,8 @@ const (
 	camDefaultPitch = float32(0.92)
 	camDefaultDist  = float32(96)
 	// Default framing looks toward the forested side of the valley rather than
-	// dead centre (which tends to be open fields and lake), showing a mix of
-	// woods, cropland, trails and the stream in the opening view.
+	// dead centre (which tends to be open meadow and lake), showing a mix of
+	// woods, meadow and the stream in the opening view.
 	camDefaultTargetX = float32(-0.25) * float32(mapgen.WorldHalf)
 	camDefaultTargetZ = float32(0.20) * float32(mapgen.WorldHalf)
 	camFOV            = float32(0.56) // ~32 degrees

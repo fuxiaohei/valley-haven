@@ -522,7 +522,7 @@ func (a *valleyApp) drawPaintedTiles(d *core.Drawing, project func(x, z float32)
 		return
 	}
 	drawBlockedAndGhost := func() {
-		// Blocked cells (water, trees, buildings, fields, trails) tint red.
+		// Blocked cells (water, trees, buildings, other farms) tint red.
 		for c := range a.paintCells {
 			if !a.paintBlocked[c] {
 				continue

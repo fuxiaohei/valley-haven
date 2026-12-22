@@ -116,7 +116,7 @@ func TestMountainStreamsAndPasses(t *testing.T) {
 			}
 			for d := float32(0); d <= 45; d += 0.5 {
 				pt := pass.point(d)
-				if m.PathDistance(pt.X, pt.Z) > 0.4 || m.HeightAt(pt.X, pt.Z) < m.WaterAt(pt.X, pt.Z)+0.15 || m.SampleGrid(m.Slope, pt.X, pt.Z) > 0.7 {
+				if m.HeightAt(pt.X, pt.Z) < m.WaterAt(pt.X, pt.Z)+0.15 || m.SampleGrid(m.Slope, pt.X, pt.Z) > 0.7 {
 					t.Errorf("seed %d: impassable trail at %+v (slope %.2f)", p.Seed, pt, m.SampleGrid(m.Slope, pt.X, pt.Z))
 					break
 				}

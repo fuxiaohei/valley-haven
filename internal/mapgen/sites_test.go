@@ -205,14 +205,9 @@ func TestGenerateWithStructures(t *testing.T) {
 	if len(farm.Cells) != len(fSite.Cells) || len(farm.Poly) < 4 {
 		t.Fatalf("site farm missing cell/polygon data: %+v", farm)
 	}
-	// Natural fields list stays natural-only; farm overlays live in Structures.
-	if len(m.Fields) != len(base.Fields) {
-		t.Fatalf("natural fields changed from %d to %d", len(base.Fields), len(m.Fields))
+	if base.Stats.Fields != 0 {
+		t.Fatalf("initial map should have no auto-generated fields, got %d", base.Stats.Fields)
 	}
-	if m.FieldAt(farm.Pos.X, farm.Pos.Z, 0) != nil {
-		t.Fatal("FieldAt should only see natural fields, not farm overlays")
-	}
-
 	// Structure overlays never reshuffle or remove natural props.
 	if m.Stats.Trees != base.Stats.Trees || m.Stats.Rocks != base.Stats.Rocks ||
 		m.Stats.Bushes != base.Stats.Bushes || m.Stats.Tufts != base.Stats.Tufts {
@@ -330,8 +325,8 @@ func TestPlaceFarmIncremental(t *testing.T) {
 		t.Fatalf("PlaceStructure(farm) failed: ok=%v dirty=%v", ok, dirty)
 	}
 	farms := findStructures(m, StructureFarm)
-	if len(farms) != 1 || m.Stats.Fields != base.Stats.Fields+1 || len(m.Fields) != len(base.Fields) {
-		t.Fatalf("farm structures=%d fields=%d naturalFields=%d", len(farms), m.Stats.Fields, len(m.Fields))
+	if len(farms) != 1 || m.Stats.Fields != base.Stats.Fields+1 {
+		t.Fatalf("farm structures=%d fields=%d", len(farms), m.Stats.Fields)
 	}
 	if st.Kind != StructureFarm || len(st.Poly) < 4 {
 		t.Fatalf("resolved farm = %+v", st)

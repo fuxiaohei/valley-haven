@@ -636,7 +636,7 @@ func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 	case StructureCottage:
 		m.Stats.Buildings = countStructures(m.Structures, StructureCottage)
 	case StructureFarm:
-		m.Stats.Fields = len(m.Fields) + countStructures(m.Structures, StructureFarm)
+		m.Stats.Fields = countStructures(m.Structures, StructureFarm)
 		dirty = m.paintFarmAlbedo(&m.Structures[len(m.Structures)-1])
 	}
 	return st, dirty, true
@@ -797,19 +797,11 @@ func (m *Map) cellFarmBlocked(c GridCell, natural, buildings, farms map[GridCell
 	if m.SampleGrid(m.Slope, x, z) > 1.25 {
 		return true
 	}
-	for _, p := range cellSamplePoints(c) {
-		if m.PathDistance(p[0], p[1]) < 0.85 {
-			return true
-		}
-		if m.FieldAt(p[0], p[1], 0.06) != nil {
-			return true
-		}
-	}
 	return false
 }
 
 // CellFarmable reports whether one cell can be painted as farmland: dry, clear
-// of trees/bushes/rocks, cottages, existing fields/farms, and off trails.
+// of trees/bushes/rocks, cottages and existing farms.
 func (m *Map) CellFarmable(c GridCell) bool {
 	natural, buildings, farms := m.farmObstacleMaps()
 	return !m.cellFarmBlocked(c, natural, buildings, farms)
@@ -980,9 +972,6 @@ func (m *Map) FarmWheat(st *Structure) []Tuft {
 			x := gx + r.rangeFloat(-step*0.34, step*0.34)
 			z := gz + r.rangeFloat(-step*0.34, step*0.34)
 			if !pointInPoly(x, z, st.Poly) || polygonEdgeDistance(x, z, st.Poly) < 0.34 {
-				continue
-			}
-			if m.PathDistance(x, z) < 0.6 {
 				continue
 			}
 			y := m.HeightAt(x, z)
