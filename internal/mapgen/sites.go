@@ -542,6 +542,7 @@ func (m *Map) applyStructureSites(s *Sites) {
 		}
 		m.Structures = append(m.Structures, m.resolveStructure(ss))
 	}
+	m.orientCottagesToRoads()
 }
 
 func (m *Map) resolveStructure(ss StructureSite) Structure {
@@ -632,6 +633,8 @@ func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 		m.Stats.Roads = countStructures(m.Structures, StructureRoad)
 		dirty = m.repaintStructureAlbedo(newRoad)
 	}
+	m.orientCottagesToRoads()
+	st = m.Structures[len(m.Structures)-1]
 	return st, dirty, true
 }
 
@@ -657,6 +660,18 @@ func (m *Map) StructureKey(kind StructureKind) uint64 {
 		h = keyMix(h, uint64(len(st.Cells)))
 		for _, c := range st.Cells {
 			h = keyMix(h, uint64(uint32(c.X))<<32|uint64(uint32(c.Z)))
+		}
+		if st.Kind == StructureCottage {
+			for _, hut := range st.Huts {
+				h = keyFloat(h, hut.Pos.X)
+				h = keyFloat(h, hut.Pos.Y)
+				h = keyFloat(h, hut.Pos.Z)
+				h = keyFloat(h, hut.Right.X)
+				h = keyFloat(h, hut.Right.Z)
+				h = keyFloat(h, hut.Width)
+				h = keyFloat(h, hut.Depth)
+				h = keyMix(h, hut.Seed)
+			}
 		}
 	}
 	return h

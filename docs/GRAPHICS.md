@@ -348,6 +348,7 @@ internal/render  ── WGSL 管线 ──────────────�
   - `structures.go` 和 `cottage_details.go`：错缝石基承托角柱、竖板墙和带横梁的山墙。正门留出凹入的门洞、渐变暗室与地板，台阶两侧摆长凳和花槽；一端山墙开木门，另一端伸出带斜撑、三层叠草和木桶的侧棚。竖板墙用四段顶点色做出接地微暗、中段受光与檐下冷阴影，石基按高度和冷暖石色变化，门窗有厚木框、2×2 格栅及暖冷渐变玻璃，门前木阶与室内地板均独立着色。主体偏移，为侧棚让位，所有部件随房宽等比缩放，仍收在原布局校验的 4 × 2.36 局部包围框内。
   - `thatch.go`：双坡各铺三层错落的草束，每束由深琥珀色根部过渡到受光草尖，檐口用长短不一的草尖和角部下垂构成参差轮廓；表面散布两片折面的金褐色草簇。微弯脊木带年轮切面，两组斜向交叉的浅色绳圈贴住原木并把短绳尾压进草里，脊上草带按低频起伏变化宽高。合批前将材质标签与局部横向坐标写入顶点 alpha（主顶用 X，侧棚用 Z），旋转后纤维仍顺坡。`propsWGSL` 按材质分别绘制：茅草/绳/脊草/木纹/石基各自使用方向性噪声与冷暖染色，并用 `fwidth` 淡出远处高频细节，不叠加任何外部贴图。
 - **农田渲染**：`renderAlbedo` 按农田结构平滑 `Poly` 逐像素绘制地表；增量通过 `repaintStructureAlbedo` 使用同一 `paintFarmTile` / `fieldWheatColors(season)` 配色与条纹/垄沟/边缘羽化公式；`Structure.Cells` 同时用于 `StructureKey` 与渲染围栏；`FenceMesh` 沿整圈多边形边界按总弧长均匀重采样（目标间距约 1.24 m），贴合地形连双横栏。
+- **门口朝路（`yard_roads.go`）**：所有结构解析完成后（`applyStructureSites` 末尾与每次 `PlaceStructure` 之后）运行 `orientCottagesToRoads`。对每间小屋取其中心 15 m 内最近的土路格中心方向；仅在原院落 `Poly` 内检查 8 个候选用 `frontSpace` 仍合法的朝向，选择门向 `(-Right.Z, Right.X)` 与道路方向点积更大且至少超过 0.25 的朝向（要求比原朝向至少改善 0.12；已基本朝路则不动）。只旋转小屋 `Cottage.Right` 并保持中心/尺寸/院落不变；无路、路太远或没有合法朝向时保持 `layoutYard` 原设计。因此先修路后建房、先建房后修路以及重新生成都会得到相同结果；`StructureKey(StructureCottage)` 纳入 `Huts` 朝向，道路放置导致既有建筑转门时 `buildingKey` 变化并重建院墙/屋门网格。测试见 `TestCottageDoorTurnsTowardNearbyRoad` 与 `TestPlaceRoadReorientsNearbyCottage`。
 - **土路渲染（`roads.go`）**：`roadCellSet` 合并所有土路结构格（重叠/重描只绘制一次）；`paintRoadTile` 只在道路格影响范围内逐像素计算到 1×1 格中心的圆角连接带（半径 0.66 m）的有符号距离，再叠加低频宽度起伏、草缘咬口（`finger`/`hair`）、向外飞散的土点毛刺（`bristle`/`spike`/`fray`/`smear`）和沿路磨损断口（`wear`/`solid`）。内核使用暖砂土色、边缘压暗、碎石/斑点噪声，并把 terrain 细节蒙版按覆盖度压低；土路只写 albedo，不产生独立几何体。tile 签名与 `PropKey` 均混入土路站点，增量/全新渲染一致。
 
 ### 13.4 验证
@@ -369,6 +370,7 @@ internal/render  ── WGSL 管线 ──────────────�
 | `internal/mapgen/roads.go` | 土路格集合、有符号连接带、毛刺/断口掩码与土路 albedo 绘制 `paintRoadTile` |
 | `internal/mapgen/repaint.go` | 清理后的增量瓦片收集与 `paintBaseTile` / `paintFarmTile` / 草簇阴影 / 土路的统一瓦片重绘 |
 | `internal/mapgen/yard_clean.go` | 院落/农田/土路范围内自然素材清理、院落杂草减半与统计刷新 |
+| `internal/mapgen/yard_roads.go` | 附近土路检测与合法朝向下的门口朝路旋转（`orientCottagesToRoads`） |
 | `internal/mapgen/ground.go` | 共享地面调色板与 `groundStyle.pixel`（完整生成与增量重绘同一配方） |
 | `internal/mapgen/ecology.go` | 季节林色、地被成片布点、岸边石草 |
 | `internal/mapgen/shore.go` | 水线距离场 `bankDistance` |
