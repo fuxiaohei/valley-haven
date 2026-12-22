@@ -82,21 +82,21 @@ func BroadleafVariants() []*PropMesh {
 		height, width float32
 		forks, tiers  int
 	}{
-		{4.65, 1.28, 3, 3}, {5.15, 1.09, 3, 3}, {4.1, 1.36, 4, 2}, {4.55, 1.19, 3, 2},
+		{8.2, 2.35, 3, 3}, {9.2, 2.05, 3, 3}, {7.4, 2.55, 4, 2}, {8.6, 2.2, 3, 2},
 	} {
 		m := &PropMesh{}
 		rng := mapgenRand{state: uint64(117 + i*319)}
 		h, w := spec.height, spec.width
 		fork := math3d.Vec3{Y: h * 0.34}
-		appendTrunk(m, 0.167, 0.105, -0.19, fork.Y+0.1, 8, wood)
+		appendTrunk(m, 0.265, 0.16, -0.19, fork.Y+0.1, 8, wood)
 		peak := radial(float32(i) * 1.8).Scale(0.21 * w)
 		peak.Y = h * 0.69
-		appendLimb(m, fork, peak, 0.122, 0.061, 7, wood)
+		appendLimb(m, fork, peak, 0.18, 0.085, 7, wood)
 		for j := 0; j < spec.forks; j++ {
 			d := radial(2*math.Pi*float32(j)/float32(spec.forks) + rng.rangeFloat(-0.32, 0.32))
 			branch := d.Scale(w * rng.rangeFloat(0.54, 0.76))
 			branch.Y = h * rng.rangeFloat(0.46, 0.65)
-			appendLimb(m, fork, branch, 0.087, 0.041, 5, wood)
+			appendLimb(m, fork, branch, 0.13, 0.058, 5, wood)
 			spray(m, &rng, branch, w*rng.rangeFloat(0.54, 0.71), h*0.16, 0.82, 7, false)
 		}
 		for j := 0; j < spec.tiers; j++ {
@@ -119,14 +119,14 @@ func BroadleafVariants() []*PropMesh {
 
 func ConiferVariants() []*PropMesh {
 	var out []*PropMesh
-	for i, h := range []float32{5.45, 6.15} {
+	for i, h := range []float32{9.8, 11.2} {
 		m := &PropMesh{}
 		rng := mapgenRand{state: uint64(9101 + i)}
-		appendTrunk(m, 0.145, 0.06, -0.20, h*0.85, 7, HexLinear(0x895939))
+		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, HexLinear(0x895939))
 		for j := 0; j < 5; j++ {
 			t := float32(j) / 4
 			y := h * (0.36 + 0.455*t)
-			w := (1.28 - 0.13*float32(i)) * (1 - 0.62*t)
+			w := (1.85 - 0.17*float32(i)) * (1 - 0.62*t)
 			spray(m, &rng, math3d.Vec3{Y: y}, w, h*(0.24-0.055*t), 0.76+0.34*t, 10-j, true)
 		}
 		out = append(out, m)
@@ -140,11 +140,11 @@ func BushVariants() []*PropMesh {
 		m := &PropMesh{}
 		rng := mapgenRand{state: uint64(7701 + i)}
 		for j := 0; j < 3; j++ {
-			p := radial(float32(j) * 2.1).Scale(0.21)
-			p.Y = 0.125
-			spray(m, &rng, p, rng.rangeFloat(0.28, 0.43), rng.rangeFloat(0.27, 0.50), 0.83, 6, false)
+			p := radial(float32(j) * 2.1).Scale(0.32)
+			p.Y = 0.19
+			spray(m, &rng, p, rng.rangeFloat(0.42, 0.65), rng.rangeFloat(0.41, 0.75), 0.83, 6, false)
 		}
-		spray(m, &rng, math3d.Vec3{Y: 0.37}, 0.38, 0.31+float32(i)*0.16, 1.1, 8, false)
+		spray(m, &rng, math3d.Vec3{Y: 0.56}, 0.57, 0.47+float32(i)*0.24, 1.1, 8, false)
 		out = append(out, m)
 	}
 	return out

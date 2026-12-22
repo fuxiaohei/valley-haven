@@ -86,7 +86,7 @@ func DefaultParams() Params {
 		ValleySize:     1.0,
 		MountainHeight: 28,
 		WaterLevel:     0.5,
-		ForestDensity:  1.0,
+		ForestDensity:  0.5,
 		Season:         SeasonEarly,
 	}
 }

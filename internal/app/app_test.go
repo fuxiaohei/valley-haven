@@ -1039,12 +1039,13 @@ func TestWheelZoomIgnoresReleaseBounce(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()
 	app, a := startValley(t, nsgotest.Size(640, 480))
+	baseDist := a.cam.Dist
 
 	app.Wheel("id:valley-root", core.Point{Y: 40}, core.Modifiers{})
 	app.Advance(16 * time.Millisecond)
 	afterForward := a.cam.Dist
-	if afterForward <= 96 {
-		t.Fatalf("wheel down did not zoom out: %v", afterForward)
+	if afterForward <= baseDist {
+		t.Fatalf("wheel down did not zoom out: %v -> %v", baseDist, afterForward)
 	}
 
 	// A small opposite turn right after release is the wheel settling back.

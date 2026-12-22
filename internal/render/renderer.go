@@ -778,21 +778,23 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	}
 	for i := range m.Trees {
 		t := &m.Trees[i]
-		rad := float32(1.48) * t.Scale
 		if t.Kind == mapgen.TreeConifer {
-			rad = 1.16 * t.Scale
+			rad := float32(1.90) * t.Scale
+			addShadow(t.Pos, 5.40*t.Scale, rad, 0.22, rad+0.70*t.Scale)
+		} else {
+			rad := float32(2.45) * t.Scale
+			addShadow(t.Pos, 4.90*t.Scale, rad, 0.22, rad+0.90*t.Scale)
 		}
-		addShadow(t.Pos, 2.92*t.Scale, rad, 0.27, rad+0.64*t.Scale)
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
-		rad := float32(0.60) * b.Scale
-		addShadow(b.Pos, 0.55*b.Scale, rad, 0.18, rad*1.20)
+		rad := float32(0.90) * b.Scale
+		addShadow(b.Pos, 0.82*b.Scale, rad, 0.14, rad*1.20)
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
 		rad := float32(0.60) * rk.Scale
-		addShadow(rk.Pos, 0.45*rk.Scale, rad, 0.22, rad*1.25)
+		addShadow(rk.Pos, 0.45*rk.Scale, rad, 0.18, rad*1.25)
 	}
 	if len(shadowTransforms) > 0 {
 		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
@@ -999,7 +1001,7 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		shadowCustom = append(shadowCustom, math3d.Vec4{
 			X: assets.CottageCellsHeight(cells) * 0.82,
 			Y: halfMin * 0.84,
-			Z: 0.30,
+			Z: 0.26,
 			W: halfMax * 0.72,
 		})
 	}

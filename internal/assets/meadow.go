@@ -9,11 +9,11 @@ func GrassTuftMesh() *PropMesh {
 	rng := mapgenRand{state: 0xabe}
 	for i := 0; i < 13; i++ {
 		d := radial(float32(i) * 2.4)
-		width := math3d.Vec3{X: -d.Z, Z: d.X}.Scale(rng.rangeFloat(0.024, 0.052))
-		root := d.Scale(rng.rangeFloat(0.01, 0.16))
+		width := math3d.Vec3{X: -d.Z, Z: d.X}.Scale(rng.rangeFloat(0.028, 0.060))
+		root := d.Scale(rng.rangeFloat(0.01, 0.18))
 		root.Y = -0.045
-		tip := d.Scale(rng.rangeFloat(0.13, 0.35))
-		tip.Y = rng.rangeFloat(0.21, 0.48) - 0.22*(tip.X*tip.X+tip.Z*tip.Z)
+		tip := d.Scale(rng.rangeFloat(0.15, 0.39))
+		tip.Y = rng.rangeFloat(0.24, 0.55) - 0.22*(tip.X*tip.X+tip.Z*tip.Z)
 		mid := root.Scale(0.65).Add(tip.Scale(0.35))
 		mid.Y = tip.Y * 0.65
 		n := d.Scale(0.5).Add(math3d.Vec3Up()).Norm()
@@ -49,8 +49,8 @@ func FlowerMesh() *PropMesh {
 		for k := 0; k < petals; k++ {
 			v := radial(float32(k)*1.047198 + float32(j))
 			v.Y = -0.32 * v.Dot(d)
-			side := math3d.Vec3{X: -v.Z, Z: v.X}.Scale(0.049)
-			tip := end.Add(v.Scale(0.102)).Add(up.Scale(0.026))
+			side := math3d.Vec3{X: -v.Z, Z: v.X}.Scale(0.052)
+			tip := end.Add(v.Scale(0.112)).Add(up.Scale(0.028))
 			white := math3d.Vec4{X: 1.18, Y: 1.15, Z: 1.15, W: 1}
 			a := uint32(len(m.Vertices))
 			b := center + 1 + uint32((k+1)%petals)*3

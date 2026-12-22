@@ -122,15 +122,51 @@ func (b *structureBuilder) beam(a, bEnd math3d.Vec3, width, height float32, c ma
 	b.quadRaw(b0, b1, b2, b3, f, c)
 }
 
-// ---- thatched cottage from arbitrary module cells --------------------------
+// ---- fenced yard with small huts from arbitrary module cells ----------------
 
-const structureModule = float32(1.5)
+const (
+	structureModule   = float32(1.5)
+	yardBaseY         = float32(0.14)
+	yardWallMargin    = float32(0.24)
+	yardHutGap        = float32(0.36)
+	yardRoofOverhang  = float32(0.20)
+	yardRoofThickness = float32(0.11)
+	yardMinHutDim     = float32(0.62)
+)
 
-type cottageGridRect struct {
-	x0, z0, x1, z1 int // inclusive cell coordinates
+type yardHut struct {
+	cx, cz      float32
+	w, d, wallH float32
+	shingle     bool
+	chimney     bool
+	doorOff     float32
+	seed        uint64
 }
 
-func prepareCottageCells(cells [][2]int) (norm [][2]int, cols, rows int, ok bool) {
+type yardRoofPalette struct {
+	base, light, dark, under math3d.Vec3
+}
+
+func pickYardRoofPalette(shingle bool) yardRoofPalette {
+	if shingle {
+		return yardRoofPalette{
+			base:  HexLinear(0x8b908b),
+			light: HexLinear(0xaab0a9),
+			dark:  HexLinear(0x6b706c),
+			under: HexLinear(0x4d5250),
+		}
+	}
+	return yardRoofPalette{
+		base:  HexLinear(0xd9b25f),
+		light: HexLinear(0xe7c574),
+		dark:  HexLinear(0xb98c47),
+		under: HexLinear(0x8d6b39),
+	}
+}
+
+// normalizeYardCells converts absolute module cells to a deterministic
+// 0-based grid and returns its column/row extents.
+func normalizeYardCells(cells [][2]int) (norm [][2]int, cols, rows int, ok bool) {
 	if len(cells) == 0 {
 		return nil, 0, 0, false
 	}
@@ -155,896 +191,596 @@ func prepareCottageCells(cells [][2]int) (norm [][2]int, cols, rows int, ok bool
 	for c := range seen {
 		norm = append(norm, [2]int{c[0] - minX, c[1] - minZ})
 	}
-	// deterministic order
-	for i := 1; i < len(norm); i++ {
-		for j := i; j > 0 && cellLess(norm[j], norm[j-1]); j-- {
-			norm[j], norm[j-1] = norm[j-1], norm[j]
+	sort.Slice(norm, func(i, j int) bool {
+		if norm[i][1] != norm[j][1] {
+			return norm[i][1] < norm[j][1]
 		}
-	}
+		return norm[i][0] < norm[j][0]
+	})
 	return norm, maxX - minX + 1, maxZ - minZ + 1, true
 }
 
-func cellLess(a, b [2]int) bool {
-	if a[1] != b[1] {
-		return a[1] < b[1]
-	}
-	return a[0] < b[0]
-}
-
-// decomposeCottageCells partitions the polyomino into disjoint grid-aligned
-// rectangles. Row-first and column-first greedy passes are tried and the one
-// with fewer roof wings wins (a solid 4x3 block stays a single wing; an L-shape
-// becomes two crossed wings).
-func decomposeCottageCells(cells [][2]int, cols, rows int) []cottageGridRect {
-	grid := make([][]bool, rows)
-	for z := range grid {
-		grid[z] = make([]bool, cols)
-	}
+func yardCellsHash(cells [][2]int) uint64 {
+	h := uint64(0x6d5a56d2c7e1a9f3)
 	for _, c := range cells {
-		if c[1] >= 0 && c[1] < rows && c[0] >= 0 && c[0] < cols {
-			grid[c[1]][c[0]] = true
-		}
+		h ^= uint64(uint32(c[0]))<<32 | uint64(uint32(c[1]))
+		h *= 0x9e3779b97f4a7c15
+		h ^= h >> 29
 	}
-	greedy := func(rowFirst bool) []cottageGridRect {
-		used := make([][]bool, rows)
-		for z := range used {
-			used[z] = make([]bool, cols)
-		}
-		var out []cottageGridRect
-		free := func(x, z int) bool {
-			return x >= 0 && x < cols && z >= 0 && z < rows && grid[z][x] && !used[z][x]
-		}
-		mark := func(r cottageGridRect) {
-			for z := r.z0; z <= r.z1; z++ {
-				for x := r.x0; x <= r.x1; x++ {
-					used[z][x] = true
-				}
-			}
-			out = append(out, r)
-		}
-		if rowFirst {
-			for z := 0; z < rows; z++ {
-				for x := 0; x < cols; x++ {
-					if !free(x, z) {
-						continue
-					}
-					x1 := x
-					for free(x1+1, z) {
-						x1++
-					}
-					z1 := z
-					for {
-						ok := true
-						for xx := x; xx <= x1; xx++ {
-							if !free(xx, z1+1) {
-								ok = false
-								break
-							}
-						}
-						if !ok {
-							break
-						}
-						z1++
-					}
-					mark(cottageGridRect{x, z, x1, z1})
-				}
-			}
-		} else {
-			for x := 0; x < cols; x++ {
-				for z := 0; z < rows; z++ {
-					if !free(x, z) {
-						continue
-					}
-					z1 := z
-					for free(x, z1+1) {
-						z1++
-					}
-					x1 := x
-					for {
-						ok := true
-						for zz := z; zz <= z1; zz++ {
-							if !free(x1+1, zz) {
-								ok = false
-								break
-							}
-						}
-						if !ok {
-							break
-						}
-						x1++
-					}
-					mark(cottageGridRect{x, z, x1, z1})
-				}
-			}
-		}
-		return out
-	}
-	r := greedy(true)
-	c := greedy(false)
-	if len(c) < len(r) {
-		return c
-	}
-	return r
+	h ^= uint64(len(cells)) * 0x94d049bb133111eb
+	return h
 }
 
-// wingSpec describes one hipped thatch roof wing in building-local coordinates.
-type wingSpec struct {
-	w, d                float32
-	cx, cz              float32
-	eaveY, ridgeY       float32
-	ex0, ex1, ez0, ez1  float32
-	ex, ez              [4]float32
-	ridgeX              bool
-	ridgeLen            float32
-	exA, exB, ezA, ezB  float32 // ridge endpoints on the long axis
-	overhang, thickness float32
-}
-
-func makeWingSpec(r cottageGridRect, cols, rows int, wallTop float32) wingSpec {
-	const module = structureModule
-	w := float32(r.x1-r.x0+1) * module
-	d := float32(r.z1-r.z0+1) * module
-	cx := -float32(cols)*module*0.5 + (float32(r.x0)+float32(r.x1+1))*0.5*module
-	cz := -float32(rows)*module*0.5 + (float32(r.z0)+float32(r.z1+1))*0.5*module
-	const overhang = float32(0.44)
-	ex0, ex1 := cx-w*0.5-overhang, cx+w*0.5+overhang
-	ez0, ez1 := cz-d*0.5-overhang, cz+d*0.5+overhang
-	minDim := w
-	if d < minDim {
-		minDim = d
-	}
-	rise := clampRangeF((minDim*0.5+overhang)*0.82, 1.15, 2.65)
-	eaveY := wallTop - 0.13
-	ridgeY := eaveY + rise
-	s := wingSpec{
-		w: w, d: d, cx: cx, cz: cz, eaveY: eaveY, ridgeY: ridgeY,
-		ex0: ex0, ex1: ex1, ez0: ez0, ez1: ez1,
-		overhang: overhang, thickness: 0.22,
-	}
-	s.ex = [4]float32{ex0, ex1, ex1, ex0}
-	s.ez = [4]float32{ez0, ez0, ez1, ez1}
-	if w >= d {
-		s.ridgeX = true
-		s.ridgeLen = w - d
-		s.exA, s.exB = cx-s.ridgeLen*0.5, cx+s.ridgeLen*0.5
-		s.ezA, s.ezB = cz, cz
-	} else {
-		s.ridgeX = false
-		s.ridgeLen = d - w
-		s.exA, s.exB = cx, cx
-		s.ezA, s.ezB = cz-s.ridgeLen*0.5, cz+s.ridgeLen*0.5
-	}
-	return s
-}
-
-// CottageCellsHeight returns the tallest roof ridge height above the cottage
-// base for the given relative module cell set, used for shadow sizing.
-func CottageCellsHeight(cells [][2]int) float32 {
-	norm, cols, rows, ok := prepareCottageCells(cells)
-	if !ok {
-		return 4.0
-	}
-	_ = norm
-	const wallTop = float32(0.20) + 2.45
-	rects := decomposeCottageCells(norm, cols, rows)
-	best := float32(0)
-	for _, r := range rects {
-		s := makeWingSpec(r, cols, rows, wallTop)
-		if s.ridgeY+0.22 > best {
-			best = s.ridgeY + 0.22
+func localPolyBounds(poly [][2]float32) (minX, minZ, maxX, maxZ float32) {
+	minX, maxX = poly[0][0], poly[0][0]
+	minZ, maxZ = poly[0][1], poly[0][1]
+	for _, p := range poly[1:] {
+		if p[0] < minX {
+			minX = p[0]
+		}
+		if p[0] > maxX {
+			maxX = p[0]
+		}
+		if p[1] < minZ {
+			minZ = p[1]
+		}
+		if p[1] > maxZ {
+			maxZ = p[1]
 		}
 	}
-	if best <= 0 {
-		return 4.0
+	return
+}
+
+func localPolyArea(poly [][2]float32) float32 {
+	var sum float32
+	for i := range poly {
+		j := (i + 1) % len(poly)
+		sum += poly[i][0]*poly[j][1] - poly[j][0]*poly[i][1]
+	}
+	if sum < 0 {
+		sum = -sum
+	}
+	return sum * 0.5
+}
+
+func localPointInPoly(x, z float32, poly [][2]float32) bool {
+	inside := false
+	for i, j := 0, len(poly)-1; i < len(poly); j, i = i, i+1 {
+		xi, zi := poly[i][0], poly[i][1]
+		xj, zj := poly[j][0], poly[j][1]
+		if (zi > z) != (zj > z) && x < (xj-xi)*(z-zi)/(zj-zi)+xi {
+			inside = !inside
+		}
+	}
+	return inside
+}
+
+func localSegmentDistance(px, pz, ax, az, bx, bz float32) float32 {
+	vx, vz := bx-ax, bz-az
+	t := float32(0)
+	if denom := vx*vx + vz*vz; denom > 1e-8 {
+		t = clampRangeF(((px-ax)*vx+(pz-az)*vz)/denom, 0, 1)
+	}
+	dx, dz := px-(ax+vx*t), pz-(az+vz*t)
+	return float32(math.Sqrt(float64(dx*dx + dz*dz)))
+}
+
+func localPolyEdgeDistance(x, z float32, poly [][2]float32) float32 {
+	best := float32(1e9)
+	for i := range poly {
+		j := (i + 1) % len(poly)
+		d := localSegmentDistance(x, z, poly[i][0], poly[i][1], poly[j][0], poly[j][1])
+		if d < best {
+			best = d
+		}
 	}
 	return best
 }
 
-// CottageMeshCells builds the strict grid-edge cottage variant (BoundaryOptions
-// Smooth=false): walls and timber posts follow every 90-degree cell edge.
+// localCellBoundary traces the outer boundary loop of the module cells in
+// local coordinates centered on the cell bounding box.
+func localCellBoundary(norm [][2]int, cols, rows int) [][2]float32 {
+	outgoing := make(map[[2]int][][2]int, len(norm)*2)
+	set := make(map[[2]int]struct{}, len(norm))
+	for _, c := range norm {
+		set[c] = struct{}{}
+	}
+	add := func(x, z, dx, dz int) {
+		from := [2]int{x, z}
+		outgoing[from] = append(outgoing[from], [2]int{x + dx, z + dz})
+	}
+	for _, c := range norm {
+		x, z := c[0], c[1]
+		if _, ok := set[[2]int{x, z - 1}]; !ok {
+			add(x, z, 1, 0)
+		}
+		if _, ok := set[[2]int{x + 1, z}]; !ok {
+			add(x+1, z, 0, 1)
+		}
+		if _, ok := set[[2]int{x, z + 1}]; !ok {
+			add(x+1, z+1, -1, 0)
+		}
+		if _, ok := set[[2]int{x - 1, z}]; !ok {
+			add(x, z+1, 0, -1)
+		}
+	}
+	var loops [][][2]int
+	for len(outgoing) > 0 {
+		var start [2]int
+		first := true
+		for v := range outgoing {
+			if first || v[0] < start[0] || (v[0] == start[0] && v[1] < start[1]) {
+				start, first = v, false
+			}
+		}
+		loop := [][2]int{start}
+		cur := start
+		for {
+			outs := outgoing[cur]
+			if len(outs) == 0 {
+				break
+			}
+			next := outs[0]
+			if len(outs) == 1 {
+				delete(outgoing, cur)
+			} else {
+				outgoing[cur] = outs[1:]
+			}
+			if next == start {
+				break
+			}
+			loop = append(loop, next)
+			cur = next
+		}
+		if len(loop) >= 3 {
+			loops = append(loops, loop)
+		}
+	}
+	if len(loops) == 0 {
+		return nil
+	}
+	best := loops[0]
+	bestArea := float32(0)
+	for _, loop := range loops {
+		var a float32
+		for i := range loop {
+			j := (i + 1) % len(loop)
+			a += float32(loop[i][0]*loop[j][1] - loop[j][0]*loop[i][1])
+		}
+		if a < 0 {
+			a = -a
+		}
+		if a > bestArea {
+			best, bestArea = loop, a
+		}
+	}
+	ox := float32(cols) * structureModule * 0.5
+	oz := float32(rows) * structureModule * 0.5
+	poly := make([][2]float32, len(best))
+	for i, v := range best {
+		poly[i] = [2]float32{float32(v[0])*structureModule - ox, float32(v[1])*structureModule - oz}
+	}
+	return poly
+}
+
+func yardHutFits(cx, cz, w, d float32, poly [][2]float32, margin float32) bool {
+	x0, x1 := cx-w*0.5, cx+w*0.5
+	z0, z1 := cz-d*0.5, cz+d*0.5
+	corners := [4][2]float32{{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}}
+	for _, p := range corners {
+		if !localPointInPoly(p[0], p[1], poly) || localPolyEdgeDistance(p[0], p[1], poly) < margin {
+			return false
+		}
+	}
+	// Concave yards can bite into an edge even when all corners are inside.
+	mids := [4][2]float32{{cx, z0}, {x1, cz}, {cx, z1}, {x0, cz}}
+	for _, p := range mids {
+		if !localPointInPoly(p[0], p[1], poly) || localPolyEdgeDistance(p[0], p[1], poly) < margin*0.55 {
+			return false
+		}
+	}
+	return localPointInPoly(cx, cz, poly)
+}
+
+// yardHuts lays out several small detached huts inside a fenced plot. The
+// painted cell outline is the yard boundary; each hut is a simple square or
+// rectangular module-sized cottage scattered with walkable gaps inside it.
+func yardHuts(cells [][2]int, poly [][2]float32) (huts []yardHut, localPoly [][2]float32) {
+	norm, cols, rows, ok := normalizeYardCells(cells)
+	if !ok {
+		return nil, nil
+	}
+	if len(poly) >= 3 {
+		localPoly = poly
+	} else {
+		localPoly = localCellBoundary(norm, cols, rows)
+	}
+	if len(localPoly) < 3 {
+		return nil, localPoly
+	}
+	seed := yardCellsHash(norm)
+	rng := mapgenRand{state: seed ^ 0x5a17c0de9e3779b9}
+	area := localPolyArea(localPoly)
+	if area < 1.2 {
+		area = float32(len(norm)) * structureModule * structureModule
+	}
+	sizeScale := clampRangeF(float32(math.Sqrt(float64(area)))/4.5, 0.82, 1.12)
+	target := int(math.Round(float64(area / 4.3)))
+	if target < 1 {
+		target = 1
+	}
+	if target > 9 {
+		target = 9
+	}
+	minX, minZ, maxX, maxZ := localPolyBounds(localPoly)
+	availW := maxX - minX - 2*yardWallMargin
+	availD := maxZ - minZ - 2*yardWallMargin
+	cellCenters := make([][2]float32, len(norm))
+	for i, c := range norm {
+		cellCenters[i] = [2]float32{
+			(float32(c[0]) + 0.5 - float32(cols)*0.5) * structureModule,
+			(float32(c[1]) + 0.5 - float32(rows)*0.5) * structureModule,
+		}
+	}
+	overlap := func(cx, cz, w, d float32) bool {
+		for _, h := range huts {
+			if abs32F(cx-h.cx) < (w+h.w)*0.5+yardHutGap && abs32F(cz-h.cz) < (d+h.d)*0.5+yardHutGap {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < target; i++ {
+		longBias := rng.nextUint64()%2 == 0
+		var w, d float32
+		if longBias {
+			w = rng.rangeFloat(1.90, 2.50) * sizeScale
+			d = rng.rangeFloat(1.04, 1.32) * sizeScale
+		} else {
+			w = rng.rangeFloat(1.18, 1.52) * sizeScale
+			d = rng.rangeFloat(1.04, 1.32) * sizeScale
+		}
+		if rng.nextUint64()%2 == 0 {
+			w, d = d, w
+		}
+		if availW > 0 && w > availW {
+			w = availW
+		}
+		if availD > 0 && d > availD {
+			d = availD
+		}
+		placed := false
+		for round := 0; round < 8 && !placed; round++ {
+			scale := 1 - 0.085*float32(round)
+			sw, sd := w*scale, d*scale
+			if sw < yardMinHutDim {
+				sw = yardMinHutDim
+			}
+			if sd < yardMinHutDim {
+				sd = yardMinHutDim
+			}
+			if sw > availW {
+				sw = availW
+			}
+			if sd > availD {
+				sd = availD
+			}
+			if sw < yardMinHutDim || sd < yardMinHutDim {
+				break
+			}
+			placeAt := func(cx, cz float32) bool {
+				if !yardHutFits(cx, cz, sw, sd, localPoly, yardWallMargin) || overlap(cx, cz, sw, sd) {
+					return false
+				}
+				huts = append(huts, yardHut{
+					cx:      cx,
+					cz:      cz,
+					w:       sw,
+					d:       sd,
+					wallH:   1.54 + rng.rangeFloat(0, 0.13),
+					shingle: rng.nextUint64()%100 < 28,
+					doorOff: rng.rangeFloat(-0.16, 0.16),
+					seed:    rng.nextUint64(),
+				})
+				placed = true
+				return true
+			}
+			for tries := 0; tries < 48 && !placed; tries++ {
+				anchor := cellCenters[rng.nextUint64()%uint64(len(cellCenters))]
+				cx := anchor[0] + rng.rangeFloat(-0.42, 0.42)
+				cz := anchor[1] + rng.rangeFloat(-0.42, 0.42)
+				cx = clampRangeF(cx, minX+0.1, maxX-0.1)
+				cz = clampRangeF(cz, minZ+0.1, maxZ-0.1)
+				placeAt(cx, cz)
+			}
+			// Fallback scan fills narrow arms where random hits are rare.
+			if !placed {
+				const step = float32(0.16)
+				xStart := minX + yardWallMargin + rng.rangeFloat(0, step)
+				zStart := minZ + yardWallMargin + rng.rangeFloat(0, step)
+				for cz := zStart; cz <= maxZ-yardWallMargin && !placed; cz += step {
+					for cx := xStart; cx <= maxX-yardWallMargin && !placed; cx += step {
+						placeAt(cx, cz)
+					}
+				}
+			}
+		}
+	}
+	// A very narrow two-cell plot still deserves one tiny shed: shrink until
+	// it fits rather than returning an empty fenced yard.
+	if len(huts) == 0 {
+		for _, dim := range []float32{1.08, 0.94, 0.82, 0.70} {
+			for tries := 0; tries < 160; tries++ {
+				anchor := cellCenters[rng.nextUint64()%uint64(len(cellCenters))]
+				cx := anchor[0] + rng.rangeFloat(-0.4, 0.4)
+				cz := anchor[1] + rng.rangeFloat(-0.4, 0.4)
+				if yardHutFits(cx, cz, dim, dim, localPoly, 0.16) {
+					huts = append(huts, yardHut{
+						cx: cx, cz: cz, w: dim, d: dim, wallH: 1.48,
+						shingle: rng.nextUint64()%100 < 28, doorOff: 0, seed: rng.nextUint64(),
+					})
+					break
+				}
+			}
+			if len(huts) > 0 {
+				break
+			}
+		}
+	}
+	if len(huts) > 0 {
+		// Put the stone chimney on the largest roof in the yard.
+		best := 0
+		for i := 1; i < len(huts); i++ {
+			if huts[i].w*huts[i].d > huts[best].w*huts[best].d {
+				best = i
+			}
+		}
+		huts[best].chimney = true
+	}
+	return huts, localPoly
+}
+
+func hutRoofSpec(h yardHut) (eaveY, ridgeY, rise float32) {
+	wallTop := yardBaseY + h.wallH
+	eaveY = wallTop - 0.02
+	rise = clampRangeF((min32(h.w, h.d)*0.5+yardRoofOverhang)*0.68, 0.34, 0.92)
+	ridgeY = eaveY + rise
+	return
+}
+
+// CottageCellsHeight returns the tallest hut ridge above the yard base, used
+// for the soft compound shadow.
+func CottageCellsHeight(cells [][2]int) float32 {
+	huts, _ := yardHuts(cells, nil)
+	best := float32(0)
+	for _, h := range huts {
+		_, ridgeY, _ := hutRoofSpec(h)
+		if ridgeY+0.12 > best {
+			best = ridgeY + 0.12
+		}
+	}
+	if best <= 0 {
+		return 2.7
+	}
+	return best
+}
+
+// CottageMeshCells builds a fenced yard (strict grid boundary, Smooth=false)
+// containing several small detached huts instead of one building covering
+// every painted cell.
 func CottageMeshCells(cells [][2]int) *PropMesh {
 	return cottageMeshCells(cells, nil)
 }
 
-// CottageMeshCellsBoundary builds the smooth-outline cottage variant: walls,
-// posts, door and windows follow the supplied local-space smoothed polygon
-// while the roof wings/chimney still derive from the module cells. Local space
-// matches CottageMeshCells (origin = footprint bbox center at ground y=0).
+// CottageMeshCellsBoundary builds a yard whose fence follows the supplied
+// local-space smoothed polygon while the scattered huts sit inside it. Local
+// origin is the footprint bounding-box center at ground y=0.
 func CottageMeshCellsBoundary(cells [][2]int, poly [][2]float32) *PropMesh {
 	return cottageMeshCells(cells, poly)
 }
 
-func cottageMeshCells(cells [][2]int, poly [][2]float32) *PropMesh {
-	b := &structureBuilder{m: &PropMesh{}}
-	norm, cols, rows, ok := prepareCottageCells(cells)
-	if !ok {
-		return b.m
+func appendPropMesh(dst, src *PropMesh) {
+	if len(src.Vertices) == 0 {
+		return
 	}
-	const module = structureModule
+	base := uint32(len(dst.Vertices))
+	dst.Vertices = append(dst.Vertices, src.Vertices...)
+	for _, idx := range src.Indices {
+		dst.Indices = append(dst.Indices, base+idx)
+	}
+}
+
+func addYardHut(b *structureBuilder, h yardHut, pal yardRoofPalette) {
 	plaster := HexLinear(0xf1e6cf)
-	timber := HexLinear(0x6b472d)
-	timberDark := HexLinear(0x563720)
 	stone := HexLinear(0x938c7f)
 	stoneLight := HexLinear(0xa8a092)
-	thatch := HexLinear(0xd9b25f)
-	thatchLight := HexLinear(0xe7c574)
-	thatchDark := HexLinear(0xb98c47)
-	thatchUnder := HexLinear(0x8d6b39)
+	timber := HexLinear(0x6b472d)
+	timberDark := HexLinear(0x563720)
 	doorCol := HexLinear(0x6a4529)
 	doorDark := HexLinear(0x51331d)
 	pane := HexLinear(0x3f5152)
 	paneGlint := HexLinear(0x6f8d8c)
 	brass := HexLinear(0xd6b25f)
 
-	const y0 = float32(0.20)
-	const wallH = float32(2.45)
-	const wallTop = y0 + wallH
-	const wallThickness = float32(0.16)
+	x0, x1 := h.cx-h.w*0.5, h.cx+h.w*0.5
+	z0, z1 := h.cz-h.d*0.5, h.cz+h.d*0.5
+	y0 := yardBaseY
+	wallTop := y0 + h.wallH
 
-	localX := func(gx int) float32 { return -float32(cols)*module*0.5 + float32(gx)*module }
-	localZ := func(gz int) float32 { return -float32(rows)*module*0.5 + float32(gz)*module }
-
-	plasterShade := HexLinear(0xe4d7bd)
-	if len(poly) >= 3 {
-		// Smooth / curved boundary shell: walls, plinth, timber ribbons, posts
-		// and openings follow the supplied polygon; roof wings stay cell based.
-		type polyEdge struct {
-			a, b       [2]float32
-			tx, tz     float32
-			ox, oz     float32
-			length     float32
-			start      float32
-			midX, midZ float32
-		}
-		var area2 float32
-		pn := len(poly)
-		for i := 0; i < pn; i++ {
-			a, c := poly[i], poly[(i+1)%pn]
-			area2 += a[0]*c[1] - c[0]*a[1]
-		}
-		orient := float32(1)
-		if area2 < 0 {
-			orient = -1
-		}
-		var pedges []polyEdge
-		totalLen := float32(0)
-		for i := 0; i < pn; i++ {
-			a, c := poly[i], poly[(i+1)%pn]
-			dx, dz := c[0]-a[0], c[1]-a[1]
-			l := float32(math.Sqrt(float64(dx*dx + dz*dz)))
-			if l < 1e-3 {
-				continue
-			}
-			tx, tz := dx/l, dz/l
-			ox, oz := tz*orient, -tx*orient
-			pedges = append(pedges, polyEdge{
-				a: a, b: c, tx: tx, tz: tz, ox: ox, oz: oz,
-				length: l, start: totalLen,
-				midX: (a[0] + c[0]) * 0.5, midZ: (a[1] + c[1]) * 0.5,
-			})
-			totalLen += l
-		}
-		if len(pedges) >= 3 {
-			// Plaster wall ribbon with thickness, foundation plinth ribbon and
-			// continuous timber sill/top plate ribbons along the polygon.
-			for _, e := range pedges {
-				o0x, o0z := e.a[0], e.a[1]
-				o1x, o1z := e.b[0], e.b[1]
-				i0x, i0z := e.a[0]-e.ox*wallThickness, e.a[1]-e.oz*wallThickness
-				i1x, i1z := e.b[0]-e.ox*wallThickness, e.b[1]-e.oz*wallThickness
-				b.quadHint(
-					math3d.Vec3{X: o0x, Y: y0, Z: o0z}, math3d.Vec3{X: o1x, Y: y0, Z: o1z},
-					math3d.Vec3{X: o1x, Y: wallTop, Z: o1z}, math3d.Vec3{X: o0x, Y: wallTop, Z: o0z},
-					math3d.Vec3{X: e.ox, Z: e.oz}, plaster)
-				b.quadHint(
-					math3d.Vec3{X: i0x, Y: y0, Z: i0z}, math3d.Vec3{X: i1x, Y: y0, Z: i1z},
-					math3d.Vec3{X: i1x, Y: wallTop, Z: i1z}, math3d.Vec3{X: i0x, Y: wallTop, Z: i0z},
-					math3d.Vec3{X: -e.ox, Z: -e.oz}, plasterShade)
-				b.quadHint(
-					math3d.Vec3{X: o0x, Y: wallTop, Z: o0z}, math3d.Vec3{X: o1x, Y: wallTop, Z: o1z},
-					math3d.Vec3{X: i1x, Y: wallTop, Z: i1z}, math3d.Vec3{X: i0x, Y: wallTop, Z: i0z},
-					math3d.Vec3Up(), plasterShade)
-				// Stone foundation band slightly proud of the wall.
-				fx0, fz0 := e.a[0]+e.ox*0.12, e.a[1]+e.oz*0.12
-				fx1, fz1 := e.b[0]+e.ox*0.12, e.b[1]+e.oz*0.12
-				b.quadHint(
-					math3d.Vec3{X: fx0, Y: -0.85, Z: fz0}, math3d.Vec3{X: fx1, Y: -0.85, Z: fz1},
-					math3d.Vec3{X: fx1, Y: y0 + 0.04, Z: fz1}, math3d.Vec3{X: fx0, Y: y0 + 0.04, Z: fz0},
-					math3d.Vec3{X: e.ox, Z: e.oz}, stone)
-				b.quadHint(
-					math3d.Vec3{X: fx0, Y: y0 + 0.04, Z: fz0}, math3d.Vec3{X: fx1, Y: y0 + 0.04, Z: fz1},
-					math3d.Vec3{X: e.b[0], Y: y0 + 0.04, Z: e.b[1]}, math3d.Vec3{X: e.a[0], Y: y0 + 0.04, Z: e.a[1]},
-					math3d.Vec3Up(), stoneLight)
-			}
-			ribbon := func(ya, yb, outOff, inOff float32, col math3d.Vec3) {
-				for _, e := range pedges {
-					ax, az := e.a[0]+e.ox*outOff, e.a[1]+e.oz*outOff
-					bx, bz := e.b[0]+e.ox*outOff, e.b[1]+e.oz*outOff
-					b.quadHint(
-						math3d.Vec3{X: ax, Y: ya, Z: az}, math3d.Vec3{X: bx, Y: ya, Z: bz},
-						math3d.Vec3{X: bx, Y: yb, Z: bz}, math3d.Vec3{X: ax, Y: yb, Z: az},
-						math3d.Vec3{X: e.ox, Z: e.oz}, col)
-					dx0, dz0 := e.a[0]+e.ox*inOff, e.a[1]+e.oz*inOff
-					dx1, dz1 := e.b[0]+e.ox*inOff, e.b[1]+e.oz*inOff
-					b.quadHint(
-						math3d.Vec3{X: ax, Y: yb, Z: az}, math3d.Vec3{X: bx, Y: yb, Z: bz},
-						math3d.Vec3{X: dx1, Y: yb, Z: dz1}, math3d.Vec3{X: dx0, Y: yb, Z: dz0},
-						math3d.Vec3Up(), shadeLin(col, 1.08))
-				}
-			}
-			ribbon(y0, y0+0.17, 0.055, -0.04, timber)
-			ribbon(wallTop-0.20, wallTop, 0.055, -0.04, timberDark)
-
-			orientedBox := func(cx, cz, tx, tz, ox, oz, halfAlong, out0, out1, ya, yb float32, col math3d.Vec3) {
-				if out1 < out0 {
-					out0, out1 = out1, out0
-				}
-				if yb < ya {
-					ya, yb = yb, ya
-				}
-				pt := func(s, o, y float32) math3d.Vec3 {
-					return math3d.Vec3{X: cx + tx*s + ox*o, Y: y, Z: cz + tz*s + oz*o}
-				}
-				a00 := pt(-halfAlong, out0, ya)
-				b00 := pt(halfAlong, out0, ya)
-				a10 := pt(-halfAlong, out1, ya)
-				b10 := pt(halfAlong, out1, ya)
-				a01 := pt(-halfAlong, out0, yb)
-				b01 := pt(halfAlong, out0, yb)
-				a11 := pt(-halfAlong, out1, yb)
-				b11 := pt(halfAlong, out1, yb)
-				outHint := math3d.Vec3{X: ox, Z: oz}
-				inHint := math3d.Vec3{X: -ox, Z: -oz}
-				tanHint := math3d.Vec3{X: tx, Z: tz}
-				b.quadHint(a10, b10, b11, a11, outHint, col)
-				b.quadHint(a00, b00, b01, a01, inHint, shadeLin(col, 0.82))
-				b.quadHint(b00, b10, b11, b01, tanHint, shadeLin(col, 0.92))
-				b.quadHint(a00, a10, a11, a01, tanHint.Neg(), shadeLin(col, 0.94))
-				b.quadHint(a01, b01, b11, a11, math3d.Vec3Up(), shadeLin(col, 1.06))
-				b.quadHint(a00, b00, b10, a10, math3d.Vec3{Y: -1}, shadeLin(col, 0.72))
-			}
-			alongBox := func(e polyEdge, sCenter, halfAlong, out0, out1, ya, yb float32, col math3d.Vec3) {
-				orientedBox(e.midX+e.tx*sCenter, e.midZ+e.tz*sCenter, e.tx, e.tz, e.ox, e.oz, halfAlong, out0, out1, ya, yb, col)
-			}
-			// Timber posts evenly spaced around the smooth perimeter.
-			postCount := maxInt(4, int(math.Round(float64(totalLen/1.55))))
-			for k := 0; k < postCount; k++ {
-				dist := float32(k) * totalLen / float32(postCount)
-				var pe polyEdge
-				for _, e := range pedges {
-					if dist >= e.start && dist <= e.start+e.length {
-						pe = e
-						break
-					}
-				}
-				if pe.length == 0 {
-					continue
-				}
-				t := (dist - pe.start) / pe.length
-				px, pz := pe.a[0]+(pe.b[0]-pe.a[0])*t, pe.a[1]+(pe.b[1]-pe.a[1])*t
-				orientedBox(px, pz, pe.tx, pe.tz, pe.ox, pe.oz, 0.085, -0.04, 0.125, y0, wallTop, timber)
-			}
-			// Pick the best camera-visible boundary edge for the door.
-			doorEdge := -1
-			doorScore := float32(-1e9)
-			for i, e := range pedges {
-				score := (e.oz*1.25 - e.ox*0.9) * min32(1.35, e.length)
-				if e.oz < -0.2 {
-					score -= 1.2
-				}
-				if score > doorScore {
-					doorScore, doorEdge = score, i
-				}
-			}
-			doorPos := [2]float32{}
-			hasDoor := doorEdge >= 0
-			if hasDoor {
-				e := pedges[doorEdge]
-				doorPos = [2]float32{e.midX, e.midZ}
-				const doorH = float32(1.74)
-				alongBox(e, 0, 0.43, 0.015, 0.075, y0, y0+doorH, doorCol)
-				alongBox(e, -0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
-				alongBox(e, 0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
-				alongBox(e, -0.48, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
-				alongBox(e, 0.48, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
-				alongBox(e, 0, 0.54, -0.02, 0.11, y0+doorH, y0+doorH+0.14, timberDark)
-				alongBox(e, 0.28, 0.03, 0.07, 0.11, y0+0.86, y0+0.95, brass)
-				alongBox(e, 0, 0.53, 0.06, 0.62, -0.12, y0+0.01, stoneLight)
-			}
-			// Windows on visible faces, spaced along the perimeter.
-			addWindowAt := func(e polyEdge) {
-				w, h := float32(0.58), float32(0.60)
-				ys := y0 + 0.98
-				t := float32(0.07)
-				alongBox(e, 0, w*0.5, 0.015, 0.055, ys, ys+h, pane)
-				alongBox(e, -0.08, 0.093, 0.05, 0.07, ys+h*0.40, ys+h*0.82, paneGlint)
-				alongBox(e, -(w*0.5 + t*0.5), t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
-				alongBox(e, w*0.5+t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
-				alongBox(e, 0, w*0.5+t+0.04, -0.01, 0.11, ys-t, ys, timber)
-				alongBox(e, 0, w*0.5+t+0.03, -0.01, 0.10, ys+h, ys+h+t, timber)
-				alongBox(e, 0, 0.022, 0.04, 0.08, ys, ys+h, timberDark)
-				alongBox(e, 0, w*0.5, 0.04, 0.08, ys+h*0.5-0.022, ys+h*0.5+0.022, timberDark)
-			}
-			var winPos [][2]float32
-			for pass := 0; pass < 2 && len(winPos) < 10; pass++ {
-				for _, e := range pedges {
-					if len(winPos) >= 10 || e.length < 0.42 {
-						continue
-					}
-					if pass == 0 {
-						if !(e.oz > 0.28 || e.ox < -0.28) {
-							continue
-						}
-					}
-					if hasDoor {
-						dx, dz := e.midX-doorPos[0], e.midZ-doorPos[1]
-						if dx*dx+dz*dz < 1.35*1.35 {
-							continue
-						}
-					}
-					tooClose := false
-					for _, p := range winPos {
-						dx, dz := e.midX-p[0], e.midZ-p[1]
-						if dx*dx+dz*dz < 2.05*2.05 {
-							tooClose = true
-							break
-						}
-					}
-					if tooClose {
-						continue
-					}
-					addWindowAt(e)
-					winPos = append(winPos, [2]float32{e.midX, e.midZ})
-				}
-			}
-		}
-	} else {
-		cellSet := make(map[[2]int]struct{}, len(norm))
-		for _, c := range norm {
-			cellSet[[2]int{c[0], c[1]}] = struct{}{}
-			b.box(localX(c[0]), -0.85, localZ(c[1]), localX(c[0]+1), y0, localZ(c[1]+1), stone)
-		}
-
-		// Collect exposed boundary edges of the polyomino.
-		// dir: 0=+X, 1=-X, 2=+Z, 3=-Z.
-		type boundaryEdge struct {
-			gx, gz int
-			dir    int
-			x0, x1 float32
-			z0, z1 float32
-			// outward normal for nudge direction
-		}
-		var edges []boundaryEdge
-		has := func(x, z int) bool {
-			_, ok := cellSet[[2]int{x, z}]
-			return ok
-		}
-		for _, c := range norm {
-			x0, x1 := localX(c[0]), localX(c[0]+1)
-			z0, z1 := localZ(c[1]), localZ(c[1]+1)
-			if !has(c[0]+1, c[1]) {
-				edges = append(edges, boundaryEdge{c[0], c[1], 0, x0, x1, z0, z1})
-			}
-			if !has(c[0]-1, c[1]) {
-				edges = append(edges, boundaryEdge{c[0], c[1], 1, x0, x1, z0, z1})
-			}
-			if !has(c[0], c[1]+1) {
-				edges = append(edges, boundaryEdge{c[0], c[1], 2, x0, x1, z0, z1})
-			}
-			if !has(c[0], c[1]-1) {
-				edges = append(edges, boundaryEdge{c[0], c[1], 3, x0, x1, z0, z1})
-			}
-		}
-
-		// Wall panels, stone plinth trim, timber sill/top plate, and posts.
-		vertexSet := make(map[[2]int]struct{})
-		for _, e := range edges {
-			vertexSet[[2]int{e.gx, e.gz}] = struct{}{}
-			vertexSet[[2]int{e.gx + 1, e.gz}] = struct{}{}
-			vertexSet[[2]int{e.gx, e.gz + 1}] = struct{}{}
-			vertexSet[[2]int{e.gx + 1, e.gz + 1}] = struct{}{}
-			switch e.dir {
-			case 0: // +X, wall on x=e.x1
-				b.box(e.x1-wallThickness, y0, e.z0, e.x1, wallTop, e.z1, plaster)
-				b.box(e.x1-0.01, -0.15, e.z0-0.03, e.x1+0.10, y0+0.04, e.z1+0.03, stoneLight)
-				b.box(e.x1-0.17, y0, e.z0-0.04, e.x1+0.06, y0+0.17, e.z1+0.04, timber)
-				b.box(e.x1-0.17, wallTop-0.20, e.z0-0.04, e.x1+0.06, wallTop, e.z1+0.04, timberDark)
-			case 1: // -X, wall on x=e.x0
-				b.box(e.x0, y0, e.z0, e.x0+wallThickness, wallTop, e.z1, plaster)
-				b.box(e.x0-0.10, -0.15, e.z0-0.03, e.x0+0.01, y0+0.04, e.z1+0.03, stoneLight)
-				b.box(e.x0-0.06, y0, e.z0-0.04, e.x0+0.17, y0+0.17, e.z1+0.04, timber)
-				b.box(e.x0-0.06, wallTop-0.20, e.z0-0.04, e.x0+0.17, wallTop, e.z1+0.04, timberDark)
-			case 2: // +Z, wall on z=e.z1
-				b.box(e.x0, y0, e.z1-wallThickness, e.x1, wallTop, e.z1, plaster)
-				b.box(e.x0-0.03, -0.15, e.z1-0.01, e.x1+0.03, y0+0.04, e.z1+0.10, stoneLight)
-				b.box(e.x0-0.04, y0, e.z1-0.17, e.x1+0.04, y0+0.17, e.z1+0.06, timber)
-				b.box(e.x0-0.04, wallTop-0.20, e.z1-0.17, e.x1+0.04, wallTop, e.z1+0.06, timberDark)
-			case 3: // -Z, wall on z=e.z0
-				b.box(e.x0, y0, e.z0, e.x1, wallTop, e.z0+wallThickness, plaster)
-				b.box(e.x0-0.03, -0.15, e.z0-0.10, e.x1+0.03, y0+0.04, e.z0+0.01, stoneLight)
-				b.box(e.x0-0.04, y0, e.z0-0.06, e.x1+0.04, y0+0.17, e.z0+0.17, timber)
-				b.box(e.x0-0.04, wallTop-0.20, e.z0-0.06, e.x1+0.04, wallTop, e.z0+0.17, timberDark)
-			}
-		}
-		vertexList := make([][2]int, 0, len(vertexSet))
-		for v := range vertexSet {
-			vertexList = append(vertexList, v)
-		}
-		sort.Slice(vertexList, func(i, j int) bool {
-			if vertexList[i][1] != vertexList[j][1] {
-				return vertexList[i][1] < vertexList[j][1]
-			}
-			return vertexList[i][0] < vertexList[j][0]
-		})
-		for _, v := range vertexList {
-			x, z := localX(v[0]), localZ(v[1])
-			b.box(x-0.085, y0, z-0.085, x+0.085, wallTop, z+0.085, timber)
-		}
-
-		edgeCenter := func(e boundaryEdge) float32 {
-			if e.dir == 0 || e.dir == 1 {
-				return (e.z0 + e.z1) * 0.5
-			}
-			return (e.x0 + e.x1) * 0.5
-		}
-		// outwardBox places a box on an exposed wall face. along is the coordinate
-		// along the wall; out0/out1 are offsets along the outward normal.
-		outwardBox := func(e boundaryEdge, alongCenter, halfAlong, out0, out1, ya, yb float32, col math3d.Vec3) {
-			if out1 < out0 {
-				out0, out1 = out1, out0
-			}
-			switch e.dir {
-			case 0:
-				b.box(e.x1+out0, ya, alongCenter-halfAlong, e.x1+out1, yb, alongCenter+halfAlong, col)
-			case 1:
-				b.box(e.x0-out1, ya, alongCenter-halfAlong, e.x0-out0, yb, alongCenter+halfAlong, col)
-			case 2:
-				b.box(alongCenter-halfAlong, ya, e.z1+out0, alongCenter+halfAlong, yb, e.z1+out1, col)
-			case 3:
-				b.box(alongCenter-halfAlong, ya, e.z0-out1, alongCenter+halfAlong, yb, e.z0-out0, col)
-			}
-		}
-
-		// Pick one door edge, preferring +Z then -X (the default camera's visible
-		// faces), centered on the building where possible.
-		doorIdx := -1
-		for _, wantDir := range [...]int{2, 1, 3, 0} {
-			best := -1
-			bestDist := float32(1e9)
-			for i, e := range edges {
-				if e.dir != wantDir {
-					continue
-				}
-				d := abs32F(edgeCenter(e))
-				if d < bestDist {
-					bestDist, best = d, i
-				}
-			}
-			if best >= 0 {
-				doorIdx = best
-				break
-			}
-		}
-		if doorIdx >= 0 {
-			e := edges[doorIdx]
-			c := edgeCenter(e)
-			doorW, doorH := float32(0.86), float32(1.74)
-			outwardBox(e, c, doorW*0.5, 0.015, 0.075, y0, y0+doorH, doorCol)
-			outwardBox(e, c-0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
-			outwardBox(e, c+0.11, 0.025, 0.065, 0.09, y0+0.06, y0+doorH-0.06, doorDark)
-			// Jambs and lintel.
-			outwardBox(e, c-doorW*0.5-0.05, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
-			outwardBox(e, c+doorW*0.5+0.05, 0.05, -0.02, 0.10, y0, y0+doorH+0.10, timberDark)
-			outwardBox(e, c, doorW*0.5+0.11, -0.02, 0.11, y0+doorH, y0+doorH+0.14, timberDark)
-			// Brass handle.
-			outwardBox(e, c+doorW*0.5-0.15, 0.03, 0.07, 0.11, y0+0.86, y0+0.95, brass)
-			// Stone step outside.
-			outwardBox(e, c, doorW*0.62, 0.06, 0.62, -0.12, y0+0.01, stoneLight)
-		}
-
-		// Windows on exposed faces, preferring +Z and -X, capped to avoid clutter.
-		windows := 0
-		addWindow := func(e boundaryEdge) {
-			if windows >= 10 {
-				return
-			}
-			c := edgeCenter(e)
-			w, h := float32(0.58), float32(0.60)
-			ys := y0 + 0.98
-			outwardBox(e, c, w*0.5, 0.015, 0.055, ys, ys+h, pane)
-			outwardBox(e, c-w*0.14, w*0.16, 0.05, 0.07, ys+h*0.40, ys+h*0.82, paneGlint)
-			// Frame.
-			t := float32(0.07)
-			outwardBox(e, c-w*0.5-t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
-			outwardBox(e, c+w*0.5+t*0.5, t*0.5, -0.01, 0.09, ys-t, ys+h+t, timberDark)
-			outwardBox(e, c, w*0.5+t+0.04, -0.01, 0.11, ys-t, ys, timber)
-			outwardBox(e, c, w*0.5+t+0.03, -0.01, 0.10, ys+h, ys+h+t, timber)
-			// Cross mullions.
-			outwardBox(e, c, 0.022, 0.04, 0.08, ys, ys+h, timberDark)
-			outwardBox(e, c, w*0.5, 0.04, 0.08, ys+h*0.5-0.022, ys+h*0.5+0.022, timberDark)
-			windows++
-		}
-		for pass := 0; pass < 2; pass++ {
-			for i, e := range edges {
-				if i == doorIdx {
-					continue
-				}
-				if pass == 0 {
-					if e.dir == 2 || e.dir == 1 {
-						addWindow(e)
-					}
-				} else if e.dir == 3 || e.dir == 0 {
-					// Keep back/opposite faces sparse: alternate cells only.
-					if (e.gx+e.gz)%2 == 0 {
-						addWindow(e)
-					}
-				}
-			}
+	// Stone footing, plaster walls, corner posts and timber sill/top plates.
+	b.box(x0-0.06, -0.55, z0-0.06, x1+0.06, y0+0.035, z1+0.06, stone)
+	b.box(x0, y0, z0, x1, wallTop, z1, plaster)
+	b.box(x0-0.035, y0, z0-0.035, x1+0.035, y0+0.12, z1+0.035, timber)
+	b.box(x0-0.035, wallTop-0.13, z0-0.035, x1+0.035, wallTop, z1+0.035, timberDark)
+	for _, px := range [2]float32{x0, x1} {
+		for _, pz := range [2]float32{z0, z1} {
+			b.box(px-0.06, y0, pz-0.06, px+0.06, wallTop, pz+0.06, timber)
 		}
 	}
 
-	// Hollow roof: partition cells into wings and give each a hipped thatch roof.
-	rects := decomposeCottageCells(norm, cols, rows)
-	roofColor := func(seed int, i, j int, base math3d.Vec3) math3d.Vec3 {
-		h := mapgenHash(uint64(seed*131+i*977+j*53) + 0x7a11)
-		c := base
-		if h < 0.40 {
-			c = thatchLight
-		} else if h > 0.70 {
-			c = thatchDark
+	// Front (+Z) door with frame, planks, handle and stone step.
+	doorW := min32(0.58, max32(0.34, h.w-0.58))
+	doorH := min32(1.34, max32(0.78, h.wallH-0.32))
+	doorX := clampRangeF(h.cx+h.doorOff, x0+doorW*0.5+0.10, x1-doorW*0.5-0.10)
+	b.box(doorX-doorW*0.5, y0+0.02, z1, doorX+doorW*0.5, y0+doorH, z1+0.055, doorCol)
+	b.box(doorX-doorW*0.5-0.07, y0, z1, doorX-doorW*0.5, y0+doorH+0.09, z1+0.09, timberDark)
+	b.box(doorX+doorW*0.5, y0, z1, doorX+doorW*0.5+0.07, y0+doorH+0.09, z1+0.09, timberDark)
+	b.box(doorX-doorW*0.5-0.09, y0+doorH, z1, doorX+doorW*0.5+0.09, y0+doorH+0.11, z1+0.095, timberDark)
+	b.box(doorX-0.09, y0+0.05, z1+0.055, doorX-0.045, y0+doorH-0.04, z1+0.075, doorDark)
+	b.box(doorX+0.045, y0+0.05, z1+0.055, doorX+0.09, y0+doorH-0.04, z1+0.075, doorDark)
+	b.box(doorX+doorW*0.26, y0+0.64, z1+0.055, doorX+doorW*0.26+0.07, y0+0.72, z1+0.10, brass)
+	b.box(doorX-doorW*0.62, -0.09, z1+0.06, doorX+doorW*0.62, y0+0.015, z1+0.34, stoneLight)
+
+	// Small side windows on both gable walls when the walls are wide enough.
+	winW := min32(0.34, max32(0, h.d-0.58))
+	if winW >= 0.18 {
+		wy := y0 + min32(0.86, h.wallH-0.48)
+		wh := float32(0.34)
+		wz := h.cz + clampRangeF(float32(h.seed%17)/17.0-0.5, -0.1, 0.1)
+		addSide := func(sign float32) {
+			var xa, xb float32
+			if sign < 0 {
+				xa, xb = x0-0.045, x0
+			} else {
+				xa, xb = x1, x1+0.045
+			}
+			b.box(xa, wy, wz-winW*0.5, xb, wy+wh, wz+winW*0.5, pane)
+			b.box(xa, wy+wh*0.42, wz-winW*0.1, xb-0.015, wy+wh*0.78, wz+winW*0.1, paneGlint)
+			t := float32(0.055)
+			b.box(xa-0.015, wy-t, wz-winW*0.5-t, xb+0.01, wy, wz+winW*0.5+t, timberDark)
+			b.box(xa-0.015, wy+wh, wz-winW*0.5-t, xb+0.01, wy+wh+t, wz+winW*0.5+t, timberDark)
+			b.box(xa-0.015, wy, wz-winW*0.5-t, xb+0.01, wy+wh, wz-winW*0.5, timber)
+			b.box(xa-0.015, wy, wz+winW*0.5, xb+0.01, wy+wh, wz+winW*0.5+t, timber)
+			b.box(xa-0.012, wy, wz-0.018, xb+0.008, wy+wh, wz+0.018, timberDark)
+			b.box(xa-0.012, wy+wh*0.5-0.018, wz-winW*0.5, xb+0.008, wy+wh*0.5+0.018, wz+winW*0.5, timberDark)
 		}
-		return shadeLin(c, 0.89+0.19*mapgenHash(uint64(seed*31+i*41+j*29)+0x339))
+		addSide(-1)
+		addSide(1)
 	}
-	lerpF := func(a, b, t float32) float32 { return a + (b-a)*t }
+
+	// Low hipped roof with eave fascia, split facets and raised ridge cap.
+	eaveY, ridgeY, _ := hutRoofSpec(h)
+	o := yardRoofOverhang
+	ex0, ex1 := x0-o, x1+o
+	ez0, ez1 := z0-o, z1+o
+	thick := yardRoofThickness
+	roofShade := func(salt uint64, base math3d.Vec3) math3d.Vec3 {
+		return shadeLin(base, 0.86+0.22*mapgenHash(h.seed*131+salt))
+	}
 	addTopQuad := func(p0, p1, p2, p3 math3d.Vec3, col math3d.Vec3) {
 		b.quadHint(p0, p1, p2, p3, math3d.Vec3Up(), col)
-		down := math3d.Vec3{Y: -0.22}
-		b.quadRaw(p0.Add(down), p1.Add(down), p2.Add(down), p3.Add(down), math3d.Vec3{Y: -1}, thatchUnder)
+		down := math3d.Vec3{Y: -thick}
+		b.quadRaw(p0.Add(down), p1.Add(down), p2.Add(down), p3.Add(down), math3d.Vec3{Y: -1}, pal.under)
 	}
 	addTopTri := func(p0, p1, p2 math3d.Vec3, hint math3d.Vec3, col math3d.Vec3) {
 		b.triHint(p0, p1, p2, hint, col)
-		down := math3d.Vec3{Y: -0.22}
-		b.triRaw(p0.Add(down), p1.Add(down), p2.Add(down), math3d.Vec3{Y: -1}, thatchUnder)
+		down := math3d.Vec3{Y: -thick}
+		b.triRaw(p0.Add(down), p1.Add(down), p2.Add(down), math3d.Vec3{Y: -1}, pal.under)
 	}
 	addEaveFascia := func(p0, p1 math3d.Vec3, hint math3d.Vec3, col math3d.Vec3) {
-		q0 := p0
-		q1 := p1
-		q2 := math3d.Vec3{X: p1.X, Y: p1.Y - 0.22, Z: p1.Z}
-		q3 := math3d.Vec3{X: p0.X, Y: p0.Y - 0.22, Z: p0.Z}
-		b.quadHint(q0, q1, q2, q3, hint, col)
+		b.quadHint(p0, p1, math3d.Vec3{X: p1.X, Y: p1.Y - thick, Z: p1.Z}, math3d.Vec3{X: p0.X, Y: p0.Y - thick, Z: p0.Z}, hint, col)
 	}
-	for wi, r := range rects {
-		s := makeWingSpec(r, cols, rows, wallTop)
-		nFront := maxInt(2, int(math.Round(float64((s.ex1-s.ex0)/1.35))))
-		nSide := maxInt(2, int(math.Round(float64((s.ez1-s.ez0)/1.35))))
-		fasciaHatch := func(base float32, i int) math3d.Vec3 {
-			return shadeLin(thatchDark, base+0.10*mapgenHash(uint64(wi*97+i*13)+0x5a))
-		}
-		apex := math3d.Vec3{X: s.cx, Y: s.ridgeY, Z: s.cz}
-		if s.ridgeX {
-			r0 := math3d.Vec3{X: s.exA, Y: s.ridgeY, Z: s.cz}
-			r1 := math3d.Vec3{X: s.exB, Y: s.ridgeY, Z: s.cz}
-			corners := [4]math3d.Vec3{
-				{X: s.ex0, Y: s.eaveY, Z: s.ez0}, {X: s.ex1, Y: s.eaveY, Z: s.ez0},
-				{X: s.ex1, Y: s.eaveY, Z: s.ez1}, {X: s.ex0, Y: s.eaveY, Z: s.ez1},
+	longX := h.w >= h.d
+	ridgeLen := abs32F(h.w - h.d)
+	apex := math3d.Vec3{X: h.cx, Y: ridgeY, Z: h.cz}
+	corners := [4]math3d.Vec3{
+		{X: ex0, Y: eaveY, Z: ez0}, {X: ex1, Y: eaveY, Z: ez0},
+		{X: ex1, Y: eaveY, Z: ez1}, {X: ex0, Y: eaveY, Z: ez1},
+	}
+	if ridgeLen > 0.06 {
+		if longX {
+			r0 := math3d.Vec3{X: h.cx - ridgeLen*0.5, Y: ridgeY, Z: h.cz}
+			r1 := math3d.Vec3{X: h.cx + ridgeLen*0.5, Y: ridgeY, Z: h.cz}
+			segs := maxInt(2, int(math.Round(float64((ex1-ex0)/0.85))))
+			for k := 0; k < segs; k++ {
+				u0, u1 := float32(k)/float32(segs), float32(k+1)/float32(segs)
+				lx0, lx1 := ex0+(ex1-ex0)*u0, ex0+(ex1-ex0)*u1
+				rp0 := math3d.Vec3{X: r0.X + (r1.X-r0.X)*u0, Y: ridgeY, Z: h.cz}
+				rp1 := math3d.Vec3{X: r0.X + (r1.X-r0.X)*u1, Y: ridgeY, Z: h.cz}
+				addTopQuad(rp0, rp1, math3d.Vec3{X: lx1, Y: eaveY, Z: ez1}, math3d.Vec3{X: lx0, Y: eaveY, Z: ez1}, roofShade(uint64(k*17+1), pal.base))
+				addTopQuad(rp1, rp0, math3d.Vec3{X: lx0, Y: eaveY, Z: ez0}, math3d.Vec3{X: lx1, Y: eaveY, Z: ez0}, roofShade(uint64(k*17+2), pal.dark))
 			}
-			if s.ridgeLen > 0.02 {
-				// Front (+Z) and back (-Z) trapezoids split into strips.
-				for k := 0; k < nFront; k++ {
-					u0, u1 := float32(k)/float32(nFront), float32(k+1)/float32(nFront)
-					col := roofColor(wi, k, 0, thatch)
-					// front: ridge at z=cz -> eave z=ez1
-					rp0 := math3d.Vec3{X: lerpF(r0.X, r1.X, u0), Y: s.ridgeY, Z: s.cz}
-					rp1 := math3d.Vec3{X: lerpF(r0.X, r1.X, u1), Y: s.ridgeY, Z: s.cz}
-					ep1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez1}
-					ep0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez1}
-					addTopQuad(rp0, rp1, ep1, ep0, col)
-					// back
-					bp1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez0}
-					bp0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez0}
-					addTopQuad(rp1, rp0, bp0, bp1, roofColor(wi, k, 1, thatch))
-				}
-				// Hip ends.
-				addTopTri(r1, corners[2], corners[1], math3d.Vec3{X: 1}, roofColor(wi, 0, 2, thatch))
-				addTopTri(r0, corners[0], corners[3], math3d.Vec3{X: -1}, roofColor(wi, 0, 3, thatch))
-				// Hip edge fascia closes the roof thickness on diagonals.
-				addEaveFascia(r1, corners[2], math3d.Vec3{X: 1, Z: 0.4}, thatchDark)
-				addEaveFascia(r1, corners[1], math3d.Vec3{X: 1, Z: -0.4}, thatchDark)
-				addEaveFascia(r0, corners[3], math3d.Vec3{X: -1, Z: 0.4}, thatchDark)
-				addEaveFascia(r0, corners[0], math3d.Vec3{X: -1, Z: -0.4}, thatchDark)
-			} else {
-				// Pyramid: 4 triangular faces from the apex.
-				for k := 0; k < nFront; k++ {
-					u0, u1 := float32(k)/float32(nFront), float32(k+1)/float32(nFront)
-					ep0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez1}
-					ep1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez1}
-					addTopTri(apex, ep0, ep1, math3d.Vec3{Y: 1, Z: 1}, roofColor(wi, k, 0, thatch))
-					bp0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez0}
-					bp1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez0}
-					addTopTri(apex, bp1, bp0, math3d.Vec3{Y: 1, Z: -1}, roofColor(wi, k, 1, thatch))
-				}
-				addTopTri(apex, corners[2], corners[1], math3d.Vec3{X: 1, Y: 0.4}, roofColor(wi, 0, 2, thatch))
-				addTopTri(apex, corners[0], corners[3], math3d.Vec3{X: -1, Y: 0.4}, roofColor(wi, 0, 3, thatch))
-				addEaveFascia(apex, corners[2], math3d.Vec3{X: 1}, thatchDark)
-				addEaveFascia(apex, corners[1], math3d.Vec3{X: 1}, thatchDark)
-				addEaveFascia(apex, corners[0], math3d.Vec3{X: -1}, thatchDark)
-				addEaveFascia(apex, corners[3], math3d.Vec3{X: -1}, thatchDark)
+			addTopTri(r1, corners[2], corners[1], math3d.Vec3{X: 1}, roofShade(3, pal.base))
+			addTopTri(r0, corners[0], corners[3], math3d.Vec3{X: -1}, roofShade(4, pal.dark))
+			for k := 0; k < segs; k++ {
+				u0, u1 := float32(k)/float32(segs), float32(k+1)/float32(segs)
+				addEaveFascia(math3d.Vec3{X: ex0 + (ex1-ex0)*u0, Y: eaveY, Z: ez1}, math3d.Vec3{X: ex0 + (ex1-ex0)*u1, Y: eaveY, Z: ez1}, math3d.Vec3{Z: 1}, roofShade(uint64(k*7+5), pal.dark))
+				addEaveFascia(math3d.Vec3{X: ex0 + (ex1-ex0)*u0, Y: eaveY, Z: ez0}, math3d.Vec3{X: ex0 + (ex1-ex0)*u1, Y: eaveY, Z: ez0}, math3d.Vec3{Z: -1}, roofShade(uint64(k*7+6), pal.dark))
 			}
-			// Eave fascia around the overhang rectangle.
-			for k := 0; k < nFront; k++ {
-				u0, u1 := float32(k)/float32(nFront), float32(k+1)/float32(nFront)
-				a0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez1}
-				a1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez1}
-				addEaveFascia(a0, a1, math3d.Vec3{Z: 1}, fasciaHatch(0.93, k))
-				b0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez0}
-				b1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez0}
-				addEaveFascia(b0, b1, math3d.Vec3{Z: -1}, fasciaHatch(0.88, k+17))
+			sideSegs := maxInt(1, int(math.Round(float64((ez1-ez0)/0.85))))
+			for k := 0; k < sideSegs; k++ {
+				v0, v1 := float32(k)/float32(sideSegs), float32(k+1)/float32(sideSegs)
+				addEaveFascia(math3d.Vec3{X: ex1, Y: eaveY, Z: ez0 + (ez1-ez0)*v0}, math3d.Vec3{X: ex1, Y: eaveY, Z: ez0 + (ez1-ez0)*v1}, math3d.Vec3{X: 1}, roofShade(uint64(k*7+7), pal.dark))
+				addEaveFascia(math3d.Vec3{X: ex0, Y: eaveY, Z: ez0 + (ez1-ez0)*v0}, math3d.Vec3{X: ex0, Y: eaveY, Z: ez0 + (ez1-ez0)*v1}, math3d.Vec3{X: -1}, roofShade(uint64(k*7+8), pal.dark))
 			}
-			for k := 0; k < nSide; k++ {
-				u0, u1 := float32(k)/float32(nSide), float32(k+1)/float32(nSide)
-				a0 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-				a1 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-				addEaveFascia(a0, a1, math3d.Vec3{X: 1}, fasciaHatch(0.92, k+33))
-				b0 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-				b1 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-				addEaveFascia(b0, b1, math3d.Vec3{X: -1}, fasciaHatch(0.87, k+51))
-			}
+			b.box(r0.X-0.07, ridgeY-0.02, h.cz-0.13, r1.X+0.07, ridgeY+0.10, h.cz+0.13, pal.light)
+			b.box(r0.X-0.05, ridgeY+0.10, h.cz-0.06, r1.X+0.05, ridgeY+0.13, h.cz+0.06, pal.dark)
 		} else {
-			// Ridge along Z: symmetric to ridgeX with axes swapped.
-			r0 := math3d.Vec3{X: s.cx, Y: s.ridgeY, Z: s.ezA}
-			r1 := math3d.Vec3{X: s.cx, Y: s.ridgeY, Z: s.ezB}
-			corners := [4]math3d.Vec3{
-				{X: s.ex0, Y: s.eaveY, Z: s.ez0}, {X: s.ex1, Y: s.eaveY, Z: s.ez0},
-				{X: s.ex1, Y: s.eaveY, Z: s.ez1}, {X: s.ex0, Y: s.eaveY, Z: s.ez1},
+			r0 := math3d.Vec3{X: h.cx, Y: ridgeY, Z: h.cz - ridgeLen*0.5}
+			r1 := math3d.Vec3{X: h.cx, Y: ridgeY, Z: h.cz + ridgeLen*0.5}
+			segs := maxInt(2, int(math.Round(float64((ez1-ez0)/0.85))))
+			for k := 0; k < segs; k++ {
+				u0, u1 := float32(k)/float32(segs), float32(k+1)/float32(segs)
+				lz0, lz1 := ez0+(ez1-ez0)*u0, ez0+(ez1-ez0)*u1
+				rp0 := math3d.Vec3{X: h.cx, Y: ridgeY, Z: r0.Z + (r1.Z-r0.Z)*u0}
+				rp1 := math3d.Vec3{X: h.cx, Y: ridgeY, Z: r0.Z + (r1.Z-r0.Z)*u1}
+				addTopQuad(rp0, rp1, math3d.Vec3{X: ex1, Y: eaveY, Z: lz1}, math3d.Vec3{X: ex1, Y: eaveY, Z: lz0}, roofShade(uint64(k*17+1), pal.base))
+				addTopQuad(rp1, rp0, math3d.Vec3{X: ex0, Y: eaveY, Z: lz0}, math3d.Vec3{X: ex0, Y: eaveY, Z: lz1}, roofShade(uint64(k*17+2), pal.dark))
 			}
-			if s.ridgeLen > 0.02 {
-				for k := 0; k < nSide; k++ {
-					u0, u1 := float32(k)/float32(nSide), float32(k+1)/float32(nSide)
-					rp0 := math3d.Vec3{X: s.cx, Y: s.ridgeY, Z: lerpF(r0.Z, r1.Z, u0)}
-					rp1 := math3d.Vec3{X: s.cx, Y: s.ridgeY, Z: lerpF(r0.Z, r1.Z, u1)}
-					// +X face
-					ep0 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-					ep1 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-					addTopQuad(rp0, rp1, ep1, ep0, roofColor(wi, k, 0, thatch))
-					// -X face
-					wp0 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-					wp1 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-					addTopQuad(rp1, rp0, wp0, wp1, roofColor(wi, k, 1, thatch))
-				}
-				addTopTri(r1, corners[2], corners[1], math3d.Vec3{Z: 1}, roofColor(wi, 0, 2, thatch))
-				addTopTri(r0, corners[0], corners[3], math3d.Vec3{Z: -1}, roofColor(wi, 0, 3, thatch))
-				addEaveFascia(r1, corners[2], math3d.Vec3{X: -0.4, Z: 1}, thatchDark)
-				addEaveFascia(r1, corners[1], math3d.Vec3{X: 0.4, Z: 1}, thatchDark)
-				addEaveFascia(r0, corners[3], math3d.Vec3{X: -0.4, Z: -1}, thatchDark)
-				addEaveFascia(r0, corners[0], math3d.Vec3{X: 0.4, Z: -1}, thatchDark)
-			} else {
-				for k := 0; k < nSide; k++ {
-					u0, u1 := float32(k)/float32(nSide), float32(k+1)/float32(nSide)
-					ep0 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-					ep1 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-					addTopTri(apex, ep0, ep1, math3d.Vec3{X: 1, Y: 0.4}, roofColor(wi, k, 0, thatch))
-					wp0 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-					wp1 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-					addTopTri(apex, wp1, wp0, math3d.Vec3{X: -1, Y: 0.4}, roofColor(wi, k, 1, thatch))
-				}
-				addTopTri(apex, corners[2], corners[1], math3d.Vec3{Z: 1, Y: 0.4}, roofColor(wi, 0, 2, thatch))
-				addTopTri(apex, corners[0], corners[3], math3d.Vec3{Z: -1, Y: 0.4}, roofColor(wi, 0, 3, thatch))
-				addEaveFascia(apex, corners[2], math3d.Vec3{Z: 1}, thatchDark)
-				addEaveFascia(apex, corners[1], math3d.Vec3{Z: 1}, thatchDark)
-				addEaveFascia(apex, corners[0], math3d.Vec3{Z: -1}, thatchDark)
-				addEaveFascia(apex, corners[3], math3d.Vec3{Z: -1}, thatchDark)
+			addTopTri(r1, corners[1], corners[2], math3d.Vec3{Z: 1}, roofShade(3, pal.base))
+			addTopTri(r0, corners[3], corners[0], math3d.Vec3{Z: -1}, roofShade(4, pal.dark))
+			for k := 0; k < segs; k++ {
+				u0, u1 := float32(k)/float32(segs), float32(k+1)/float32(segs)
+				addEaveFascia(math3d.Vec3{X: ex1, Y: eaveY, Z: ez0 + (ez1-ez0)*u0}, math3d.Vec3{X: ex1, Y: eaveY, Z: ez0 + (ez1-ez0)*u1}, math3d.Vec3{X: 1}, roofShade(uint64(k*7+5), pal.dark))
+				addEaveFascia(math3d.Vec3{X: ex0, Y: eaveY, Z: ez0 + (ez1-ez0)*u0}, math3d.Vec3{X: ex0, Y: eaveY, Z: ez0 + (ez1-ez0)*u1}, math3d.Vec3{X: -1}, roofShade(uint64(k*7+6), pal.dark))
 			}
-			for k := 0; k < nSide; k++ {
-				u0, u1 := float32(k)/float32(nSide), float32(k+1)/float32(nSide)
-				a0 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-				a1 := math3d.Vec3{X: s.ex1, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-				addEaveFascia(a0, a1, math3d.Vec3{X: 1}, fasciaHatch(0.93, k))
-				b0 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u0)}
-				b1 := math3d.Vec3{X: s.ex0, Y: s.eaveY, Z: lerpF(s.ez0, s.ez1, u1)}
-				addEaveFascia(b0, b1, math3d.Vec3{X: -1}, fasciaHatch(0.88, k+17))
+			sideSegs := maxInt(1, int(math.Round(float64((ex1-ex0)/0.85))))
+			for k := 0; k < sideSegs; k++ {
+				v0, v1 := float32(k)/float32(sideSegs), float32(k+1)/float32(sideSegs)
+				addEaveFascia(math3d.Vec3{X: ex0 + (ex1-ex0)*v0, Y: eaveY, Z: ez1}, math3d.Vec3{X: ex0 + (ex1-ex0)*v1, Y: eaveY, Z: ez1}, math3d.Vec3{Z: 1}, roofShade(uint64(k*7+7), pal.dark))
+				addEaveFascia(math3d.Vec3{X: ex0 + (ex1-ex0)*v0, Y: eaveY, Z: ez0}, math3d.Vec3{X: ex0 + (ex1-ex0)*v1, Y: eaveY, Z: ez0}, math3d.Vec3{Z: -1}, roofShade(uint64(k*7+8), pal.dark))
 			}
-			for k := 0; k < nFront; k++ {
-				u0, u1 := float32(k)/float32(nFront), float32(k+1)/float32(nFront)
-				a0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez1}
-				a1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez1}
-				addEaveFascia(a0, a1, math3d.Vec3{Z: 1}, fasciaHatch(0.92, k+33))
-				b0 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u0), Y: s.eaveY, Z: s.ez0}
-				b1 := math3d.Vec3{X: lerpF(s.ex0, s.ex1, u1), Y: s.eaveY, Z: s.ez0}
-				addEaveFascia(b0, b1, math3d.Vec3{Z: -1}, fasciaHatch(0.87, k+51))
-			}
+			b.box(h.cx-0.13, ridgeY-0.02, r0.Z-0.07, h.cx+0.13, ridgeY+0.10, r1.Z+0.07, pal.light)
+			b.box(h.cx-0.06, ridgeY+0.10, r0.Z-0.05, h.cx+0.06, ridgeY+0.13, r1.Z+0.05, pal.dark)
 		}
-
-		// Ridge cap along the ridge (or a small apex cap for a pyramid).
-		capHalf := float32(0.34)
-		capH := float32(0.16)
-		capY := func(off float32) float32 {
-			t := 1 - abs32F(off)/capHalf
-			if t < 0 {
-				t = 0
-			}
-			return s.ridgeY - 0.03 + capH*t
-		}
-		if s.ridgeLen > 0.02 {
-			prof := []float32{-capHalf, -capHalf * 0.45, 0, capHalf * 0.45, capHalf}
-			nCap := maxInt(2, int(math.Round(float64(s.ridgeLen/1.1))))
-			if s.ridgeX {
-				for k := 0; k < nCap; k++ {
-					u0 := s.exA - 0.05 + (s.ridgeLen+0.10)*float32(k)/float32(nCap)
-					u1 := s.exA - 0.05 + (s.ridgeLen+0.10)*float32(k+1)/float32(nCap)
-					for i := 0; i+1 < len(prof); i++ {
-						z0, z1 := s.cz+prof[i], s.cz+prof[i+1]
-						p0 := math3d.Vec3{X: u0, Y: capY(prof[i]), Z: z0}
-						p1 := math3d.Vec3{X: u1, Y: capY(prof[i]), Z: z0}
-						p2 := math3d.Vec3{X: u1, Y: capY(prof[i+1]), Z: z1}
-						p3 := math3d.Vec3{X: u0, Y: capY(prof[i+1]), Z: z1}
-						col := shadeLin(thatchLight, 0.84+0.22*mapgenHash(uint64(wi*53+k*17+i*7)+0x551))
-						if i == 2 {
-							col = shadeLin(thatch, 0.95)
-						}
-						b.quadHint(p0, p1, p2, p3, math3d.Vec3Up(), col)
-					}
-				}
-			} else {
-				for k := 0; k < nCap; k++ {
-					u0 := s.ezA - 0.05 + (s.ridgeLen+0.10)*float32(k)/float32(nCap)
-					u1 := s.ezA - 0.05 + (s.ridgeLen+0.10)*float32(k+1)/float32(nCap)
-					for i := 0; i+1 < len(prof); i++ {
-						x0, x1 := s.cx+prof[i], s.cx+prof[i+1]
-						p0 := math3d.Vec3{X: x0, Y: capY(prof[i]), Z: u0}
-						p1 := math3d.Vec3{X: x1, Y: capY(prof[i+1]), Z: u0}
-						p2 := math3d.Vec3{X: x1, Y: capY(prof[i+1]), Z: u1}
-						p3 := math3d.Vec3{X: x0, Y: capY(prof[i]), Z: u1}
-						col := shadeLin(thatchLight, 0.84+0.22*mapgenHash(uint64(wi*53+k*17+i*7)+0x551))
-						if i == 2 {
-							col = shadeLin(thatch, 0.95)
-						}
-						b.quadHint(p0, p1, p2, p3, math3d.Vec3Up(), col)
-					}
-				}
-			}
-		} else {
-			base := [4]math3d.Vec3{
-				{X: s.cx - 0.30, Y: s.ridgeY - 0.03, Z: s.cz - 0.30},
-				{X: s.cx + 0.30, Y: s.ridgeY - 0.03, Z: s.cz - 0.30},
-				{X: s.cx + 0.30, Y: s.ridgeY - 0.03, Z: s.cz + 0.30},
-				{X: s.cx - 0.30, Y: s.ridgeY - 0.03, Z: s.cz + 0.30},
-			}
-			apexCap := math3d.Vec3{X: s.cx, Y: s.ridgeY + 0.15, Z: s.cz}
-			for i := 0; i < 4; i++ {
-				b.triHint(apexCap, base[i], base[(i+1)%4], math3d.Vec3Up(), thatchLight)
-			}
-		}
+	} else {
+		// Square hut: four hip facets meet at a small apex cap.
+		addTopTri(apex, math3d.Vec3{X: ex0, Y: eaveY, Z: ez1}, math3d.Vec3{X: ex1, Y: eaveY, Z: ez1}, math3d.Vec3{Z: 1}, roofShade(1, pal.base))
+		addTopTri(apex, math3d.Vec3{X: ex1, Y: eaveY, Z: ez0}, math3d.Vec3{X: ex0, Y: eaveY, Z: ez0}, math3d.Vec3{Z: -1}, roofShade(2, pal.dark))
+		addTopTri(apex, math3d.Vec3{X: ex1, Y: eaveY, Z: ez0}, math3d.Vec3{X: ex1, Y: eaveY, Z: ez1}, math3d.Vec3{X: 1}, roofShade(3, pal.base))
+		addTopTri(apex, math3d.Vec3{X: ex0, Y: eaveY, Z: ez1}, math3d.Vec3{X: ex0, Y: eaveY, Z: ez0}, math3d.Vec3{X: -1}, roofShade(4, pal.dark))
+		addEaveFascia(math3d.Vec3{X: ex0, Y: eaveY, Z: ez1}, math3d.Vec3{X: ex1, Y: eaveY, Z: ez1}, math3d.Vec3{Z: 1}, pal.dark)
+		addEaveFascia(math3d.Vec3{X: ex1, Y: eaveY, Z: ez0}, math3d.Vec3{X: ex0, Y: eaveY, Z: ez0}, math3d.Vec3{Z: -1}, pal.dark)
+		addEaveFascia(math3d.Vec3{X: ex1, Y: eaveY, Z: ez0}, math3d.Vec3{X: ex1, Y: eaveY, Z: ez1}, math3d.Vec3{X: 1}, pal.dark)
+		addEaveFascia(math3d.Vec3{X: ex0, Y: eaveY, Z: ez1}, math3d.Vec3{X: ex0, Y: eaveY, Z: ez0}, math3d.Vec3{X: -1}, pal.dark)
+		b.box(h.cx-0.15, ridgeY-0.02, h.cz-0.15, h.cx+0.15, ridgeY+0.10, h.cz+0.15, pal.light)
 	}
 
-	// Stone chimney on the largest/first roof wing.
-	if len(rects) > 0 {
-		main := makeWingSpec(rects[0], cols, rows, wallTop)
-		for _, r := range rects[1:] {
-			s := makeWingSpec(r, cols, rows, wallTop)
-			if s.w*s.d > main.w*main.d {
-				main = s
-			}
-		}
-		var chimX, chimZ float32
-		if main.ridgeX {
-			u := main.cx
-			if main.ridgeLen > 0.4 {
-				u = lerpF(main.exA, main.exB, 0.78)
-			}
-			chimX, chimZ = u, main.cz-0.16
+	if h.chimney {
+		cw := float32(0.16)
+		var chamX, chamZ float32
+		if longX {
+			chamX = h.cx + ridgeLen*0.22
+			chamZ = h.cz - 0.10
 		} else {
-			u := main.cz
-			if main.ridgeLen > 0.4 {
-				u = lerpF(main.ezA, main.ezB, 0.78)
-			}
-			chimX, chimZ = main.cx-0.16, u
+			chamX = h.cx - 0.10
+			chamZ = h.cz + ridgeLen*0.20
 		}
-		top := main.ridgeY + 0.34
-		bot := main.ridgeY - 0.95
-		cw := float32(0.22)
-		b.box(chimX-cw, bot, chimZ-cw, chimX+cw, top, chimZ+cw, stone)
-		b.box(chimX-cw-0.05, top, chimZ-cw-0.05, chimX+cw+0.05, top+0.11, chimZ+cw+0.05, stoneLight)
-		b.box(chimX-cw*0.55, top+0.11, chimZ-cw*0.55, chimX+cw*0.55, top+0.13, chimZ+cw*0.55, timberDark)
+		b.box(chamX-cw, ridgeY-0.55, chamZ-cw, chamX+cw, ridgeY+0.30, chamZ+cw, stone)
+		b.box(chamX-cw-0.04, ridgeY+0.30, chamZ-cw-0.04, chamX+cw+0.04, ridgeY+0.39, chamZ+cw+0.04, stoneLight)
+		b.box(chamX-cw*0.55, ridgeY+0.39, chamZ-cw*0.55, chamX+cw*0.55, ridgeY+0.41, chamZ+cw*0.55, timberDark)
+	}
+}
+
+func cottageMeshCells(cells [][2]int, poly [][2]float32) *PropMesh {
+	b := &structureBuilder{m: &PropMesh{}}
+	huts, localPoly := yardHuts(cells, poly)
+	if len(localPoly) >= 3 {
+		fence := FenceMesh(localPoly, func(x, z float32) float32 { return 0 })
+		appendPropMesh(b.m, fence)
+	}
+	for _, h := range huts {
+		addYardHut(b, h, pickYardRoofPalette(h.shingle))
 	}
 	return b.m
 }

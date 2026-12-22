@@ -13,7 +13,7 @@ import (
 const (
 	camDefaultYaw   = float32(-0.62)
 	camDefaultPitch = float32(0.92)
-	camDefaultDist  = float32(96)
+	camDefaultDist  = float32(84)
 	// Default framing looks toward the forested side of the valley rather than
 	// dead centre (which tends to be open meadow and lake), showing a mix of
 	// woods, meadow and the stream in the opening view.

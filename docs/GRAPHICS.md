@@ -82,7 +82,7 @@ internal/render  ── WGSL 管线 ──────────────�
 ### 3.4 针叶树与灌木
 
 - 针叶树：2 个变体，5 层 `spray` 从下到上逐渐缩窄、变亮，顶部为尖顶；`sectors = 10 - j` 减少上层扇区，轮廓更干净。
-- 灌木：2 个变体，3 个低矮错位叶团 + 1 个较亮顶团，扇区数 6~8。
+- 灌木：2 个变体，3 个低矮错位叶团 + 1 个较亮顶团，扇区数 6~8；几何尺寸放大 1.5 倍形成可读的中层团块。
 
 ### 3.5 岩石、草簇、花丛、草穗
 
@@ -106,7 +106,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 地表草甸的 `cDry/cLight/cMid/cLush/cDeep` 也按 `Season` 切换：春季清亮偏黄绿，盛夏更浓绿，深秋偏暖黄褐，与树冠和草被颜色同步。
 
-春季的地被还会额外变化：草簇调色板换成更嫩的黄绿；花丛成片概率从 3.1% 提升到 9.5%，并改用粉 / 白 / 鹅黄 / 淡紫 / 浅蓝的春季花色调色板；干草穗概率从 5.5% 降到 2.2%；岸边高草同步换成新绿色板。其他季节的随机调用顺序和色板保持不变，因此原有季节画面不回归。
+春季的地被还会额外变化：草簇调色板换成更嫩的黄绿；花斑内花丛概率由 46% 提升到 68%（基准 3.2%），并改用粉 / 白 / 鹅黄 / 淡紫 / 浅蓝的春季花色调色板；干草穗概率从 5.5% 降到 2.2%；岸边高草同步换成新绿色板。冬季 `coverFactor` 仍为初冬 0.56 / 深冬 0.20，且无花。
 
 ## 5. 水线与地表生态
 
@@ -123,7 +123,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 - **沙岸与草地遮罩**：`sand = 1 - smoothstep(0.64, 1.98, distance + 噪声)`，写入 albedo RGB 并令 `A = meadow*(1-rock)`。
 - **水体贴图**：`shore = 1 - smoothstep(0.25, 2.6, distance)` 写入 G 通道。
-- **植被避让**：树、灌木、岩石、地被按不同安全距离过滤，避免长在水里或贴岸穿模。
+- **植被避让**：树、灌木、岩石、地被按不同安全距离过滤，避免长在水里或贴岸穿模。阔叶树高约 7.4–9.2m、冠径约 4.5–5.6m，针叶树高约 9.8–11.2m，灌木与草丛/花丛成片分布；布点网格固定，`ForestDensity` 线性调节树/灌木数量（默认 0.50×，seed 427 约 1847 棵树）。
 - **岸边装饰**：`dressBanks()` 在岸距 0.65m 内生成碎石或高草，打破水线单调。
 
 ### 5.2 湖岸、溪流与浅滩
@@ -135,7 +135,8 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ### 5.3 地被与树木布点
 
-- **地被成片**：`placeGroundCover` 以 0.88m 抖动网格采样，低频 `fbm(x*0.18, z*0.18)` 决定长草概率与数量；每一簇以约 `sqrt(i)` 半径散开。通常 3.1% 概率变成 4~12 株同色花丛，5.5% 变成草穗，其余为草簇（春季花丛概率 9.5%、草穗 2.2%）；并避开水面与陡坡。
+- **地被成片**：`placeGroundCover` 以 0.88m 抖动网格采样；低频 `fbm(x*0.13, z*0.13)` 漂移场决定成片草丛密度（空处仅 3.5% 覆盖，漂移带内 60%+），每簇按漂移强度 1–8 株散开；花丛由独立的低频花斑场决定（基准 1.8% + 花斑内最高 46%，春季 3.2% + 68%），花斑内成片 5–15 株同色花，边缘稀疏过渡；草穗概率随草丛漂移带提高，并避开水面与陡坡。
+- **灌木沿林缘成带**：`placeProps` 以 `Forest` 场的空间梯度识别林缘，林缘过渡带权重 0.85 + 林内厚丛 0.30，叠加 `thicket` 噪声成团，开阔草地只保留少量零星灌木（基础 4% × 密度）。
 - **树成林且有林窗**：阔叶树在抖动网格上采样，概率同时受森林掩码、水分、坡度、谷底开阔度、树线、`grove` 低频噪声和高度影响；`grove` 形成密林与空地的交替，低地草甸保持通透。针叶树按 `stand` 噪声和山脊权重混入阔叶林。
 - **岩石更克制**：高山脊概率从 0.16 降到 0.09，颜色压暗到 `0.63~0.84`，让浅色岩石不再像均匀撒点。
 
@@ -258,7 +259,7 @@ internal/render  ── WGSL 管线 ──────────────�
   - 太阳低于地平线后直接光淡出，月光再渐入，中间留出只靠暖色/冷色环境光与天空色的晨昏过渡。
   - 每日/晨昏/夜晚三段分别给出环境光色、天空雾色、清屏色与主光；日落日出为暖橙/粉红低角度光，夜晚为深蓝天空与蓝调月光。季节底色沿用四季/初冬/深冬参数，再做时间加权。
   - 阴影色随时间在三段间混合：白天为季节阴影色（秋绿、冬蓝），晨昏偏紫，夜晚压暗成海军蓝；`ShadowOpacity` 随直射光强弱变化，主光贴地平线时仅保留根部接触阴影。
-- **动态阴影（`shadowWGSL`）**：高树、灌木与岩石不再把方向投影烘焙进 albedo（仅草簇保留很小的接触印）。`uploadMap` 为每个树/灌木/岩石创建一个实例化阴影记录：模型矩阵存根部位置，`custom = (castHeight, radialSize, strength, majorLength)`。顶点着色器按当前 `scene.sun_dir` 的水平方向与高度计算投影长度（`height * horiz / max(sun.y, 0.24)`），把单位 quad 沿阴影方向拉伸并覆盖根部；片元着色器叠加拉长的伞盖椭圆投影与根部接触椭圆，用世界坐标噪声轻微打散边缘，输出 alpha 混合的 `scene.extra.rgb`。管线深度测试 `LessEqual`、不写深度，绘制顺序在地形/水面之后、自然物之前，因此会落在地表与水面/冰面上。
+- **动态阴影（`shadowWGSL`）**：高树、灌木与岩石不再把方向投影烘焙进 albedo（仅草簇保留很小的接触印）。`uploadMap` 为每个树/灌木/岩石创建一个实例化阴影记录：模型矩阵存根部位置，`custom = (castHeight, radialSize, strength, majorLength)`；树冠放大后阴影高度/半径同步调整，强度调柔：树 0.22、灌木 0.14、岩石 0.18、院子 0.26。顶点着色器按当前 `scene.sun_dir` 的水平方向与高度计算投影长度（`height * horiz / max(sun.y, 0.24)`），把单位 quad 沿阴影方向拉伸并覆盖根部；片元着色器叠加拉长的伞盖椭圆投影与根部接触椭圆，用世界坐标噪声轻微打散边缘，输出 alpha 混合的 `scene.extra.rgb`。管线深度测试 `LessEqual`、不写深度，绘制顺序在地形/水面之后、自然物之前，因此会落在地表与水面/冰面上。
 - **统一环境光**：`scene.ambient.rgb` 改为直接存放“颜色 × 强度”的有效线性向量（`ambient.a = 1`）；新增 `scene.extra = (shadowTint rgb, shadowOpacity)`，`sceneUniformSize` 112。`waterWGSL` 用水体环境项 `(ambient*0.85 + key*0.62)` 对水/冰乘色并反射当前天空；`propsWGSL` 的叶片分支改用与地形相同的主光 + 半球环境光（并保留叶面细节、霜雪与暖色边缘光），夜晚叶片、树干、岩石与地表一起变暗偏蓝。
 - **测试与截图**：`internal/render/lighting_test.go` 验证太阳/月亮方向、晨昏暖色、夜间亮度/天空/阴影衰减、时钟格式化与解析；`app_test.go` 覆盖 1.2 秒推进量、顶栏暂停/恢复与 `VALLEYHAVEN_TIME(_PLAY)`；正午/日落/夜晚截图通过 `scripts/shots.sh noon sunset night` 生成到 `.shots/`（seed 427 深秋 12:00 / 17:30 / 22:00）；全集 32 项测试通过。
 
@@ -322,7 +323,7 @@ internal/render  ── WGSL 管线 ──────────────�
 ### 13.2 放置与增量规则（`internal/mapgen/sites.go`）
 
 - **统一结构模型与边界选项**：`Sites{Structures []StructureSite}`、`StructureSite{Kind, Cells, Seed, Boundary}`、`Structure{Kind, Pos, Cells, Width, Depth, Seed, Boundary, Poly}`；`BoundaryOptions{Smooth, Organic, CornerCuts, Simplify}` + `StructureKind.DefaultBoundary()` 提供统一开关（当前草屋/农田默认 Smooth+Organic，显式传 `Smooth:false` 保留直角格子边界），`StructureKey`/`hashStructureSites` 均混入边界选项。`StructurePolygonForCells(cells, opts)` 统一生成轮廓：`Smooth:true` 走 Chaikin + 有机法线扰动 + RDP，`Smooth:false` 返回原始格子并集边；`StructureKind` 仅区分 `StructureCottage` 与 `StructureFarm` 的校验规则和素材，不再有独立的 BuildingSite/FarmSite 类型或两套放置入口。`WithStructure` 克隆追加保持 `Params` 可比较与快照不可变。**所有结构都是叠加层**：`GeometryKey` 只含种子与地形滑杆，不包含 Sites；`GenerateFromBase` 额外比较 `hashStructureSites(..., StructureFarm, ...)`，农田集合不同则回退完整 `generate(p, ..., base)`（仍用 base 做瓦片复用），仅建筑不同可走快速路径重建 `Structures`。
-- **草屋（`StructureCottage`）**：`NewStructureSite(kind, cells)` 归一化排序去重并采用 `kind.DefaultBoundary()`；`resolveStructure` 为所有结构生成统一的 `Structure`（含 `Boundary` 与 `Poly`）。`CellBuildable`/`canPlaceCottage` 校验：2–80 格、4 连通、地图边界内、每格 `cellDry`（中心+四角内缩高于水位 0.10 m）、不与已有草屋格子重叠。`Map.PlaceStructure` 仅 append `Structures` 并更新 `Stats.Buildings`；不调用 `Generate`、不重跑地形/布点/albedo/农田。
+- **草屋院子（`StructureCottage`）**：`NewStructureSite(kind, cells)` 归一化排序去重并采用 `kind.DefaultBoundary()`；`resolveStructure` 为所有结构生成统一的 `Structure`（含 `Boundary` 与 `Poly`）。`CellBuildable`/`canPlaceCottage` 校验：2–80 格、4 连通、地图边界内、每格 `cellDry`（中心+四角内缩高于水位 0.10 m）、不与已有草屋格子重叠。`Map.PlaceStructure` 仅 append `Structures` 并更新 `Stats.Buildings`；不调用 `Generate`、不重跑地形/布点/albedo/农田。
 - **农田（`StructureFarm`）**：复用同一 `StructureSite/Structure` 与 `StructurePolygonForCells`；`FarmPolygonForCells` 是默认平滑选项的便捷包装。两轮 Chaikin 切角 + `organicWave`（约 7.5cm + 3cm 低频法线扰动，相位由格子哈希确定）+ `rdpClosed(eps≈0.075m)` 得到支持非直角转弯的轻量有机多边形；同一 `Poly` 用于预览、albedo 裁剪、麦穗散布与围栏。`CellFarmable`/`canPlaceFarm` 校验 2–120 格、4 连通、地图内、每格干燥、不含树/灌木/岩石（以实例地面位置所在格判断）、不压草屋格、不与已有农田格重叠，且中心坡度 ≤ 1.25。初始地图不预生成自然田地或道路，`Map` 不再含 `Fields`/`Paths` 切片与 `generateFields`/`buildPaths`/`FieldAt`/`PathDistance`（`Stats.Fields` 仅统计农田结构数量）；`Map.PlaceStructure` 追加 `Structures`、更新 `Stats.Fields` 并把麦浪条纹直接绘入现有 `Map.Albedo` 的受影响像素，返回脏 albedo 瓦片列表。
 - **自然素材不重排**：布点天然不受结构叠加层影响；不再有 `placeSiteFarms` 向 `m.Tufts` 添加内容，农田麦穗由 `Map.FarmWheat(st)` 按需生成。完整 `renderAlbedo` 在 tile 渲染阶段只绘制 `Structures` 中的农田多边形（`fieldWheatColors(season)` 配方），tile 签名 `computeAlbedoTileSigs` 也混入农田多边形。因此放置农田/建筑不会改变任何自然素材的数量、位置或随机序列；季节切换重新生成时自然布点也保持一致（玩家农田所在格在放置时就不含树/灌木/岩石）。
 - 地形类参数（种子、山谷开阔度、山体高度、湖泊水位）变化仍清空 Sites；切换季节/森林密度保留手绘内容，其中季节切换的全量生成由 `applySites` 重建统一的 `Structures`（草屋 + 农田多边形并重画麦浪），森林密度快速路径复用自然地形/Albedo 并按 `p.Sites` 刷新 `Structures`。
@@ -331,13 +332,13 @@ internal/render  ── WGSL 管线 ──────────────�
 
 - **建筑资源独立**：`mapResources.buildings` + `buildingShadows`，用 `Map.StructureKey(StructureCottage)` 跟踪；`updateMap` 在 `buildingKey` 变化时只调用 `uploadBuildingResources` 重建草屋网格/实例/建筑阴影，不动地形、贴图、自然物、农田。实测日志：`site placed: building cells=6 ... incremental (no regenerate)` → `map updated: ... textures=false instances=false buildings=true farms=false ... upload=1ms`。
 - **农田资源与局部 albedo 更新**：`Map.StructureKey(StructureFarm)` 哈希季节 + 农田结构格子；`render.UpdateAlbedoTiles(m, dirty)` 用 `WriteTextureRegion` 只把受影响 albedo 瓦片写回当前 GPU 纹理的 mip0，再用 `writeMipChain(... includeBase=false)` 重建 mip 链，不重建地形/水体/自然物实例。`uploadFarmResources` 从农田 `Structures` 重建围栏网格（`FenceMesh` 沿 `Structure.Poly` 贴合地形生成木桩+双横栏）与一块独立的麦穗实例批次（`assets.StalkMesh()` + `Map.FarmWheat(st)` 的位置/颜色/风动材质），放入 `res.custom`；`updateMap` 在 `farmKey` 变化时只调用它。实测日志：`site placed: farm cells=11 ... incremental (no regenerate, tiles=1)` → `map updated: ... textures=false instances=false buildings=false farms=true albedo=3072 upload=0s`。自然树木/灌木/岩石/草丛实例 buffer 完全不动。
-- **不规则草屋（`internal/assets/structures.go`）**：`CottageMeshCells(cells)` 是 `Smooth:false` 的直角格子版本（沿暴露格子边放墙板/台基/梁柱并按轴对齐边放门窗）；`CottageMeshCellsBoundary(cells, polyLocal)` 是平滑边界版本：沿 `Structure.Poly` 放带厚度的灰泥墙带、外扩石基带、连续木底梁/顶梁带，按周长弧长均匀采样木柱，并在可见边中点用通用 `orientedBox` 放置沿任意墙面切线的门/窗框/窗棂/门把手/石阶（避开距离 1.35m，窗间距 2.05m，上限 10 扇）。两种版本共用同一套屋顶逻辑：`decomposeCottageCells` 贪心行列分解取更少矩形翼，每翼生成带 0.44 m 出檐、厚度封边、圆润屋脊盖的茅草四坡屋顶，多翼相交成 L 形屋顶；主翼屋脊放石烟囱；`CottageCellsHeight` 提供阴影高度。顶点色为线性烘焙色，深冬通过材质 `stone` 标志挂雪。
+- **围栏院子与小屋（`internal/assets/structures.go`）**：`CottageMeshCells(cells)` 用格子外轮廓作院墙边界（`Smooth:false`），`CottageMeshCellsBoundary(cells, polyLocal)` 沿平滑 `Structure.Poly` 架设木桩双横栏（`FenceMesh` 共用采样/贴地代码）。院子内部按面积 `round(area/4.3)` 生成 1–9 座独立小屋：从格子中心和网格扫描做矩形贴合检查（墙面距围栏 0.24m）与间距 0.36m 避让，尺寸随院子尺度缩放，随机方形/长方形与朝向；每间约 1.54–1.67m 墙高、0.20m 出檐、低坡四坡屋顶、石基、角柱、门、侧窗和木梁；约 28% 用灰石板屋顶，其余为金茅草；最大一间屋脊放石烟囱。`CottageCellsHeight` 返回最高屋脊用于院子阴影，深冬屋顶/烟囱通过材质 `stone` 标志挂雪。顶点色为线性烘焙色，深冬通过材质 `stone` 标志挂雪。
 - **农田渲染**：`renderAlbedo` 按农田结构平滑 `Poly` 逐像素绘制地表；增量 `paintFarmAlbedo(st)` 使用同一 `fieldWheatColors(season)` 配色与条纹/垄沟/边缘羽化公式直接混合进现有 albedo（`Map.Albedo` Alpha 清零）；`Structure.Cells` 同时用于 `StructureKey` 与渲染围栏；`FenceMesh` 改为沿整圈多边形边界按总弧长均匀重采样（目标间距约 1.65 m）而非逐边各自取整，避免平滑折线产生密集桩，并贴合地形连双横栏，因此围栏与预览都支持非直角转弯和圆弧边。
 
 ### 13.4 验证
 
 - `mapgen`：`TestStructureGridAndFarmPolygon` 验证统一 StructureSite 归一化/去重/排序、数量上下限、草屋/农田不同 kind 与种子、平滑边界保持在原始格子范围内且确定性、包含中心、外围未涂格仍在外部并确实存在非直角斜边；验证 `Smooth:false` 轮廓严格只有轴对齐边、`NewStructureSiteWithBoundary` 保留开关与 `DefaultBoundary` 默认值；`TestGenerateWithStructures` 验证草屋/农田均不改变 GeometryKey、统一 Structure 解析（含草屋平滑 `Poly` 的非直角边）、初始地图 `Stats.Fields == 0`、结构叠加层不改动自然物数量和树坐标、麦浪改变 albedo、`FarmWheat` 在农田内生成、季节/预览一致；`TestPlaceCottageIncremental` 验证草屋只追加 Structure 叠加层、`StructureKey(StructureCottage)` 随边界选项区分且农田 key 不变、默认平滑与 `Smooth:false` 均可放置、拒绝重叠/不连通/水域格子；`TestPlaceFarmIncremental` 验证增量农田只追加 Structure 与瓦片、`StructureKey(StructureFarm)` 变化而草屋 key 不变、自然物数量与树坐标完全不变、拒绝重叠/树/水/草屋。
-- `assets`：`TestProceduralMeshesAreValidAndDeterministic` 覆盖 4×3 矩形、L 形 6 格、2 格长条直角草屋、带平滑多边形边界的曲边草屋（`CottageMeshCellsBoundary`）与围栏网格确定性与合法性。
+- `assets`：`TestProceduralMeshesAreValidAndDeterministic` 覆盖 4×3 矩形、L 形 6 格、2 格长条院子的直角/平滑围栏与多小屋网格（`CottageMeshCells`/`CottageMeshCellsBoundary`）以及农田围栏网格确定性与合法性。
 - `app`：`TestPlaceBuildingAndFarm` 用真实鼠标输入分别涂选 6 格 L 形建筑和 11 格缺角农田：验证单格 hover 圆角覆盖、选区逐格增长、圆角叠加层 `place-overlay`、松开后 map 指针不变、`mapRev` 仅 +1、`genSeq` 不变且无延迟后台生成；建筑/农田统计更新，树木/灌木/岩石/草丛数量完全不变，农田麦浪改变 albedo、已放置农田/建筑格子变红被拒绝；Esc 退出、地形滑杆清空站点。`keyStep` 按住 32 ms 修复 60 Hz 下偶发漏键；`TestWindowedHUD` 保持工具栏宽度回归。
 - 截图验证：`VALLEYHAVEN_DEMO_SITES=1` 通过真实鼠标输入先增量放置缺口农田再增量放置 L 形草屋；`VALLEYHAVEN_DEMO_CAM=building|farm` 取近景；`VALLEYHAVEN_DEMO_HOVER=1|farm` 截取建筑/农田圆角涂选覆盖层；测试辅助环境变量 `VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch"` 与 `VALLEYHAVEN_PANEL=terrain` 用于复现近景/全景与塑造山谷面板截图。截图策略：`scripts/shots.sh` 默认将全部 20 种画面（初秋默认、全景、深秋、正午/日落/夜晚、初冬/深冬/冰湖、林缘/湖岸/山泉/山口/山脊/塑造山谷面板及建筑/农田预览与组合）渲染到 `.gitignore` 忽略的 `.shots/`；`docs/screenshots/` 仅保留 6 张精选主图（默认、全景、深秋、草屋、围栏麦田、手绘组合），只在意向性视觉/UI 更新时手动更新，避免重复提交二进制大文件。当前初始地图均不含自动生成的田地与道路。全集 44 项测试通过。
 
@@ -345,10 +346,10 @@ internal/render  ── WGSL 管线 ──────────────�
 
 | 文件 | 作用 |
 |---|---|
-| `internal/assets/foliage.go` | `spray` 伞盖生成、阔叶树 / 针叶树 / 灌木变体 |
-| `internal/assets/meadow.go` | 草簇、花丛网格 |
+| `internal/assets/foliage.go` | `spray` 伞盖生成、放大后的阔叶树 / 针叶树 / 灌木变体 |
+| `internal/assets/meadow.go` | 草簇、花丛网格（与低频漂移场配合成片） |
 | `internal/assets/meshgen.go` | 顶点布局与线性色、树干/枝杈、岩石、草穗 |
-| `internal/assets/structures.go` | 按任意连通模块轮廓拼装茅草屋（边界墙/木构架/屋顶翼分解）、贴合地形的木桩围栏网格 |
+| `internal/assets/structures.go` | 按涂选区域生成围栏院子与散布小屋（贴合平滑边界、高度/布局/阴影），以及贴合地形的木桩围栏网格 |
 | `internal/mapgen/sites.go` | 统一 StructureSite/Structure 模型与 BoundaryOptions 边界开关、StructurePolygonForCells、格子校验、增量 PlaceStructure、局部 albedo 麦浪绘制、FarmWheat |
 | `internal/mapgen/ecology.go` | 季节林色、地被成片布点、岸边石草 |
 | `internal/mapgen/shore.go` | 水线距离场 `bankDistance` |

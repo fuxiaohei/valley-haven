@@ -79,20 +79,21 @@ func (m *Map) placeGroundCover(p Params) {
 	r := newRNG(p.Seed ^ 0x5ed9)
 	grassPalette := []uint32{0x8cb93e, 0xa6c849, 0x77aa36, 0xadc04c, 0x90b743}
 	flowerPalette := []uint32{0xfff9db, 0xfff8ee, 0xfbd04b, 0xff8867, 0x9f9afa, 0x8cb6fc}
-	flowerChance, stalkChance, flowerScale := float32(0.031), float32(0.055), float32(0.92)
+	// Ground cover and flowers grow in broad drifts instead of uniform speckles.
+	flowerBase, flowerDrift, stalkChance, flowerScale := float32(0.018), float32(0.46), float32(0.055), float32(0.92)
 	coverFactor := float32(1)
 	switch p.Season {
 	case SeasonSpring:
 		grassPalette = []uint32{0xa9d953, 0xb9e060, 0x96cd4a, 0xc4e46d, 0xa2d456}
 		flowerPalette = []uint32{0xfff7f2, 0xffd7e4, 0xf7a8c4, 0xfff1b8, 0xfbd04b, 0xd9c4ff, 0xb8d4ff, 0xff9f8a}
-		flowerChance, stalkChance, flowerScale = 0.095, 0.022, 1.0
+		flowerBase, flowerDrift, stalkChance, flowerScale = 0.032, 0.68, 0.022, 1.0
 	case SeasonEarlyWinter:
 		grassPalette = []uint32{0xaba57c, 0xb9b288, 0x959571, 0xc3ba90, 0x8e916f}
-		flowerChance, stalkChance = 0, 0.085
+		flowerBase, flowerDrift, stalkChance = 0, 0, 0.085
 		coverFactor = 0.56
 	case SeasonDeepWinter:
 		grassPalette = []uint32{0xd2d7d3, 0xc4cdce, 0xdfe2db, 0xbcc6c7}
-		flowerChance, stalkChance = 0, 0.34
+		flowerBase, flowerDrift, stalkChance = 0, 0, 0.34
 		coverFactor = 0.20
 	}
 	const step = float32(0.88)
@@ -107,33 +108,45 @@ func (m *Map) placeGroundCover(p Params) {
 			if h < 0.05 || h > 5.2 || m.SampleGrid(m.Slope, x, z) > 0.56 {
 				continue
 			}
+			drift := smoothstep(0.36, 0.72, fbm(x*0.13+1.7, z*0.13+4.3, p.Seed^0x5b3, 2))
 			patch := smoothstep(0.31, 0.72, fbm(x*0.18, z*0.18, p.Seed^0x419, 2))
-			if !r.chance((0.075 + 0.66*patch) * coverFactor) {
+			if !r.chance((0.035 + 0.62*drift) * coverFactor) {
 				continue
 			}
 			kind := uint8(0)
-			count := 1 + r.intn(3) + int(3*patch*patch)
+			count := 1 + r.intn(3) + int(3.5*drift*drift+1.5*patch)
 			color := pickColor(&r, grassPalette...)
-			scale := 0.63 + patch*0.48
-			if r.chance(flowerChance) {
-				kind = 1
-				color = pickColor(&r, flowerPalette...)
-				count = 4 + r.intn(9)
-				scale = flowerScale
-			} else if r.chance(stalkChance) {
+			scale := 0.66 + drift*0.42 + patch*0.10
+			spread := float32(0.18) + drift*0.12
+			flowerChance := float32(0)
+			if flowerBase > 0 || flowerDrift > 0 {
+				flowerPatch := smoothstep(0.50, 0.78, fbm(x*0.105+8.2, z*0.105+2.6, p.Seed^0xf1a, 2))
+				flowerChance = flowerBase + flowerDrift*flowerPatch*flowerPatch
+				if r.chance(flowerChance) {
+					kind = 1
+					color = pickColor(&r, flowerPalette...)
+					count = 5 + r.intn(7) + int(4*flowerPatch)
+					scale = flowerScale * (0.88 + 0.24*flowerPatch)
+					spread = 0.20 + flowerPatch*0.16
+				} else if r.chance(stalkChance * (0.35 + 0.90*drift)) {
+					kind = 2
+					color = pickColor(&r, 0xefd374, 0xdbc251, 0xf8de72)
+					switch p.Season {
+					case SeasonEarlyWinter:
+						color = pickColor(&r, 0xb9a676, 0xa79668, 0xc8b585)
+					case SeasonDeepWinter:
+						color = pickColor(&r, 0xb3a07b, 0xa3906c, 0xc2b08b)
+					}
+					scale = 0.92
+				}
+			} else if r.chance(stalkChance * (0.35 + 0.90*drift)) {
 				kind = 2
 				color = pickColor(&r, 0xefd374, 0xdbc251, 0xf8de72)
-				switch p.Season {
-				case SeasonEarlyWinter:
-					color = pickColor(&r, 0xb9a676, 0xa79668, 0xc8b585)
-				case SeasonDeepWinter:
-					color = pickColor(&r, 0xb3a07b, 0xa3906c, 0xc2b08b)
-				}
 				scale = 0.92
 			}
 			for i := 0; i < count; i++ {
 				a := r.rangeFloat(0, 2*math.Pi)
-				d := r.rangeFloat(0.16, 0.39) * float32(math.Sqrt(float64(i)))
+				d := r.rangeFloat(spread*0.55, spread) * float32(math.Sqrt(float64(i)))
 				px, pz := x+d*float32(math.Cos(float64(a))), z+d*float32(math.Sin(float64(a)))
 				y := m.HeightAt(px, pz)
 				if y < m.WaterAt(px, pz)+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 {

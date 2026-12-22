@@ -533,12 +533,10 @@ func (m *Map) placeProps(p Params, r rng) {
 	waterY := m.WaterY
 	treeline := waterY + p.MountainHeight*0.52
 
-	// Broadleaf trees: jittered grid with forest-mask probability.
+	// Broadleaf trees: jittered grid with forest-mask probability. The grid is
+	// fixed so ForestDensity changes tree cover linearly rather than cubically.
 	{
-		step := float32(1.35) / max32(p.ForestDensity, 0.35)
-		if step < 0.85 {
-			step = 0.85
-		}
+		const step = float32(1.72)
 		half := float32(WorldHalf * 0.93)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
@@ -605,10 +603,7 @@ func (m *Map) placeProps(p Params, r rng) {
 
 	// Conifers on the mountain foothills and cooler slopes.
 	{
-		step := float32(1.65) / max32(p.ForestDensity, 0.4)
-		if step < 1.05 {
-			step = 1.05
-		}
+		const step = float32(2.05)
 		half := float32(WorldHalf * 0.97)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
@@ -648,7 +643,7 @@ func (m *Map) placeProps(p Params, r rng) {
 
 	// Bushes: low shrubs along forest edges and meadows.
 	{
-		step := float32(1.75)
+		step := float32(1.95)
 		half := float32(WorldHalf * 0.9)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
@@ -671,8 +666,13 @@ func (m *Map) placeProps(p Params, r rng) {
 					continue
 				}
 				forest := m.SampleGrid(m.Forest, x, z)
-				thicket := smoothstep(0.34, 0.72, valueNoise(x*0.21, z*0.21, seed^0xb531))
-				prob := (0.05 + 0.61*forest*thicket) * p.ForestDensity
+				// Shrubs gather in a thick understory band along forest edges,
+				// with some interior thickets and only occasional meadow dots.
+				grad := abs32(m.SampleGrid(m.Forest, x+2.6, z)-forest) + abs32(m.SampleGrid(m.Forest, x, z+2.6)-forest)
+				edge := smoothstep(0.008, 0.09, grad) * (1 - smoothstep(0.58, 0.86, forest))
+				interior := smoothstep(0.45, 0.78, forest)
+				thicket := smoothstep(0.28, 0.64, valueNoise(x*0.17, z*0.17, seed^0xb531))
+				prob := (0.04 + (0.85*edge+0.30*interior)*thicket) * p.ForestDensity
 				if !r.chance(prob) {
 					continue
 				}
