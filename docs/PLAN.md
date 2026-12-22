@@ -1,6 +1,6 @@
 # Valleyhaven 实施计划
 
-Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序化方式生成一张被高山环绕的谷地地图，尽量贴近 `docs/refs/lk-*.jpg` 的暖色低多边形斜视角城建观感。只做地形与自然要素（山体、谷底、水系、植被、岩石），不做建筑和玩法模拟。
+Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序化方式生成一张被高山环绕的谷地地图，尽量贴近 `docs/refs/lk-*.webp` 的暖色低多边形斜视角城建观感。只做地形与自然要素（山体、谷底、水系、植被、岩石），不做建筑和玩法模拟。
 
 ## 目标画面
 
@@ -29,7 +29,7 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 ## 分阶段步骤
 
 ### P0 项目初始化（完成）
-- [x] 放入 `docs/refs/lk-1..5.jpg` 参考图。
+- [x] 放入 `docs/refs/lk-1..5.webp` 参考图。
 - [x] 用 NSGo `v0.7.0` starter 模板初始化项目，固定 `nsgo`/`nsgo-game` v0.7.0。
 - [x] `git init`；`game.yaml` 更新为 Valleyhaven 标识与 1440×900 窗口、自定义输入动作。
 - [x] 清理模板残留（README、CREDITS、brief、template/store、项目说明）。

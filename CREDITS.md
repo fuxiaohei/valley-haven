@@ -15,7 +15,7 @@ Apache-2.0 license.
 
 ## Reference images
 
-The `lk-*.jpg` and `foundation-*.jpg` images in `docs/refs/` are references supplied
+The `lk-*.webp` and `foundation-*.webp` images in `docs/refs/` are references supplied
 by the project owner. They are not embedded in the game or shipped in
 release builds; they only guide the visual direction.
 
