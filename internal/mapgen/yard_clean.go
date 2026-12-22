@@ -112,9 +112,48 @@ func filterOutsideYards[T any](items []T, pos func(T) Vec3, yards []*Structure) 
 	return out, true
 }
 
-// removeYardProps clears natural trees, bushes, rocks and ground cover inside
-// the fenced cottage yards. Everything outside every yard keeps its original
-// order, coordinates and colours.
+// keepYardTuft decides which non-flower weeds survive inside a yard. It keeps
+// roughly half of the grass clumps and tall stalks using a stable position hash
+// (about the same in every season), while removing flowers entirely.
+func keepYardTuft(t Tuft) bool {
+	if t.Kind == 1 {
+		return false
+	}
+	h := uint64(math.Float32bits(t.Pos.X))*0x9e3779b97f4a7c15 ^
+		uint64(math.Float32bits(t.Pos.Z))*0xc2b2ae3d27d4eb4f ^
+		uint64(t.Kind)*0x94d049bb133111eb
+	h ^= h >> 29
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 32
+	return h&1 == 0
+}
+
+func filterYardTufts(items []Tuft, yards []*Structure) ([]Tuft, bool) {
+	if len(items) == 0 || len(yards) == 0 {
+		return items, false
+	}
+	out := items[:0]
+	changed := false
+	for _, t := range items {
+		if pointInAnyYard(t.Pos.X, t.Pos.Z, yards) && !keepYardTuft(t) {
+			changed = true
+			continue
+		}
+		out = append(out, t)
+	}
+	if !changed {
+		return items, false
+	}
+	if len(out) == 0 {
+		return nil, true
+	}
+	return out, true
+}
+
+// removeYardProps clears trees, bushes, rocks and flowers inside the fenced
+// cottage yards, and thins the remaining non-flower weeds to about half. Every
+// surviving prop keeps its original order, coordinates and colours; the weeds
+// that stay are still baked as normal ground-level tufts and shadows.
 func (m *Map) removeYardProps(yards []*Structure) bool {
 	if len(yards) == 0 {
 		return false
@@ -130,7 +169,7 @@ func (m *Map) removeYardProps(yards []*Structure) bool {
 	if m.Rocks, c = filterOutsideYards(m.Rocks, func(r Rock) Vec3 { return r.Pos }, yards); c {
 		changed = true
 	}
-	if m.Tufts, c = filterOutsideYards(m.Tufts, func(t Tuft) Vec3 { return t.Pos }, yards); c {
+	if m.Tufts, c = filterYardTufts(m.Tufts, yards); c {
 		changed = true
 	}
 	return changed

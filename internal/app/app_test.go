@@ -781,7 +781,7 @@ func pointInPolyForTest(x, z float32, poly []mapgen.Vec2) bool {
 	return inside
 }
 
-func yardPropCounts(m *mapgen.Map, poly []mapgen.Vec2) (trees, bushes, rocks, tufts int) {
+func yardPropCounts(m *mapgen.Map, poly []mapgen.Vec2) (trees, bushes, rocks, flowers, weeds int) {
 	for _, p := range m.Trees {
 		if pointInPolyForTest(p.Pos.X, p.Pos.Z, poly) {
 			trees++
@@ -799,7 +799,11 @@ func yardPropCounts(m *mapgen.Map, poly []mapgen.Vec2) (trees, bushes, rocks, tu
 	}
 	for _, p := range m.Tufts {
 		if pointInPolyForTest(p.Pos.X, p.Pos.Z, poly) {
-			tufts++
+			if p.Kind == 1 {
+				flowers++
+			} else {
+				weeds++
+			}
 		}
 	}
 	return
@@ -826,9 +830,12 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	tuftsBeforeBuild := mapBefore.Stats.Tufts
 	fieldsBefore := mapBefore.Stats.Fields
 	yardPoly := mapgen.StructurePolygonForCells(bSite.Cells, bSite.Boundary)
-	yardTrees, yardBushes, yardRocks, yardTufts := yardPropCounts(mapBefore, yardPoly)
-	if yardTrees+yardBushes+yardRocks+yardTufts == 0 {
-		t.Fatal("test yard had no natural props to clean")
+	yardTrees, yardBushes, yardRocks, yardFlowers, yardWeeds := yardPropCounts(mapBefore, yardPoly)
+	if yardTrees+yardBushes+yardRocks+yardFlowers+yardWeeds == 0 {
+		t.Fatal("test yard had no natural props to filter")
+	}
+	if yardWeeds < 8 {
+		t.Fatalf("test yard has too few weeds (%d) to verify half-thinning", yardWeeds)
 	}
 	seqBefore := a.genSeq.Load()
 	app.Press("id:place-building")
@@ -903,14 +910,19 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if len(b.Cells) != 14 || b.Width != 7.5 || b.Depth != 6 {
 		t.Fatalf("resolved building = cells:%d bbox:%vx%v", len(b.Cells), b.Width, b.Depth)
 	}
-	if leftTrees, leftBushes, leftRocks, leftTufts := yardPropCounts(a.mapData, b.Poly); leftTrees+leftBushes+leftRocks+leftTufts != 0 {
-		t.Fatalf("placed yard still contains natural props: trees=%d bushes=%d rocks=%d tufts=%d", leftTrees, leftBushes, leftRocks, leftTufts)
+	leftTrees, leftBushes, leftRocks, leftFlowers, leftWeeds := yardPropCounts(a.mapData, b.Poly)
+	if leftTrees+leftBushes+leftRocks+leftFlowers != 0 {
+		t.Fatalf("placed yard still contains cleared classes: trees=%d bushes=%d rocks=%d flowers=%d", leftTrees, leftBushes, leftRocks, leftFlowers)
 	}
+	if leftWeeds == 0 || leftWeeds*3 < yardWeeds || leftWeeds*3 > 2*yardWeeds {
+		t.Fatalf("yard weeds should survive at about half: %d -> %d", yardWeeds, leftWeeds)
+	}
+	remainingTufts := tuftsBeforeBuild - yardFlowers - (yardWeeds - leftWeeds)
 	if a.mapData.Stats.Trees != treesBefore-yardTrees || a.mapData.Stats.Bushes != bushesBeforeBuild-yardBushes ||
-		a.mapData.Stats.Rocks != rocksBeforeBuild-yardRocks || a.mapData.Stats.Tufts != tuftsBeforeBuild-yardTufts {
-		t.Fatalf("building yard stats mismatch: trees %d->%d (in %d) bushes %d->%d (in %d) rocks %d->%d (in %d) tufts %d->%d (in %d)",
+		a.mapData.Stats.Rocks != rocksBeforeBuild-yardRocks || a.mapData.Stats.Tufts != remainingTufts {
+		t.Fatalf("building yard stats mismatch: trees %d->%d (in %d) bushes %d->%d (in %d) rocks %d->%d (in %d) tufts %d->%d (weeds %d flowers %d kept %d)",
 			treesBefore, a.mapData.Stats.Trees, yardTrees, bushesBeforeBuild, a.mapData.Stats.Bushes, yardBushes,
-			rocksBeforeBuild, a.mapData.Stats.Rocks, yardRocks, tuftsBeforeBuild, a.mapData.Stats.Tufts, yardTufts)
+			rocksBeforeBuild, a.mapData.Stats.Rocks, yardRocks, tuftsBeforeBuild, a.mapData.Stats.Tufts, yardWeeds, yardFlowers, leftWeeds)
 	}
 	if a.mapData.Stats.Fields != fieldsBefore {
 		t.Fatalf("building placement changed fields: %d->%d", fieldsBefore, a.mapData.Stats.Fields)

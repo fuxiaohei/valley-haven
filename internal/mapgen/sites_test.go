@@ -68,7 +68,7 @@ func sameTerrainAndWater(a, b *Map) bool {
 		reflect.DeepEqual(a.WaterMap, b.WaterMap)
 }
 
-func propsInYard(m *Map, st *Structure) (trees, bushes, rocks, tufts int) {
+func propsInYard(m *Map, st *Structure) (trees, bushes, rocks, flowers, weeds int) {
 	for _, p := range m.Trees {
 		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
 			trees++
@@ -86,28 +86,27 @@ func propsInYard(m *Map, st *Structure) (trees, bushes, rocks, tufts int) {
 	}
 	for _, p := range m.Tufts {
 		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
-			tufts++
+			if p.Kind == 1 {
+				flowers++
+			} else {
+				weeds++
+			}
 		}
 	}
 	return
 }
 
 // assertOnlyYardPropsRemoved verifies that every retained item matches the
-// original order/value, that nothing inside the yard survived, and that no
-// prop outside the fence was dropped.
+// original order/value and that only props inside the yard were dropped.
 func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before, after []T, pos func(T) Vec3, st *Structure) {
 	t.Helper()
 	j := 0
 	for _, item := range after {
-		p := pos(item)
-		if pointInPoly(p.X, p.Z, st.Poly) {
-			t.Fatalf("%s: prop remained inside yard: %+v", name, item)
-		}
-		for j < len(before) && pointInPoly(pos(before[j]).X, pos(before[j]).Z, st.Poly) {
+		for j < len(before) && pointInPoly(pos(before[j]).X, pos(before[j]).Z, st.Poly) && before[j] != item {
 			j++
 		}
 		if j >= len(before) || before[j] != item {
-			t.Fatalf("%s: outside prop order/value changed at %d", name, j)
+			t.Fatalf("%s: surviving prop order/value changed at %d", name, j)
 		}
 		j++
 	}
@@ -119,10 +118,18 @@ func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before,
 	}
 }
 
-func assertYardCleaned(t *testing.T, before, after *Map, st *Structure) {
+// assertYardRules checks the yard contract: trees, bushes, rocks and flowers are
+// gone inside the fence, roughly half of the non-flower weeds survive, and all
+// props outside the fence keep their order and values.
+func assertYardRules(t *testing.T, before, after *Map, st *Structure) {
 	t.Helper()
-	if trees, bushes, rocks, tufts := propsInYard(after, st); trees+bushes+rocks+tufts != 0 {
-		t.Fatalf("yard still contains props: trees=%d bushes=%d rocks=%d tufts=%d", trees, bushes, rocks, tufts)
+	at, ab, ar, af, aw := propsInYard(after, st)
+	if at != 0 || ab != 0 || ar != 0 || af != 0 {
+		t.Fatalf("yard still contains cleared classes: trees=%d bushes=%d rocks=%d flowers=%d", at, ab, ar, af)
+	}
+	_, _, _, _, bw := propsInYard(before, st)
+	if bw >= 12 && (aw*3 < bw || aw*3 > 2*bw) {
+		t.Fatalf("yard weeds not thinned to about half: %d -> %d", bw, aw)
 	}
 	assertOnlyYardPropsRemoved(t, "tree", before.Trees, after.Trees, func(v Tree) Vec3 { return v.Pos }, st)
 	assertOnlyYardPropsRemoved(t, "bush", before.Bushes, after.Bushes, func(v Bush) Vec3 { return v.Pos }, st)
@@ -264,11 +271,11 @@ func TestGenerateWithStructures(t *testing.T) {
 	if !sameTerrainAndWater(base, buildingOnly) {
 		t.Fatal("cottage overlay changed generated terrain or water layers")
 	}
-	bTrees, bBushes, bRocks, bTufts := propsInYard(base, cottages[0])
-	if bTrees+bBushes+bRocks+bTufts == 0 {
-		t.Log("note: chosen test yard had no natural props to clear")
+	bTrees, bBushes, bRocks, bFlowers, bWeeds := propsInYard(base, cottages[0])
+	if bTrees+bBushes+bRocks+bFlowers+bWeeds == 0 {
+		t.Log("note: chosen test yard had no natural props to filter")
 	}
-	assertYardCleaned(t, base, buildingOnly, cottages[0])
+	assertYardRules(t, base, buildingOnly, cottages[0])
 	if digestMap(buildingOnly) == digestMap(base) {
 		t.Fatal("clean cottage yard did not change props or albedo")
 	}
@@ -365,7 +372,7 @@ func TestPlaceCottageIncremental(t *testing.T) {
 	if !sameTerrainAndWater(base, m) {
 		t.Fatal("incremental cottage changed terrain or water layers")
 	}
-	assertYardCleaned(t, base, m, &st)
+	assertYardRules(t, base, m, &st)
 	if fresh := Generate(m.Params); digestMap(m) != digestMap(fresh) {
 		t.Fatal("incremental clean-yard placement differs from fresh Generate")
 	}
@@ -466,11 +473,15 @@ func TestYardClearsNaturalPropsInsideOnly(t *testing.T) {
 	if !ok || len(dirty) == 0 {
 		t.Fatalf("yard placement failed: ok=%v dirty=%v", ok, len(dirty))
 	}
-	assertYardCleaned(t, before, m, &st)
-	if len(m.Trees) != len(beforeTrees)-1 || len(m.Bushes) != len(beforeBushes)-1 ||
-		len(m.Rocks) != len(beforeRocks)-1 || len(m.Tufts) > len(beforeTufts)-3 {
-		t.Fatalf("unexpected removals: trees %d->%d bushes %d->%d rocks %d->%d tufts %d->%d",
-			len(beforeTrees), len(m.Trees), len(beforeBushes), len(m.Bushes), len(beforeRocks), len(m.Rocks), len(beforeTufts), len(m.Tufts))
+	assertYardRules(t, before, m, &st)
+	if len(m.Trees) != len(beforeTrees)-1 || len(m.Bushes) != len(beforeBushes)-1 || len(m.Rocks) != len(beforeRocks)-1 {
+		t.Fatalf("unexpected removals: trees %d->%d bushes %d->%d rocks %d->%d",
+			len(beforeTrees), len(m.Trees), len(beforeBushes), len(m.Bushes), len(beforeRocks), len(m.Rocks))
+	}
+	_, _, _, bf, bw := propsInYard(before, &st)
+	_, _, _, af, aw := propsInYard(m, &st)
+	if bf == 0 || af != 0 || bw < 12 || aw*3 < bw || aw*3 > 2*bw {
+		t.Fatalf("injected yard weeds rule failed: flowers %d->%d weeds %d->%d", bf, af, bw, aw)
 	}
 	if m.Trees[len(m.Trees)-1].Kind != TreeConifer || m.Trees[len(m.Trees)-1].Pos != outsidePos {
 		t.Fatalf("outside tree marker was not preserved: %+v", m.Trees[len(m.Trees)-1])
