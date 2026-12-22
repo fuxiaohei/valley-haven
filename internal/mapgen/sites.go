@@ -586,11 +586,11 @@ func countStructures(structures []Structure, kind StructureKind) int {
 }
 
 // PlaceStructure appends one building or farm overlay to the live map without
-// regenerating terrain. A cottage yard clears natural trees, bushes, rocks and
-// ground cover inside its fence and repaints its clean lawn; a farm paints wheat
-// stripes into the existing albedo. Both return the affected albedo tile indices
-// so the renderer can upload just those tiles. Props outside the new yard keep
-// their order and position.
+// regenerating terrain. A cottage yard clears trees, bushes, rocks and flowers
+// inside its fence and thins non-flower weeds to about half; a farm clears every
+// natural prop inside its polygon and paints wheat in its place. Both return the
+// affected albedo tile indices so the renderer can upload just those tiles, and
+// props outside the new area keep their order and position.
 func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 	if !m.CanPlaceStructure(site) {
 		return Structure{}, nil, false
@@ -607,8 +607,11 @@ func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 		m.Stats.Buildings = countStructures(m.Structures, StructureCottage)
 		dirty = m.paintYardAlbedo(newYard)
 	case StructureFarm:
+		newFarm := &m.Structures[len(m.Structures)-1]
+		m.clearFarmProps(newFarm)
+		m.refreshPropStats()
 		m.Stats.Fields = countStructures(m.Structures, StructureFarm)
-		dirty = m.paintFarmAlbedo(&m.Structures[len(m.Structures)-1])
+		dirty = m.paintFarmAlbedo(newFarm)
 	}
 	return st, dirty, true
 }
@@ -719,20 +722,7 @@ func (m *Map) CellBuildable(c GridCell) bool {
 	return true
 }
 
-func (m *Map) farmObstacleMaps() (natural, buildings, farms map[GridCell]struct{}) {
-	natural = make(map[GridCell]struct{}, len(m.Trees)+len(m.Bushes)+len(m.Rocks))
-	for i := range m.Trees {
-		t := &m.Trees[i]
-		natural[BuildingCellAt(t.Pos.X, t.Pos.Z)] = struct{}{}
-	}
-	for i := range m.Bushes {
-		b := &m.Bushes[i]
-		natural[BuildingCellAt(b.Pos.X, b.Pos.Z)] = struct{}{}
-	}
-	for i := range m.Rocks {
-		rk := &m.Rocks[i]
-		natural[BuildingCellAt(rk.Pos.X, rk.Pos.Z)] = struct{}{}
-	}
+func (m *Map) farmObstacleMaps() (buildings, farms map[GridCell]struct{}) {
 	buildings = make(map[GridCell]struct{}, 16)
 	farms = make(map[GridCell]struct{}, 16)
 	for i := range m.Structures {
@@ -751,11 +741,8 @@ func (m *Map) farmObstacleMaps() (natural, buildings, farms map[GridCell]struct{
 	return
 }
 
-func (m *Map) cellFarmBlocked(c GridCell, natural, buildings, farms map[GridCell]struct{}) bool {
+func (m *Map) cellFarmBlocked(c GridCell, buildings, farms map[GridCell]struct{}) bool {
 	if !cellFullyInMap(c) || !m.cellDry(c) {
-		return true
-	}
-	if _, ok := natural[c]; ok {
 		return true
 	}
 	if _, ok := buildings[c]; ok {
@@ -771,11 +758,13 @@ func (m *Map) cellFarmBlocked(c GridCell, natural, buildings, farms map[GridCell
 	return false
 }
 
-// CellFarmable reports whether one cell can be painted as farmland: dry, clear
-// of trees/bushes/rocks, cottages and existing farms.
+// CellFarmable reports whether one cell can be painted as farmland: dry, in
+// bounds, not overlapping a cottage or existing farm, and not too steep.
+// Natural trees, bushes, rocks and ground cover no longer block farmland; they
+// are cleared and replaced by crops when the farm is placed.
 func (m *Map) CellFarmable(c GridCell) bool {
-	natural, buildings, farms := m.farmObstacleMaps()
-	return !m.cellFarmBlocked(c, natural, buildings, farms)
+	buildings, farms := m.farmObstacleMaps()
+	return !m.cellFarmBlocked(c, buildings, farms)
 }
 
 // PlacementCheck snapshots the costly farm obstacle index once per map
@@ -784,8 +773,8 @@ func (m *Map) PlacementCheck(kind StructureKind) func(GridCell) bool {
 	if kind != StructureFarm {
 		return m.CellBuildable
 	}
-	natural, buildings, farms := m.farmObstacleMaps()
-	return func(c GridCell) bool { return !m.cellFarmBlocked(c, natural, buildings, farms) }
+	buildings, farms := m.farmObstacleMaps()
+	return func(c GridCell) bool { return !m.cellFarmBlocked(c, buildings, farms) }
 }
 
 // CellPlaceable reports whether a single cell can be painted for kind.
@@ -812,9 +801,9 @@ func (m *Map) canPlaceFarm(cells []GridCell) bool {
 	if len(cells) < FarmMinCells || len(cells) > FarmMaxCells || !cellsConnected(cells) {
 		return false
 	}
-	natural, buildings, farms := m.farmObstacleMaps()
+	buildings, farms := m.farmObstacleMaps()
 	for _, c := range cells {
-		if m.cellFarmBlocked(c, natural, buildings, farms) {
+		if m.cellFarmBlocked(c, buildings, farms) {
 			return false
 		}
 	}
@@ -830,85 +819,6 @@ func (m *Map) CanPlaceStructure(site StructureSite) bool {
 	default:
 		return m.canPlaceCottage(cells)
 	}
-}
-
-// paintFarmAlbedo overlays wheat stripes for farm st onto the existing albedo
-// pixels inside its polygon, returning affected tile indices.
-func (m *Map) paintFarmAlbedo(st *Structure) []int {
-	size := m.AlbedoResolution()
-	if size <= 0 || len(m.Albedo) != size*size*4 || len(st.Poly) < 3 {
-		return nil
-	}
-	seed := m.Params.Seed
-	cWheat, cWheat2 := fieldWheatColors(m.Params.Season)
-	minX, minZ, maxX, maxZ := polyBounds(st.Poly)
-	px0 := int((minX+WorldHalf)/WorldSize*float32(size)) - 1
-	px1 := int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
-	pz0 := int((minZ+WorldHalf)/WorldSize*float32(size)) - 1
-	pz1 := int((maxZ+WorldHalf)/WorldSize*float32(size)) + 1
-	if px0 < 0 {
-		px0 = 0
-	}
-	if pz0 < 0 {
-		pz0 = 0
-	}
-	if px1 >= size {
-		px1 = size - 1
-	}
-	if pz1 >= size {
-		pz1 = size - 1
-	}
-	grid := AlbedoTileGrid
-	if size%grid != 0 {
-		grid = 1
-	}
-	tilePx := size / grid
-	if tilePx < 1 {
-		tilePx = 1
-	}
-	dirty := make(map[int]struct{})
-	for py := pz0; py <= pz1; py++ {
-		v := (float32(py)+0.5)/float32(size)*2 - 1
-		z := v * WorldHalf
-		for px := px0; px <= px1; px++ {
-			u := (float32(px)+0.5)/float32(size)*2 - 1
-			x := u * WorldHalf
-			if !pointInPoly(x, z, st.Poly) {
-				continue
-			}
-			dist := polygonEdgeDistance(x, z, st.Poly)
-			fade := 0.52 + 0.48*smoothstep(0, 0.32, dist)
-			lx, lz := x-st.Pos.X, z-st.Pos.Z
-			nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
-			s := 0.5 + 0.5*float32(math.Sin(float64((lx*1.1+lz*0.35)*3.4)))
-			fc := mixRGB(cWheat, cWheat2, s*0.8+0.1*(nFine-0.5))
-			furrow := float32(math.Abs(math.Sin(float64((lx*1.1 + lz*0.35) * 5.2))))
-			if furrow < 0.22 {
-				fc = rgb{r: fc.r * 0.88, g: fc.g * 0.86, b: fc.b * 0.80}
-			}
-			i := (py*size + px) * 4
-			baseCol := rgb{float32(m.Albedo[i]) / 255, float32(m.Albedo[i+1]) / 255, float32(m.Albedo[i+2]) / 255}
-			out := mixRGB(baseCol, fc, fade*0.93)
-			m.Albedo[i] = colorByte(out.r)
-			m.Albedo[i+1] = colorByte(out.g)
-			m.Albedo[i+2] = colorByte(out.b)
-			m.Albedo[i+3] = 0
-			tx, ty := px/tilePx, py/tilePx
-			if tx >= grid {
-				tx = grid - 1
-			}
-			if ty >= grid {
-				ty = grid - 1
-			}
-			dirty[ty*grid+tx] = struct{}{}
-		}
-	}
-	tiles := make([]int, 0, len(dirty))
-	for ti := range dirty {
-		tiles = append(tiles, ti)
-	}
-	sort.Ints(tiles)
-	return tiles
 }
 
 func polyBounds(poly []Vec2) (minX, minZ, maxX, maxZ float32) {

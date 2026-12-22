@@ -141,6 +141,24 @@ func assertYardRules(t *testing.T, before, after *Map, st *Structure) {
 	}
 }
 
+// assertAllPropsCleared verifies that every natural prop class is gone inside a
+// farm/yard polygon and that all removals stayed inside that polygon.
+func assertAllPropsCleared(t *testing.T, before, after *Map, area *Structure) {
+	t.Helper()
+	at, ab, ar, af, aw := propsInYard(after, area)
+	if at+ab+ar+af+aw != 0 {
+		t.Fatalf("cleared area still contains props: trees=%d bushes=%d rocks=%d flowers=%d weeds=%d", at, ab, ar, af, aw)
+	}
+	assertOnlyYardPropsRemoved(t, "tree", before.Trees, after.Trees, func(v Tree) Vec3 { return v.Pos }, area)
+	assertOnlyYardPropsRemoved(t, "bush", before.Bushes, after.Bushes, func(v Bush) Vec3 { return v.Pos }, area)
+	assertOnlyYardPropsRemoved(t, "rock", before.Rocks, after.Rocks, func(v Rock) Vec3 { return v.Pos }, area)
+	assertOnlyYardPropsRemoved(t, "tuft", before.Tufts, after.Tufts, func(v Tuft) Vec3 { return v.Pos }, area)
+	if after.Stats.Trees != len(after.Trees) || after.Stats.Bushes != len(after.Bushes) ||
+		after.Stats.Rocks != len(after.Rocks) || after.Stats.Tufts != len(after.Tufts) {
+		t.Fatalf("area cleanup left stale prop stats: %+v", after.Stats)
+	}
+}
+
 func TestStructureGridAndFarmPolygon(t *testing.T) {
 	cells := []GridCell{{1, 0}, {0, 0}, {1, 1}, {1, 0}}
 	site, ok := NewStructureSite(StructureCottage, cells)
@@ -302,15 +320,11 @@ func TestGenerateWithStructures(t *testing.T) {
 	if base.Stats.Fields != 0 {
 		t.Fatalf("initial map should have no auto-generated fields, got %d", base.Stats.Fields)
 	}
-	// Adding a farm does not remove or reshuffle props; the cottage yard stays
-	// clean and all outside props keep the same order and values.
-	assertOnlyYardPropsRemoved(t, "tree", base.Trees, m.Trees, func(v Tree) Vec3 { return v.Pos }, cottages[0])
-	assertOnlyYardPropsRemoved(t, "bush", base.Bushes, m.Bushes, func(v Bush) Vec3 { return v.Pos }, cottages[0])
-	assertOnlyYardPropsRemoved(t, "rock", base.Rocks, m.Rocks, func(v Rock) Vec3 { return v.Pos }, cottages[0])
-	assertOnlyYardPropsRemoved(t, "tuft", base.Tufts, m.Tufts, func(v Tuft) Vec3 { return v.Pos }, cottages[0])
-	if !reflect.DeepEqual(buildingOnly.Tufts, m.Tufts) || !reflect.DeepEqual(buildingOnly.Trees, m.Trees) ||
-		!reflect.DeepEqual(buildingOnly.Bushes, m.Bushes) || !reflect.DeepEqual(buildingOnly.Rocks, m.Rocks) {
-		t.Fatal("adding a farm changed natural props")
+	// The cottage yard keeps the yard rule; the farm clears every natural prop
+	// inside its own polygon, leaving all other props in their original order.
+	assertAllPropsCleared(t, buildingOnly, m, farm)
+	if !sameTerrainAndWater(base, m) {
+		t.Fatal("farm overlay changed terrain or water layers")
 	}
 
 	// Farm paints wheat into albedo and generates deterministic wheat stalks.
@@ -529,14 +543,13 @@ func TestPlaceFarmIncremental(t *testing.T) {
 	if m.StructureKey(StructureCottage) != base.StructureKey(StructureCottage) {
 		t.Fatal("adding a farm must not change cottage key")
 	}
-	if m.Stats.Trees != base.Stats.Trees || m.Stats.Rocks != base.Stats.Rocks ||
-		m.Stats.Bushes != base.Stats.Bushes || m.Stats.Tufts != base.Stats.Tufts {
-		t.Fatalf("incremental farm reshuffled props: base=%+v map=%+v", base.Stats, m.Stats)
+	m.Params.Sites = (&Sites{}).WithStructure(fSite)
+	if !sameTerrainAndWater(base, m) {
+		t.Fatal("incremental farm changed terrain or water layers")
 	}
-	for i := range base.Trees {
-		if m.Trees[i] != base.Trees[i] {
-			t.Fatalf("tree %d moved after farm placement", i)
-		}
+	assertAllPropsCleared(t, base, m, &st)
+	if fresh := Generate(m.Params); digestMap(m) != digestMap(fresh) {
+		t.Fatal("incremental farm placement differs from fresh Generate")
 	}
 	fx, fz := BuildingCellCenter(st.Cells[0])
 	px := int((fx + WorldHalf) / WorldSize * float32(AlbedoSize))
@@ -548,15 +561,21 @@ func TestPlaceFarmIncremental(t *testing.T) {
 	if _, _, ok := m.PlaceStructure(fSite); ok {
 		t.Fatal("overlapping farm was accepted")
 	}
-	// Trees, water and cottages block farmland.
-	if len(m.Trees) > 0 {
-		tc := BuildingCellAt(m.Trees[0].Pos.X, m.Trees[0].Pos.Z)
-		if site, ok := NewStructureSite(StructureFarm, []GridCell{tc, {X: tc.X + 1, Z: tc.Z}}); ok && m.CanPlaceStructure(site) {
-			t.Fatal("farm over a tree was accepted")
+	// Natural trees/bushes/rocks no longer block farmland; water and cottages do.
+	farmableTree := false
+	for _, tr := range base.Trees {
+		c := BuildingCellAt(tr.Pos.X, tr.Pos.Z)
+		x, z := BuildingCellCenter(c)
+		if base.cellDry(c) && base.SampleGrid(base.Slope, x, z) <= 1.25 {
+			if !base.CellFarmable(c) {
+				t.Fatalf("dry tree cell %+v should be farmable", c)
+			}
+			farmableTree = true
+			break
 		}
-		if m.CellPlaceable(tc, StructureFarm) {
-			t.Fatal("tree cell reported farmable")
-		}
+	}
+	if !farmableTree {
+		t.Fatal("no dry tree cell found to test farmable natural ground")
 	}
 	if wet, ok := findWetCell(m); ok && m.CellPlaceable(wet, StructureFarm) {
 		t.Fatalf("wet cell %+v reported farmable", wet)

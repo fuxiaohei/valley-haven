@@ -31,10 +31,11 @@ func (p Params) SurfaceKey() uint64 {
 }
 
 // PropKey identifies tree, bush, rock, tuft and shadow placement, including
-// the fenced cottage yards that clear natural props inside their polygons.
+// fenced cottage yards and farms that clear natural props inside their polygons.
 func (p Params) PropKey() uint64 {
 	h := keyFloat(p.SurfaceKey(), p.ForestDensity)
-	return hashStructureSites(h, StructureCottage, p.Sites)
+	h = hashStructureSites(h, StructureCottage, p.Sites)
+	return hashStructureSites(h, StructureFarm, p.Sites)
 }
 
 // Map dimensions. GridResolution is the number of height cells per side, so

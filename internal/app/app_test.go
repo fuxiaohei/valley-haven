@@ -964,6 +964,11 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	rocksBefore := a.mapData.Stats.Rocks
 	tuftsBefore := a.mapData.Stats.Tufts
 	fieldsBefore = a.mapData.Stats.Fields
+	farmPoly := mapgen.StructurePolygonForCells(fSite.Cells, fSite.Boundary)
+	farmTrees, farmBushes, farmRocks, farmFlowers, farmWeeds := yardPropCounts(a.mapData, farmPoly)
+	if farmTrees+farmBushes+farmRocks+farmFlowers+farmWeeds == 0 {
+		t.Fatal("test farm had no natural props to replace")
+	}
 	fx, fz := mathgenCellCenter(fSite.Cells[0])
 	albedoBefore := albedoPixel(a.mapData, fx, fz)
 	rev = a.mapRev
@@ -1022,11 +1027,19 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if a.mapData.Stats.Fields != fieldsBefore+1 {
 		t.Fatalf("fields = %d, want %d", a.mapData.Stats.Fields, fieldsBefore+1)
 	}
-	if a.mapData.Stats.Trees != treesBefore || a.mapData.Stats.Bushes != bushesBefore ||
-		a.mapData.Stats.Rocks != rocksBefore || a.mapData.Stats.Tufts != tuftsBefore {
-		t.Fatalf("farm placement reshuffled natural props: trees %d->%d bushes %d->%d rocks %d->%d tufts %d->%d",
-			treesBefore, a.mapData.Stats.Trees, bushesBefore, a.mapData.Stats.Bushes, rocksBefore, a.mapData.Stats.Rocks, tuftsBefore, a.mapData.Stats.Tufts)
+	leftFarmTrees, leftFarmBushes, leftFarmRocks, leftFarmFlowers, leftFarmWeeds := yardPropCounts(a.mapData, farmPoly)
+	if leftFarmTrees+leftFarmBushes+leftFarmRocks+leftFarmFlowers+leftFarmWeeds != 0 {
+		t.Fatalf("placed farm still contains natural props: trees=%d bushes=%d rocks=%d flowers=%d weeds=%d",
+			leftFarmTrees, leftFarmBushes, leftFarmRocks, leftFarmFlowers, leftFarmWeeds)
 	}
+	remainingFarmTufts := tuftsBefore - farmFlowers - farmWeeds
+	if a.mapData.Stats.Trees != treesBefore-farmTrees || a.mapData.Stats.Bushes != bushesBefore-farmBushes ||
+		a.mapData.Stats.Rocks != rocksBefore-farmRocks || a.mapData.Stats.Tufts != remainingFarmTufts {
+		t.Fatalf("farm yard stats mismatch: trees %d->%d (in %d) bushes %d->%d (in %d) rocks %d->%d (in %d) tufts %d->%d (in %d)",
+			treesBefore, a.mapData.Stats.Trees, farmTrees, bushesBefore, a.mapData.Stats.Bushes, farmBushes,
+			rocksBefore, a.mapData.Stats.Rocks, farmRocks, tuftsBefore, a.mapData.Stats.Tufts, farmFlowers+farmWeeds)
+	}
+	postFarmTrees := treesBefore - farmTrees
 	if len(structuresOf(a.mapData, mapgen.StructureCottage)) != 1 {
 		t.Fatalf("farm placement dropped the cottage: %d", len(structuresOf(a.mapData, mapgen.StructureCottage)))
 	}
@@ -1048,7 +1061,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 		t.Fatal("placed farm cell should be blocked for another farm")
 	}
 	app.Advance(120 * time.Millisecond)
-	if a.mapData != mapBefore || a.mapRev != rev+1 || a.genSeq.Load() != seqBefore || a.mapData.Stats.Trees != treesBefore {
+	if a.mapData != mapBefore || a.mapRev != rev+1 || a.genSeq.Load() != seqBefore || a.mapData.Stats.Trees != postFarmTrees {
 		t.Fatal("farm placement caused a later map refresh")
 	}
 

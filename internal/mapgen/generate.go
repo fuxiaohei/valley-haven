@@ -333,6 +333,7 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		m.applyStructureSites(p.Sites)
 		m.placeProps(p, base.propRNG)
 		m.clearYardPropsAll()
+		m.clearFarmPropsAll()
 		if m.aborted() {
 			return nil, false
 		}
@@ -368,6 +369,7 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 	m.propRNG = structRNG
 	m.placeProps(p, structRNG)
 	m.clearYardPropsAll()
+	m.clearFarmPropsAll()
 	if m.aborted() {
 		return nil, false
 	}

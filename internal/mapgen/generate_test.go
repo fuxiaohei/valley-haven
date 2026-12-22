@@ -355,6 +355,17 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 	if !ok || digestMap(densityFast) != digestMap(Generate(pSiteDensity)) {
 		t.Fatal("forest-density fast path with a cottage yard differs from fresh Generate")
 	}
+	fSite := findFarmSite(t, base)
+	pFarmSite := p1
+	pFarmSite.Sites = (&Sites{}).WithStructure(fSite)
+	if pFarmSite.PropKey() == p1.PropKey() {
+		t.Fatal("farm site did not change PropKey")
+	}
+	farmFresh := Generate(pFarmSite)
+	farmFromBase, ok := GenerateFromBase(base, pFarmSite, DetailFull, nil)
+	if !ok || digestMap(farmFromBase) != digestMap(farmFresh) {
+		t.Fatal("adding a farm site via GenerateFromBase differs from fresh Generate")
+	}
 }
 
 func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {

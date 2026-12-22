@@ -51,8 +51,8 @@ func TestBrushPolygon(t *testing.T) {
 	t.Run("enclosed obstacles", func(t *testing.T) {
 		a := newTool(mapgen.StructureFarm)
 		center := cell{X: 3, Z: 3}
-		x, z := mapgen.BuildingCellCenter(center)
-		a.mapData.Trees = []mapgen.Tree{{Pos: mapgen.Vec3{X: x, Z: z}}}
+		// A cottage still blocks farmland; natural props no longer do.
+		a.mapData.Structures = []mapgen.Structure{{Kind: mapgen.StructureCottage, Cells: []mapgen.GridCell{center}}}
 		a.startPaint(cell{})
 		a.paintToCell(cell{X: 5})
 		a.paintToCell(cell{X: 5, Z: 5})
@@ -65,8 +65,30 @@ func TestBrushPolygon(t *testing.T) {
 			t.Fatal("closed loop missed interior obstacle")
 		}
 		a.finishPaint()
-		if a.placeError == "" || len(a.mapData.Structures) != 0 {
-			t.Fatal("farm crossed tree in enclosed area")
+		if a.placeError == "" || len(a.mapData.Structures) != 1 {
+			t.Fatal("farm crossed cottage in enclosed area")
+		}
+	})
+	t.Run("natural props do not block farm", func(t *testing.T) {
+		a := newTool(mapgen.StructureFarm)
+		c := cell{X: 1, Z: 1}
+		x, z := mapgen.BuildingCellCenter(c)
+		p := mapgen.Vec3{X: x, Z: z}
+		a.mapData.Trees = []mapgen.Tree{{Pos: p}}
+		a.mapData.Bushes = []mapgen.Bush{{Pos: p}}
+		a.mapData.Rocks = []mapgen.Rock{{Pos: p}}
+		a.mapData.Tufts = []mapgen.Tuft{{Pos: p, Kind: 1}, {Pos: p, Kind: 0}}
+		if !a.mapData.CellPlaceable(c, mapgen.StructureFarm) {
+			t.Fatal("natural props still block farmland")
+		}
+		a.startPaint(c)
+		a.finishPaint()
+		if a.placeError != "" || len(a.mapData.Structures) != 1 || a.mapData.Structures[0].Kind != mapgen.StructureFarm {
+			t.Fatalf("farm over natural props was rejected: err=%q", a.placeError)
+		}
+		if len(a.mapData.Trees) != 0 || len(a.mapData.Bushes) != 0 || len(a.mapData.Rocks) != 0 || len(a.mapData.Tufts) != 0 {
+			t.Fatalf("natural props survived inside farm: trees=%d bushes=%d rocks=%d tufts=%d",
+				len(a.mapData.Trees), len(a.mapData.Bushes), len(a.mapData.Rocks), len(a.mapData.Tufts))
 		}
 	})
 }
