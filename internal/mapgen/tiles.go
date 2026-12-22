@@ -9,6 +9,8 @@ const AlbedoTileGrid = 8
 
 // AlbedoTileUpdate is one finished albedo tile sent to a streaming consumer.
 // Pixels is tightly packed RGBA8 for that tile only (Size*Size*4 bytes).
+// onTile callbacks may be invoked concurrently from tile painter goroutines,
+// so consumers must be thread-safe (for example, send to a channel).
 type AlbedoTileUpdate struct {
 	Resolution int
 	Index      int // row-major: ty*AlbedoTileGrid + tx

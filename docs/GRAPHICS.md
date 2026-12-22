@@ -310,7 +310,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 - 对 ValleySize/MountainHeight/WaterLevel 这类真正改变地形的滑杆，全量 3072² 地表贴图仍是主要计算量（优化后整次生成约 0.33–0.35s，其中已缓存的平滑场采样、全分辨率 stroke/nFine 噪声、逐像素颜色混合仍受 CPU 核数限制；已放在后台，不阻塞拖拽）。交互时先用 1024² 预览（约 0.09–0.12s）流式刷新，松手全量瓦片在后台生成并逐块写入待提交 GPU 纹理，完成后只补 mip 1..N 并原子提升（测试日志 `albedo stream promoted: 3072px`、`map updated ... upload=17ms`）。若要继续压缩 CPU 生成，下一步可把 albedo 部分着色迁到 GPU。
 - `mapgen`：`TestPreviewDetailKeepsMapLayoutWithSmallerTextures` 验证预览尺寸、与全量同高度/水面/布点数且确定性；`TestGenerateCancelableAbortsQuickly` 验证取消与未取消一致性；`TestGenerateFromBaseReusesLayersExactly` 验证森林密度快速路径复用 albedo 切片且结果与全新生成逐字节一致、地形参数变化回退完整生成。
-- `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调与全新生成逐字节一致；`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 37 项测试通过。
+- `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调重建结果与最终/全新生成逐字节一致，并覆盖非整除分辨率回退；`render` `TestStreamedAlbedoPromotesToSamePixels` 使用软件 GPU 逐瓦片写入、提升后回读 mip0/mip1，验证与 CPU albedo 逐字节一致。临时流式/提交 albedo 纹理使用 `Retained:false`，避免 NSGo retained shadow 额外分配并拷贝整张 37MB 纹理。`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 38 项测试通过。
 
 ## 13. 相关文件索引
 

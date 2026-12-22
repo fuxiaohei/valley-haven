@@ -134,13 +134,20 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	}
 
 	smooth := smoothNoiseFor(seed)
-	const grid = AlbedoTileGrid
-	const tileCount = grid * grid
+	// All shipped albedo sizes are divisible by AlbedoTileGrid. If a future
+	// resolution is not, fall back to one whole-image tile so no pixels are
+	// skipped; the renderer will simply reject the oversized tile and do a
+	// normal full upload instead of streaming.
+	grid := AlbedoTileGrid
+	if size%grid != 0 {
+		grid = 1
+	}
+	tileCount := grid * grid
 	tilePx := size / grid
 
 	// Decide which tiles can be copied from the previous map.
-	var reuse [tileCount]bool
-	reusePossible := base != nil && base != m &&
+	reuse := make([]bool, tileCount)
+	reusePossible := grid == AlbedoTileGrid && base != nil && base != m &&
 		base.AlbedoResolution() == size &&
 		base.Params.Seed == p.Seed &&
 		base.Params.Season == p.Season &&
@@ -184,10 +191,10 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	}
 
 	// Path mask pixels bucketed by tile, preserving original touch order.
-	pathMask, pathByTile := m.buildPathMaskBuckets(size)
+	pathMask, pathByTile := m.buildPathMaskBuckets(size, grid)
 
 	// Tuft shadow indices bucketed by the tiles they can touch.
-	var tuftByTile [tileCount][]int
+	tuftByTile := make([][]int, tileCount)
 	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
 	for ti := range m.Tufts {
 		t := &m.Tufts[ti]
@@ -195,8 +202,8 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		cz := t.Pos.Z + 0.10
 		radius := float32(0.24) * t.Scale
 		bound := radius*1.38*1.25 + 0.5
-		tx0, tx1 := tileRange(cx-bound, cx+bound)
-		ty0, ty1 := tileRange(cz-bound, cz+bound)
+		tx0, tx1 := tileRange(cx-bound, cx+bound, grid)
+		ty0, ty1 := tileRange(cz-bound, cz+bound, grid)
 		for ty := ty0; ty <= ty1; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
 				tuftByTile[ty*grid+tx] = append(tuftByTile[ty*grid+tx], ti)
@@ -504,8 +511,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	m.Albedo = albedo
 }
 
-func tileRange(minV, maxV float32) (int, int) {
-	const grid = AlbedoTileGrid
+func tileRange(minV, maxV float32, grid int) (int, int) {
 	tileWorld := float32(WorldSize) / float32(grid)
 	a := int(math.Floor(float64((minV + WorldHalf) / tileWorld)))
 	b := int(math.Floor(float64((maxV + WorldHalf) / tileWorld)))

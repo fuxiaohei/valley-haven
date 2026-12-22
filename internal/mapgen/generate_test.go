@@ -358,17 +358,30 @@ func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
 		}
 		t.Logf("%s: reused %d/64 tiles", change.name, incremental.AlbedoReusedTiles)
 	}
-	// Streaming callbacks deliver all tiles in tight RGBA form.
+	// Streaming callbacks deliver all tiles in tight RGBA form; rebuilding the
+	// full image from callbacks must equal the map's final CPU albedo.
 	base2 := Generate(DefaultParams())
 	var count int
 	var size int
+	reconstructed := make([]byte, AlbedoSize*AlbedoSize*4)
 	p2 := DefaultParams()
 	p2.WaterLevel = 0.56
+	tilePx := AlbedoSize / AlbedoTileGrid
 	streamed, ok := GenerateFromBaseStream(base2, p2, DetailFull, nil, func(u AlbedoTileUpdate) {
 		count++
 		size = u.Size
 		if u.Resolution != AlbedoSize || len(u.Pixels) != u.Size*u.Size*4 {
 			t.Fatalf("bad tile update: res=%d size=%d bytes=%d", u.Resolution, u.Size, len(u.Pixels))
+		}
+		if u.Size != tilePx || u.Index < 0 || u.Index >= AlbedoTileGrid*AlbedoTileGrid {
+			t.Fatalf("bad tile geometry: size=%d index=%d", u.Size, u.Index)
+		}
+		tx := u.Index % AlbedoTileGrid
+		ty := u.Index / AlbedoTileGrid
+		for row := 0; row < tilePx; row++ {
+			dst := ((ty*tilePx+row)*AlbedoSize + tx*tilePx) * 4
+			src := row * tilePx * 4
+			copy(reconstructed[dst:dst+tilePx*4], u.Pixels[src:src+tilePx*4])
 		}
 	})
 	if !ok || streamed == nil {
@@ -376,6 +389,20 @@ func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
 	}
 	if count != AlbedoTileGrid*AlbedoTileGrid || size != AlbedoSize/AlbedoTileGrid {
 		t.Fatalf("tile callbacks=%d size=%d", count, size)
+	}
+	for i := range reconstructed {
+		if reconstructed[i] != streamed.Albedo[i] {
+			t.Fatalf("streamed tile pixel differs from final albedo at byte %d", i)
+		}
+	}
+	// Non-divisible texture sizes fall back to a single tile and still fill
+	// the entire albedo image.
+	odd := *base2
+	odd.AlbedoRes = 60
+	odd.Albedo = nil
+	odd.renderAlbedo(base2.Params, nil, nil)
+	if len(odd.Albedo) != 60*60*4 || odd.Albedo[0] == 0 && odd.Albedo[1] == 0 && odd.Albedo[2] == 0 {
+		t.Fatalf("non-divisible fallback render invalid: len=%d", len(odd.Albedo))
 	}
 	// Re-rendering identical inputs onto a fresh output reuses every tile and
 	// reproduces the base albedo bytes exactly.

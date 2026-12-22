@@ -321,8 +321,6 @@ func (a *valleyApp) t(key string, args ...l10n.Arg) string {
 	return valleyCatalog.T(loc, key, args...)
 }
 
-// regenerate rebuilds the map for the current params. A generation takes a
-// few hundred milliseconds, so sliders call it once on release.
 // genJob / genResult carry parameter snapshots to and from the background
 // generator goroutine. The worker never touches UI state directly.
 type genJob struct {
@@ -565,6 +563,9 @@ func (a *valleyApp) applyGeneratedMap(res genResult) {
 		m.AlbedoResolution(), m.AlbedoReusedTiles, mapgen.AlbedoTileGrid*mapgen.AlbedoTileGrid, tag)
 }
 
+// regenerate rebuilds the map for the current params synchronously. Buttons,
+// seed edits and season switches use this path; sliders use the background
+// preview/full worker in commitSliderGeneration instead.
 func (a *valleyApp) regenerate() {
 	a.cancelAsyncGeneration()
 	a.transitioning = false

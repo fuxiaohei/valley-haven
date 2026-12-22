@@ -76,7 +76,9 @@ func (r *Renderer) newRawAlbedoTexture(dev *gpu.Device, size int, label string) 
 		MipLevels: mips,
 		Format:    gpu.FormatRGBA8UnormSRGB,
 		Usage:     gpu.TextureSampled | gpu.TextureCopyDst,
-		Retained:  true,
+		// Temporary/streamed textures are not retained in the device shadow:
+		// the CPU map keeps the pixels and re-uploads after device loss.
+		Retained: false,
 	})
 	if err != nil {
 		return nil, 0, err

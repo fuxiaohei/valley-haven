@@ -26,10 +26,13 @@ func mixRGB(a, b rgb, t float32) rgb {
 
 // buildPathMaskBuckets rasterizes every trail segment's bounding box into a
 // per-pixel mask (0..255) and buckets touched pixel indices by albedo tile.
-func (m *Map) buildPathMaskBuckets(size int) ([]uint8, [AlbedoTileGrid * AlbedoTileGrid][]int32) {
+func (m *Map) buildPathMaskBuckets(size, grid int) ([]uint8, [][]int32) {
+	if grid < 1 {
+		grid = 1
+	}
 	mask := make([]uint8, size*size)
-	var touched [AlbedoTileGrid * AlbedoTileGrid][]int32
-	tilePx := size / AlbedoTileGrid
+	touched := make([][]int32, grid*grid)
+	tilePx := size / grid
 	if tilePx < 1 {
 		tilePx = 1
 	}
@@ -74,13 +77,13 @@ func (m *Map) buildPathMaskBuckets(size int) ([]uint8, [AlbedoTileGrid * AlbedoT
 						if mask[idx] == 0 {
 							tx := px / tilePx
 							ty := py / tilePx
-							if tx >= AlbedoTileGrid {
-								tx = AlbedoTileGrid - 1
+							if tx >= grid {
+								tx = grid - 1
 							}
-							if ty >= AlbedoTileGrid {
-								ty = AlbedoTileGrid - 1
+							if ty >= grid {
+								ty = grid - 1
 							}
-							touched[ty*AlbedoTileGrid+tx] = append(touched[ty*AlbedoTileGrid+tx], int32(idx))
+							touched[ty*grid+tx] = append(touched[ty*grid+tx], int32(idx))
 						}
 						mask[idx] = v8
 					}

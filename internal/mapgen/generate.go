@@ -304,7 +304,9 @@ func GenerateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 // GenerateFromBaseStream produces the requested map while reusing immutable
 // layers/tiles of base when possible. When a new albedo is painted, onTile is
 // called as each independently rendered tile finishes so the caller can stream
-// finished tiles to the GPU before the whole map is complete.
+// finished tiles to the GPU before the whole map is complete. onTile may be
+// called concurrently from multiple tile worker goroutines; it must be safe for
+// concurrent use (such as writing to a channel).
 func GenerateFromBaseStream(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate)) (*Map, bool) {
 	return generateFromBase(base, params, detail, cancelled, onTile)
 }
