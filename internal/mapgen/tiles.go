@@ -144,7 +144,8 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 		}
 	}
 
-	// Tuft contact-shadow overlays.
+	// Tuft contact-shadow overlays. Yard cleanup removes tufts before these
+	// signatures are built, so tiles affected by cleared tuft shadows repaint.
 	for ti := range m.Tufts {
 		t := &m.Tufts[ti]
 		cx := t.Pos.X - 0.07

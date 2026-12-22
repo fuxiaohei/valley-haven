@@ -305,7 +305,9 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 	baseGeom := base.Params.GeometryKey()
 	if baseGeom != p.GeometryKey() || base.Params.Season != p.Season ||
 		hashStructureSites(0x51a7, StructureFarm, base.Params.Sites) !=
-			hashStructureSites(0x51a7, StructureFarm, p.Sites) {
+			hashStructureSites(0x51a7, StructureFarm, p.Sites) ||
+		hashStructureSites(0x51a7, StructureCottage, base.Params.Sites) !=
+			hashStructureSites(0x51a7, StructureCottage, p.Sites) {
 		return generate(p, detail, cancelled, base, onTile)
 	}
 	sameRes := base.AlbedoResolution() == detail.albedoSize() && base.WaterMapResolution() == detail.waterMapSize()
@@ -330,6 +332,7 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		m.Stats = Stats{}
 		m.applyStructureSites(p.Sites)
 		m.placeProps(p, base.propRNG)
+		m.clearYardPropsAll()
 		if m.aborted() {
 			return nil, false
 		}
@@ -364,6 +367,7 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 	m.buildBankDistance()
 	m.propRNG = structRNG
 	m.placeProps(p, structRNG)
+	m.clearYardPropsAll()
 	if m.aborted() {
 		return nil, false
 	}

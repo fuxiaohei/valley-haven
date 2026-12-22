@@ -766,6 +766,45 @@ func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	app.Advance(80 * time.Millisecond)
 }
 
+// pointInPolyForTest mirrors mapgen's point-in-polygon rule for asserting that
+// a placed yard contains no surviving natural props.
+func pointInPolyForTest(x, z float32, poly []mapgen.Vec2) bool {
+	inside := false
+	j := len(poly) - 1
+	for i := range poly {
+		a, b := poly[i], poly[j]
+		if (a.Z > z) != (b.Z > z) && x < (b.X-a.X)*(z-a.Z)/(b.Z-a.Z)+a.X {
+			inside = !inside
+		}
+		j = i
+	}
+	return inside
+}
+
+func yardPropCounts(m *mapgen.Map, poly []mapgen.Vec2) (trees, bushes, rocks, tufts int) {
+	for _, p := range m.Trees {
+		if pointInPolyForTest(p.Pos.X, p.Pos.Z, poly) {
+			trees++
+		}
+	}
+	for _, p := range m.Bushes {
+		if pointInPolyForTest(p.Pos.X, p.Pos.Z, poly) {
+			bushes++
+		}
+	}
+	for _, p := range m.Rocks {
+		if pointInPolyForTest(p.Pos.X, p.Pos.Z, poly) {
+			rocks++
+		}
+	}
+	for _, p := range m.Tufts {
+		if pointInPolyForTest(p.Pos.X, p.Pos.Z, poly) {
+			tufts++
+		}
+	}
+	return
+}
+
 func TestPlaceBuildingAndFarm(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()
@@ -782,7 +821,15 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	rev := a.mapRev
 	mapBefore := a.mapData
 	treesBefore := mapBefore.Stats.Trees
+	bushesBeforeBuild := mapBefore.Stats.Bushes
+	rocksBeforeBuild := mapBefore.Stats.Rocks
+	tuftsBeforeBuild := mapBefore.Stats.Tufts
 	fieldsBefore := mapBefore.Stats.Fields
+	yardPoly := mapgen.StructurePolygonForCells(bSite.Cells, bSite.Boundary)
+	yardTrees, yardBushes, yardRocks, yardTufts := yardPropCounts(mapBefore, yardPoly)
+	if yardTrees+yardBushes+yardRocks+yardTufts == 0 {
+		t.Fatal("test yard had no natural props to clean")
+	}
 	seqBefore := a.genSeq.Load()
 	app.Press("id:place-building")
 	app.Advance(16 * time.Millisecond)
@@ -856,12 +903,21 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if len(b.Cells) != 14 || b.Width != 7.5 || b.Depth != 6 {
 		t.Fatalf("resolved building = cells:%d bbox:%vx%v", len(b.Cells), b.Width, b.Depth)
 	}
-	if a.mapData.Stats.Trees != treesBefore || a.mapData.Stats.Fields != fieldsBefore {
-		t.Fatalf("building placement refreshed map contents: trees %d->%d fields %d->%d",
-			treesBefore, a.mapData.Stats.Trees, fieldsBefore, a.mapData.Stats.Fields)
+	if leftTrees, leftBushes, leftRocks, leftTufts := yardPropCounts(a.mapData, b.Poly); leftTrees+leftBushes+leftRocks+leftTufts != 0 {
+		t.Fatalf("placed yard still contains natural props: trees=%d bushes=%d rocks=%d tufts=%d", leftTrees, leftBushes, leftRocks, leftTufts)
 	}
+	if a.mapData.Stats.Trees != treesBefore-yardTrees || a.mapData.Stats.Bushes != bushesBeforeBuild-yardBushes ||
+		a.mapData.Stats.Rocks != rocksBeforeBuild-yardRocks || a.mapData.Stats.Tufts != tuftsBeforeBuild-yardTufts {
+		t.Fatalf("building yard stats mismatch: trees %d->%d (in %d) bushes %d->%d (in %d) rocks %d->%d (in %d) tufts %d->%d (in %d)",
+			treesBefore, a.mapData.Stats.Trees, yardTrees, bushesBeforeBuild, a.mapData.Stats.Bushes, yardBushes,
+			rocksBeforeBuild, a.mapData.Stats.Rocks, yardRocks, tuftsBeforeBuild, a.mapData.Stats.Tufts, yardTufts)
+	}
+	if a.mapData.Stats.Fields != fieldsBefore {
+		t.Fatalf("building placement changed fields: %d->%d", fieldsBefore, a.mapData.Stats.Fields)
+	}
+	postBuildingTrees := treesBefore - yardTrees
 	app.Advance(120 * time.Millisecond)
-	if a.mapData != mapBefore || a.mapRev != rev+1 || a.genSeq.Load() != seqBefore || a.mapData.Stats.Trees != treesBefore {
+	if a.mapData != mapBefore || a.mapRev != rev+1 || a.genSeq.Load() != seqBefore || a.mapData.Stats.Trees != postBuildingTrees {
 		t.Fatal("building placement caused a later map refresh")
 	}
 	if !a.placeActive || a.placeKind != mapgen.StructureCottage {

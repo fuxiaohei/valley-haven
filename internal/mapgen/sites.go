@@ -586,9 +586,11 @@ func countStructures(structures []Structure, kind StructureKind) int {
 }
 
 // PlaceStructure appends one building or farm overlay to the live map without
-// touching any other generated layer. For farms it also paints wheat stripes
-// into the existing albedo pixels and returns the affected albedo tile indices
-// so the renderer can upload just those tiles. Natural props never reshuffle.
+// regenerating terrain. A cottage yard clears natural trees, bushes, rocks and
+// ground cover inside its fence and repaints its clean lawn; a farm paints wheat
+// stripes into the existing albedo. Both return the affected albedo tile indices
+// so the renderer can upload just those tiles. Props outside the new yard keep
+// their order and position.
 func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 	if !m.CanPlaceStructure(site) {
 		return Structure{}, nil, false
@@ -599,7 +601,11 @@ func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 	var dirty []int
 	switch site.Kind {
 	case StructureCottage:
+		newYard := &m.Structures[len(m.Structures)-1]
+		m.clearYardProps(newYard)
+		m.refreshPropStats()
 		m.Stats.Buildings = countStructures(m.Structures, StructureCottage)
+		dirty = m.paintYardAlbedo(newYard)
 	case StructureFarm:
 		m.Stats.Fields = countStructures(m.Structures, StructureFarm)
 		dirty = m.paintFarmAlbedo(&m.Structures[len(m.Structures)-1])

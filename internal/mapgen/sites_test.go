@@ -2,6 +2,7 @@ package mapgen
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -53,6 +54,84 @@ func findStructures(m *Map, kind StructureKind) []*Structure {
 		}
 	}
 	return out
+}
+
+func sameTerrainAndWater(a, b *Map) bool {
+	return reflect.DeepEqual(a.Heights, b.Heights) &&
+		reflect.DeepEqual(a.WaterSurface, b.WaterSurface) &&
+		reflect.DeepEqual(a.Slope, b.Slope) &&
+		reflect.DeepEqual(a.Moisture, b.Moisture) &&
+		reflect.DeepEqual(a.Forest, b.Forest) &&
+		reflect.DeepEqual(a.Rim, b.Rim) &&
+		reflect.DeepEqual(a.Lake, b.Lake) &&
+		reflect.DeepEqual(a.bankDistance, b.bankDistance) &&
+		reflect.DeepEqual(a.WaterMap, b.WaterMap)
+}
+
+func propsInYard(m *Map, st *Structure) (trees, bushes, rocks, tufts int) {
+	for _, p := range m.Trees {
+		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+			trees++
+		}
+	}
+	for _, p := range m.Bushes {
+		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+			bushes++
+		}
+	}
+	for _, p := range m.Rocks {
+		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+			rocks++
+		}
+	}
+	for _, p := range m.Tufts {
+		if pointInPoly(p.Pos.X, p.Pos.Z, st.Poly) {
+			tufts++
+		}
+	}
+	return
+}
+
+// assertOnlyYardPropsRemoved verifies that every retained item matches the
+// original order/value, that nothing inside the yard survived, and that no
+// prop outside the fence was dropped.
+func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before, after []T, pos func(T) Vec3, st *Structure) {
+	t.Helper()
+	j := 0
+	for _, item := range after {
+		p := pos(item)
+		if pointInPoly(p.X, p.Z, st.Poly) {
+			t.Fatalf("%s: prop remained inside yard: %+v", name, item)
+		}
+		for j < len(before) && pointInPoly(pos(before[j]).X, pos(before[j]).Z, st.Poly) {
+			j++
+		}
+		if j >= len(before) || before[j] != item {
+			t.Fatalf("%s: outside prop order/value changed at %d", name, j)
+		}
+		j++
+	}
+	for ; j < len(before); j++ {
+		p := pos(before[j])
+		if !pointInPoly(p.X, p.Z, st.Poly) {
+			t.Fatalf("%s: dropped outside prop %+v", name, before[j])
+		}
+	}
+}
+
+func assertYardCleaned(t *testing.T, before, after *Map, st *Structure) {
+	t.Helper()
+	if trees, bushes, rocks, tufts := propsInYard(after, st); trees+bushes+rocks+tufts != 0 {
+		t.Fatalf("yard still contains props: trees=%d bushes=%d rocks=%d tufts=%d", trees, bushes, rocks, tufts)
+	}
+	assertOnlyYardPropsRemoved(t, "tree", before.Trees, after.Trees, func(v Tree) Vec3 { return v.Pos }, st)
+	assertOnlyYardPropsRemoved(t, "bush", before.Bushes, after.Bushes, func(v Bush) Vec3 { return v.Pos }, st)
+	assertOnlyYardPropsRemoved(t, "rock", before.Rocks, after.Rocks, func(v Rock) Vec3 { return v.Pos }, st)
+	assertOnlyYardPropsRemoved(t, "tuft", before.Tufts, after.Tufts, func(v Tuft) Vec3 { return v.Pos }, st)
+	if after.Stats.Trees != len(after.Trees) || after.Stats.Bushes != len(after.Bushes) ||
+		after.Stats.Rocks != len(after.Rocks) || after.Stats.Tufts != len(after.Tufts) {
+		t.Fatalf("yard cleanup left stale prop stats: %+v", after.Stats)
+	}
 }
 
 func TestStructureGridAndFarmPolygon(t *testing.T) {
@@ -182,8 +261,16 @@ func TestGenerateWithStructures(t *testing.T) {
 			t.Fatalf("cottage smooth boundary missing: opts=%+v verts=%d nonAxis=%v", got.Boundary, len(got.Poly), nonAxis)
 		}
 	}
-	if digestMap(buildingOnly) != digestMap(base) {
-		t.Fatal("cottage overlay changed generated terrain, props or textures")
+	if !sameTerrainAndWater(base, buildingOnly) {
+		t.Fatal("cottage overlay changed generated terrain or water layers")
+	}
+	bTrees, bBushes, bRocks, bTufts := propsInYard(base, cottages[0])
+	if bTrees+bBushes+bRocks+bTufts == 0 {
+		t.Log("note: chosen test yard had no natural props to clear")
+	}
+	assertYardCleaned(t, base, buildingOnly, cottages[0])
+	if digestMap(buildingOnly) == digestMap(base) {
+		t.Fatal("clean cottage yard did not change props or albedo")
 	}
 	pFarm := DefaultParams()
 	pFarm.Sites = (&Sites{}).WithStructure(fSite)
@@ -208,15 +295,15 @@ func TestGenerateWithStructures(t *testing.T) {
 	if base.Stats.Fields != 0 {
 		t.Fatalf("initial map should have no auto-generated fields, got %d", base.Stats.Fields)
 	}
-	// Structure overlays never reshuffle or remove natural props.
-	if m.Stats.Trees != base.Stats.Trees || m.Stats.Rocks != base.Stats.Rocks ||
-		m.Stats.Bushes != base.Stats.Bushes || m.Stats.Tufts != base.Stats.Tufts {
-		t.Fatalf("structure overlays reshuffled natural props: base=%+v map=%+v", base.Stats, m.Stats)
-	}
-	for i := range base.Trees {
-		if m.Trees[i] != base.Trees[i] {
-			t.Fatalf("tree %d moved after generating structure overlays", i)
-		}
+	// Adding a farm does not remove or reshuffle props; the cottage yard stays
+	// clean and all outside props keep the same order and values.
+	assertOnlyYardPropsRemoved(t, "tree", base.Trees, m.Trees, func(v Tree) Vec3 { return v.Pos }, cottages[0])
+	assertOnlyYardPropsRemoved(t, "bush", base.Bushes, m.Bushes, func(v Bush) Vec3 { return v.Pos }, cottages[0])
+	assertOnlyYardPropsRemoved(t, "rock", base.Rocks, m.Rocks, func(v Rock) Vec3 { return v.Pos }, cottages[0])
+	assertOnlyYardPropsRemoved(t, "tuft", base.Tufts, m.Tufts, func(v Tuft) Vec3 { return v.Pos }, cottages[0])
+	if !reflect.DeepEqual(buildingOnly.Tufts, m.Tufts) || !reflect.DeepEqual(buildingOnly.Trees, m.Trees) ||
+		!reflect.DeepEqual(buildingOnly.Bushes, m.Bushes) || !reflect.DeepEqual(buildingOnly.Rocks, m.Rocks) {
+		t.Fatal("adding a farm changed natural props")
 	}
 
 	// Farm paints wheat into albedo and generates deterministic wheat stalks.
@@ -243,7 +330,9 @@ func TestGenerateWithStructures(t *testing.T) {
 	}
 	prev := GeneratePreview(p)
 	if len(prev.Structures) != len(m.Structures) || prev.Stats.Buildings != m.Stats.Buildings ||
-		prev.Stats.Fields != m.Stats.Fields {
+		prev.Stats.Fields != m.Stats.Fields || prev.Stats.Trees != m.Stats.Trees ||
+		prev.Stats.Bushes != m.Stats.Bushes || prev.Stats.Rocks != m.Stats.Rocks ||
+		prev.Stats.Tufts != m.Stats.Tufts {
 		t.Fatalf("preview structure layers diverge: prev=%+v full=%+v", prev.Stats, m.Stats)
 	}
 	if prev.AlbedoResolution() != PreviewAlbedoSize {
@@ -269,8 +358,16 @@ func TestPlaceCottageIncremental(t *testing.T) {
 	beforeKey := m.StructureKey(StructureCottage)
 	site := findCottageSite(t, base)
 	st, dirty, ok := m.PlaceStructure(site)
-	if !ok || len(dirty) != 0 || len(findStructures(m, StructureCottage)) != 1 || m.Stats.Buildings != 1 {
+	if !ok || len(dirty) == 0 || len(findStructures(m, StructureCottage)) != 1 || m.Stats.Buildings != 1 {
 		t.Fatalf("PlaceStructure(cottage) failed: ok=%v dirty=%v buildings=%d", ok, len(dirty), m.Stats.Buildings)
+	}
+	m.Params.Sites = (&Sites{}).WithStructure(site)
+	if !sameTerrainAndWater(base, m) {
+		t.Fatal("incremental cottage changed terrain or water layers")
+	}
+	assertYardCleaned(t, base, m, &st)
+	if fresh := Generate(m.Params); digestMap(m) != digestMap(fresh) {
+		t.Fatal("incremental clean-yard placement differs from fresh Generate")
 	}
 	if len(st.Cells) != len(site.Cells) || st.Width != 6 || st.Depth != 4.5 {
 		t.Fatalf("resolved cottage = cells:%d bbox:%vx%v", len(st.Cells), st.Width, st.Depth)
@@ -290,8 +387,8 @@ func TestPlaceCottageIncremental(t *testing.T) {
 	if m.StructureKey(StructureFarm) != base.StructureKey(StructureFarm) {
 		t.Fatal("adding a cottage must not change farm key")
 	}
-	if digestMap(m) != digestMap(base) {
-		t.Fatal("incremental cottage placement changed generated map layers")
+	if digestMap(m) == digestMap(base) {
+		t.Fatal("incremental cottage placement did not change yard props or albedo")
 	}
 	if _, _, ok := m.PlaceStructure(site); ok {
 		t.Fatal("overlapping cottage was accepted")
@@ -312,6 +409,90 @@ func TestPlaceCottageIncremental(t *testing.T) {
 		if base.CanPlaceStructure(disc) {
 			t.Fatal("disconnected cottage cells were accepted")
 		}
+	}
+}
+
+// Inject one marker of every natural prop class both inside and outside a
+// resolved cottage yard, then verify incremental placement clears only the
+// inside markers and every pre-existing inside prop while preserving all
+// outside props in order.
+func TestYardClearsNaturalPropsInsideOnly(t *testing.T) {
+	base := Generate(DefaultParams())
+	site := findCottageSite(t, base)
+	m := Generate(DefaultParams())
+	probe := m.resolveStructure(site)
+	inside := false
+	var ix, iz float32
+	for _, c := range site.Cells {
+		x, z := BuildingCellCenter(c)
+		if pointInPoly(x, z, probe.Poly) {
+			ix, iz, inside = x, z, true
+			break
+		}
+	}
+	if !inside {
+		t.Fatal("no cell centre inside resolved cottage yard")
+	}
+	ox, oz := ix+24, iz+18
+	if pointInPoly(ox, oz, probe.Poly) {
+		ox += 8
+	}
+	if abs32(ox) > WorldHalf-2 || abs32(oz) > WorldHalf-2 {
+		ox, oz = ix-24, iz-18
+	}
+	if pointInPoly(ox, oz, probe.Poly) {
+		t.Fatal("failed to place outside marker clear of yard")
+	}
+	insidePos := func(dx, dz float32) Vec3 { return Vec3{X: ix + dx, Y: m.HeightAt(ix+dx, iz+dz), Z: iz + dz} }
+	outsidePos := Vec3{X: ox, Y: m.HeightAt(ox, oz), Z: oz}
+	m.Trees = append(m.Trees,
+		Tree{Pos: insidePos(0, 0), Scale: 9.1, RotY: 0.4, Kind: TreeBroadleaf, Color: [3]float32{1, 0, 0}},
+		Tree{Pos: outsidePos, Scale: 9.2, RotY: 0.5, Kind: TreeConifer, Color: [3]float32{0, 1, 0}},
+	)
+	m.Bushes = append(m.Bushes, Bush{Pos: insidePos(0.15, 0.12), Scale: 9.3, RotY: 0.6, Color: [3]float32{1, 0, 0}}, Bush{Pos: outsidePos, Scale: 9.4, RotY: 0.7, Color: [3]float32{0, 1, 0}})
+	m.Rocks = append(m.Rocks, Rock{Pos: insidePos(-0.18, 0.10), Scale: 9.5, RotY: 0.8, Variant: 1, Color: [3]float32{1, 0, 0}}, Rock{Pos: outsidePos, Scale: 9.6, RotY: 0.9, Variant: 2, Color: [3]float32{0, 1, 0}})
+	for k := range 3 {
+		m.Tufts = append(m.Tufts,
+			Tuft{Pos: insidePos(0.10-float32(k)*0.08, -0.08+float32(k)*0.06), Scale: 9.7, RotY: 1.0 + float32(k)*0.1, Kind: uint8(k), Color: [3]float32{1, 0, 0}},
+			Tuft{Pos: outsidePos, Scale: 9.8, RotY: 1.4 + float32(k)*0.1, Kind: uint8(k), Color: [3]float32{0, 1, 0}},
+		)
+	}
+	beforeTrees := append([]Tree(nil), m.Trees...)
+	beforeBushes := append([]Bush(nil), m.Bushes...)
+	beforeRocks := append([]Rock(nil), m.Rocks...)
+	beforeTufts := append([]Tuft(nil), m.Tufts...)
+	before := &Map{Trees: beforeTrees, Bushes: beforeBushes, Rocks: beforeRocks, Tufts: beforeTufts}
+	st, dirty, ok := m.PlaceStructure(site)
+	if !ok || len(dirty) == 0 {
+		t.Fatalf("yard placement failed: ok=%v dirty=%v", ok, len(dirty))
+	}
+	assertYardCleaned(t, before, m, &st)
+	if len(m.Trees) != len(beforeTrees)-1 || len(m.Bushes) != len(beforeBushes)-1 ||
+		len(m.Rocks) != len(beforeRocks)-1 || len(m.Tufts) > len(beforeTufts)-3 {
+		t.Fatalf("unexpected removals: trees %d->%d bushes %d->%d rocks %d->%d tufts %d->%d",
+			len(beforeTrees), len(m.Trees), len(beforeBushes), len(m.Bushes), len(beforeRocks), len(m.Rocks), len(beforeTufts), len(m.Tufts))
+	}
+	if m.Trees[len(m.Trees)-1].Kind != TreeConifer || m.Trees[len(m.Trees)-1].Pos != outsidePos {
+		t.Fatalf("outside tree marker was not preserved: %+v", m.Trees[len(m.Trees)-1])
+	}
+	outsideMarkers := 0
+	for _, b := range m.Bushes {
+		if b.Pos == outsidePos {
+			outsideMarkers++
+		}
+	}
+	for _, r := range m.Rocks {
+		if r.Pos == outsidePos {
+			outsideMarkers++
+		}
+	}
+	for _, tf := range m.Tufts {
+		if tf.Pos == outsidePos {
+			outsideMarkers++
+		}
+	}
+	if outsideMarkers != 5 {
+		t.Fatalf("outside injected markers preserved = %d, want 5", outsideMarkers)
 	}
 }
 

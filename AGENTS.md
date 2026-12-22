@@ -24,7 +24,7 @@ docs/               PLAN.md, refs/ (mood-board images, never shipped), screensho
 
 Rules:
 
-- `internal/mapgen` stays deterministic and pure: the same normalized `Params` produces identical heights, props, textures and player sites. Do not import NSGo there. Player placement snapshots live in `Params.Sites *Sites` (immutable, pointer-comparable); cottages (`StructureCottage`) and farms (`StructureFarm`) share the unified `StructureSite/Structure` model and `Map.PlaceStructure` incremental overlay path; they never enter `GeometryKey`, never regenerate the map, and never reshuffle or clear natural props. Keep that split if you add more structure kinds.
+- `internal/mapgen` stays deterministic and pure: the same normalized `Params` produces identical heights, props, textures and player sites. Do not import NSGo there. Player placement snapshots live in `Params.Sites *Sites` (immutable, pointer-comparable); cottages (`StructureCottage`) and farms (`StructureFarm`) share the unified `StructureSite/Structure` model and `Map.PlaceStructure` incremental overlay path; they never enter `GeometryKey` and never regenerate the map. A placed cottage yard clears natural trees, bushes, rocks and ground cover inside its fence while keeping ground colours and all props outside unchanged; a farm never clears natural props. Keep that split if you add more structure kinds.
 - `internal/render` reads `*mapgen.Map` and `internal/assets`; it never reaches into `internal/app`.
 - `internal/ui` widgets take callbacks/values; they do not import app state or mapgen.
 - `internal/app` is the only package that touches NSGo lifecycle, settings, storage and input device plumbing.

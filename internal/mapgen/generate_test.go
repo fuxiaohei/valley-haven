@@ -335,6 +335,26 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 	if p4.GeometryKey() == p1.GeometryKey() || p4.SurfaceKey() == p1.SurfaceKey() || p4.PropKey() == p1.PropKey() {
 		t.Fatal("valley relief does not invalidate geometry/surface/prop keys")
 	}
+
+	// Cottage yards change natural props inside their fence, so adding sites
+	// must invalidate prop caching and regenerate clean yards at full quality.
+	bSite := findCottageSite(t, base)
+	pSite := p1
+	pSite.Sites = (&Sites{}).WithStructure(bSite)
+	withYard := Generate(pSite)
+	if pSite.PropKey() == p1.PropKey() {
+		t.Fatal("cottage yard site did not change PropKey")
+	}
+	fromBase, ok := GenerateFromBase(base, pSite, DetailFull, nil)
+	if !ok || digestMap(fromBase) != digestMap(withYard) {
+		t.Fatal("adding a cottage site via GenerateFromBase differs from fresh Generate")
+	}
+	pSiteDensity := pSite
+	pSiteDensity.ForestDensity = 1.45
+	densityFast, ok := GenerateFromBase(withYard, pSiteDensity, DetailFull, nil)
+	if !ok || digestMap(densityFast) != digestMap(Generate(pSiteDensity)) {
+		t.Fatal("forest-density fast path with a cottage yard differs from fresh Generate")
+	}
 }
 
 func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
