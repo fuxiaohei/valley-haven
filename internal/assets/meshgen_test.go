@@ -8,6 +8,38 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
+// The layout tests reserve an oriented rectangle, not just the foundations.
+// Include all straw tips, the lean-to, doorstep and ridge pole in that budget.
+func TestCottageEnvelope(t *testing.T) {
+	for seed := range 24 {
+		right := mapgen.Vec2{X: 0.6, Z: -0.8}
+		width := float32(2.4) + float32(seed)*0.1
+		h := mapgen.Cottage{Pos: mapgen.Vec3{X: -41, Y: 2, Z: 63}, Right: right, Width: width, Depth: 0.59 * width, Seed: uint64(seed)}
+		var mesh PropMesh
+		AppendYard(&mesh, &mapgen.Structure{Huts: []mapgen.Cottage{h}}, nil)
+		straw := 0
+		for _, v := range mesh.Vertices {
+			dx, dz := v.Pos.X-h.Pos.X, v.Pos.Z-h.Pos.Z
+			x, z := dx*right.X+dz*right.Z, dz*right.X-dx*right.Z
+			if abs32(x) > h.Width/2+1e-5 || abs32(z) > h.Depth/2+1e-5 {
+				t.Fatalf("seed %d: vertex (%g,%g) outside %g × %g", seed, x, z, h.Width, h.Depth)
+			}
+			if abs32(v.Normal.Dot(v.Normal)-1) > 1e-4 || v.Color.W < 0 || v.Color.W > 1 {
+				t.Fatalf("seed %d: invalid normal or material coordinate: %+v", seed, v)
+			}
+			if v.Color.W > 0 {
+				straw++
+			}
+		}
+		if straw == 0 || straw == len(mesh.Vertices) {
+			t.Fatalf("seed %d: missing thatch or frame", seed)
+		}
+		if seed == 0 {
+			t.Logf("cottage: %d vertices, %d triangles", len(mesh.Vertices), len(mesh.Indices)/3)
+		}
+	}
+}
+
 func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
 	groups := map[string]func() []*PropMesh{
 		"broadleaf": BroadleafVariants,

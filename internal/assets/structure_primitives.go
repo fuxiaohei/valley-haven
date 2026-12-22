@@ -3,8 +3,8 @@ package assets
 import "github.com/nsgo-dev/nsgo-game/pkg/math3d"
 
 // structureBuilder accumulates flat-shaded, vertex-colored world/local
-// geometry for player-placed structures. Vertex alpha stays 0 so structures
-// keep their baked colors and never inherit leaf highlights or wind.
+// geometry for player-placed structures. Vertex alpha defaults to zero;
+// the yard shader uses nonzero values only for combed thatch.
 type structureBuilder struct {
 	m *PropMesh
 }
@@ -44,14 +44,6 @@ func (b *structureBuilder) quadHint(p0, p1, p2, p3 math3d.Vec3, hint math3d.Vec3
 		n = n.Neg()
 	}
 	b.quadRaw(p0, p1, p2, p3, n, c)
-}
-
-func (b *structureBuilder) triHint(p0, p1, p2, hint math3d.Vec3, c math3d.Vec3) {
-	n := faceNormal(p0, p1, p2)
-	if n.Dot(hint) < 0 {
-		n = n.Neg()
-	}
-	b.triRaw(p0, p1, p2, n, c)
 }
 
 // box adds an axis-aligned box with a slight baked face shading difference so

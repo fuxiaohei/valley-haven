@@ -369,6 +369,7 @@ struct PropOut {
 	@location(3) leaf: f32,
 	@location(4) local: vec3<f32>,
 	@location(5) stone: f32,
+	@location(6) straw_u: f32,
 }
 
 @vertex
@@ -383,9 +384,11 @@ fn vs_main(in: PropIn) -> PropOut {
 	out.world_pos = world.xyz;
 	out.clip = camera.view_proj * world;
 	out.normal = (model * vec4<f32>(in.normal, 0.0)).xyz;
-	// in.color.rgb is baked linear vertex color; alpha weights how much the
-	// per-instance color tints it.
-	out.color = in.color.rgb * mix(vec3<f32>(1.0), in.inst_color.rgb, in.color.a);
+	// Yards have baked colors: use the spare tint channel for the coordinate
+	// along each roof's ridge, preserved across world-space mesh batching.
+	out.straw_u = select(-1.0, in.color.a, in.custom.w > 0.5);
+	let tint = (1.0 - in.custom.w) * in.color.a;
+	out.color = in.color.rgb * mix(vec3<f32>(1.0), in.inst_color.rgb, tint);
 	out.leaf = in.color.a * in.custom.x;
 	out.local = in.pos;
 	out.stone = in.custom.z;
@@ -397,6 +400,22 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let n = normalize(in.normal);
 	let season = scene.fade.y;
 	var lit = stylized_light(in.color, n, 0.22, 0.03);
+	let grainFootprint = fwidth(in.straw_u) * 4.0;
+	if (in.straw_u > 0.0) {
+		let u = 4.0 * in.straw_u;
+		let h = in.world_pos.y;
+		let clump = value_noise2(vec2<f32>(u*9.0, h*2.8));
+		let fibre = value_noise2(vec2<f32>(u*95.0+clump*2.4, h*8.0));
+		let fade = 1.0-smoothstep(0.008,0.03,grainFootprint);
+		lit *= 0.89+0.22*clump+0.61*(fibre-0.5)*fade;
+	} else if (in.straw_u == 0.0) {
+		// Grain on upright timbers, with coarser mottling on the masonry.
+		let p = in.world_pos;
+		let knots = value_noise2(p.xz*4.0+vec2<f32>(p.y*3.5, p.y*2.6));
+		let grain = value_noise2(p.xz*36.0+vec2<f32>(knots, p.y*2.1));
+		let timber = smoothstep(0.05,0.18,in.color.r-in.color.b);
+		lit *= 0.91+0.2*knots+0.28*timber*(grain-0.5);
+	}
 	if (in.leaf > 0.5) {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use
 		// local coordinates so they stay attached when instances rotate.

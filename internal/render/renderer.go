@@ -919,7 +919,7 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 	clearBuildingResources(res)
 	mesh := &assets.PropMesh{}
 	white := assets.LinearInstanceColor([3]float32{1, 1, 1})
-	structureMaterial := math3d.Vec4{Z: 1}
+	structureMaterial := math3d.Vec4{Z: 1, W: 1} // snow receiver, yard with thatch coordinates
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
 	for i := range m.Structures {
@@ -931,7 +931,7 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		for _, h := range b.Huts {
 			pos := math3d.Vec3{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z}
 			shadowTransforms = append(shadowTransforms, math3d.TRS(pos, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1}))
-			shadowCustom = append(shadowCustom, math3d.Vec4{X: h.Width * 0.57, Y: h.Depth * 0.57, Z: 0.36, W: h.Width * 0.46})
+			shadowCustom = append(shadowCustom, math3d.Vec4{X: h.Width * 0.61, Y: h.Depth * 0.81, Z: 0.44, W: h.Width * 0.56})
 		}
 	}
 	var firstErr error

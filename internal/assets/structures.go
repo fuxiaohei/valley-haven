@@ -1,10 +1,20 @@
 package assets
 
 import (
-	"math"
-
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+
 	"valleyhaven/internal/mapgen"
+)
+
+// The entire cottage including its lean-to, steps and ridge pole must fit
+// the 4 × 2.36 envelope checked by mapgen. Offset the frame to leave the
+// positive-X end of that envelope for the covered work area.
+const (
+	wallX       = float32(1.35)
+	wallZ       = float32(0.80)
+	sill        = float32(0.28)
+	plate       = float32(1.54)
+	frameOffset = float32(-0.12)
 )
 
 // AppendYard emits world-space geometry. Each cottage has a level foundation
@@ -16,9 +26,9 @@ func AppendYard(mesh *PropMesh, st *mapgen.Structure, heightAt func(float32, flo
 		poly[i] = [2]float32{p.X, p.Z}
 	}
 	b.fence(poly, heightAt, st.Huts)
-	for i, h := range st.Huts {
+	for _, h := range st.Huts {
 		start := len(mesh.Vertices)
-		b.cottage(h.Seed, i == 0)
+		b.cottage(h.Seed)
 		scale := h.Width / 4
 		rotate := func(p math3d.Vec3) math3d.Vec3 {
 			return math3d.Vec3{X: p.X*h.Right.X - p.Z*h.Right.Z, Y: p.Y, Z: p.X*h.Right.Z + p.Z*h.Right.X}
@@ -26,215 +36,219 @@ func AppendYard(mesh *PropMesh, st *mapgen.Structure, heightAt func(float32, flo
 		pos := math3d.Vec3{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z}
 		for j := start; j < len(mesh.Vertices); j++ {
 			v := &mesh.Vertices[j]
+			v.Pos.X += frameOffset
 			v.Pos = pos.Add(rotate(v.Pos).Scale(scale))
 			v.Normal = rotate(v.Normal)
 		}
 	}
 }
 
-// One limewashed cottage, modelled in a four-metre roof envelope. Use broad
-// light walls and sparse dark openings so it stays legible at valley scale.
-func (b *structureBuilder) cottage(seed uint64, chimney bool) {
-	plaster, stone := HexLinear(0xfff5da), HexLinear(0x92897a)
-	oak, shadow := HexLinear(0x986039), HexLinear(0x513221)
-	b.box(-1.73, -0.86, -0.93, 1.73, 0.23, 0.93, stone)
-	b.box(-1.69, 0.21, -0.89, 1.69, 1.76, 0.89, plaster)
-	b.box(-1.73, 1.56, -0.94, 1.73, 1.73, 0.94, shadow)
-	// Recessed arch, separate timber planks, strap hinges and latch.
-	const doorX = float32(-0.57)
-	for j := 0; j < 9; j++ {
-		x := float32(j-4) * 0.095
-		top := 1.04 + float32(math.Sqrt(float64(0.44*0.44-x*x)))
-		b.box(doorX+x-0.05, 0.17, 0.89, doorX+x+0.05, top, 0.922, shadow)
-		if j > 0 && j < 8 {
-			b.box(doorX+x-0.045, 0.17, 0.92, doorX+x+0.045, top-0.10, 0.94, shadeLin(oak, 0.88+0.22*mapgenHash(uint64(j)+seed)))
-		}
-	}
-	for _, y := range []float32{0.4, 1.02} {
-		b.box(doorX-0.33, y, 0.94, doorX-0.03, y+0.055, 0.96, shadow)
-	}
-	b.box(doorX+0.18, 0.7, 0.94, doorX+0.26, 0.78, 0.99, HexLinear(0xf5be55))
-	b.box(doorX-0.54, -0.24, 0.92, doorX+0.54, 0.17, 1.22, HexLinear(0xbcb09a))
-	// Leaded casements and deep sills on the front, back and both end walls.
-	window := func(x, z, dx, dz float32) {
-		part := func(l, y, r, top, depth float32, col math3d.Vec3) {
-			b.box(x+l*dx, y, z+l*dz, x+r*dx+depth*dz, top, z+r*dz+depth*dx, col)
-		}
-		part(-0.30, 0.69, 0.30, 1.33, 0.045, shadow)
-		part(-0.235, 0.75, 0.235, 1.27, 0.06, HexLinear(0x506861))
-		part(-0.025, 0.73, 0.025, 1.30, 0.08, oak)
-		part(-0.25, 0.98, 0.25, 1.035, 0.08, oak)
-		part(-0.37, 0.65, 0.37, 0.73, 0.13, oak)
-	}
-	window(0.81, 0.89, 1, 0)
-	window(0, -0.89, -1, 0)
-	window(-1.69, 0, 0, -1)
-	window(1.69, 0, 0, 1)
-	b.thatch(seed)
-	if chimney {
-		b.box(0.79, 2.03, -0.45, 1.13, 3.09, -0.12, plaster)
-		b.box(0.74, 3.07, -0.5, 1.18, 3.18, -0.07, HexLinear(0xe6d8b8))
-		b.box(0.84, 3.18, -0.4, 1.08, 3.19, -0.17, shadow)
-	}
-}
-
-// Swept straw bundles share edges. The eave flares out and hangs unevenly;
-// a second thick rolled course caps the long ridge, including its hipped ends.
-func (b *structureBuilder) thatch(seed uint64) {
-	straw := shadeLin(HexLinear(0xc69551), 0.86+0.26*mapgenHash(seed))
-	up := math3d.Vec3Up()
-	for _, sign := range []float32{-1, 1} {
-		for _, end := range []bool{false, true} {
-			count := 46
-			if end {
-				count = 26
-			}
-			bundle := func(k int, t float32) math3d.Vec3 {
-				u := 2*float32(k)/float32(count) - 1
-				drop := 0.11 * mapgenHash(seed+uint64(k)*83) * (1 - u*u)
-				y := 2.69 - 1.09*t + 0.16*t*t - drop*t*t*t*t
-				w, d := 1.48+0.52*t, 1.18*t
-				if end {
-					return math3d.Vec3{X: sign * w, Y: y, Z: u * d}
-				}
-				return math3d.Vec3{X: u * w, Y: y, Z: sign * d}
-			}
-			for k := 0; k < count; k++ {
-				tone := 0.89 + 0.20*mapgenHash(seed+uint64(k)*59)
-				a, c := bundle(k, 0), bundle(k+1, 0)
-				for _, t := range []float32{0.52, 1} {
-					p, q := bundle(k, t), bundle(k+1, t)
-					col := shadeLin(straw, tone*(1.08-0.13*t))
-					if end && t < 1 {
-						b.triHint(a, q, p, up, col)
-					} else {
-						b.quadHint(a, c, q, p, up, col)
-					}
-					a, c = p, q
-				}
-				// Short broken highlights run down the straw instead of a uniform
-				// set of roof panels. Keep the strokes attached to each bundle.
-				for j := 0; j < 2; j++ {
-					r := mapgenHash(seed + uint64(k*13+j)*193)
-					t := 0.24 + 0.34*float32(j) + r*0.17
-					l := bundle(k, t)
-					edge := bundle(k+1, t).Sub(l)
-					start := l.Add(edge.Scale(0.36)).Add(up.Scale(0.015))
-					endPoint := bundle(k, t+0.19).Add(edge.Scale(0.5)).Add(up.Scale(0.012))
-					b.triRaw(start, start.Add(edge.Scale(0.29)), endPoint, up, shadeLin(straw, 0.65+0.82*r))
-				}
-				inset := math3d.Vec3{Y: -0.19, Z: -sign * 0.065}
-				if end {
-					inset.X, inset.Z = inset.Z, 0
-				}
-				b.quadHint(a, c, c.Add(inset), a.Add(inset), inset.Neg(), shadeLin(straw, tone*0.60))
-				inside := math3d.Vec3{Y: 1.57}
-				b.triHint(a.Add(inset), c.Add(inset), inside, up.Neg(), shadeLin(straw, 0.40))
-			}
-		}
-	}
-	// A soft continuous ridge with a slightly rippled straw fringe.
+func (b *structureBuilder) cottage(seed uint64) {
+	oak := HexLinear(0x995e36)
+	b.box(-wallX, -0.86, -wallZ, wallX, sill, wallZ, HexLinear(0x766451))
+	// Interior lining behind the plank joints. Leave a recessed vestibule
+	// rather than exposing the terrain and grass behind the open doorway.
+	inside := HexLinear(0x291b13)
+	b.box(-wallX+0.01, sill, -wallZ+0.01, wallX-0.01, plate, 0.605, inside)
 	for _, s := range []float32{-1, 1} {
-		var last [4]math3d.Vec3
-		for k := 0; k <= 32; k++ {
-			x := float32(k-16) * 0.093
-			ripple := 0.04 * mapgenHash(seed+uint64(k)*13)
-			ring := [4]math3d.Vec3{{X: x, Y: 2.80 + ripple*0.3}, {X: x, Y: 2.73, Z: s * 0.15}, {X: x, Y: 2.52 - ripple, Z: s * 0.32}, {X: x, Y: 2.37, Z: s * 0.29}}
-			if k > 0 {
-				for j, tone := range [...]float32{1.27, 1.12, 0.58} {
-					b.quadHint(last[j], ring[j], ring[j+1], last[j+1], math3d.Vec3{Y: 1, Z: s}, shadeLin(straw, tone*(0.94+3*ripple)))
+		b.box(0.325*s, sill, 0.50, (wallX-0.01)*s, plate, wallZ-0.01, inside)
+		x := s * wallX
+		for _, z := range []float32{-wallZ, wallZ} {
+			b.box(x-0.112, -0.14, z-0.112, x+0.112, sill, z+0.112, HexLinear(0xb8a994))
+			b.box(x-0.083, sill, z-0.083, x+0.083, plate, z+0.083, oak)
+		}
+		for _, end := range []bool{false, true} {
+			f := facade{b: b, origin: wallZ, half: wallX, sign: s, end: end}
+			if end {
+				f.origin, f.half = wallX, wallZ
+			}
+			f.footing(seed)
+			f.boards(seed)
+			f.box(-f.half-0.06, plate-0.055, f.half+0.06, plate+0.065, 0.085, oak)
+			seed += 781
+			switch {
+			case end:
+				f.gable(seed)
+				if s < 0 {
+					f.sideDoor(seed)
+				} else {
+					f.box(-0.74, 0.86, 0.74, 0.94, 0.046, oak)
+				}
+			case s > 0:
+				for _, u := range []float32{-0.86, 0.86} {
+					f.window(u)
+				}
+				b.entrance()
+			default:
+				f.box(-1.33, 0.82, 1.33, 0.90, 0.047, oak)
+				for _, u := range []float32{-0.44, 0.44} {
+					f.box(u-0.05, sill, u+0.05, plate, 0.068, oak)
 				}
 			}
-			if k == 0 || k == 32 {
-				tip := math3d.Vec3{X: x * 1.065, Y: 2.51}
-				for j := 0; j < 3; j++ {
-					b.triHint(ring[j], ring[j+1], tip, math3d.Vec3{X: x}, straw)
-				}
+		}
+	}
+	b.thatch(seed)
+	b.leanTo(seed)
+	b.doorstepProps(seed)
+}
+
+// u runs along the wall. depth is the protrusion from the board face.
+type facade struct {
+	b                  *structureBuilder
+	origin, half, sign float32
+	end                bool
+}
+
+func (f facade) point(u, y, depth float32) math3d.Vec3 {
+	p := math3d.Vec3{X: u, Y: y, Z: (f.origin + depth) * f.sign}
+	if f.end {
+		p.X, p.Z = p.Z, p.X
+	}
+	return p
+}
+
+func (f facade) box(u0, y0, u1, y1, depth float32, col math3d.Vec3) {
+	a, c := f.point(u0, y0, 0), f.point(u1, y1, depth)
+	f.b.box(a.X, a.Y, a.Z, c.X, c.Y, c.Z, col)
+}
+
+// Staggered courses with clipped corners and recessed mortar. Only the
+// outward faces and bevels are needed against the solid stone foundation.
+func (f facade) footing(seed uint64) {
+	n := int(f.half*4) + 1
+	stone := HexLinear(0xc3b39a)
+	normal := f.point(0, 0, 1).Sub(f.point(0, 0, 0))
+	for row := 0; row < 2; row++ {
+		step := 2 * f.half / float32(n)
+		y := float32(row) * sill / 2
+		for i := 0; i <= n; i++ {
+			v := mapgenHash(seed + uint64(i*139+row*13))
+			start := -f.half + (float32(i)-0.5*float32(row))*step
+			l, r := max(-f.half, start+0.004), min(f.half, start+step-0.004)
+			if r-l < 0.05 {
+				continue
 			}
-			last = ring
+			bottom := y + 0.003
+			if row == 0 {
+				bottom = -0.10
+			}
+			top, d := y+sill/2-0.004, 0.046+0.02*v
+			face := shadeLin(stone, 0.72+0.26*v)
+			corners := [4]math3d.Vec3{f.point(l, bottom, 0.012), f.point(r, bottom, 0.012), f.point(r, top, 0.012), f.point(l, top, 0.012)}
+			inset := [4]math3d.Vec3{f.point(l+0.016, bottom+0.012, d), f.point(r-0.016, bottom+0.012, d), f.point(r-0.016, top-0.014, d), f.point(l+0.016, top-0.014, d)}
+			f.b.quadRaw(inset[0], inset[1], inset[2], inset[3], normal, face)
+			for j := range corners {
+				k := (j + 1) % 4
+				f.b.quadHint(corners[j], corners[k], inset[k], inset[j], normal, face)
+			}
 		}
 	}
 }
 
-// FenceMesh is the closed version used by fields. Yards omit one span in
-// front of the principal cottage as a pedestrian entrance.
-func FenceMesh(poly [][2]float32, heightAt func(float32, float32) float32) *PropMesh {
-	b := structureBuilder{&PropMesh{}}
-	b.fence(poly, heightAt, nil)
-	return b.m
-}
-
-func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float32) float32, huts []mapgen.Cottage) {
-	if len(poly) < 3 || heightAt == nil {
-		return
+// Planks span only the wall, not the entrance. Colour falls off under the
+// eaves. The thin darker board edges are actual joints, not a wall texture.
+func (f facade) boards(seed uint64) {
+	front := !f.end && f.sign > 0
+	n := 16
+	if f.end {
+		n = 10
 	}
-	// Walk by arc length rather than putting a post on each spline sample.
-	dist := make([]float32, len(poly)+1)
-	for i, a := range poly {
-		c := poly[(i+1)%len(poly)]
-		dist[i+1] = dist[i] + float32(math.Hypot(float64(c[0]-a[0]), float64(c[1]-a[1])))
-	}
-	total := dist[len(poly)]
-	if total < 0.5 {
-		return
-	}
-	n := max(6, int(math.Round(float64(total/1.24))))
-	nodes := make([]math3d.Vec3, n)
-	midpoints := make([]math3d.Vec3, n)
-	edge := 0
-	for i := range 2 * n {
-		s := total * float32(i) / float32(2*n)
-		for edge+1 < len(poly) && dist[edge+1] <= s {
-			edge++
-		}
-		a, c := poly[edge], poly[(edge+1)%len(poly)]
-		t := (s - dist[edge]) / max(1e-6, dist[edge+1]-dist[edge])
-		x, z := a[0]+t*(c[0]-a[0]), a[1]+t*(c[1]-a[1])
-		p := math3d.Vec3{X: x, Y: heightAt(x, z), Z: z}
-		if i%2 == 0 {
-			nodes[i/2] = p
-		} else {
-			midpoints[i/2] = p
-		}
-	}
-	gate := -1
-	if len(huts) > 0 {
-		h := huts[0]
-		best := float32(math.MaxFloat32)
-		for i, a := range nodes {
-			p := a.Add(nodes[(i+1)%n]).Scale(0.5)
-			x, z := p.X-h.Pos.X, p.Z-h.Pos.Z
-			side := x*h.Right.X + z*h.Right.Z + h.Width*0.14
-			front := z*h.Right.X - x*h.Right.Z
-			if score := front + 4*abs32(side); front > h.Depth/2 && score < best {
-				best, gate = score, i
-			}
-		}
-	}
-	wood := HexLinear(0x985635)
-	for i, p := range nodes {
-		tint := mapgenHash(uint64(i)*97 + 81)
-		w, top := float32(0.057), p.Y+0.71+0.07*tint
-		if i == gate || (i+n-1)%n == gate {
-			w = 0.08
-			top += 0.09
-		}
-		b.box(p.X-w, p.Y-0.28, p.Z-w, p.X+w, top, p.Z+w, shadeLin(wood, 0.82+0.28*tint))
-		b.box(p.X-w, top, p.Z-w, p.X+w, top+0.042, p.Z+w, HexLinear(0xdfb675))
-		if i == gate {
+	step := 2 * f.half / float32(n)
+	normal := f.point(0, 0, 1).Sub(f.point(0, 0, 0))
+	for i := 0; i < n; i++ {
+		if front && i >= 6 && i < 10 {
 			continue
 		}
-		q, mid := nodes[(i+1)%n], midpoints[i]
-		bend := mid.Sub(p.Add(q).Scale(0.5))
-		col := shadeLin(wood, 0.89+0.21*tint)
-		for _, y := range []float32{0.29, 0.57} {
-			lift := math3d.Vec3{Y: y}
-			if bend.Dot(bend) > 0.035*0.035 {
-				b.beam(p.Add(lift), mid.Add(lift), 0.067, 0.092, col)
-				b.beam(mid.Add(lift), q.Add(lift), 0.067, 0.092, col)
-			} else {
-				b.beam(p.Add(lift), q.Add(lift), 0.067, 0.092, col)
-			}
+		l := -f.half + float32(i)*step
+		v := mapgenHash(seed + uint64(i)*59)
+		col := shadeLin(HexLinear(0xd39960), 0.68+0.45*v)
+		if f.end {
+			col = shadeLin(col, 0.81)
 		}
+		// The recessed lining closes the joints, so skip buried box faces.
+		r, d := l+step-0.009, 0.013+v*0.011
+		first := len(f.b.m.Vertices)
+		f.b.quadRaw(f.point(l, plate, d), f.point(r, plate, d), f.point(r, sill, d), f.point(l, sill, d), normal, col)
+		for j := first; j < first+2; j++ {
+			p := &f.b.m.Vertices[j].Color
+			p.X *= 0.61
+			p.Y *= 0.54
+			p.Z *= 0.48
+		}
+	}
+	if front {
+		f.box(-0.42, 1.27, 0.42, plate, 0.035, HexLinear(0x63391f))
+		for _, s := range []float32{-1, 1} {
+			f.box(0.34*s, sill, 1.33*s, sill+0.065, 0.04, HexLinear(0x935830))
+		}
+	} else {
+		f.box(-f.half, sill, f.half, sill+0.074, 0.042, HexLinear(0x935830))
+	}
+}
+
+func (f facade) gable(seed uint64) {
+	n := math3d.Vec3{X: f.sign}
+	timber := HexLinear(0x83502f)
+	peak := func(z float32) float32 { return 2.69 - 1.02*abs32(z) }
+	for i := 0; i < 12; i++ {
+		l, r := float32(i-6)*0.14, float32(i-5)*0.14
+		tone := 0.65 + 0.34*mapgenHash(seed+uint64(i)*23)
+		f.b.quadRaw(f.point(l, plate, 0), f.point(r, plate, 0), f.point(r, peak(r), 0), f.point(l, peak(l), 0), n, shadeLin(timber, tone))
+	}
+	f.box(-0.62, 1.91, 0.62, 1.99, 0.063, timber)
+	for _, s := range []float32{-1, 1} {
+		f.b.beam(f.point(0, 2.58, 0.042), f.point(0.87*s, 1.64, 0.042), 0.11, 0.11, timber)
+	}
+}
+
+func (f facade) window(u float32) {
+	wood := HexLinear(0x985e35)
+	f.box(u-0.248, 0.71, u+0.248, 1.17, 0.04, HexLinear(0x281910))
+	for _, x := range []float32{u - 0.25, u + 0.25} {
+		f.box(x-0.028, 0.69, x+0.028, 1.19, 0.08, wood)
+	}
+	for _, x := range []float32{u - 0.074, u + 0.074} {
+		f.box(x-0.013, 0.71, x+0.013, 1.17, 0.074, wood)
+	}
+	f.box(u-0.31, 0.66, u+0.31, 0.73, 0.12, wood)
+	f.box(u-0.30, 1.15, u+0.30, 1.21, 0.095, wood)
+}
+
+func (f facade) sideDoor(seed uint64) {
+	wood := HexLinear(0x875431)
+	f.box(-0.39, sill, 0.39, 1.32, 0.033, HexLinear(0x41291e))
+	for i := 0; i < 6; i++ {
+		x := float32(i-3) * 0.11
+		f.box(x, sill, x+0.102, 1.28, 0.046, shadeLin(wood, 0.65+0.27*mapgenHash(seed+uint64(i))))
+	}
+	for _, x := range []float32{-0.37, 0.37} {
+		f.box(x-0.042, sill, x+0.042, 1.33, 0.083, wood)
+	}
+	f.box(-0.44, 1.28, 0.44, 1.35, 0.1, wood)
+	f.box(-0.26, 0.74, -0.21, 0.8, 0.086, HexLinear(0x382517))
+	f.box(-0.45, -0.09, 0.45, 0.18, 0.17, HexLinear(0xb7a68d))
+	f.box(-0.47, -0.1, 0.47, 0.094, 0.30, HexLinear(0xa18e76))
+}
+
+func (b *structureBuilder) entrance() {
+	wood := HexLinear(0x89532c)
+	for _, s := range []float32{-1, 1} {
+		x := 0.36 * s
+		b.box(x-0.055, sill, 0.65, x+0.055, 1.35, 0.914, wood)
+	}
+	b.box(-0.45, 1.26, 0.77, 0.45, 1.37, 0.943, wood)
+	// Actual opening: dark room, floorboards and a recessed door leaf.
+	b.box(-0.33, sill, 0.51, -0.285, 1.24, 0.72, HexLinear(0x492818))
+	b.box(-0.34, sill, 0.60, 0.34, 0.35, 0.84, HexLinear(0x332014))
+	for i := 0; i < 5; i++ {
+		x := float32(i)*0.126 - 0.315
+		b.box(x, 0.349, 0.60, x+0.12, 0.36, 0.82, shadeLin(wood, 0.40+0.06*float32(i%2)))
+	}
+	b.box(-0.32, 0.24, 0.82, 0.32, 0.348, 0.863, wood)
+	b.box(-0.42, -0.12, 0.80, 0.42, 0.245, 0.947, HexLinear(0xc6b295))
+	b.box(-0.45, -0.12, 0.94, 0.45, 0.15, 1.062, HexLinear(0xbda989))
+	for j := 0; j < 2; j++ {
+		z := 1.062 + 0.059*float32(j)
+		b.box(-0.46, -0.12, z, 0.46, 0.061, z+0.055, HexLinear(0xc28c4d))
 	}
 }
