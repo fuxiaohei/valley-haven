@@ -12,6 +12,7 @@ strings:
   label.valleySize: 山谷开阔度
   label.mountainHeight: 山体高度
   label.waterLevel: 湖泊水位
+  label.valleyRelief: 地形起伏
   label.forestDensity: 森林密度
   label.season: 季节
   button.random: 随机山谷

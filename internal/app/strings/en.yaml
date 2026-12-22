@@ -12,6 +12,7 @@ strings:
   label.valleySize: Valley Width
   label.mountainHeight: Mountain Height
   label.waterLevel: Lake Level
+  label.valleyRelief: Valley Relief
   label.forestDensity: Forest Density
   label.season: Season
   button.random: New Valley

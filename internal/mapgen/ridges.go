@@ -37,6 +37,28 @@ func (m *Map) buildPasses(streamDir Vec2) {
 	}
 }
 
+// valleyLandform returns a small interior hill/mesa height. ValleyRelief acts
+// as a coverage multiplier: higher values expose more knolls and tiered
+// little cliffs from the same noise field, but each one stays only a couple of
+// metres tall so the valley never grows a second mountain rim.
+func valleyLandform(u, v, relief float32, seed uint64) float32 {
+	field := fbm(u*8.5+7.3, v*8.5+2.9, seed^0x7a11, 3)
+	threshold := 0.71 - 0.14*relief
+	lower := smoothstep(threshold, threshold+0.028, field)
+	if lower <= 0 {
+		return 0
+	}
+	upper := smoothstep(threshold+0.058, threshold+0.086, field)
+	amp := 1.95 + 0.78*(fbm(u*2.1+1.1, v*2.1+4.4, seed^0x5c3, 2)-0.5)*2
+	if amp < 0.9 {
+		amp = 0.9
+	}
+	if amp > 2.85 {
+		amp = 2.85
+	}
+	return amp * (0.58*lower + 0.42*upper)
+}
+
 // Ridge width varies along the perimeter. Broad spurs reach into the valley,
 // while narrow ridges rise near the edge and fall slightly beyond their crest.
 func (m *Map) ridgeAt(u, v, floor float32) (height, rim float32) {

@@ -441,6 +441,7 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 					// Preserve relief in low meadows but keep them above the lake datum.
 					// Only the basin and the channel may cut through this dry floor.
 					floor = max(floor, waterY+0.20+0.24*(floor-0.55))
+					floor = max(floor, waterY+0.12)
 					h, rim := m.ridgeAt(u, v, floor)
 
 					dx, dz := u-lake.X, v-lake.Z
@@ -453,6 +454,15 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 						bed := waterY + clampRange((bank-1)*2.65, -1.35, 0.45)
 						h = lerp(bed, h, smoothstep(1, 1.22, bank))
 						m.Lake[i] = 1 - smoothstep(0.71, 1.10, bank)
+					}
+					// Interior knolls and tiered little hills/cliffs; density follows
+					// ValleyRelief while each landform stays modest in height. Keep them
+					// off the lake apron, mountain rim and map-edge passes.
+					if hill := valleyLandform(u, v, p.ValleyRelief, seed); hill > 0 {
+						shore := smoothstep(1.0, 1.22, bank)
+						interior := (1 - smoothstep(0.05, 0.36, rim)) *
+							(1 - smoothstep(0.38, 0.62, max(abs32(u), abs32(v))))
+						h += hill * shore * interior
 					}
 
 					m.Heights[i] = h

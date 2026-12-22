@@ -301,6 +301,11 @@ func newValleyApp(cfg Config) *valleyApp {
 			params.Season = n
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_RELIEF")); v != "" {
+		if f, err := strconv.ParseFloat(v, 32); err == nil && f > 0 {
+			params.ValleyRelief = float32(f)
+		}
+	}
 	a := &valleyApp{
 		cfg:                cfg,
 		cam:                render.NewCamera(),
@@ -824,7 +829,8 @@ func geometryKeyChanged(old, next mapgen.Params) bool {
 	return old.Seed != next.Seed ||
 		old.ValleySize != next.ValleySize ||
 		old.MountainHeight != next.MountainHeight ||
-		old.WaterLevel != next.WaterLevel
+		old.WaterLevel != next.WaterLevel ||
+		old.ValleyRelief != next.ValleyRelief
 }
 
 func (a *valleyApp) stepLoop(dt time.Duration) {

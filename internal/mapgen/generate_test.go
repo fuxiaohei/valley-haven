@@ -330,6 +330,11 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 	if p1.GeometryKey() != p2.GeometryKey() || p1.SurfaceKey() != p2.SurfaceKey() || p1.PropKey() == p2.PropKey() {
 		t.Fatal("parameter keys do not separate geometry/surface/props")
 	}
+	p4 := p1
+	p4.ValleyRelief = 2.4
+	if p4.GeometryKey() == p1.GeometryKey() || p4.SurfaceKey() == p1.SurfaceKey() || p4.PropKey() == p1.PropKey() {
+		t.Fatal("valley relief does not invalidate geometry/surface/prop keys")
+	}
 }
 
 func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
@@ -341,6 +346,7 @@ func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
 		{"water", func(p *Params) { p.WaterLevel = 0.56 }},
 		{"mountain", func(p *Params) { p.MountainHeight = 30 }},
 		{"valley", func(p *Params) { p.ValleySize = 1.06 }},
+		{"relief", func(p *Params) { p.ValleyRelief = 2.4 }},
 	} {
 		p := DefaultParams()
 		change.fn(&p)
@@ -463,5 +469,73 @@ func TestSpringAddsBlossomsAndMoreFlowers(t *testing.T) {
 	}
 	if blossoms < 50 {
 		t.Fatalf("spring has only %d blossom trees", blossoms)
+	}
+}
+
+func TestValleyReliefControlsInteriorHills(t *testing.T) {
+	lowP := DefaultParams()
+	lowP.Seed = 427
+	lowP.ValleyRelief = 0.2
+	highP := lowP
+	highP.ValleyRelief = 1.6
+	low, high := Generate(lowP), Generate(highP)
+	if digestMap(low) == digestMap(high) {
+		t.Fatal("changing valley relief did not change the generated map")
+	}
+	stats := func(m *Map) (hills, steep int, maxHeight float32) {
+		maxHeight = -1e9
+		for iz := 0; iz < gridCount; iz++ {
+			z := float32(iz)*cellSize - WorldHalf
+			if abs32(z) > 45 {
+				continue
+			}
+			for ix := 0; ix < gridCount; ix++ {
+				x := float32(ix)*cellSize - WorldHalf
+				if abs32(x) > 45 {
+					continue
+				}
+				i := gridIndex(ix, iz)
+				if m.Lake[i] > 0.05 || m.WaterSurface[i] > m.WaterY+0.05 {
+					continue
+				}
+				h := m.Heights[i]
+				if h > maxHeight {
+					maxHeight = h
+				}
+				if h > m.WaterY+1.8 {
+					hills++
+				}
+				if m.Slope[i] > 0.58 {
+					steep++
+				}
+			}
+		}
+		return hills, steep, maxHeight
+	}
+	lowHills, lowSteep, _ := stats(low)
+	highHills, highSteep, highMax := stats(high)
+	if highHills <= lowHills*2 {
+		t.Fatalf("valley relief did not add enough interior hills: low=%d high=%d cells", lowHills, highHills)
+	}
+	if highSteep <= lowSteep {
+		t.Fatalf("valley relief did not add any cliff-like slopes: low=%d high=%d", lowSteep, highSteep)
+	}
+	// Even at maximum relief every interior knoll stays a few metres tall,
+	// far below the surrounding mountain wall rather than forming a second rim.
+	if highMax > high.Params.MountainHeight*0.30 {
+		t.Fatalf("maximum valley relief raised an interior hill to %.2f m, too close to %.2f m mountains", highMax, high.Params.MountainHeight)
+	}
+
+	var p Params
+	if p.Normalize().ValleyRelief != DefaultParams().ValleyRelief {
+		t.Fatal("zero valley relief did not normalize to default")
+	}
+	p.ValleyRelief = 0.01
+	if got := p.Normalize().ValleyRelief; got != 0.2 {
+		t.Fatalf("valley relief low clamp = %.2f, want 0.2", got)
+	}
+	p.ValleyRelief = 99
+	if got := p.Normalize().ValleyRelief; got != 1.6 {
+		t.Fatalf("valley relief high clamp = %.2f, want 1.6", got)
 	}
 }

@@ -123,7 +123,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 - **沙岸与草地遮罩**：`sand = 1 - smoothstep(0.64, 1.98, distance + 噪声)`，写入 albedo RGB 并令 `A = meadow*(1-rock)`。
 - **水体贴图**：`shore = 1 - smoothstep(0.25, 2.6, distance)` 写入 G 通道。
-- **植被避让**：树、灌木、岩石、地被按不同安全距离过滤，避免长在水里或贴岸穿模。阔叶树高约 7.4–9.2m、冠径约 4.5–5.6m，针叶树高约 9.8–11.2m，灌木与草丛/花丛成片分布；布点网格固定，`ForestDensity` 线性调节树/灌木数量（默认 0.50×，seed 427 约 1847 棵树）。
+- **植被避让**：树、灌木、岩石、地被按不同安全距离过滤，避免长在水里或贴岸穿模。阔叶树高约 7.4–9.2m、冠径约 4.5–5.6m，针叶树高约 9.8–11.2m，灌木与草丛/花丛成片分布；布点网格固定，`ForestDensity` 线性调节树/灌木数量（默认 0.50×，seed 427 约 2000 棵树）。
 - **岸边装饰**：`dressBanks()` 在岸距 0.65m 内生成碎石或高草，打破水线单调。
 
 ### 5.2 湖岸、溪流与浅滩
@@ -139,6 +139,13 @@ internal/render  ── WGSL 管线 ──────────────�
 - **灌木沿林缘成带**：`placeProps` 以 `Forest` 场的空间梯度识别林缘，林缘过渡带权重 0.85 + 林内厚丛 0.30，叠加 `thicket` 噪声成团，开阔草地只保留少量零星灌木（基础 4% × 密度）。
 - **树成林且有林窗**：阔叶树在抖动网格上采样，概率同时受森林掩码、水分、坡度、谷底开阔度、树线、`grove` 低频噪声和高度影响；`grove` 形成密林与空地的交替，低地草甸保持通透。针叶树按 `stand` 噪声和山脊权重混入阔叶林。
 - **岩石更克制**：高山脊概率从 0.16 降到 0.09，颜色压暗到 `0.63~0.84`，让浅色岩石不再像均匀撒点。
+
+### 5.4 谷内起伏：小山头、小山坡与阶地断崖
+
+- **不是整体抬高，而是控制低矮地形数量**：`Params.ValleyRelief`（滑杆「地形起伏」，`0.2..1.6`，默认 `1.0`）只调节谷底小丘/阶地的覆盖密度；原有低频缓坡地面项保持不变，所有起伏都限制在谷底内部，避开湖岸、河床、山麓与山口。
+- **两层阈值切出台地与短崖**：`ridges.go:valleyLandform` 用 `fbm(u*8.5, v*8.5)` 采样候选起伏场，`threshold = 0.71 - 0.14*relief`，低阈值露出更多小山头；`lower` 和 `upper` 两次 `smoothstep` 形成低台地与高台地两级阶地，噪声边缘宽度仅约 0.03，换算到高度网格上是 1–2 格宽的陡坎，albedo 的坡度岩层着色会把边缘画成浅灰岩带，台顶仍覆盖草地/树木。
+- **单座高度有限**：高度幅度由独立低频噪声取 `0.9–2.85m`，再乘两级阶地（`0.58*lower + 0.42*upper`），最高约为 2.9m 左右的小丘/断崖，远低于 `MountainHeight` 山体；坡度过滤会让树/灌木/草丛自然避开陡坎或只长在台顶与缓坡，布点仍完全确定。
+- **性能**：起伏局部化后 `GenerateFromBase` 的脏瓦片签名能复用未受影响的贴图瓦片（修改起伏实测可复用约 22/64 块瓦片），并已纳入 `GeometryKey` 与手绘站点清理规则（改变地形起伏会清空手绘建筑/农田）。
 
 ## 6. 贴图与 WGSL 着色
 
@@ -295,7 +302,7 @@ internal/render  ── WGSL 管线 ──────────────�
    - 主线程 `stepLoop` 每帧 `pumpGeneration` 应用已完成结果，更新 `mapData`、`mapRev`、`mapDuration` 与 HUD 信号；日志区分 `map preview ... (preview)` 与 `map regenerated ... (async)`。
 
 2.1 **分层复用（`mapgen.GenerateFromBase`）**
-   - `Params` 提供三个分层 key：`GeometryKey`（Seed/ValleySize/MountainHeight/WaterLevel，决定高度场、水面、岸距与山口）、`SurfaceKey`（GeometryKey+Season，决定 albedo/水体贴图）、`PropKey`（SurfaceKey+ForestDensity，决定树木/灌木/岩石/草簇/阴影布点）。
+   - `Params` 提供三个分层 key：`GeometryKey`（Seed/ValleySize/MountainHeight/WaterLevel/ValleyRelief，决定高度场、水面、岸距与山口）、`SurfaceKey`（GeometryKey+Season，决定 albedo/水体贴图）、`PropKey`（SurfaceKey+ForestDensity，决定树木/灌木/岩石/草簇/阴影布点）。
    - `GenerateFromBase(base, params, detail, cancelled)`：若 GeometryKey 与 Season 不变、仅 ForestDensity 变化，则浅拷贝 base 复用不可变的高度场/贴图/水体图，恢复 `base.propRNG` 快照只重跑 `placeProps` 与 `computeStats`；结果与全新 `Generate` 逐字节一致；requested detail 分辨率与 base 不同（例如预览基底要升级全量）或范围外的参数变化则回退完整 `generate`。实测仅改森林密度时全分辨率预览 `generate≈79ms`，松手全量请求因参数已匹配直接命中缓存 `generate≈0s`（相对完整 0.5–0.7s 降低约 85%）。
 
 3. **渲染层按 key 增量更新（`Renderer.updateMap`）**
@@ -307,9 +314,9 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ### 12.3 剩余瓶颈与验证
 
-- 对 ValleySize/MountainHeight/WaterLevel 这类真正改变地形的滑杆，全量 3072² 地表贴图仍是主要计算量（优化后整次生成约 0.33–0.35s，其中已缓存的平滑场采样、全分辨率 stroke/nFine 噪声、逐像素颜色混合仍受 CPU 核数限制；已放在后台，不阻塞拖拽）。交互时先用 1024² 预览（约 0.09–0.12s）流式刷新，松手全量瓦片在后台生成并逐块写入待提交 GPU 纹理，完成后只补 mip 1..N 并原子提升（测试日志 `albedo stream promoted: 3072px`、`map updated ... upload=17ms`）。若要继续压缩 CPU 生成，下一步可把 albedo 部分着色迁到 GPU。
+- 对 ValleySize/MountainHeight/WaterLevel/ValleyRelief 这类真正改变地形的滑杆，全量 3072² 地表贴图仍是主要计算量（优化后整次生成约 0.33–0.35s，其中已缓存的平滑场采样、全分辨率 stroke/nFine 噪声、逐像素颜色混合仍受 CPU 核数限制；已放在后台，不阻塞拖拽）。交互时先用 1024² 预览（约 0.09–0.12s）流式刷新，松手全量瓦片在后台生成并逐块写入待提交 GPU 纹理，完成后只补 mip 1..N 并原子提升（测试日志 `albedo stream promoted: 3072px`、`map updated ... upload=17ms`）。若要继续压缩 CPU 生成，下一步可把 albedo 部分着色迁到 GPU。
 - `mapgen`：`TestPreviewDetailKeepsMapLayoutWithSmallerTextures` 验证预览尺寸、与全量同高度/水面/布点数且确定性；`TestGenerateCancelableAbortsQuickly` 验证取消与未取消一致性；`TestGenerateFromBaseReusesLayersExactly` 验证森林密度快速路径复用 albedo 切片且结果与全新生成逐字节一致、地形参数变化回退完整生成。
-- `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调重建结果与最终/全新生成逐字节一致，并覆盖非整除分辨率回退；`render` `TestStreamedAlbedoPromotesToSamePixels` 使用软件 GPU 逐瓦片写入、提升后回读 mip0/mip1，验证与 CPU albedo 逐字节一致。临时流式/提交 albedo 纹理使用 `Retained:false`，避免 NSGo retained shadow 额外分配并拷贝整张 37MB 纹理。`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 44 项测试通过。
+- `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调重建结果与最终/全新生成逐字节一致，并覆盖非整除分辨率回退；`render` `TestStreamedAlbedoPromotesToSamePixels` 使用软件 GPU 逐瓦片写入、提升后回读 mip0/mip1，验证与 CPU albedo 逐字节一致。临时流式/提交 albedo 纹理使用 `Retained:false`，避免 NSGo retained shadow 额外分配并拷贝整张 37MB 纹理。`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 46 项测试通过。
 
 ## 13. 沙盒建筑与农田铺设
 
@@ -326,7 +333,7 @@ internal/render  ── WGSL 管线 ──────────────�
 - **草屋院子（`StructureCottage`）**：`NewStructureSite(kind, cells)` 归一化排序去重并采用 `kind.DefaultBoundary()`；`resolveStructure` 为所有结构生成统一的 `Structure`（含 `Boundary` 与 `Poly`）。`CellBuildable`/`canPlaceCottage` 校验：2–80 格、4 连通、地图边界内、每格 `cellDry`（中心+四角内缩高于水位 0.10 m）、不与已有草屋格子重叠。`Map.PlaceStructure` 仅 append `Structures` 并更新 `Stats.Buildings`；不调用 `Generate`、不重跑地形/布点/albedo/农田。
 - **农田（`StructureFarm`）**：复用同一 `StructureSite/Structure` 与 `StructurePolygonForCells`；`FarmPolygonForCells` 是默认平滑选项的便捷包装。两轮 Chaikin 切角 + `organicWave`（约 7.5cm + 3cm 低频法线扰动，相位由格子哈希确定）+ `rdpClosed(eps≈0.075m)` 得到支持非直角转弯的轻量有机多边形；同一 `Poly` 用于预览、albedo 裁剪、麦穗散布与围栏。`CellFarmable`/`canPlaceFarm` 校验 2–120 格、4 连通、地图内、每格干燥、不含树/灌木/岩石（以实例地面位置所在格判断）、不压草屋格、不与已有农田格重叠，且中心坡度 ≤ 1.25。初始地图不预生成自然田地或道路，`Map` 不再含 `Fields`/`Paths` 切片与 `generateFields`/`buildPaths`/`FieldAt`/`PathDistance`（`Stats.Fields` 仅统计农田结构数量）；`Map.PlaceStructure` 追加 `Structures`、更新 `Stats.Fields` 并把麦浪条纹直接绘入现有 `Map.Albedo` 的受影响像素，返回脏 albedo 瓦片列表。
 - **自然素材不重排**：布点天然不受结构叠加层影响；不再有 `placeSiteFarms` 向 `m.Tufts` 添加内容，农田麦穗由 `Map.FarmWheat(st)` 按需生成。完整 `renderAlbedo` 在 tile 渲染阶段只绘制 `Structures` 中的农田多边形（`fieldWheatColors(season)` 配方），tile 签名 `computeAlbedoTileSigs` 也混入农田多边形。因此放置农田/建筑不会改变任何自然素材的数量、位置或随机序列；季节切换重新生成时自然布点也保持一致（玩家农田所在格在放置时就不含树/灌木/岩石）。
-- 地形类参数（种子、山谷开阔度、山体高度、湖泊水位）变化仍清空 Sites；切换季节/森林密度保留手绘内容，其中季节切换的全量生成由 `applySites` 重建统一的 `Structures`（草屋 + 农田多边形并重画麦浪），森林密度快速路径复用自然地形/Albedo 并按 `p.Sites` 刷新 `Structures`。
+- 地形类参数（种子、山谷开阔度、山体高度、湖泊水位、地形起伏）变化仍清空 Sites；切换季节/森林密度保留手绘内容，其中季节切换的全量生成由 `applySites` 重建统一的 `Structures`（草屋 + 农田多边形并重画麦浪），森林密度快速路径复用自然地形/Albedo 并按 `p.Sites` 刷新 `Structures`。
 
 ### 13.3 渲染增量与网格
 
@@ -340,7 +347,7 @@ internal/render  ── WGSL 管线 ──────────────�
 - `mapgen`：`TestStructureGridAndFarmPolygon` 验证统一 StructureSite 归一化/去重/排序、数量上下限、草屋/农田不同 kind 与种子、平滑边界保持在原始格子范围内且确定性、包含中心、外围未涂格仍在外部并确实存在非直角斜边；验证 `Smooth:false` 轮廓严格只有轴对齐边、`NewStructureSiteWithBoundary` 保留开关与 `DefaultBoundary` 默认值；`TestGenerateWithStructures` 验证草屋/农田均不改变 GeometryKey、统一 Structure 解析（含草屋平滑 `Poly` 的非直角边）、初始地图 `Stats.Fields == 0`、结构叠加层不改动自然物数量和树坐标、麦浪改变 albedo、`FarmWheat` 在农田内生成、季节/预览一致；`TestPlaceCottageIncremental` 验证草屋只追加 Structure 叠加层、`StructureKey(StructureCottage)` 随边界选项区分且农田 key 不变、默认平滑与 `Smooth:false` 均可放置、拒绝重叠/不连通/水域格子；`TestPlaceFarmIncremental` 验证增量农田只追加 Structure 与瓦片、`StructureKey(StructureFarm)` 变化而草屋 key 不变、自然物数量与树坐标完全不变、拒绝重叠/树/水/草屋。
 - `assets`：`TestProceduralMeshesAreValidAndDeterministic` 覆盖 4×3 矩形、L 形 6 格、2 格长条院子的直角/平滑围栏与多小屋网格（`CottageMeshCells`/`CottageMeshCellsBoundary`）以及农田围栏网格确定性与合法性。
 - `app`：`TestPlaceBuildingAndFarm` 用真实鼠标输入分别涂选 6 格 L 形建筑和 11 格缺角农田：验证单格 hover 圆角覆盖、选区逐格增长、圆角叠加层 `place-overlay`、松开后 map 指针不变、`mapRev` 仅 +1、`genSeq` 不变且无延迟后台生成；建筑/农田统计更新，树木/灌木/岩石/草丛数量完全不变，农田麦浪改变 albedo、已放置农田/建筑格子变红被拒绝；Esc 退出、地形滑杆清空站点。`keyStep` 按住 32 ms 修复 60 Hz 下偶发漏键；`TestWindowedHUD` 保持工具栏宽度回归。
-- 截图验证：`VALLEYHAVEN_DEMO_SITES=1` 通过真实鼠标输入先增量放置缺口农田再增量放置 L 形草屋；`VALLEYHAVEN_DEMO_CAM=building|farm` 取近景；`VALLEYHAVEN_DEMO_HOVER=1|farm` 截取建筑/农田圆角涂选覆盖层；测试辅助环境变量 `VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch"` 与 `VALLEYHAVEN_PANEL=terrain` 用于复现近景/全景与塑造山谷面板截图。截图策略：`scripts/shots.sh` 默认将全部 20 种画面（初秋默认、全景、深秋、正午/日落/夜晚、初冬/深冬/冰湖、林缘/湖岸/山泉/山口/山脊/塑造山谷面板及建筑/农田预览与组合）渲染到 `.gitignore` 忽略的 `.shots/`；`docs/screenshots/` 仅保留 6 张精选主图（默认、全景、深秋、草屋、围栏麦田、手绘组合），只在意向性视觉/UI 更新时手动更新，避免重复提交二进制大文件。当前初始地图均不含自动生成的田地与道路。全集 44 项测试通过。
+- 截图验证：`VALLEYHAVEN_DEMO_SITES=1` 通过真实鼠标输入先增量放置缺口农田再增量放置 L 形草屋；`VALLEYHAVEN_DEMO_CAM=building|farm` 取近景；`VALLEYHAVEN_DEMO_HOVER=1|farm` 截取建筑/农田圆角涂选覆盖层；测试辅助环境变量 `VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch"` 与 `VALLEYHAVEN_PANEL=terrain` 用于复现近景/全景与塑造山谷面板截图。截图策略：`scripts/shots.sh` 默认将全部 20 种画面（初秋默认、全景、深秋、正午/日落/夜晚、初冬/深冬/冰湖、林缘/湖岸/山泉/山口/山脊/塑造山谷面板及建筑/农田预览与组合）渲染到 `.gitignore` 忽略的 `.shots/`；`docs/screenshots/` 仅保留 6 张精选主图（默认、全景、深秋、草屋、围栏麦田、手绘组合），只在意向性视觉/UI 更新时手动更新，避免重复提交二进制大文件。当前初始地图均不含自动生成的田地与道路。全集 46 项测试通过。
 
 ## 14. 相关文件索引
 

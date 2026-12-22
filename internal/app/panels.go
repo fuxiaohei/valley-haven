@@ -115,6 +115,7 @@ func (a *valleyApp) controlPanel() core.Node {
 		pair(slider("valley-size", "label.valleySize", 0.6, 1.3, func(p *mapgen.Params) *float32 { return &p.ValleySize }, func(v float32) string { return fmt.Sprintf("%.2f", v) }),
 			slider("mountain-height", "label.mountainHeight", 14, 44, func(p *mapgen.Params) *float32 { return &p.MountainHeight }, func(v float32) string { return fmt.Sprintf("%.0f m", v) })),
 		pair(slider("water-level", "label.waterLevel", 0, 1, func(p *mapgen.Params) *float32 { return &p.WaterLevel }, func(v float32) string { return fmt.Sprintf("%.0f%%", v*100) }),
-			slider("forest-density", "label.forestDensity", 0.2, 1.6, func(p *mapgen.Params) *float32 { return &p.ForestDensity }, func(v float32) string { return fmt.Sprintf("%.2fx", v) })),
+			slider("valley-relief", "label.valleyRelief", 0.2, 1.6, func(p *mapgen.Params) *float32 { return &p.ValleyRelief }, func(v float32) string { return fmt.Sprintf("%.2fx", v) })),
+		slider("forest-density", "label.forestDensity", 0.2, 1.6, func(p *mapgen.Params) *float32 { return &p.ForestDensity }, func(v float32) string { return fmt.Sprintf("%.2fx", v) }),
 		footer))
 }

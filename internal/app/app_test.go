@@ -317,6 +317,29 @@ func TestSeedFieldTypesAndApplies(t *testing.T) {
 	}
 }
 
+func TestValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(900, 700))
+	app.Press("id:edit-terrain")
+	app.Advance(16 * time.Millisecond)
+	before := a.params.ValleyRelief
+	a.params.Sites = &mapgen.Sites{}
+	rev := a.mapRev
+	app.DragAt("id:slider-track-valley-relief", core.Point{X: 30, Y: 12}, core.Point{X: 140, Y: 0})
+	app.Advance(64 * time.Millisecond)
+	if a.params.ValleyRelief <= before {
+		t.Fatalf("valley relief did not increase by dragging: %v -> %v", before, a.params.ValleyRelief)
+	}
+	if a.params.Sites != nil {
+		t.Fatal("valley relief change did not clear hand-placed sites")
+	}
+	waitForMapRev(t, app, a, rev)
+	if a.mapData.AlbedoResolution() != mapgen.AlbedoSize {
+		t.Fatalf("released relief slider left a %dpx preview texture instead of full quality", a.mapData.AlbedoResolution())
+	}
+}
+
 func TestSliderDragUpdatesParamAndRegenerates(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()

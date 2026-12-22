@@ -21,6 +21,7 @@ func (p Params) GeometryKey() uint64 {
 	h = keyFloat(h, p.ValleySize)
 	h = keyFloat(h, p.MountainHeight)
 	h = keyFloat(h, p.WaterLevel)
+	h = keyFloat(h, p.ValleyRelief)
 	return h
 }
 
@@ -69,8 +70,9 @@ const (
 type Params struct {
 	Seed           uint64  `json:"seed"`
 	ValleySize     float32 `json:"valleySize"`     // multiplier of the flat valley floor: 0.6..1.3
-	MountainHeight float32 `json:"mountainHeight"` // rim peak scale in meters: 12..36
+	MountainHeight float32 `json:"mountainHeight"` // rim peak scale in meters: 14..44
 	WaterLevel     float32 `json:"waterLevel"`     // slider 0..1 mapped to lake height
+	ValleyRelief   float32 `json:"valleyRelief"`   // interior hill/terrace coverage multiplier: 0.2..1.6
 	ForestDensity  float32 `json:"forestDensity"`  // 0.2..1.6
 	Season         int     `json:"season"`         // SeasonSpring / SeasonSummer / SeasonEarly / SeasonLate / SeasonEarlyWinter / SeasonDeepWinter
 	// Sites are player-drawn buildings and farms layered on the generated
@@ -86,6 +88,7 @@ func DefaultParams() Params {
 		ValleySize:     1.0,
 		MountainHeight: 28,
 		WaterLevel:     0.5,
+		ValleyRelief:   1.0,
 		ForestDensity:  0.5,
 		Season:         SeasonEarly,
 	}
@@ -110,6 +113,10 @@ func (p Params) Normalize() Params {
 		p.WaterLevel = d.WaterLevel
 	}
 	p.WaterLevel = clampRange(p.WaterLevel, 0, 1)
+	if p.ValleyRelief == 0 {
+		p.ValleyRelief = d.ValleyRelief
+	}
+	p.ValleyRelief = clampRange(p.ValleyRelief, 0.2, 1.6)
 	if p.ForestDensity == 0 {
 		p.ForestDensity = d.ForestDensity
 	}
