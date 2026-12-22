@@ -407,32 +407,9 @@ func (m *Map) renderAlbedo(p Params) {
 		albedo[i+3] = 0
 	}
 
-	// Bake soft ground shadows from trees, bushes and rocks.
+	// Small tuft contact shadows stay baked; taller trees, bushes and rocks
+	// cast dynamic GPU shadows so they can follow the sun and moon.
 	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
-	for i := range m.Trees {
-		t := &m.Trees[i]
-		rad := 1.48 * t.Scale
-		if t.Kind == TreeConifer {
-			rad = 1.16 * t.Scale
-		}
-		dx, dz := shadowOffsetWorld(2.92 * t.Scale)
-		// Orient cast shadows with the sun, not the tree's random yaw.
-		paintSoftShadow(albedo, size, t.Pos.X+dx, t.Pos.Z+dz, rad+0.64*t.Scale, rad, shadowAngle, 0.27, shadowTint)
-		paintSoftShadow(albedo, size, t.Pos.X+dx*0.38, t.Pos.Z+dz*0.38, 1.44*t.Scale, 0.55*t.Scale, shadowAngle, 0.14, shadowTint)
-		paintSoftShadow(albedo, size, t.Pos.X, t.Pos.Z, 0.46*t.Scale, 0.46*t.Scale, 0, 0.30, shadowTint)
-	}
-	for i := range m.Bushes {
-		b := &m.Bushes[i]
-		rad := 0.55 * b.Scale
-		dx, dz := shadowOffsetWorld(0.55 * b.Scale)
-		paintSoftShadow(albedo, size, b.Pos.X+dx, b.Pos.Z+dz, rad*1.3, rad*1.1, b.RotY, 0.18, shadowTint)
-	}
-	for i := range m.Rocks {
-		r := &m.Rocks[i]
-		rad := 0.6 * r.Scale
-		dx, dz := shadowOffsetWorld(0.45 * r.Scale)
-		paintSoftShadow(albedo, size, r.Pos.X+dx, r.Pos.Z+dz, rad*1.25, rad*1.0, r.RotY, 0.22, shadowTint)
-	}
 	for _, tuft := range m.Tufts {
 		radius := 0.24 * tuft.Scale
 		paintSoftShadow(albedo, size, tuft.Pos.X-0.07, tuft.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, shadowTint)

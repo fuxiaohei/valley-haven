@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"valleyhaven/internal/render"
 	"valleyhaven/internal/ui"
 )
 
@@ -108,7 +109,8 @@ func (a *valleyApp) titleBar() core.Node {
 		var controls []core.Node
 		if visible {
 			if width >= 230 {
-				controls = append(controls, a.seasonTrigger(width >= 780), divider())
+				showLabels := width >= 860
+				controls = append(controls, a.seasonTrigger(showLabels), a.timeToggle(showLabels), divider())
 			}
 			controls = append(controls,
 				a.barButton("help", "panel.help", func() { a.showPanel(panelHelp) }, core.Text{Content: "?", Style: core.Style{FontSize: 19, FontWeight: core.FontWeightBold, Color: core.RGB(ui.PaperLight)}}),
@@ -136,7 +138,7 @@ func (a *valleyApp) barButton(id, key string, press func(), children ...core.Nod
 }
 
 func (a *valleyApp) statsBar(width core.Points) core.Node {
-	showNames := width >= 965
+	showNames := width >= 1120
 	item := func(icon ui.Badge, name string, value func() string) core.Node {
 		children := []core.Node{icon.Icon(23)}
 		if showNames {
@@ -172,6 +174,59 @@ func (a *valleyApp) seasonTrigger(showName bool) core.Node {
 			children = append(children, a.label(season.key, ui.PaperLight, 13))
 		}
 		return a.barButton("choose-season", "label.season", func() { a.showPanel(panelSeason) }, append(children, ui.Down.Icon(11))...)
+	})
+}
+
+// timeToggle is the top-bar switch for the day/night clock. It shows the
+// current sun/moon icon, clock time and play/pause state; pressing it pauses
+// or resumes the time flow.
+func (a *valleyApp) timeToggle(showName bool) core.Node {
+	return core.Dynamic(func(*core.Scope) core.Node {
+		if a.timeTick != nil {
+			_ = a.timeTick.Get()
+		}
+		playing := a.isTimePlaying()
+		tod := a.timeOfDay
+		icon := ui.Moon
+		if render.IsDayTime(tod) {
+			icon = ui.Sun
+		}
+		children := []core.Node{icon.Icon(21)}
+		if showName {
+			children = append(children, core.Text{
+				TestID:      "time-clock",
+				ContentFunc: func() string { return render.FormatClock(a.timeOfDay) },
+				Style:       core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
+			})
+			stateIcon := ui.Pause
+			if !playing {
+				stateIcon = ui.Play
+			}
+			children = append(children, stateIcon.Icon(11))
+		}
+		st := row(6)
+		st.Height, st.MinWidth = core.Pt(32), core.Pt(32)
+		st.JustifyContent = core.JustifyCenter
+		st.Padding = core.Symmetric(0, 8)
+		st.CornerRadius = 9
+		st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
+		st.Active = &core.Style{Opacity: core.Alpha(0.75)}
+		if !playing {
+			st.Background = core.RGBA(ui.Brass, 0.30)
+			st.BorderWidth = 1
+			st.BorderColor = core.RGBA(ui.Gold, 0.45)
+		}
+		key := "button.pauseTime"
+		if !playing {
+			key = "button.playTime"
+		}
+		return base.Button{
+			TestID:    "toggle-time-play",
+			LabelFunc: func() string { return a.t(key) },
+			OnPress:   func(core.PressEvent) { a.toggleTimePlay() },
+			Style:     st,
+			Children:  children,
+		}
 	})
 }
 

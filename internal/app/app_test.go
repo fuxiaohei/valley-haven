@@ -2,6 +2,7 @@ package app
 
 import (
 	"image/png"
+	"math"
 	"os"
 	"strconv"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render"
 )
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
@@ -138,6 +140,63 @@ func TestRandomSeedRegeneratesMap(t *testing.T) {
 		if a.params.Season != want.season {
 			t.Fatalf("%s selected season = %d, want %d", want.id, a.params.Season, want.season)
 		}
+	}
+}
+
+func TestDayNightFlowAndTopBarToggle(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	t.Setenv("VALLEYHAVEN_TIME", "6:00")
+	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
+	app, a := startValley(t, nsgotest.Size(1000, 700))
+	if math.Abs(float64(a.timeOfDay-0.25)) > 0.01 {
+		t.Fatalf("initial time = %v, want ~0.25 (06:00)", a.timeOfDay)
+	}
+	app.Find("id:toggle-time-play")
+	app.Find("id:time-clock")
+	t0 := a.timeOfDay
+	app.Advance(1200 * time.Millisecond)
+	t1 := a.timeOfDay
+	want := t0 + float32(1.2/render.DayLengthSeconds)
+	if math.Abs(float64(t1-want)) > 0.002 {
+		t.Fatalf("time after 1.2s = %v, want ~%v", t1, want)
+	}
+
+	app.Press("id:toggle-time-play")
+	app.Advance(32 * time.Millisecond)
+	if a.isTimePlaying() {
+		t.Fatal("top-bar toggle did not pause time")
+	}
+	paused := a.timeOfDay
+	app.Advance(800 * time.Millisecond)
+	if a.timeOfDay != paused {
+		t.Fatalf("time moved while paused: %v -> %v", paused, a.timeOfDay)
+	}
+	app.Press("id:toggle-time-play")
+	app.Advance(32 * time.Millisecond)
+	if !a.isTimePlaying() {
+		t.Fatal("second toggle did not resume time")
+	}
+	app.Advance(400 * time.Millisecond)
+	if a.timeOfDay <= paused {
+		t.Fatalf("time did not resume: %v still <= %v", a.timeOfDay, paused)
+	}
+}
+
+func TestTimeEnvDefaults(t *testing.T) {
+	t.Setenv("VALLEYHAVEN_TIME", "")
+	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
+	a := newValleyApp(Config{})
+	if a.timeOfDay != render.DefaultTimeOfDay {
+		t.Fatalf("default time = %v, want %v", a.timeOfDay, render.DefaultTimeOfDay)
+	}
+	if a.timePlayingDefault || a.isTimePlaying() {
+		t.Fatal("VALLEYHAVEN_TIME_PLAY=0 should start paused")
+	}
+	t.Setenv("VALLEYHAVEN_TIME", "0.5")
+	a = newValleyApp(Config{})
+	if a.timeOfDay != 0.5 {
+		t.Fatalf("env time = %v, want 0.5", a.timeOfDay)
 	}
 }
 

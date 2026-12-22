@@ -2,8 +2,8 @@ package render
 
 import "github.com/nsgo-dev/nsgo-game/pkg/render3d"
 
-// sceneUniformSize is the byte size of sceneUniform: six vec4<f32>.
-const sceneUniformSize = 96
+// sceneUniformSize is the byte size of sceneUniform: seven vec4<f32>.
+const sceneUniformSize = 112
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -16,6 +16,7 @@ struct SceneUniform {
 	sky: vec4<f32>,
 	misc: vec4<f32>,
 	fade: vec4<f32>,
+	extra: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -196,6 +197,12 @@ const waterWGSL = commonWGSL + `
 @group(2) @binding(0) var water_tex: texture_2d<f32>;
 @group(2) @binding(1) var water_samp: sampler;
 
+fn water_env_light() -> vec3<f32> {
+	let amb = scene.ambient.rgb * scene.ambient.a;
+	let key = scene.sun_color.rgb * scene.sun_dir.w;
+	return (amb * 0.85 + key * 0.62) * vec3<f32>(1.12, 1.18, 1.28);
+}
+
 struct WaterIn {
 	@location(0) pos: vec3<f32>,
 	@location(1) normal: vec3<f32>,
@@ -225,6 +232,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let season = scene.fade.y;
 	let t = scene.misc.x;
 	let wp = in.world_pos.xz;
+	let envLight = water_env_light();
 
 	if (season > 5.5) {
 		// Deep winter: a frozen lake built in layers — smooth depth-tinted ice,
@@ -274,6 +282,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 		ice = mix(ice, snowShade, clamp(snowAlpha, 0.0, 0.96));
 		// Feather the snow into the bank.
 		ice = mix(ice, vec3<f32>(0.84, 0.90, 0.94), smoothstep(0.84, 0.99, shore + 0.08 * (driftA - 0.5)) * 0.50);
+		ice *= envLight;
 		let v = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 		let fresnel = pow(1.0 - clamp(v.y, 0.0, 1.0), 3.0);
 		ice = mix(ice, scene.sky.rgb, fresnel * 0.16);
@@ -330,6 +339,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 		col = mix(col, vec3<f32>(0.62, 0.78, 0.86), clamp(skim, 0.0, 1.0) * 0.78);
 	}
 
+	col *= envLight;
 	col = sky_distance_fog(col, in.world_pos);
 	return vec4<f32>(linear_to_srgb(col), 1.0);
 }
@@ -394,11 +404,17 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let patch = value_noise2(uv*4.2);
 		let dots = value_noise2((in.local.xz + vec2<f32>(-0.64,0.72)*in.local.y)*10.0 + vec2<f32>(patch,0.0));
 		let dabs = smoothstep(0.51,0.69,patch*0.45+dots*0.55);
-		let sun = smoothstep(-0.55,0.91,dot(n,scene.sun_dir.xyz));
-		let shade = mix(vec3<f32>(0.40,0.46,0.60),vec3<f32>(1.18,1.09,0.93),sun);
+		let leafSunDir = normalize(scene.sun_dir.xyz);
+		let ndl = clamp((dot(n, leafSunDir) + 0.24) / 1.24, 0.0, 1.0);
+		let amb = scene.ambient.rgb * scene.ambient.a;
+		let key = scene.sun_color.rgb * scene.sun_dir.w;
+		let hemi = mix(vec3<f32>(0.66, 0.72, 0.86), vec3<f32>(1.0, 1.0, 0.98), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+		let leafLight = amb * hemi + key * ndl;
+		let sunAmt = smoothstep(-0.55,0.91,dot(n,leafSunDir));
 		let detail = 0.85 + patch*0.16 + dabs*0.24;
 		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 		let rim = pow(1.0-clamp(dot(n,eye),0.0,1.0),3.0);
+		let rimGlow = 0.35 + 0.65 * clamp(key.g * 1.3, 0.0, 1.0);
 		var leafBase = in.color;
 		if (season > 4.5) {
 			let snowNoise = value_noise2(in.local.xz * 2.7 + vec2<f32>(in.local.y * 1.9, 3.1));
@@ -417,7 +433,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 				leafBase = mix(leafBase, vec3<f32>(0.62, 0.72, 0.80), rime);
 			}
 		}
-		lit = leafBase * (shade*detail + vec3<f32>(0.24,0.16,0.06)*rim*sun);
+		lit = leafBase * (leafLight * detail + vec3<f32>(0.24,0.16,0.06) * rim * sunAmt * rimGlow);
 	} else if (in.stone > 0.5 && season > 5.5) {
 		// Snow caps on boulders; trunks keep their bark color.
 		let snowNoise = value_noise2(in.local.xz * 3.1 + vec2<f32>(in.local.y * 2.3, 1.7));
@@ -427,6 +443,85 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
+}
+`
+
+// shadowWGSL draws dynamic soft ground shadows as instanced quads. The
+// instance translation is the caster base; custom = (castHeight, radialSize,
+// strength, majorLength). The ellipse stretches along the active sun/moon
+// direction and fades to a contact blob around the base.
+const shadowWGSL = commonWGSL + `
+struct ShadowIn {
+	@location(0) corner: vec2<f32>,
+	@location(3) m0: vec4<f32>,
+	@location(4) m1: vec4<f32>,
+	@location(5) m2: vec4<f32>,
+	@location(6) m3: vec4<f32>,
+	@location(8) custom: vec4<f32>,
+}
+
+struct ShadowOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) local: vec2<f32>,
+	@location(1) params: vec4<f32>,
+	@location(2) world_xz: vec2<f32>,
+}
+
+@vertex
+fn vs_main(in: ShadowIn) -> ShadowOut {
+	let base = in.m3.xyz;
+	let height = in.custom.x;
+	let rad = max(in.custom.y, 0.05);
+	let strength = in.custom.z;
+	let major = max(in.custom.w, rad * 0.6);
+	let sun = normalize(scene.sun_dir.xyz);
+	let horiz = length(sun.xz);
+	var dir = vec2<f32>(1.0, 0.0);
+	if (horiz > 0.0001) {
+		dir = sun.xz / horiz;
+	}
+	let shadowDir = -dir;
+	let perp = vec2<f32>(-shadowDir.y, shadowDir.x);
+	let denom = max(sun.y, 0.24);
+	let offLen = height * horiz / denom;
+	let contactR = rad * 0.82;
+	let width = max(rad, contactR);
+	let sMin = -contactR;
+	let sMax = offLen + major;
+	let sMid = 0.5 * (sMin + sMax);
+	let sHalf = 0.5 * (sMax - sMin);
+	let s = sMid + in.corner.x * sHalf;
+	let t = in.corner.y * width;
+	let wxz = base.xz + shadowDir * s + perp * t;
+	// Small lift keeps the decal above the gently sloped terrain while the
+	// contact side stays close to the caster base.
+	let wy = base.y + 0.08 + 0.03 * clamp(offLen, 0.0, 8.0);
+	var out: ShadowOut;
+	out.clip = camera.view_proj * vec4<f32>(wxz.x, wy, wxz.y, 1.0);
+	out.local = vec2<f32>(s, t);
+	out.params = vec4<f32>(offLen, major, rad, strength);
+	out.world_xz = wxz;
+	return out;
+}
+
+@fragment
+fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
+	let s = in.local.x;
+	let t = in.local.y;
+	let offLen = in.params.x;
+	let major = in.params.y;
+	let rad = in.params.z;
+	let strength = in.params.w;
+	let qCast = length(vec2<f32>((s - offLen) / max(major, 0.001), t / max(rad, 0.001)));
+	let castFall = 1.0 - smoothstep(0.28, 1.0, qCast);
+	let contactR = rad * 0.82;
+	let qBase = length(vec2<f32>(s / max(contactR, 0.001), t / max(contactR, 0.001)));
+	let baseFall = 1.0 - smoothstep(0.22, 1.0, qBase);
+	let noise = value_noise2(in.world_xz * 1.7 + vec2<f32>(3.1, 7.4));
+	let castAmt = strength * castFall * (0.82 + 0.30 * noise) * 1.58;
+	let baseAmt = strength * baseFall * 1.05;
+	let alpha = clamp(clamp(castAmt + baseAmt, 0.0, 0.62) * scene.extra.a, 0.0, 0.68);
+	return vec4<f32>(scene.extra.rgb, alpha);
 }
 `
 
@@ -440,6 +535,7 @@ struct SceneUniform {
 	sky: vec4<f32>,
 	misc: vec4<f32>,
 	fade: vec4<f32>,
+	extra: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;

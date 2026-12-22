@@ -4,7 +4,7 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用一个�
 
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
-[沙盒全景](docs/screenshots/valley-overview.webp) · [塑造山谷](docs/screenshots/valley-terrain.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [初冬](docs/screenshots/valley-early-winter.webp) · [深冬](docs/screenshots/valley-deep-winter.webp) · [冰湖近景](docs/screenshots/valley-frozen-lake.webp) · [林缘近景](docs/screenshots/valley-forest.webp) · [湖岸近景](docs/screenshots/valley-lake.webp) · [山泉跌水](docs/screenshots/valley-spring.webp) · [山口小径](docs/screenshots/valley-pass.webp) · [山脊远景](docs/screenshots/valley-ridges.webp)
+[沙盒全景](docs/screenshots/valley-overview.webp) · [塑造山谷](docs/screenshots/valley-terrain.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [正午](docs/screenshots/valley-noon.webp) · [日落](docs/screenshots/valley-sunset.webp) · [夜晚](docs/screenshots/valley-night.webp) · [初冬](docs/screenshots/valley-early-winter.webp) · [深冬](docs/screenshots/valley-deep-winter.webp) · [冰湖近景](docs/screenshots/valley-frozen-lake.webp) · [林缘近景](docs/screenshots/valley-forest.webp) · [湖岸近景](docs/screenshots/valley-lake.webp) · [山泉跌水](docs/screenshots/valley-spring.webp) · [山口小径](docs/screenshots/valley-pass.webp) · [山脊远景](docs/screenshots/valley-ridges.webp)
 
 ## 是什么 / 不是什么
 
@@ -43,8 +43,9 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要�
 | F | 重置视角 |
 | H | 显示/隐藏界面（隐藏后按 H 恢复） |
 | O | 设置菜单 |
+| 顶栏时钟按钮 | 暂停 / 恢复时间流动（太阳东升西落与光影变化） |
 
-底部工具栏提供「塑造山谷」「随机山谷」「重置视角」「隐藏界面」。点「塑造山谷」打开种子与地形面板：输入数字后按 Enter 或点「生成」，拖动滑杆松开后重建地图。Esc 取消输入或收起面板。点顶栏的叶片切换春季、盛夏、初秋、深秋、初冬、深冬，问号查看操作指南，齿轮打开设置。
+底部工具栏提供「塑造山谷」「随机山谷」「重置视角」「隐藏界面」。点「塑造山谷」打开种子与地形面板：输入数字后按 Enter 或点「生成」，拖动滑杆松开后重建地图。Esc 取消输入或收起面板。点顶栏的叶片切换春季、盛夏、初秋、深秋、初冬、深冬；旁边的时钟按钮显示当前时刻与太阳/月亮图标，点击可暂停或恢复时间流动（暂停时按钮带金色高亮与播放三角）；问号查看操作指南，齿轮打开设置。
 
 桌面窗口模式下，顶栏为系统窗口按钮留位，拖动空白处可移动窗口。隐藏 HUD 后仍保留原生按钮的衬底和「显示界面」，全屏模式下按 H 可完全隐藏 HUD。
 
@@ -55,8 +56,9 @@ headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要�
 - **水体**：1024×1024 水体贴图分别存储水深、近岸程度和湖区权重。一条溪流从山坡泉眼出发，经三段跌水和渐宽的入湖口汇入谷底唯一的大湖。水位滑杆改变湖岸范围，湖盆外的低洼草甸保持干燥。水面网格和地形使用相同的三角剖分，坡度控制急流白沫，局部水位决定水深和植被避让。沙岸和岸边高草、碎石按距实际水线的距离生成。
 - **植被与岩石**：`internal/assets` 在代码中生成低多边形网格——四种阔叶树、两种松树、两种灌木、四种岩石，以及草簇、花丛和金色草穗。树冠由边缘起伏的多层枝叶组成，林间留有空地；草叶和同色野花成簇分布，随风轻摆。季节切换会改变树叶和草甸的配色。
 - **季节**：春季清亮黄绿并带成片粉白花冠与野花；盛夏浓绿；初秋/深秋逐步转为金黄、橙红与锈色；**初冬**为灰白霜地、冷灰蓝水面与浅岸薄冰，树冠转为冷灰绿、枯草与暗锈色，雪线降至山腰；**深冬**为蓝白积雪谷地、蓝灰雪影、雪盖阔叶与铜色残叶、挂雪针叶、雪帽巨石，湖面冻结成带裂纹与风吹雪斑的冰面，并切换为冷色天光/环境光与雾。
-- **光照与雾**：自定义 WGSL 着色器实现主光 + 半球环境光 + 轻微距离雾，并按季节调整光色、环境光与雾浓度（冬季为冷色天光/蓝灰雪影）；水面另带动态波纹高光或结冰着色。
-- **界面**：松绿色状态栏（树木/水域/山峰/田地）、底部工具栏与可收起的纸质面板，图标由 `core.Canvas` 绘制，中英文文案在 `internal/app/strings/` 中。
+- **日夜循环**：时间从午夜到午夜连续推进（默认 120 秒一昼夜，约 10:05 开局），太阳东升西落：早晨从东侧（+X）升起、正午高照、傍晚向西（-X）落下，夜间改由月亮沿反向弧线照明。`render.lighting` 按时间与季节计算太阳/月亮方向、主光颜色与强度、环境光、天空/雾色、背景清屏色与阴影色调；日出/日落为暖橙/粉紫金色低角度光，夜晚为冷蓝月光与深蓝天空。树木、灌木和岩石的投影改为 GPU 动态软阴影（实例化椭圆贴地阴影，随太阳/月亮方向伸缩并随光强淡出，不再烘焙进地表贴图）；顶栏时钟按钮可暂停/恢复时间流动。
+- **光照与雾**：自定义 WGSL 着色器实现主光 + 半球环境光 + 轻微距离雾，并按季节与时刻调整光色、环境光与雾浓度（冬季为冷色天光/蓝灰雪影，日落转暖，夜晚转深蓝月光）；水面与冰面按环境光着色并反射当前天空色；叶片光照改用同一套主光/环境光模型，使树林在地表、水面与植物之间昼夜一致。
+- **界面**：松绿色状态栏（树木/水域/山峰/田地、季节选择与时钟开关）、底部工具栏与可收起的纸质面板，图标由 `core.Canvas` 绘制，中英文文案在 `internal/app/strings/` 中。
 
 ## 目录
 
@@ -86,6 +88,8 @@ go tool nsgo test -target macos -run TestValleyRenders \
 
 - `VALLEYHAVEN_SEED`：覆盖初始种子。
 - `VALLEYHAVEN_SEASON`：`1` 盛夏、`2` 初秋、`3` 深秋、`4` 春季、`5` 初冬、`6` 深冬。
+- `VALLEYHAVEN_TIME`：初始时刻，`0..1`（0 午夜、0.25 日出、0.5 正午、0.75 日落）或 `HH:MM`（如 `17:30`）。
+- `VALLEYHAVEN_TIME_PLAY`：`0` 以暂停状态启动（复现截图用），默认播放时间。
 - `VALLEYHAVEN_SHOT`：把测试截图写到指定路径（同时启用 1280×720 测试尺寸）。
 
 ## 素材与许可

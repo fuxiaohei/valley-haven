@@ -18,6 +18,8 @@ strings:
   button.generate: 生成
   button.resetCamera: 重置视角
   button.hideHUD: 隐藏界面
+  button.pauseTime: 暂停时间
+  button.playTime: 播放时间
   season.spring: 春季
   season.summer: 盛夏
   season.early: 初秋

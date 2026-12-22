@@ -112,6 +112,8 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.mapTick = core.NewSignal(cx, uint64(0))
 	a.seedInput = core.NewSignal(cx, strconv.FormatUint(a.params.Seed, 10))
 	a.seedFocused = core.NewSignal(cx, false)
+	a.timePlaying = core.NewSignal(cx, a.timePlayingDefault)
+	a.timeTick = core.NewSignal(cx, uint64(0))
 
 	a.actions = input.NewActions()
 	if cfg.BindInput != nil {
@@ -147,9 +149,10 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.loop.Run(cx)
 
 	node := a.view(cx, debug)
-	log.Printf("startup: %s v%s window=%dx%d locale=%s seed=%d season=%s",
+	log.Printf("startup: %s v%s window=%dx%d locale=%s seed=%d season=%s time=%s playing=%v",
 		cfg.Name, cfg.Version, int(cfg.WindowWidth), int(cfg.WindowHeight),
-		a.locale.GetUntracked(), a.params.Seed, seasonName(a.params.Season))
+		a.locale.GetUntracked(), a.params.Seed, seasonName(a.params.Season),
+		render.FormatClock(a.timeOfDay), a.isTimePlaying())
 	if ready != nil {
 		ready(a)
 	}
@@ -185,6 +188,14 @@ type valleyApp struct {
 	transitionGenTime time.Duration
 	transitionFrom    int
 	transitionTo      int
+
+	// Time of day 0..1 (0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset).
+	// timePlaying toggles whether the day/night cycle advances on its own.
+	timeOfDay          float32
+	timePlayingDefault bool
+	timePlaying        *core.Signal[bool]
+	timeTick           *core.Signal[uint64]
+	lastTimeMinute     int
 
 	// View and input state.
 	viewW         float32
@@ -245,11 +256,27 @@ func newValleyApp(cfg Config) *valleyApp {
 		}
 	}
 	a := &valleyApp{
-		cfg:      cfg,
-		cam:      render.NewCamera(),
-		prevKeys: map[string]bool{},
-		uiHover:  map[string]bool{},
+		cfg:                cfg,
+		cam:                render.NewCamera(),
+		prevKeys:           map[string]bool{},
+		uiHover:            map[string]bool{},
+		timeOfDay:          render.DefaultTimeOfDay,
+		timePlayingDefault: true,
 	}
+	// Optional time-of-day startup overrides for reproducible screenshots:
+	// VALLEYHAVEN_TIME accepts 0..1 or HH:MM; VALLEYHAVEN_TIME_PLAY=0 pauses.
+	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_TIME")); v != "" {
+		if tod, err := render.ParseTimeOfDay(v); err == nil {
+			a.timeOfDay = tod
+		}
+	}
+	if v := strings.TrimSpace(strings.ToLower(os.Getenv("VALLEYHAVEN_TIME_PLAY"))); v != "" {
+		switch v {
+		case "0", "false", "off", "no":
+			a.timePlayingDefault = false
+		}
+	}
+	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
 	a.mapData = mapgen.Generate(params)
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
@@ -324,6 +351,41 @@ func (a *valleyApp) switchSeason(value int) {
 	a.transitionGenTime = genTime
 	a.transitionFrom = from
 	a.transitionTo = a.params.Season
+}
+
+func (a *valleyApp) isTimePlaying() bool {
+	if a.timePlaying != nil {
+		return a.timePlaying.GetUntracked()
+	}
+	return a.timePlayingDefault
+}
+
+// advanceTime moves the day/night clock when playback is enabled and bumps
+// the HUD tick only when the displayed clock minute changes.
+func (a *valleyApp) advanceTime(dt time.Duration) {
+	if !a.isTimePlaying() || dt <= 0 {
+		return
+	}
+	a.timeOfDay = float32(math.Mod(float64(a.timeOfDay+float32(dt.Seconds())/render.DayLengthSeconds), 1))
+	minute := int(a.timeOfDay * 24 * 60)
+	if minute != a.lastTimeMinute {
+		a.lastTimeMinute = minute
+		if a.timeTick != nil {
+			a.timeTick.Update(func(n uint64) uint64 { return n + 1 })
+		}
+	}
+}
+
+func (a *valleyApp) toggleTimePlay() {
+	if a.timePlaying != nil {
+		a.timePlaying.Update(func(v bool) bool { return !v })
+	} else {
+		a.timePlayingDefault = !a.timePlayingDefault
+	}
+	if a.timeTick != nil {
+		a.timeTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+	log.Printf("time flow: playing=%v time=%s", a.isTimePlaying(), render.FormatClock(a.timeOfDay))
 }
 
 func seasonName(season int) string {
@@ -426,6 +488,7 @@ func (a *valleyApp) setParam(fn func(*mapgen.Params)) {
 func (a *valleyApp) stepLoop(dt time.Duration) {
 	a.elapsed += dt
 	a.advanceSeasonTransition()
+	a.advanceTime(dt)
 	if a.actions != nil {
 		a.actions.Step()
 	}
@@ -620,7 +683,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 				return
 			}
 			cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
-			if err := a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.seasonFade()); err != nil {
+			if err := a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.seasonFade(), a.timeOfDay); err != nil {
 				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))
 			}
 		},

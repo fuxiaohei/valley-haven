@@ -250,7 +250,20 @@ internal/render  ── WGSL 管线 ──────────────�
 - 季节面板新增 `season-early-winter` / `season-deep-winter`，中英文文案分别为「初冬 / Early Winter」「深冬 / Deep Winter」，`ui` 新增 `LeafEarlyWinter` / `LeafWinter` 叶片徽章；`VALLEYHAVEN_SEASON=5/6` 与 `seasonName` 日志名 `early-winter` / `deep-winter` 同步。
 - `mapgen` 新增冬季回归测试：两档季节归一化、确定性、无野花、地被递减、深冬积雪树冠占比、地表亮度显著高于秋季；`app` 新增菜单选择两档冬季与环境变量覆盖测试；`docs/screenshots/valley-early-winter.webp`、`valley-deep-winter.webp`、`valley-frozen-lake.webp` 为 seed 427 截图。
 
-## 11. 相关文件索引
+## 11. 日夜循环与动态阴影
+
+- **时间状态（`internal/app`）**：`Valleyhaven` 持有 `timeOfDay`（0..1，0 午夜、0.25 日出、0.5 正午、0.75 日落）与 120 秒一昼夜的推进；`stepLoop` 在播放状态按 `dt` 推进，只有显示的分钟变化才触发 HUD 刷新信号。环境变量 `VALLEYHAVEN_TIME`（`0..1` 或 `HH:MM`）与 `VALLEYHAVEN_TIME_PLAY=0` 便于复现截图。
+- **顶栏开关**：`timeToggle` 位于季节按钮旁，显示当前日/月图标、`HH:MM` 时刻与播放/暂停状态图标；点击调用 `toggleTimePlay`，暂停时按钮以铜金边框/底色高亮并输出 `time flow: playing=... time=...` 日志。窗口较窄时与季节按钮一起收成图标，统计栏名称阈值同步提高，避免标题栏溢出。
+- **光照模型（`internal/render/lighting.go`）**：`LightingAt(tod, season)` 是纯函数，按太阳高度角在夜晚/晨昏/白昼权重间插值：
+  - 太阳角度 `a = (tod-0.25)*2π`，方向 `(cos a, 0.92 sin a, -0.58 sin a)`：东（+X）升、北侧高空、西（-X）落；夜间取 `a+π` 的月亮方向。
+  - 太阳低于地平线后直接光淡出，月光再渐入，中间留出只靠暖色/冷色环境光与天空色的晨昏过渡。
+  - 每日/晨昏/夜晚三段分别给出环境光色、天空雾色、清屏色与主光；日落日出为暖橙/粉红低角度光，夜晚为深蓝天空与蓝调月光。季节底色沿用四季/初冬/深冬参数，再做时间加权。
+  - 阴影色随时间在三段间混合：白天为季节阴影色（秋绿、冬蓝），晨昏偏紫，夜晚压暗成海军蓝；`ShadowOpacity` 随直射光强弱变化，主光贴地平线时仅保留根部接触阴影。
+- **动态阴影（`shadowWGSL`）**：高树、灌木与岩石不再把方向投影烘焙进 albedo（仅草簇保留很小的接触印）。`uploadMap` 为每个树/灌木/岩石创建一个实例化阴影记录：模型矩阵存根部位置，`custom = (castHeight, radialSize, strength, majorLength)`。顶点着色器按当前 `scene.sun_dir` 的水平方向与高度计算投影长度（`height * horiz / max(sun.y, 0.24)`），把单位 quad 沿阴影方向拉伸并覆盖根部；片元着色器叠加拉长的伞盖椭圆投影与根部接触椭圆，用世界坐标噪声轻微打散边缘，输出 alpha 混合的 `scene.extra.rgb`。管线深度测试 `LessEqual`、不写深度，绘制顺序在地形/水面之后、自然物之前，因此会落在地表、道路与水面/冰面上。
+- **统一环境光**：`scene.ambient.rgb` 改为直接存放“颜色 × 强度”的有效线性向量（`ambient.a = 1`）；新增 `scene.extra = (shadowTint rgb, shadowOpacity)`，`sceneUniformSize` 112。`waterWGSL` 用水体环境项 `(ambient*0.85 + key*0.62)` 对水/冰乘色并反射当前天空；`propsWGSL` 的叶片分支改用与地形相同的主光 + 半球环境光（并保留叶面细节、霜雪与暖色边缘光），夜晚叶片、树干、岩石与地表一起变暗偏蓝。
+- **测试与截图**：`internal/render/lighting_test.go` 验证太阳/月亮方向、晨昏暖色、夜间亮度/天空/阴影衰减、时钟格式化与解析；`app_test.go` 覆盖 1.2 秒推进量、顶栏暂停/恢复与 `VALLEYHAVEN_TIME(_PLAY)`；`docs/screenshots/valley-noon.webp`、`valley-sunset.webp`、`valley-night.webp` 为 seed 427 深秋 12:00 / 17:30 / 22:00 截图；全集 32 项测试通过。
+
+## 12. 相关文件索引
 
 | 文件 | 作用 |
 |---|---|
@@ -259,10 +272,12 @@ internal/render  ── WGSL 管线 ──────────────�
 | `internal/assets/meshgen.go` | 顶点布局与线性色、树干/枝杈、岩石、草穗 |
 | `internal/mapgen/ecology.go` | 季节林色、地被成片布点、岸边石草 |
 | `internal/mapgen/shore.go` | 水线距离场 `bankDistance` |
-| `internal/mapgen/color.go` | Albedo / WaterMap 贴图与阴影烘焙 |
+| `internal/mapgen/color.go` | Albedo / WaterMap 贴图与草簇接触阴影烘焙（树/灌木/岩石投影改由 GPU 动态绘制） |
 | `internal/mapgen/generate.go` | 地形、湖溪、树木与岩石布点 |
-| `internal/render/shaders.go` | 地形、水体、自然物 WGSL |
+| `internal/render/lighting.go` | 日夜时刻与季节光照计算、太阳/月亮弧线、时钟格式化与解析 |
+| `internal/render/shaders.go` | 地形、水体、自然物、动态阴影（`shadowWGSL`）与合成 WGSL |
 | `internal/render/terrain.go` | 地形网格与仅湿单元水面网格 |
-| `internal/render/renderer.go` | 网格上传、实例 buffer 与材质标记 |
+| `internal/render/renderer.go` | 网格/阴影实例 buffer 上传、场景 uniform 与各管线绑定 |
+| `internal/app/hud.go` | 顶栏、季节按钮、时间开关与底部工具栏 |
 | `docs/PLAN.md` | 目标画面、阶段计划与进度记录 |
-| `internal/mapgen/params.go` | 季节常量与参数归一化（春季 = 4） |
+| `internal/mapgen/params.go` | 季节常量与参数归一化（春季 = 4，初冬 = 5，深冬 = 6） |

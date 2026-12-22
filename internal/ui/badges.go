@@ -29,6 +29,10 @@ const (
 	Close
 	LeafEarlyWinter
 	LeafWinter
+	Sun
+	Moon
+	Pause
+	Play
 )
 
 func (b Badge) Icon(size core.Points) core.Node {
@@ -148,6 +152,24 @@ func (b Badge) Icon(size core.Points) core.Node {
 			poly(cream, 0, 11, 4, 7, 16, 19, 28, 7, 32, 11, 16, 27)
 		case Close:
 			d.Translate(16, 16).Rotate(math.Pi/4).SetFillColor(core.RGB(Brown)).FillRect(-2, -14, 4, 28).FillRect(-14, -2, 28, 4)
+		case Sun:
+			dot(0xffc35a, 16, 16, 6.8)
+			for i := 0; i < 8; i++ {
+				a := float64(i) * math.Pi / 4
+				dot(0xffe08a, 16+float32(math.Cos(a))*12.3, 16+float32(math.Sin(a))*12.3, 2.3)
+			}
+			dot(0xfff4cc, 16, 16, 4.2)
+		case Moon:
+			dot(0xe8f1fb, 16, 16, 11)
+			dot(0xb7cde4, 12, 12, 3.0)
+			dot(0xb7cde4, 20.5, 18.5, 2.4)
+			dot(0xb7cde4, 13.5, 21, 1.8)
+		case Pause:
+			d.SetFillColor(core.RGB(cream))
+			d.BeginPath().RoundRect(8, 6, 5.5, 20, 1.5).Fill()
+			d.BeginPath().RoundRect(18.5, 6, 5.5, 20, 1.5).Fill()
+		case Play:
+			poly(cream, 9, 5, 27, 16, 9, 27)
 		}
 	}}
 }

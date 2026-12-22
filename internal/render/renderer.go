@@ -55,6 +55,8 @@ type mapResources struct {
 	waterBG     *gpu.BindGroup
 	instances   []*render3d.InstanceBuffer
 	instCounts  []uint32
+	shadows     *render3d.InstanceBuffer
+	shadowCount uint32
 	rev         uint64
 	season      int
 	waterY      float32
@@ -79,6 +81,9 @@ func (m *mapResources) close() {
 		if b != nil {
 			_ = b.Close()
 		}
+	}
+	if m.shadows != nil {
+		_ = m.shadows.Close()
 	}
 	*m = mapResources{}
 }
@@ -106,10 +111,14 @@ type Renderer struct {
 
 	terrainPipe   *gpu.Pipeline
 	waterPipe     *gpu.Pipeline
+	shadowPipe    *gpu.Pipeline
 	propsPipe     *gpu.Pipeline
 	compositePipe *gpu.Pipeline
 	compositeLB   *gpu.BindGroupLayout
 	compositeVB   *gpu.Buffer
+	shadowMeshVB  *gpu.Buffer
+	shadowMeshIB  *gpu.Buffer
+	shadowIndices uint32
 
 	propMeshes []uploadedPropMesh
 	layouts    propLayouts
@@ -158,6 +167,18 @@ func (r *Renderer) closeAll() {
 	if r.waterPipe != nil {
 		_ = r.waterPipe.Close()
 		r.waterPipe = nil
+	}
+	if r.shadowPipe != nil {
+		_ = r.shadowPipe.Close()
+		r.shadowPipe = nil
+	}
+	if r.shadowMeshVB != nil {
+		_ = r.shadowMeshVB.Close()
+		r.shadowMeshVB = nil
+	}
+	if r.shadowMeshIB != nil {
+		_ = r.shadowMeshIB.Close()
+		r.shadowMeshIB = nil
 	}
 	if r.propsPipe != nil {
 		_ = r.propsPipe.Close()
@@ -300,6 +321,10 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	if err != nil {
 		return fmt.Errorf("props shader: %w", err)
 	}
+	shadowMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.shadows", Source: render3d.CameraWGSL + shadowWGSL})
+	if err != nil {
+		return fmt.Errorf("shadow shader: %w", err)
+	}
 
 	targets := []gpu.ColorTargetState{{Format: dev.SurfaceFormat()}}
 	depth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: true, DepthCompare: gpu.CompareLess}
@@ -348,6 +373,60 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	})
 	if err != nil {
 		return fmt.Errorf("props pipeline: %w", err)
+	}
+
+	// Dynamic ground shadows: a unit quad stretched along the sun/moon
+	// direction per caster instance.
+	quadVerts := make([]byte, 4*8)
+	for i, v := range [][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}} {
+		binary.LittleEndian.PutUint32(quadVerts[i*8:], math.Float32bits(v[0]))
+		binary.LittleEndian.PutUint32(quadVerts[i*8+4:], math.Float32bits(v[1]))
+	}
+	quadIdx := make([]byte, 6*4)
+	for i, idx := range []uint32{0, 1, 2, 0, 2, 3} {
+		binary.LittleEndian.PutUint32(quadIdx[i*4:], idx)
+	}
+	if r.shadowMeshVB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    "valley.shadow_quad.vb",
+		Data:     quadVerts,
+		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+		Retained: true,
+	}); err != nil {
+		return fmt.Errorf("shadow quad vb: %w", err)
+	}
+	if r.shadowMeshIB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    "valley.shadow_quad.ib",
+		Data:     quadIdx,
+		Usage:    gpu.UsageIndex | gpu.UsageCopyDst,
+		Retained: true,
+	}); err != nil {
+		return fmt.Errorf("shadow quad ib: %w", err)
+	}
+	r.shadowIndices = 6
+	shadowTargets := []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}}
+	shadowDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
+	r.shadowPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:    "valley.shadows",
+		Vertex:   gpu.ShaderStage{Module: shadowMod, EntryPoint: "vs_main"},
+		Fragment: gpu.ShaderStage{Module: shadowMod, EntryPoint: "fs_main"},
+		Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		VertexBuffers: []gpu.VertexBufferLayout{
+			{
+				Stride:   8,
+				StepMode: gpu.StepVertex,
+				Attributes: []gpu.VertexAttribute{
+					{Format: gpu.VertexFloat32x2, Offset: 0, Location: 0},
+				},
+			},
+			render3d.InstancedMeshLayout(),
+		},
+		Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil: shadowDepth,
+		Targets:      shadowTargets,
+		Retained:     true,
+	})
+	if err != nil {
+		return fmt.Errorf("shadow pipeline: %w", err)
 	}
 
 	// Crossfade composite: mixes the previous and current map color targets.
@@ -613,6 +692,55 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		add(slot, tf.Pos, tf.RotY, tf.Scale, tf.Color)
 	}
 
+	// Build the dynamic ground-shadow instances. custom = (castHeight,
+	// radialSize, strength, majorLength); the shader stretches each ellipse
+	// along the current sun/moon direction.
+	var shadowTransforms []math3d.Mat4
+	var shadowCustom []math3d.Vec4
+	addShadow := func(pos mapgen.Vec3, height, rad, strength, major float32) {
+		tf := math3d.TRS(
+			math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z},
+			math3d.QuatIdentity(),
+			math3d.Vec3{X: 1, Y: 1, Z: 1},
+		)
+		shadowTransforms = append(shadowTransforms, tf)
+		shadowCustom = append(shadowCustom, math3d.Vec4{X: height, Y: rad, Z: strength, W: major})
+	}
+	for i := range m.Trees {
+		t := &m.Trees[i]
+		rad := float32(1.48) * t.Scale
+		if t.Kind == mapgen.TreeConifer {
+			rad = 1.16 * t.Scale
+		}
+		addShadow(t.Pos, 2.92*t.Scale, rad, 0.27, rad+0.64*t.Scale)
+	}
+	for i := range m.Bushes {
+		b := &m.Bushes[i]
+		rad := float32(0.60) * b.Scale
+		addShadow(b.Pos, 0.55*b.Scale, rad, 0.18, rad*1.20)
+	}
+	for i := range m.Rocks {
+		rk := &m.Rocks[i]
+		rad := float32(0.60) * rk.Scale
+		addShadow(rk.Pos, 0.45*rk.Scale, rad, 0.22, rad*1.25)
+	}
+	if len(shadowTransforms) > 0 {
+		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
+			Label:    "valley.shadows",
+			Capacity: len(shadowTransforms),
+			Retained: true,
+		})
+		if err != nil {
+			setErr(err)
+		} else if err := buf.Write(shadowTransforms, nil, shadowCustom); err != nil {
+			setErr(err)
+			_ = buf.Close()
+		} else {
+			res.shadows = buf
+			res.shadowCount = uint32(len(shadowTransforms))
+		}
+	}
+
 	res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
 	res.instCounts = make([]uint32, r.layouts.total)
 	for i := range lists {
@@ -657,7 +785,7 @@ func pickVariantHash(x, z float32) float64 {
 	return float64(h>>40) / float64(1<<24)
 }
 
-func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade float32) {
+func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod float32) {
 	var data [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
 		binary.LittleEndian.PutUint32(data[off+0:], math.Float32bits(x))
@@ -665,41 +793,16 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 		binary.LittleEndian.PutUint32(data[off+8:], math.Float32bits(z))
 		binary.LittleEndian.PutUint32(data[off+12:], math.Float32bits(w))
 	}
-	// Sun direction toward the sun, normalized.
-	sx, sy, sz := mapgen.SunDir[0], mapgen.SunDir[1], mapgen.SunDir[2]
-	l := float32(math.Sqrt(float64(sx*sx + sy*sy + sz*sz)))
-	sx, sy, sz = sx/l, sy/l, sz/l
-	// Per-season lighting: winter uses a cooler, softer sun and blue ambient
-	// light so snow shadows read cold while the sunlit snow stays bright.
-	sunColor := [3]float32{1.0, 0.94, 0.82}
-	sunIntensity := float32(0.74)
-	ambientColor := [3]float32{1.0, 0.97, 0.93}
-	ambientIntensity := float32(0.47)
-	skyColor := [3]float32{0.78, 0.87, 0.86}
-	fogRate := float32(0.00082)
-	switch res.season {
-	case mapgen.SeasonEarlyWinter:
-		sunColor = [3]float32{1.0, 0.95, 0.87}
-		sunIntensity = 0.64
-		ambientColor = [3]float32{0.86, 0.93, 1.0}
-		ambientIntensity = 0.46
-		skyColor = [3]float32{0.76, 0.82, 0.87}
-		fogRate = 0.0010
-	case mapgen.SeasonDeepWinter:
-		sunColor = [3]float32{0.98, 0.97, 0.96}
-		sunIntensity = 0.70
-		ambientColor = [3]float32{0.78, 0.88, 1.0}
-		ambientIntensity = 0.52
-		skyColor = [3]float32{0.80, 0.87, 0.94}
-		fogRate = 0.00115
-	}
-	put4(0, sx, sy, sz, sunIntensity) // sun_dir.w = sun intensity
-	put4(16, sunColor[0], sunColor[1], sunColor[2], 0)
-	put4(32, ambientColor[0], ambientColor[1], ambientColor[2], ambientIntensity)
-	sky := assets.SRGBLinear(skyColor)
-	put4(48, sky.X, sky.Y, sky.Z, fogRate) // sky/fog color + fog rate
+	light := LightingAt(tod, res.season)
+	put4(0, light.SunDir[0], light.SunDir[1], light.SunDir[2], light.SunIntensity) // sun_dir.w = direct light intensity
+	put4(16, light.SunColor[0], light.SunColor[1], light.SunColor[2], 0)           // linear direct light color
+	// ambient.rgb holds the already-combined linear ambient vector; alpha = 1.
+	put4(32, light.Ambient[0], light.Ambient[1], light.Ambient[2], 1.0)
+	sky := assets.SRGBLinear(light.Sky)
+	put4(48, sky.X, sky.Y, sky.Z, light.FogRate) // sky/fog color (linear) + fog rate
 	put4(64, elapsed, res.waterY, res.riverX, res.riverZ)
 	put4(80, fade, float32(res.season), 0, 0) // crossfade progress + season for shader details
+	put4(96, light.ShadowTint[0], light.ShadowTint[1], light.ShadowTint[2], light.ShadowOpacity)
 	dev.WriteBuffer(buf, 0, data[:])
 }
 
@@ -735,6 +838,16 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetBindGroup(2, res.waterBG)
 		res.waterMesh.Draw(pass)
+	}
+	// Dynamic ground shadows (alpha-blended decals over terrain/water).
+	if res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0 && r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil {
+		pass.SetPipeline(r.shadowPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.SetVertexBuffer(0, r.shadowMeshVB, 0)
+		pass.SetVertexBuffer(1, res.shadows.Buffer(), 0)
+		pass.SetIndexBuffer(r.shadowMeshIB, gpu.IndexUint32, 0)
+		pass.DrawIndexedInstanced(r.shadowIndices, res.shadowCount, 0, 0, 0)
 	}
 	// Instanced props.
 	if r.propsPipe != nil && r.propsPipe.Valid() {
@@ -806,15 +919,16 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	return nil
 }
 
-func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32) error {
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod float32) error {
 	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
 		return errors.New("valley: transition composite pipeline unavailable")
 	}
 	if err := r.ensureTransitionTargets(w, h); err != nil {
 		return err
 	}
-	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1)
-	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade)
+	clear := core.RGB(LightingAt(tod, r.current.season).ClearColor)
+	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod)
+	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod)
 
 	oldPass := frame.BeginRenderPass(gpu.RenderPassDesc{
 		Label: "valley.transition.old",
@@ -822,7 +936,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 			Texture:    r.transOld.Color,
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(BackgroundColor),
+			ClearColor: clear,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			Texture:       r.transOld.Depth,
@@ -844,7 +958,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 			Texture:    r.transNew.Color,
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(BackgroundColor),
+			ClearColor: clear,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			Texture:       r.transNew.Depth,
@@ -865,7 +979,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 		ColorAttachments: []gpu.ColorAttachment{{
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(BackgroundColor),
+			ClearColor: clear,
 		}},
 	})
 	if compPass == nil {
@@ -886,7 +1000,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 // Draw renders one frame of the valley. elapsed is the animation clock and m
 // is the current generated map; rev lets the renderer avoid re-uploading the
 // same map twice. fade < 1 blends from the previously uploaded map to m.
-func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32, fade float32) error {
+func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32, fade float32, tod float32) error {
 	if r == nil || !r.ready || r.dev == nil || frame == nil || cam == nil || m == nil {
 		return nil
 	}
@@ -923,19 +1037,20 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	r.camBuf.WriteCamera(cam)
 
 	if fade < 1 && r.hasPrevious {
-		if err := r.drawTransition(frame, w, h, elapsed, fade); err == nil {
+		if err := r.drawTransition(frame, w, h, elapsed, fade, tod); err == nil {
 			return nil
 		} else {
 			r.lastErr = err
 		}
 	}
 
-	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1)
+	light := LightingAt(tod, r.current.season)
+	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1, tod)
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{Label: "valley.forward"})
 	if pass == nil {
 		return errors.New("valley: begin render pass failed")
 	}
-	pass.ClearColor(core.RGB(BackgroundColor))
+	pass.ClearColor(core.RGB(light.ClearColor))
 	pass.ClearDepth(1)
 	r.drawScene(pass, &r.current, r.sceneGroup)
 	pass.End()
