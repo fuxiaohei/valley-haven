@@ -195,10 +195,25 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 		t.Fatalf("time after 1.2s = %v, want ~%v", t1, want)
 	}
 
-	app.Press("id:toggle-time-play")
+	// Pressing any part of the clock pill (sun, clock digits, padding or the
+	// play/pause glyph) toggles time, not just the small state icon.
+	bb := app.Find("id:toggle-time-play").Bounds()
+	for _, frac := range []float32{0.06, 0.42, 0.68, 0.94} {
+		before := a.isTimePlaying()
+		at := core.Point{X: bb.Size.Width * core.Points(frac), Y: bb.Size.Height * 0.5}
+		app.PressAt("id:toggle-time-play", at)
+		app.Advance(16 * time.Millisecond)
+		if a.isTimePlaying() == before {
+			t.Fatalf("pressing clock pill at %.0f%% did not toggle time", frac*100)
+		}
+	}
+	if !a.isTimePlaying() {
+		t.Fatal("even pill toggles should restore playing state")
+	}
+	app.PressAt("id:time-clock", core.Point{X: 8, Y: 8})
 	app.Advance(32 * time.Millisecond)
 	if a.isTimePlaying() {
-		t.Fatal("top-bar toggle did not pause time")
+		t.Fatal("pressing the clock digits did not pause time")
 	}
 	paused := a.timeOfDay
 	app.Advance(800 * time.Millisecond)

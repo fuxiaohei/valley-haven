@@ -238,11 +238,12 @@ func (a *valleyApp) timeToggle(showName bool) core.Node {
 			}
 			children = append(children, stateIcon.Icon(11))
 		}
-		st := row(6)
+		st := row(0)
 		st.Height, st.MinWidth = core.Pt(32), core.Pt(32)
 		st.JustifyContent = core.JustifyCenter
 		st.Padding = core.Symmetric(0, 8)
 		st.CornerRadius = 9
+		st.Background = core.RGBA(ui.PineLight, 0.38)
 		st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
 		st.Active = &core.Style{Opacity: core.Alpha(0.75)}
 		if !playing {
@@ -254,12 +255,21 @@ func (a *valleyApp) timeToggle(showName bool) core.Node {
 		if !playing {
 			key = "button.playTime"
 		}
+		// Keep the whole pill as one hit target: the icon/clock/state glyphs
+		// are display-only and must never swallow presses meant for the
+		// play/pause toggle.
+		content := core.View{
+			PointerEvents: core.PointerEventsNone,
+			Style:         row(6),
+			Children:      children,
+		}
 		return base.Button{
 			TestID:    "toggle-time-play",
 			LabelFunc: func() string { return a.t(key) },
 			OnPress:   func(core.PressEvent) { a.toggleTimePlay() },
 			Style:     st,
-			Children:  children,
+			Desktop:   core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+			Children:  []core.Node{content},
 		}
 	})
 }
