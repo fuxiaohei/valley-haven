@@ -116,6 +116,7 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.seedFocused = core.NewSignal(cx, false)
 	a.timePlaying = core.NewSignal(cx, a.timePlayingDefault)
 	a.timeTick = core.NewSignal(cx, uint64(0))
+	a.fpsTick = core.NewSignal(cx, uint64(0))
 	a.startGenerationWorker()
 	cx.Cleanup(a.stopGenerationWorker)
 
@@ -138,9 +139,12 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.quality = qual
 
 	a.loop = &gameloop.Loop{
-		Rate:      60,
-		Update:    a.stepLoop,
-		FrameTime: func(dt time.Duration) { qual.Observe(dt) },
+		Rate:   60,
+		Update: a.stepLoop,
+		FrameTime: func(dt time.Duration) {
+			qual.Observe(dt)
+			a.observeFrameTime(dt)
+		},
 		Draw: func(alpha float64) {
 			a.alpha = alpha
 			a.frame.Update(func(n uint64) uint64 { return n + 1 })
@@ -214,6 +218,13 @@ type valleyApp struct {
 	timeTick           *core.Signal[uint64]
 	lastTimeMinute     int
 
+	// Frame-rate counter refreshed once per second from the game loop's real
+	// frame durations (frame time excludes time spent in the background).
+	fpsTick    *core.Signal[uint64]
+	fpsFrames  int
+	fpsElapsed time.Duration
+	fpsValue   int
+
 	// View and input state.
 	viewW         float32
 	viewH         float32
@@ -279,6 +290,7 @@ func newValleyApp(cfg Config) *valleyApp {
 		uiHover:            map[string]bool{},
 		timeOfDay:          render.DefaultTimeOfDay,
 		timePlayingDefault: true,
+		fpsValue:           -1,
 	}
 	// Optional time-of-day startup overrides for reproducible screenshots:
 	// VALLEYHAVEN_TIME accepts 0..1 or HH:MM; VALLEYHAVEN_TIME_PLAY=0 pauses.
@@ -635,6 +647,35 @@ func (a *valleyApp) advanceTime(dt time.Duration) {
 		if a.timeTick != nil {
 			a.timeTick.Update(func(n uint64) uint64 { return n + 1 })
 		}
+	}
+}
+
+// observeFrameTime accumulates real frame durations and refreshes the displayed
+// FPS once per elapsed second.
+func (a *valleyApp) observeFrameTime(dt time.Duration) {
+	if dt <= 0 {
+		return
+	}
+	if dt > time.Second {
+		dt = time.Second
+	}
+	a.fpsFrames++
+	a.fpsElapsed += dt
+	if a.fpsElapsed < time.Second {
+		return
+	}
+	fps := int(math.Round(float64(a.fpsFrames) / a.fpsElapsed.Seconds()))
+	if fps < 0 {
+		fps = 0
+	}
+	if fps > 9999 {
+		fps = 9999
+	}
+	a.fpsValue = fps
+	a.fpsFrames = 0
+	a.fpsElapsed = 0
+	if a.fpsTick != nil {
+		a.fpsTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 

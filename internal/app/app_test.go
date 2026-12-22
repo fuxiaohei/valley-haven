@@ -200,6 +200,28 @@ func TestTimeEnvDefaults(t *testing.T) {
 	}
 }
 
+func TestFPSObservation(t *testing.T) {
+	a := &valleyApp{fpsValue: -1}
+	for i := 0; i < 49; i++ {
+		a.observeFrameTime(20 * time.Millisecond)
+	}
+	if a.fpsValue != -1 {
+		t.Fatalf("FPS refreshed before one second elapsed: %d", a.fpsValue)
+	}
+	a.observeFrameTime(20 * time.Millisecond)
+	if a.fpsValue != 50 {
+		t.Fatalf("FPS after 50fps second = %d, want 50", a.fpsValue)
+	}
+	a.fpsFrames = 0
+	a.fpsElapsed = 0
+	for i := 0; i < 25; i++ {
+		a.observeFrameTime(40 * time.Millisecond)
+	}
+	if a.fpsValue != 25 {
+		t.Fatalf("FPS after 25fps second = %d, want 25", a.fpsValue)
+	}
+}
+
 func TestWinterSeasonEnvOverride(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_SEASON", "6")
 	a := newValleyApp(Config{})

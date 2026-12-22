@@ -23,6 +23,11 @@ func TestWindowedHUD(t *testing.T) {
 	if b := bar.Bounds(); b.Origin.Y != 0 || b.Size.Height < env.TitleBar.Top {
 		t.Fatalf("native controls not backed by the bar: %+v", b)
 	}
+	app.Find("id:fps-stat")
+	app.Find("id:fps-value")
+	if fps, season := app.Find("id:fps-stat").Bounds(), app.Find("id:choose-season").Bounds(); fps.Origin.X+fps.Size.Width > season.Origin.X {
+		t.Fatalf("fps readout is not before the season selector: fps=%+v season=%+v", fps, season)
+	}
 	for _, w := range []core.Points{1440, 1142, 1057, 920, 767, 640, 480, 320} {
 		app.Resize(w, 480)
 		app.Advance(32 * time.Millisecond)

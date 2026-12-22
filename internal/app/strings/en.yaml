@@ -27,6 +27,7 @@ strings:
   season.earlyWinter: Early Winter
   season.deepWinter: Deep Winter
   stat.trees: Trees
+  stat.fps: FPS
   stat.water: Water
   stat.peak: Peak
   stat.fields: Fields

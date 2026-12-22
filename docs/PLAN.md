@@ -91,13 +91,15 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 ## 进度记录
 
+- 2026-12-22：顶栏统计与季节按钮之间新增 FPS 读数（`fps-stat` / `fps-value`）：在 `gameloop.Loop.FrameTime` 中累计真实帧时长，每满 1 秒计算一次 `frames / elapsed` 并通过 `fpsTick` 信号刷新显示（首秒显示 `--`）；样式复用薄荷绿 12pt 标签 `FPS` + 亮色 14pt 粗体等宽数字，每秒仅刷新一次。窄窗口下 `width<600` 隐藏 FPS，并将品牌文字显示阈值由 675 调到 700 以避免 767px 宽度溢出；新增 `TestFPSObservation` 与 HUD 位置断言，全集 39 项测试通过。
+
 - 2026-12-22：优化塑造山谷滑杆调参卡顿与二次降耗时。分析发现单次完整重生成约 0.5–0.7s（3072² 地表贴图占 0.39–0.47s，地形/布点/水体图约 0.08s），随后整张 GPU 资源重建上传约 0.13–0.17s，每次松手或点滑杆都会同步阻塞主线程。现在改为后台协作式生成 + 分级画质 + 分层复用：
   - 预览/全量两级地表精度：预览 1024² 地表 / 512² 水体（与全量同地形同布点），生成约 0.09–0.12s；松手后在后台生成全量 3072/1024（全量贴图分辨率不降低，主线程不再同步等待），新请求抢占旧任务并通过 `GenerateCancelable` 协作中止；预览 60ms 防抖 + 拖拽中约 220ms 节流，连续拖动也能持续刷新预览；松手全量完成时 `Renderer.updateMap` 按 geometry/surface/prop key 只重传贴图并复用地形/水面网格、实例与阴影 buffer。
   - 全量生成算法优化（保持 3072² 质量）：① 将 4 个平滑低频 fbm 场（nMacro / nMeso / shade / 岩层 band）按 seed 并行预计算为 1024² 缓存场（最多缓存 2 个 seed），3072 像素双线性上采样采样，去掉每像素 8+ 个高频 octave 计算；② `valueNoise` 改用 int32 直接地板取整；③ 高度场网格、坡度网格与 1024² 水体图改为按行并行生成。实测地形类参数完整生成从 0.50–0.60s 降到约 0.33–0.35s（预热 seed；冷 seed ~0.35s），预览约 0.09–0.12s；新旧 3072 截图 PSNR ≈ 74dB，肉眼与细节无可辨差异。
   - 森林密度改动走 `mapgen.GenerateFromBase` 快速路径：保存布点前 RNG 快照，仅重跑 `placeProps`（约 20–50ms），复用高度场/田块/岸距/albedo/水体图，结果与全量 `Generate` 逐字节一致；渲染层 `geometryKey`/`surfaceKey` 相同、`propKey` 变化时只重建实例与阴影 buffer（约 17ms，实测 `map preview ... generate=79ms (preview)` + `map updated: textures=false instances=true upload=17ms`），松手后的全量请求命中同参数缓存（`generate=0s`，`upload=0s`）。
   - 瓦片化渲染与流式上传（保留 3072² 质量）：`renderAlbedo` 改为 8×8 世界瓦片（30m）独立绘制，主线程收到瓦片后通过 `WriteTextureRegion` 直接写入待提交 GPU 纹理，生成与上传重叠；结果提交时 `promoteStream` 只生成并上传 mip 1..N，再原子替换 albedo 纹理。`Renderer.updateMap` 按 geometry/surface/prop key 复用其余层；全量 3072² 贴图升级日志从 `map rendered upload≈140–190ms` 降到 `map updated ... upload≈17ms`，初始上传约 96–110ms。
   - 精确脏瓦片复用：每张地图按瓦片计算输入签名（地形网格、条件雪线参数、田块/道路/草簇阴影覆盖），同 seed+season+分辨率的相同输入瓦片直接拷贝旧贴图；测试 `TestIncrementalAlbedoReuseMatchesFresh` 验证复用结果与全新生成逐字节一致。实测连续调地形参数（水/山/谷）时几乎所有瓦片输入都会全局变化（reused 0/64），因此当前主要收益来自流式上传与瓦片并行；未来加入瓦片局部编辑（如局部笔刷/区域水位）时脏瓦片跳过会直接生效。
-  - `app` 新增异步滑杆/预览升级测试，`mapgen` 新增预览一致性、取消、`GenerateFromBase` 等价性、瓦片复用/流式回调重建及非整除分辨率回退测试，`render` 新增软件 GPU 流式瓦片回读测试（`TestStreamedAlbedoPromotesToSamePixels`，验证 mip0/mip1 尺寸与 CPU 像素逐字节一致）；review 修复：albedo 纹理改 `Retained:false` 避免 shadow 整图拷贝、修正注释归属、明确流式回调并发契约、支持任意分辨率回退单瓦片；全集 38 项测试通过。
+  - `app` 新增异步滑杆/预览升级测试，`mapgen` 新增预览一致性、取消、`GenerateFromBase` 等价性、瓦片复用/流式回调重建及非整除分辨率回退测试，`render` 新增软件 GPU 流式瓦片回读测试（`TestStreamedAlbedoPromotesToSamePixels`，验证 mip0/mip1 尺寸与 CPU 像素逐字节一致）；review 修复：albedo 纹理改 `Retained:false` 避免 shadow 整图拷贝、修正注释归属、明确流式回调并发契约、支持任意分辨率回退单瓦片；全集 39 项测试通过。
 
 - 2026-12-22：新增日夜循环与顶栏时间开关（`VALLEYHAVEN_TIME` 环境变量可设初始 `HH:MM` 或 `0..1`，`VALLEYHAVEN_TIME_PLAY=0` 可暂停启动）。`render/lighting.go` 计算太阳东升西落/月亮反向弧线、逐时刻主光、环境光、天空雾色、清屏色与阴影色调；日夜与季节（含初冬/深冬）交叉调制，日出日落为暖橙/粉紫低角度光、夜晚为深蓝月光。高树/灌木/岩石的烘焙方向阴影改为 GPU 动态软阴影（`shadowWGSL` + 实例化椭圆贴地 quad，随主光方向伸缩、随光强淡出），仅保留草簇接触阴影烘焙；水面/冰面按环境光着色，叶片光照改用统一主光/环境光模型。顶栏新增 `toggle-time-play` 时钟按钮（太阳/月亮图标、当前时刻、播放/暂停状态，暂停高亮）；调整顶栏响应式阈值避免与统计栏重叠。新增 `lighting` 光照测试与 `app` 时间流动/开关/环境变量测试；全集 32 项测试通过，新增正午/日落/夜晚 WebP 截图。
 

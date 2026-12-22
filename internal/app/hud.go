@@ -94,7 +94,7 @@ func (a *valleyApp) titleBar() core.Node {
 		// Budget for the wider English labels. On small desktops prefer
 		// counts and controls over the wordmark and decorative mode tag.
 		showStats := visible && width >= 540
-		if width >= 675 || (!showStats && width >= 390) {
+		if width >= 700 || (!showStats && width >= 390) {
 			brand = append(brand, core.Text{TestID: "brand-name", Content: "Valleyhaven", Style: core.Style{FontSize: 21, Color: core.RGB(ui.PaperLight), FontWeight: core.FontWeightBold}})
 		}
 		if visible && width >= 1050 {
@@ -110,6 +110,9 @@ func (a *valleyApp) titleBar() core.Node {
 		if visible {
 			if width >= 230 {
 				showLabels := width >= 860
+				if width >= 600 {
+					controls = append(controls, a.fpsStat())
+				}
 				controls = append(controls, a.seasonTrigger(showLabels), a.timeToggle(showLabels), divider())
 			}
 			controls = append(controls,
@@ -156,6 +159,30 @@ func (a *valleyApp) statsBar(width core.Points) core.Node {
 		item(ui.Lake, "water", func() string { return fmt.Sprintf("%.0f%%", a.mapData.Stats.WaterFraction*100) }),
 		item(ui.Peaks, "peak", func() string { return fmt.Sprintf("%.0f m", a.mapData.Stats.MaxHeight) }),
 		item(ui.Wheat, "fields", func() string { return strconv.Itoa(a.mapData.Stats.Fields) }),
+	}}
+}
+
+// fpsStat shows the current frame rate between the world stats and the season
+// selector, styled like the other paper-on-pine status readouts.
+func (a *valleyApp) fpsStat() core.Node {
+	st := row(5)
+	st.Height = core.Pt(32)
+	st.Padding = core.Symmetric(0, 4)
+	return core.View{TestID: "fps-stat", Style: st, Children: []core.Node{
+		a.label("stat.fps", ui.Mint, 12),
+		core.Text{
+			TestID: "fps-value",
+			ContentFunc: func() string {
+				if a.fpsTick != nil {
+					_ = a.fpsTick.Get()
+				}
+				if a.fpsValue < 0 {
+					return "--"
+				}
+				return strconv.Itoa(a.fpsValue)
+			},
+			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 14, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
+		},
 	}}
 }
 

@@ -27,6 +27,7 @@ strings:
   season.earlyWinter: 初冬
   season.deepWinter: 深冬
   stat.trees: 树木
+  stat.fps: FPS
   stat.water: 水域
   stat.peak: 山峰
   stat.fields: 田地
