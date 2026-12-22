@@ -45,47 +45,46 @@ func (m *Map) nearestRoadDirection(from Vec3) (Vec2, bool) {
 	return Vec2{X: best.X / dist, Z: best.Z / dist}, true
 }
 
-// orientCottagesToRoads turns cottage doors toward the nearest road when a
-// valid orientation exists inside the same yard rectangle. It only rotates
-// models: hut centres, yard polygons and natural props stay untouched. With no
-// nearby road (or no valid orientation) the existing design is preserved.
-func (m *Map) orientCottagesToRoads() bool {
+// orientCottageToRoads is called once while a new cottage is created. It
+// considers roads that already exist at that moment and turns the new cottage's
+// doors toward the nearest road side when a valid orientation fits inside the
+// unchanged yard rectangle. Once appended, a built cottage is never rotated by
+// later road work; that keeps built doors stable and leaves future gameplay
+// rules (for example requiring a road before building) to placement logic.
+func (m *Map) orientCottageToRoads(st *Structure) bool {
+	if st == nil || st.Kind != StructureCottage || len(st.Huts) == 0 || len(st.Poly) < 3 {
+		return false
+	}
 	changed := false
-	for i := range m.Structures {
-		st := &m.Structures[i]
-		if st.Kind != StructureCottage || len(st.Huts) == 0 || len(st.Poly) < 3 {
+	for hi := range st.Huts {
+		h := &st.Huts[hi]
+		dir, ok := m.nearestRoadDirection(h.Pos)
+		if !ok {
 			continue
 		}
-		for hi := range st.Huts {
-			h := &st.Huts[hi]
-			dir, ok := m.nearestRoadDirection(h.Pos)
-			if !ok {
+		margin := min(float32(0.30), h.Width*0.095)
+		frontDot := func(right Vec2) float32 {
+			return -right.Z*dir.X + right.X*dir.Z
+		}
+		bestRight := h.Right
+		bestDot := frontDot(h.Right)
+		if bestDot >= 0.995 {
+			continue
+		}
+		for _, axis := range hutAxes {
+			cand := *h
+			cand.Right = axis
+			if cand.frontSpace(st.Poly, margin) < margin {
 				continue
 			}
-			margin := min(float32(0.30), h.Width*0.095)
-			frontDot := func(right Vec2) float32 {
-				return -right.Z*dir.X + right.X*dir.Z
+			if dot := frontDot(axis); dot > 0.25 && dot > bestDot+0.12 {
+				bestDot = dot
+				bestRight = axis
 			}
-			bestRight := h.Right
-			bestDot := frontDot(h.Right)
-			if bestDot >= 0.995 {
-				continue
-			}
-			for _, axis := range hutAxes {
-				cand := *h
-				cand.Right = axis
-				if cand.frontSpace(st.Poly, margin) < margin {
-					continue
-				}
-				if dot := frontDot(axis); dot > 0.25 && dot > bestDot+0.12 {
-					bestDot = dot
-					bestRight = axis
-				}
-			}
-			if bestRight != h.Right {
-				h.Right = bestRight
-				changed = true
-			}
+		}
+		if bestRight != h.Right {
+			h.Right = bestRight
+			changed = true
 		}
 	}
 	return changed

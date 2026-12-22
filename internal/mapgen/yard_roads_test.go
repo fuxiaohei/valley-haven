@@ -29,19 +29,19 @@ func TestCottageDoorTurnsTowardNearbyRoad(t *testing.T) {
 
 	// Without a road, or with a road too far away, the default layout is kept.
 	noRoad := testYardMap(yard, Vec2{X: 1}, nil)
-	if noRoad.orientCottagesToRoads() || noRoad.Structures[0].Huts[0].Right != (Vec2{X: 1}) {
+	if noRoad.orientCottageToRoads(&noRoad.Structures[0]) || noRoad.Structures[0].Huts[0].Right != (Vec2{X: 1}) {
 		t.Fatal("no-road yard changed orientation")
 	}
 	farRoad := testYardMap(yard, Vec2{X: 1}, []GridCell{{X: 30, Z: 0}})
-	if farRoad.orientCottagesToRoads() || farRoad.Structures[0].Huts[0].Right != (Vec2{X: 1}) {
+	if farRoad.orientCottageToRoads(&farRoad.Structures[0]) || farRoad.Structures[0].Huts[0].Right != (Vec2{X: 1}) {
 		t.Fatal("far road changed the default orientation")
 	}
 
 	// A road east of the yard should turn the door from +Z toward +X.
 	m := testYardMap(yard, Vec2{X: 1}, eastRoad)
 	beforeKey := m.StructureKey(StructureCottage)
-	if !m.orientCottagesToRoads() {
-		t.Fatal("nearby road did not reorient the cottage")
+	if !m.orientCottageToRoads(&m.Structures[0]) {
+		t.Fatal("nearby road did not reorient the new cottage")
 	}
 	h := m.Structures[0].Huts[0]
 	front := Vec2{X: -h.Right.Z, Z: h.Right.X}
@@ -52,14 +52,14 @@ func TestCottageDoorTurnsTowardNearbyRoad(t *testing.T) {
 		t.Fatal("StructureKey did not reflect hut orientation for GPU rebuild")
 	}
 	// Running again is stable.
-	if m.orientCottagesToRoads() {
+	if m.orientCottageToRoads(&m.Structures[0]) {
 		t.Fatal("orientation pass is not idempotent")
 	}
 
 	// A tight yard where only the original orientation fits must fall back.
 	tight := []Vec2{{X: -6, Z: -1.8}, {X: 8, Z: -1.8}, {X: 8, Z: 1.8}, {X: -6, Z: 1.8}}
 	fallback := testYardMap(tight, Vec2{X: 1}, eastRoad)
-	if fallback.orientCottagesToRoads() {
+	if fallback.orientCottageToRoads(&fallback.Structures[0]) {
 		t.Fatalf("tight yard rotated into invalid space: right=%+v", fallback.Structures[0].Huts[0].Right)
 	}
 	if fallback.Structures[0].Huts[0].Right != (Vec2{X: 1}) {
@@ -92,7 +92,7 @@ func findRectCottageSite(t *testing.T, m *Map) StructureSite {
 	return StructureSite{}
 }
 
-func TestPlaceRoadReorientsNearbyCottage(t *testing.T) {
+func TestBuiltCottageKeepsDoorWhenRoadComesLater(t *testing.T) {
 	base := Generate(DefaultParams())
 	cSite := findRectCottageSite(t, base)
 	m := Generate(DefaultParams())
@@ -104,6 +104,7 @@ func TestPlaceRoadReorientsNearbyCottage(t *testing.T) {
 	beforeKey := m.StructureKey(StructureCottage)
 	front := Vec2{X: -beforeRight.Z, Z: beforeRight.X}
 
+	// Find a dry road cell near the yard but off the default door side.
 	var roadCell GridCell
 	found := false
 	for r := 4.0; r <= 12.0 && !found; r += 1.0 {
@@ -133,41 +134,51 @@ func TestPlaceRoadReorientsNearbyCottage(t *testing.T) {
 	if !ok || !m.CanPlaceStructure(roadSite) {
 		t.Fatal("candidate road cell not placeable")
 	}
-	rst, _, ok := m.PlaceStructure(roadSite)
-	if !ok || rst.Kind != StructureRoad {
+	// A road built later must NOT rotate existing cottages or alter buildingKey.
+	if _, _, ok := m.PlaceStructure(roadSite); !ok {
 		t.Fatal("road placement failed")
 	}
-	m.Params.Sites = (&Sites{}).WithStructure(cSite).WithStructure(roadSite)
-	cottages := findStructures(m, StructureCottage)
-	if len(cottages) != 1 || len(cottages[0].Huts) == 0 {
-		t.Fatal("cottage lost during road placement")
+	built := findStructures(m, StructureCottage)[0]
+	if built.Huts[0].Right != beforeRight {
+		t.Fatalf("built door rotated after later road: %+v -> %+v", beforeRight, built.Huts[0].Right)
 	}
-	h := cottages[0].Huts[0]
+	if m.StructureKey(StructureCottage) != beforeKey {
+		t.Fatal("later road placement changed the building key of an existing cottage")
+	}
+	// Generating with the same chronological site order preserves that door.
+	m.Params.Sites = (&Sites{}).WithStructure(cSite).WithStructure(roadSite)
+	freshLate := Generate(m.Params)
+	lateCottage := findStructures(freshLate, StructureCottage)[0]
+	if lateCottage.Huts[0].Right != beforeRight {
+		t.Fatalf("late-road regeneration rotated the old cottage: %+v", lateCottage.Huts[0].Right)
+	}
+
+	// If the road already exists when the cottage is built, the new door
+	// prefers the road side, and regeneration with that order agrees.
+	m2 := Generate(DefaultParams())
+	if _, _, ok := m2.PlaceStructure(roadSite); !ok {
+		t.Fatal("road-first placement failed")
+	}
+	builtNearRoad, _, ok := m2.PlaceStructure(cSite)
+	if !ok || len(builtNearRoad.Huts) == 0 {
+		t.Fatal("cottage beside existing road failed")
+	}
+	h := builtNearRoad.Huts[0]
 	newFront := Vec2{X: -h.Right.Z, Z: h.Right.X}
 	rx := (float32(roadCell.X) + 0.5) * BuildingModule
 	rz := (float32(roadCell.Z) + 0.5) * BuildingModule
 	dx, dz := rx-cst.Pos.X, rz-cst.Pos.Z
 	dist := float32(math.Hypot(float64(dx), float64(dz)))
 	if (newFront.X*dx+newFront.Z*dz)/dist < 0.25 {
-		t.Fatalf("door did not turn toward road: right=%+v front=%+v dir=(%g,%g)", h.Right, newFront, dx/dist, dz/dist)
+		t.Fatalf("new cottage did not face existing road: right=%+v dir=(%g,%g)", h.Right, dx/dist, dz/dist)
 	}
-	if m.StructureKey(StructureCottage) == beforeKey {
-		t.Fatal("building StructureKey did not change after door rotated")
+	if h.Right == beforeRight {
+		t.Fatalf("new cottage beside road did not change from default door direction %+v", beforeRight)
 	}
-	fresh := Generate(m.Params)
-	if len(fresh.Structures) != 2 {
-		t.Fatalf("fresh structures = %d", len(fresh.Structures))
-	}
-	fc := findStructures(fresh, StructureCottage)[0]
-	if len(fc.Huts) != len(cottages[0].Huts) || fc.Huts[0].Right != h.Right {
-		t.Fatalf("fresh orientation = %+v, incremental = %+v", fc.Huts, cottages[0].Huts)
-	}
-	// Site order must not matter: road-then-cottage resolves to the same door.
-	reverseParams := DefaultParams()
-	reverseParams.Sites = (&Sites{}).WithStructure(roadSite).WithStructure(cSite)
-	reverse := Generate(reverseParams)
-	rc := findStructures(reverse, StructureCottage)[0]
-	if len(rc.Huts) == 0 || rc.Huts[0].Right != h.Right {
-		t.Fatalf("reverse site order orientation = %+v, want %+v", rc.Huts, h.Right)
+	m2.Params.Sites = (&Sites{}).WithStructure(roadSite).WithStructure(cSite)
+	freshEarly := Generate(m2.Params)
+	earlyCottage := findStructures(freshEarly, StructureCottage)[0]
+	if earlyCottage.Huts[0].Right != h.Right {
+		t.Fatalf("road-first regeneration orientation = %+v, want %+v", earlyCottage.Huts[0].Right, h.Right)
 	}
 }

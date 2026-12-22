@@ -542,7 +542,6 @@ func (m *Map) applyStructureSites(s *Sites) {
 		}
 		m.Structures = append(m.Structures, m.resolveStructure(ss))
 	}
-	m.orientCottagesToRoads()
 }
 
 func (m *Map) resolveStructure(ss StructureSite) Structure {
@@ -585,6 +584,7 @@ func (m *Map) resolveStructure(ss StructureSite) Structure {
 	}
 	if st.Kind == StructureCottage {
 		st.Huts = m.layoutYard(&st)
+		m.orientCottageToRoads(&st)
 	}
 	return st
 }
@@ -633,7 +633,6 @@ func (m *Map) PlaceStructure(site StructureSite) (Structure, []int, bool) {
 		m.Stats.Roads = countStructures(m.Structures, StructureRoad)
 		dirty = m.repaintStructureAlbedo(newRoad)
 	}
-	m.orientCottagesToRoads()
 	st = m.Structures[len(m.Structures)-1]
 	return st, dirty, true
 }
