@@ -36,7 +36,19 @@ type propLayouts struct {
 	grass          int
 	flower         int
 	stalk          int
-	total          int
+	// Near-camera LOD0 natural prop meshes sit after the shared grass/flower/
+	// stalk slots so the original LOD1 layout never moves.
+	lodBroadleafStart int
+	lodBroadleafCount int
+	lodConiferStart   int
+	lodConiferCount   int
+	lodBushStart      int
+	lodBushCount      int
+	lodRockStart      int
+	lodRockCount      int
+	lodGrass          int
+	lodFlower         int
+	total             int
 }
 
 // customProp is a map-dependent procedural structure mesh (a thatched cottage
@@ -120,6 +132,11 @@ type Renderer struct {
 	// Streaming albedo texture accumulated from background generator tiles.
 	stream            *albedoStream
 	commitStreamToken uint64
+
+	// samples is the active surface sample count (4 when the device supports
+	// MSAA4x, otherwise 1). Every pipeline targeting the swapchain and the
+	// season-transition targets share it.
+	samples int
 }
 
 func (r *Renderer) closeTransitionTargets() {
@@ -221,6 +238,10 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	r.dev = dev
 	r.width = max(width, 1)
 	r.height = max(height, 1)
+	r.samples = 1
+	if dev.Features().MSAA4x {
+		r.samples = 4
+	}
 
 	var err error
 	if r.camBuf, err = render3d.NewCameraBuffer(cx, dev); err != nil {
@@ -320,6 +341,7 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullBack},
 		DepthStencil:  depth,
 		Targets:       targets,
+		SampleCount:   r.samples,
 		Retained:      true,
 	})
 	if err != nil {
@@ -334,6 +356,7 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil:  depth,
 		Targets:       targets,
+		SampleCount:   r.samples,
 		Retained:      true,
 	})
 	if err != nil {
@@ -351,6 +374,7 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil: depth,
 		Targets:      targets,
+		SampleCount:  r.samples,
 		Retained:     true,
 	})
 	if err != nil {
@@ -405,6 +429,7 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil: shadowDepth,
 		Targets:      shadowTargets,
+		SampleCount:  r.samples,
 		Retained:     true,
 	})
 	if err != nil {
@@ -461,9 +486,10 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 				{Format: gpu.VertexFloat32x2, Offset: 8, Location: 1},
 			},
 		}},
-		Primitive: gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
-		Targets:   targets,
-		Retained:  true,
+		Primitive:   gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		Targets:     targets,
+		SampleCount: r.samples,
+		Retained:    true,
 	})
 	if err != nil {
 		return fmt.Errorf("composite pipeline: %w", err)
@@ -486,8 +512,15 @@ func (r *Renderer) uploadPropMeshes() error {
 	grass := assets.GrassTuftMesh()
 	flower := assets.FlowerMesh()
 	stalk := assets.StalkMesh()
+	broadleafHD := assets.BroadleafDetailedVariants()
+	coniferHD := assets.ConiferDetailedVariants()
+	bushHD := assets.BushDetailedVariants()
+	rockHD := assets.RockDetailedVariants()
+	grassHD := assets.GrassTuftDetailedMesh()
+	flowerHD := assets.FlowerDetailedMesh()
 
-	all := make([]*mesh.PropMesh, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+3)
+	all := make([]*mesh.PropMesh, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+3+
+		len(broadleafHD)+len(coniferHD)+len(bushHD)+len(rockHD)+2)
 	l := propLayouts{}
 	l.broadleafStart = len(all)
 	all = append(all, broadleaf...)
@@ -507,6 +540,22 @@ func (r *Renderer) uploadPropMeshes() error {
 	all = append(all, flower)
 	l.stalk = len(all)
 	all = append(all, stalk)
+	l.lodBroadleafStart = len(all)
+	all = append(all, broadleafHD...)
+	l.lodBroadleafCount = len(broadleafHD)
+	l.lodConiferStart = len(all)
+	all = append(all, coniferHD...)
+	l.lodConiferCount = len(coniferHD)
+	l.lodBushStart = len(all)
+	all = append(all, bushHD...)
+	l.lodBushCount = len(bushHD)
+	l.lodRockStart = len(all)
+	all = append(all, rockHD...)
+	l.lodRockCount = len(rockHD)
+	l.lodGrass = len(all)
+	all = append(all, grassHD)
+	l.lodFlower = len(all)
+	all = append(all, flowerHD)
 	l.total = len(all)
 	r.layouts = l
 

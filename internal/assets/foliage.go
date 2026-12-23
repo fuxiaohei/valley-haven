@@ -74,9 +74,38 @@ func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height,
 	}
 }
 
+// sprayCloud is the near-camera LOD0 canopy form. Instead of making one
+// umbrella with a denser saw-toothed edge, it overlaps a central dome with
+// three smaller rounded leaf clumps so the silhouette reads as layered
+// foliage. Four broad-rimmed sprays cost about 4x the LOD1 triangles while
+// keeping the same overall width and top height.
+func sprayCloud(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height, light float32, sectors int, pine bool) {
+	const clusters = 4
+	phase := rng.Range(0, 2*math.Pi)
+	// One full-height core keeps the crown's top unchanged from LOD1.
+	spray(m, rng, center, radius*0.80, height, light*1.02, sectors, pine)
+	for i := 1; i < clusters; i++ {
+		angle := phase + 2*math.Pi*float32(i-1)/float32(clusters-1) + rng.Range(-0.32, 0.32)
+		offset := radius * rng.Range(0.38, 0.48)
+		subR := radius * rng.Range(0.52, 0.62)
+		subH := height * rng.Range(0.74, 0.88)
+		c := center.Add(radial(angle).Scale(offset))
+		c.Y -= radius * rng.Range(0.07, 0.14)
+		// Inner/satellite clumps sit a little darker so overlapping layers
+		// read as depth instead of one smooth blob.
+		spray(m, rng, c, subR, subH, light*(0.86+0.08*mesh.Hash(uint64(i)*97+uint64(math.Float32bits(center.X)*7%613))), sectors, pine)
+	}
+}
+
 // BroadleafVariants mixes spreading oaks, slender trees and low, asymmetric
 // crowns. Staggered forks carry their own side canopies below the sunlit top.
-func BroadleafVariants() []*mesh.PropMesh {
+func BroadleafVariants() []*mesh.PropMesh { return broadleafVariants(1) }
+
+// BroadleafDetailedVariants is the near-camera LOD0 canopy: same four tree
+// species and palette, with roughly four times the rim triangles.
+func BroadleafDetailedVariants() []*mesh.PropMesh { return broadleafVariants(2) }
+
+func broadleafVariants(detail int) []*mesh.PropMesh {
 	wood := mesh.HexLinear(0x94613b)
 	var out []*mesh.PropMesh
 	for i, spec := range []struct {
@@ -98,7 +127,12 @@ func BroadleafVariants() []*mesh.PropMesh {
 			branch := d.Scale(w * rng.Range(0.54, 0.76))
 			branch.Y = h * rng.Range(0.46, 0.65)
 			mesh.AppendLimb(m, fork, branch, 0.13, 0.058, 5, wood)
-			spray(m, &rng, branch, w*rng.Range(0.54, 0.71), h*0.16, 0.82, 7, false)
+			br, bh, bl := w*rng.Range(0.54, 0.71), h*0.16, float32(0.82)
+			if detail > 1 {
+				sprayCloud(m, &rng, branch, br, bh, bl, 7, false)
+			} else {
+				spray(m, &rng, branch, br, bh, bl, 7, false)
+			}
 		}
 		for j := 0; j < spec.tiers; j++ {
 			t := float32(j) / float32(spec.tiers-1)
@@ -111,14 +145,26 @@ func BroadleafVariants() []*mesh.PropMesh {
 				radius += w * 0.23 * t
 				height += h * 0.065
 			}
-			spray(m, &rng, center, radius, height, 0.82+0.24*t, 12-j*2, false)
+			sectors := 12 - j*2
+			light := 0.82 + 0.24*t
+			if detail > 1 {
+				sprayCloud(m, &rng, center, radius, height, light, sectors, false)
+			} else {
+				spray(m, &rng, center, radius, height, light, sectors, false)
+			}
 		}
 		out = append(out, m)
 	}
 	return out
 }
 
-func ConiferVariants() []*mesh.PropMesh {
+func ConiferVariants() []*mesh.PropMesh { return coniferVariants(1) }
+
+// ConiferDetailedVariants is the near-camera LOD0 pine/spruce silhouette with
+// finer tier rim scallops.
+func ConiferDetailedVariants() []*mesh.PropMesh { return coniferVariants(2) }
+
+func coniferVariants(detail int) []*mesh.PropMesh {
 	var out []*mesh.PropMesh
 	for i, h := range []float32{9.8, 11.2} {
 		m := &mesh.PropMesh{}
@@ -128,14 +174,27 @@ func ConiferVariants() []*mesh.PropMesh {
 			t := float32(j) / 4
 			y := h * (0.36 + 0.455*t)
 			w := (1.85 - 0.17*float32(i)) * (1 - 0.62*t)
-			spray(m, &rng, math3d.Vec3{Y: y}, w, h*(0.24-0.055*t), 0.76+0.34*t, 10-j, true)
+			sectors := 10 - j
+			light := 0.76 + 0.34*t
+			height := h * (0.24 - 0.055*t)
+			if detail > 1 {
+				sprayCloud(m, &rng, math3d.Vec3{Y: y}, w, height, light, sectors, true)
+			} else {
+				spray(m, &rng, math3d.Vec3{Y: y}, w, height, light, sectors, true)
+			}
 		}
 		out = append(out, m)
 	}
 	return out
 }
 
-func BushVariants() []*mesh.PropMesh {
+func BushVariants() []*mesh.PropMesh { return bushVariants(1) }
+
+// BushDetailedVariants is the near-camera LOD0 shrub with the same four-lobed
+// layout and a finer scalloped leaf edge.
+func BushDetailedVariants() []*mesh.PropMesh { return bushVariants(2) }
+
+func bushVariants(detail int) []*mesh.PropMesh {
 	var out []*mesh.PropMesh
 	for i := 0; i < 2; i++ {
 		m := &mesh.PropMesh{}
@@ -143,9 +202,19 @@ func BushVariants() []*mesh.PropMesh {
 		for j := 0; j < 3; j++ {
 			p := radial(float32(j) * 2.1).Scale(0.32)
 			p.Y = 0.19
-			spray(m, &rng, p, rng.Range(0.42, 0.65), rng.Range(0.41, 0.75), 0.83, 6, false)
+			r, ht := rng.Range(0.42, 0.65), rng.Range(0.41, 0.75)
+			if detail > 1 {
+				sprayCloud(m, &rng, p, r, ht, 0.83, 6, false)
+			} else {
+				spray(m, &rng, p, r, ht, 0.83, 6, false)
+			}
 		}
-		spray(m, &rng, math3d.Vec3{Y: 0.56}, 0.57, 0.47+float32(i)*0.24, 1.1, 8, false)
+		ht := 0.47 + float32(i)*0.24
+		if detail > 1 {
+			sprayCloud(m, &rng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
+		} else {
+			spray(m, &rng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
+		}
 		out = append(out, m)
 	}
 	return out

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
@@ -144,6 +145,7 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 		Height:      uint32(h),
 		ColorFormat: r.dev.SurfaceFormat(),
 		DepthFormat: DepthFormat,
+		SampleCount: r.samples,
 		Retained:    true,
 	})
 	if err != nil {
@@ -155,18 +157,26 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 		Height:      uint32(h),
 		ColorFormat: r.dev.SurfaceFormat(),
 		DepthFormat: DepthFormat,
+		SampleCount: r.samples,
 		Retained:    true,
 	})
 	if err != nil {
 		_ = oldRT.Close()
 		return fmt.Errorf("transition new target: %w", err)
 	}
+	oldSample, newSample := oldRT.Color, newRT.Color
+	if oldRT.Resolve != nil {
+		oldSample = oldRT.Resolve
+	}
+	if newRT.Resolve != nil {
+		newSample = newRT.Resolve
+	}
 	bg, err := r.dev.CreateBindGroupDesc(r.cx, gpu.BindGroupDesc{
 		Label:  "valley.transition_bind",
 		Layout: r.compositeLB,
 		Entries: []gpu.BindGroupEntry{
-			{Binding: 0, Texture: oldRT.Color},
-			{Binding: 1, Texture: newRT.Color},
+			{Binding: 0, Texture: oldSample},
+			{Binding: 1, Texture: newSample},
 			{Binding: 2, Sampler: r.sampler.Sampler()},
 		},
 	})
@@ -196,10 +206,11 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	oldPass := frame.BeginRenderPass(gpu.RenderPassDesc{
 		Label: "valley.transition.old",
 		ColorAttachments: []gpu.ColorAttachment{{
-			Texture:    r.transOld.Color,
-			LoadOp:     gpu.LoadClear,
-			StoreOp:    gpu.StoreStore,
-			ClearColor: clear,
+			Texture:       r.transOld.Color,
+			ResolveTarget: r.transOld.Resolve,
+			LoadOp:        gpu.LoadClear,
+			StoreOp:       gpu.StoreStore,
+			ClearColor:    clear,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			Texture:       r.transOld.Depth,
@@ -218,10 +229,11 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
 		Label: "valley.transition.new",
 		ColorAttachments: []gpu.ColorAttachment{{
-			Texture:    r.transNew.Color,
-			LoadOp:     gpu.LoadClear,
-			StoreOp:    gpu.StoreStore,
-			ClearColor: clear,
+			Texture:       r.transNew.Color,
+			ResolveTarget: r.transNew.Resolve,
+			LoadOp:        gpu.LoadClear,
+			StoreOp:       gpu.StoreStore,
+			ClearColor:    clear,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			Texture:       r.transNew.Depth,
@@ -301,6 +313,14 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	if fade >= 1 && r.hasPrevious {
 		r.previous.close()
 		r.hasPrevious = false
+	}
+	if err := r.updateNaturalLOD(dev, m, &r.current, cam, h); err != nil {
+		r.lastErr = err
+		log.Printf("natural lod update failed: rev=%d %v", rev, err)
+	}
+	if err := r.updateBuildingLOD(dev, m, &r.current, cam, h); err != nil {
+		r.lastErr = err
+		log.Printf("building lod update failed: rev=%d %v", rev, err)
 	}
 	cam.SetViewport(float32(w), float32(h))
 	r.camBuf.WriteCamera(cam)

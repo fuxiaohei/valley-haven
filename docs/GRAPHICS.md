@@ -141,7 +141,14 @@ internal/render  ── WGSL 管线 ──────────────�
 - **树成林且有林窗**：阔叶树在抖动网格上采样，概率同时受森林掩码、水分、坡度、谷底开阔度、树线、`grove` 低频噪声和高度影响；`grove` 形成密林与空地的交替，低地草甸保持通透。针叶树按 `stand` 噪声和山脊权重混入阔叶林。
 - **岩石更克制**：高山脊概率从 0.16 降到 0.09，颜色压暗到 `0.63~0.84`，让浅色岩石不再像均匀撒点。
 
-### 5.4 谷内起伏：小山头、小山坡与阶地断崖
+### 5.4 近景自然素材 LOD0（约 4× 面数）
+- **重绘式 LOD0**：`internal/assets` 为树冠新增 `sprayCloud`（中心主伞盖 + 3 团偏移、略低、略小的圆润叶簇），保留 LOD1 的原始 `spray` 不动。`BroadleafDetailedVariants` 保持四种树规格与高度/宽度包络：阔叶 **4,548–5,380 面**（原 1,194–1,402，约 3.8–4.0×），每层主冠/侧枝由 4 团重叠叶簇构成（6 齿宽边，不加密锯齿）。`ConiferDetailedVariants` 约 **4,188 面**（原 1,068，3.9×），每层由 4 团针叶簇叠成更蓬松的层裙。`BushDetailedVariants` 为 **2,704 面**（原 676，4.0×）。`RockDetailedVariants` 改用细分 2 的二十面体 **320 面**（原 80，4×）。
+- **草花 LOD0**：`GrassTuftDetailedMesh` 由 22 片弯曲三段收尖叶片组成，**154 面**（原 39，3.95×）；`FlowerDetailedMesh` 每朵含 3 段弯曲花茎、2 片小叶、10 边穹顶花心、8 瓣外花瓣与 6 瓣短内花瓣，4 朵共 **384 面**（原 96，4.0×）。草穗保持 LOD1。
+- **小屋院子/围栏 LOD0**：`AppendYardDetailed` 在相同 `Structure.Poly`/屋顶包络内生成约 3.8× 面数（1 小屋院 10.9k→34.6k、3 小屋院 30.1k→95.1k）：石基错缝 2×2（4 行×约 2× 石块）、竖板墙 2× 板数并加中段受光渐变、山墙 2× 板条×上下两段、茅草 352 束/侧 + 4 缕檐须 + 288 屋顶草簇、屋脊 28 段与 9 组绳结、屋面草带 464 步、门窗百叶/花箱/更多门板、侧棚 180 列 + 75 折草簇、门廊长凳/花槽加密；围栏 `FenceMeshDetailed` 把木桩间距 1.24m→0.66m、三横栏、石墩、小顶帽、交错斜撑和 14 板木门（约 3.4×/院围栏）。`internal/render` 以 `selectBuildingLOD`（进入/退出 95/72 px，按院中最大 hut 投影宽度）整院切换：`uploadBuildingResources` 先建 LOD1 院落，`updateBuildingLOD` 仅在近景院子集合变化时重建世界空间 yard batch（近院 `AppendYardDetailed`、远院 `AppendYard`），建筑阴影和自然物实例不动，日志 `building lod updated: lod0 yards=…`。农田围栏暂用 LOD1。
+- **选择规则**：`internal/render/lod.go` 以屏幕投影高度选择：`pixels = span / dist(cam.Pos, prop) * viewH / (2*tan(camFOV/2))`；进入/退出阈值树 260/195 px、灌木 36/25 px、岩石 32/22 px、草簇 15/10 px、花丛 13/9 px、小屋院 95/72 px，滞回避免闪烁。默认全景只少量前景自然物进入 LOD0，拉近后近景植被与院落切换高模。
+- **资源与切换**：`propLayouts` 在原 LOD1 网格与草簇/花丛/草穗之后追加 LOD0 网格槽；`uploadInstances` 初始全部走 LOD1。`Draw` 每帧调用 `updateNaturalLOD`，选择变化时只重建自然物实例槽（树/灌木/岩石/草/花按变体分桶），草穗与阴影 buffer 不动；日志 `natural lod updated: lod0 trees=… bushes=… rocks=… grass=… flowers=…`。不改变 mapgen/GeometryKey/站点缓存。
+
+### 5.5 谷内起伏：小山头、小山坡与阶地断崖
 
 - **不是整体抬高，而是控制低矮地形数量**：`Params.ValleyRelief`（滑杆「地形起伏」，`0.2..1.6`，默认 `1.0`）只调节谷底小丘/阶地的覆盖密度；原有低频缓坡地面项保持不变，所有起伏都限制在谷底内部，避开湖岸、河床、山麓与山口。
 - **两层阈值切出台地与短崖**：`ridges.go:valleyLandform` 用 `fbm(u*8.5, v*8.5)` 采样候选起伏场，`threshold = 0.71 - 0.14*relief`，低阈值露出更多小山头；`lower` 和 `upper` 两次 `smoothstep` 形成低台地与高台地两级阶地，噪声边缘宽度仅约 0.03，换算到高度网格上是 1–2 格宽的陡坎，albedo 的坡度岩层着色会把边缘画成浅灰岩带，台顶仍覆盖草地/树木。
@@ -166,6 +173,8 @@ internal/render  ── WGSL 管线 ──────────────�
 - 细草：用 `grassUV = (x*14+y*4, y*5-x*1.5)` 的噪声生成细碎短线，按 `fwidth` 在远处平滑淡出，避免远景观感闪烁；只作用于 `texel.a` 标记的草甸。
 - 崖壁：在陡坡法线区叠加 `(x+y*0.63, y)` 的纵向噪声与水平条带 `fract(y*0.66 + ...)`，形成延续到坡面的岩层缝隙，避免平面贴图被拉成竖条。
 - 末尾统一走 `stylized_light`（暖色主光 + 半球环境光）和 `sky_distance_fog`。
+
+- **近景草叶抗锯齿细节**：草地遮罩区域使用随低频噪声缓慢转向的**单方向**各向异性世界空间草叶笔触（`across*17 / along*2.25` 的拉伸值噪声，叠加低频遮罩的稀疏第二方向，不再用两条固定方向正弦形成格纹），按 `fwidth(bladeUV)` 在远处淡出；控制高频 `micro` 噪声并随 `fwidth` 淡出，避免最大放大时的颗粒感。叶片明暗改用较低频的柔和色斑与更浅的 dabs 对比。
 
 ### 6.3 waterWGSL：浅滩、波纹与白水
 
@@ -318,6 +327,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ### 12.3 剩余瓶颈与验证
 
+- **4× MSAA**：`app/view.go` 的 `gpu.ViewProps` 请求 `SampleCount: 4`；`Renderer.Setup` 按 `dev.Features().MSAA4x` 取 4 或回退 1，terrain/water/props/shadow/composite 全部 pipeline 与季节过渡 offscreen target 使用同一采样数。过渡目标 4× 时颜色附件同时给出 `ResolveTarget`，合成 bind group 改采样 resolve 纹理；无 MSAA 设备自动回退单采样，不改变逻辑和截图接口。
 - 对 ValleySize/MountainHeight/WaterLevel/ValleyRelief 这类真正改变地形的滑杆，全量 3072² 地表贴图仍是主要计算量（优化后整次生成约 0.33–0.35s，其中已缓存的平滑场采样、全分辨率 stroke/nFine 噪声、逐像素颜色混合仍受 CPU 核数限制；已放在后台，不阻塞拖拽）。交互时先用 1024² 预览（约 0.09–0.12s）流式刷新，松手全量瓦片在后台生成并逐块写入待提交 GPU 纹理，完成后只补 mip 1..N 并原子提升（测试日志 `albedo stream promoted: 3072px`、`map updated ... upload=17ms`）。若要继续压缩 CPU 生成，下一步可把 albedo 部分着色迁到 GPU。
 - `mapgen`：`TestPreviewDetailKeepsMapLayoutWithSmallerTextures` 验证预览尺寸、与全量同高度/水面/布点数且确定性；`TestGenerateCancelableAbortsQuickly` 验证取消与未取消一致性；`TestGenerateFromBaseReusesLayersExactly` 验证森林密度快速路径复用 albedo 切片且结果与全新生成逐字节一致、地形参数变化回退完整生成。
 - `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调重建结果与最终/全新生成逐字节一致，并覆盖非整除分辨率回退；`render` `TestStreamedAlbedoPromotesToSamePixels` 使用软件 GPU 逐瓦片写入、提升后回读 mip0/mip1，验证与 CPU albedo 逐字节一致。临时流式/提交 albedo 纹理使用 `Retained:false`，避免 NSGo retained shadow 额外分配并拷贝整张 37MB 纹理。`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 46 项测试通过。
@@ -343,7 +353,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ### 13.3 渲染增量与网格
 
-- **建筑资源与院落地表独立**：`mapResources.buildings` + `buildingShadows`，用 `Map.StructureKey(StructureCottage)` 跟踪；`updateMap` 在 `buildingKey` 变化时调用 `uploadBuildingResources` 重建草屋网格/实例/建筑阴影。草屋、农田与土路站点同时进入 `PropKey`，所以放置三者都会触发 `uploadInstances` 重建清理后的自然物实例与阴影；`placeStructureSite` 把 `repaintStructureAlbedo` 返回的脏瓦片交由 `UpdateAlbedoTiles` 上传并重建 mip 链。地形、水体与地面底色均不重画。
+- **建筑资源与院落地表独立**：`mapResources.buildings` + `buildingShadows`，用 `Map.StructureKey(StructureCottage)` 跟踪；`updateMap` 在 `buildingKey` 变化时调用 `uploadBuildingResources` 重建草屋网格/实例/建筑阴影。近景院子由 `updateBuildingLOD` 按 95/72 px 阈值整院切到 `AppendYardDetailed` 的 LOD0 世界批次，远院保持原 LOD1 批次，详见 5.4。草屋、农田与土路站点同时进入 `PropKey`，所以放置三者都会触发 `uploadInstances` 重建清理后的自然物实例与阴影；`placeStructureSite` 把 `repaintStructureAlbedo` 返回的脏瓦片交由 `UpdateAlbedoTiles` 上传并重建 mip 链。地形、水体与地面底色均不重画。
 - **农田资源与局部 albedo 更新**：`Map.StructureKey(StructureFarm)` 哈希季节 + 农田结构格子；`render.UpdateAlbedoTiles(m, dirty)` 用 `WriteTextureRegion` 只把受影响 albedo 瓦片写回当前 GPU 纹理的 mip0，再用 `writeMipChain(... includeBase=false)` 重建 mip 链，不重建地形/水体/自然物实例。`uploadFarmResources` 从农田 `Structures` 重建围栏网格（`FenceMesh` 沿 `Structure.Poly` 贴合地形生成木桩+双横栏）与一块独立的麦穗实例批次（`Map.FarmWheat(st)` 的位置/颜色/叶面受光材质；麦田使用 `custom.y=0.25` 进入稀疏慢摆分支），放入 `res.custom`；`updateMap` 在 `farmKey` 变化时只调用它。实测日志：`site placed: farm cells=11 ... incremental (no regenerate, tiles=1)` → `map updated: ... textures=false instances=false buildings=false farms=true albedo=3072 upload=0s`。农田与土路放置同样经 `UpdateAlbedoTiles` 上传重绘瓦片，并由 `PropKey` 变化触发自然物实例重建；土路不新增 GPU 网格/实例批次，只更新地表 albedo 与自然物批次。
 - **围栏院子与小屋**：`mapgen.layoutYard` 按地势与门前净空选择 1–3 间房的落点和朝向。用分离轴检测完整屋顶与凹边的相交，屋顶面积预算为院子的 46%，屋顶外接圆之间留 1.4 m。`assets.AppendYard` 将整座院落合成一批世界空间网格。围栏沿 `Structure.Poly` 贴地，转弯处增加横杆中间采样，朝主屋门口的一跨换成带斜撑的木栅门。每间独立采样高度并投影，深冬沿用 `stone` 材质挂雪。
   - `structures.go` 和 `cottage_details.go`：错缝石基承托角柱、竖板墙和带横梁的山墙。正门留出凹入的门洞、渐变暗室与地板，台阶两侧摆长凳和花槽；一端山墙开木门，另一端伸出带斜撑、三层叠草和木桶的侧棚。竖板墙用四段顶点色做出接地微暗、中段受光与檐下冷阴影，石基按高度和冷暖石色变化，门窗有厚木框、2×2 格栅及暖冷渐变玻璃，门前木阶与室内地板均独立着色。主体偏移，为侧棚让位，所有部件随房宽等比缩放，仍收在原布局校验的 4 × 2.36 局部包围框内。

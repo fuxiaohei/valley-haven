@@ -135,3 +135,54 @@ func TestWheatStagesHaveDistinctHeights(t *testing.T) {
 		t.Fatalf("harvest wheat too short to read above the fence: %.2f", harvest)
 	}
 }
+
+func TestDetailedYardAndFenceVariants(t *testing.T) {
+	st := build.Structure{
+		Poly: []geom.Vec2{{X: -4.5, Z: -3}, {X: 4.5, Z: -3}, {X: 4.5, Z: 3}, {X: -4.5, Z: 3}},
+		Huts: []build.Cottage{{Pos: geom.Vec3{Y: 0}, Right: geom.Vec2{X: 1}, Width: 4.6, Depth: 4.6 * 0.59, Seed: 43}},
+	}
+	height := func(x, z float32) float32 { return 0.04*x - 0.03*z }
+	baseYard, detailYard := &mesh.PropMesh{}, &mesh.PropMesh{}
+	AppendYard(baseYard, &st, height)
+	AppendYardDetailed(detailYard, &st, height)
+	poly := [][2]float32{{-4.5, -3}, {4.5, -3}, {4.5, 3}, {-4.5, 3}}
+	baseFence, detailFence := FenceMesh(poly, height), FenceMeshDetailed(poly, height)
+	cases := []struct {
+		name       string
+		base, near *mesh.PropMesh
+		min, max   float64
+	}{
+		{"yard", baseYard, detailYard, 3.5, 4.2},
+		{"fence", baseFence, detailFence, 3.2, 4.2},
+	}
+	for _, tc := range cases {
+		bt, nt := len(tc.base.Indices)/3, len(tc.near.Indices)/3
+		ratio := float64(nt) / float64(bt)
+		if ratio < tc.min || ratio > tc.max {
+			t.Fatalf("%s detailed/base triangles = %d/%d (%.2fx), want about 4x", tc.name, nt, bt, ratio)
+		}
+		if len(tc.near.Indices)%3 != 0 {
+			t.Fatalf("%s detailed indices are not triangles", tc.name)
+		}
+		for _, idx := range tc.near.Indices {
+			if int(idx) >= len(tc.near.Vertices) {
+				t.Fatalf("%s detailed index %d out of range (%d vertices)", tc.name, idx, len(tc.near.Vertices))
+			}
+		}
+		for _, v := range tc.near.Vertices {
+			for _, f := range []float32{v.Pos.X, v.Pos.Y, v.Pos.Z, v.Normal.X, v.Normal.Y, v.Normal.Z, v.Color.X, v.Color.Y, v.Color.Z, v.Color.W} {
+				if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
+					t.Fatalf("%s detailed non-finite vertex component", tc.name)
+				}
+			}
+		}
+	}
+	// Deterministic repeat.
+	again := &mesh.PropMesh{}
+	AppendYardDetailed(again, &st, height)
+	v1, i1 := detailYard.Pack()
+	v2, i2 := again.Pack()
+	if !bytes.Equal(v1, v2) || !bytes.Equal(i1, i2) {
+		t.Fatal("detailed yard mesh is not deterministic")
+	}
+}

@@ -54,3 +54,41 @@ func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestDetailedNaturalVariantsQuadrupleDetail(t *testing.T) {
+	pairs := []struct {
+		name     string
+		base     func() []*mesh.PropMesh
+		detailed func() []*mesh.PropMesh
+	}{
+		{"broadleaf", BroadleafVariants, BroadleafDetailedVariants},
+		{"conifer", ConiferVariants, ConiferDetailedVariants},
+		{"bush", BushVariants, BushDetailedVariants},
+		{"rock", RockVariants, RockDetailedVariants},
+		{"grass", func() []*mesh.PropMesh { return []*mesh.PropMesh{GrassTuftMesh()} }, func() []*mesh.PropMesh { return []*mesh.PropMesh{GrassTuftDetailedMesh()} }},
+		{"flower", func() []*mesh.PropMesh { return []*mesh.PropMesh{FlowerMesh()} }, func() []*mesh.PropMesh { return []*mesh.PropMesh{FlowerDetailedMesh()} }},
+	}
+	for _, pair := range pairs {
+		base, near := pair.base(), pair.detailed()
+		if len(base) != len(near) || len(base) == 0 {
+			t.Fatalf("%s: detailed variants %d vs base %d", pair.name, len(near), len(base))
+		}
+		for i := range base {
+			bt, nt := len(base[i].Indices)/3, len(near[i].Indices)/3
+			ratio := float64(nt) / float64(bt)
+			if ratio < 3.4 || ratio > 4.2 {
+				t.Fatalf("%s[%d]: detailed/base triangles = %d/%d (%.2fx), want about 4x", pair.name, i, nt, bt, ratio)
+			}
+			for _, idx := range near[i].Indices {
+				if int(idx) >= len(near[i].Vertices) {
+					t.Fatalf("%s[%d]: index %d out of range", pair.name, i, idx)
+				}
+			}
+			v1, i1 := near[i].Pack()
+			v2, i2 := pair.detailed()[i].Pack()
+			if !bytes.Equal(v1, v2) || !bytes.Equal(i1, i2) {
+				t.Fatalf("%s[%d]: detailed mesh is not deterministic", pair.name, i)
+			}
+		}
+	}
+}

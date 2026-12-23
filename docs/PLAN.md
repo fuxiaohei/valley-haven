@@ -91,6 +91,15 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 ## 进度记录
 
+- 2026-12-23：放大粗糙问题四项修复（继续保留自然素材 LOD 试验）：
+  1. **4× MSAA**：`app/view.go` 请求 `SampleCount: 4`；`Renderer.Setup` 按 `dev.Features().MSAA4x` 选 4/1，全部主视图 pipeline（terrain/water/props/shadow/composite）与季节过渡 offscreen target 使用同一采样数，过渡目标启用 ResolveTarget 并在合成 bind group 采样 resolve 纹理；无 MSAA 自动回退单采样。
+  2. **重绘树冠 LOD0**：新增 `sprayCloud` 用中心主伞盖 + 3 团偏移圆润叶簇替代“扇区/齿数×2”的细锯齿方案；阔叶 4.5k–5.4k、针叶 4.2k、灌木 2.7k（均约 4×），树冠保持原高宽包络，边缘改为更低频的叶簇波形。
+  3. **草花 LOD0**：`GrassTuftDetailedMesh` 22 片弯曲三段收尖叶片 154 面（3.95×），`FlowerDetailedMesh` 弯曲花茎/小叶/穹顶花心/8 外瓣 + 6 内瓣共 384 面（4.0×）；`lod.go` 增加草/花屏幕阈值（15/10、13/9 px）并扩展 LOD 实例槽管理，草穗保持 LOD1。
+  4. **地形近景细节**：terrainWGSL 高频 micro 噪声随 `fwidth` 淡出并降幅；初版两组交叉世界空间草叶笔触在空旷草地产生格纹，已改为随低频噪声缓慢转向的单方向各向异性草叶笔触 + 局部稀疏第二方向，按 `fwidth(bladeUV)` 淡出防闪；叶片 shader 降频色斑并压低 dabs 对比；树冠卫星叶簇加大明暗差与偏移形成内部层次。
+  5. **小屋院落/围栏 LOD0**：`AppendYardDetailed` 让单院（1–3 小屋）达到 LOD1 的约 3.8× 面数（10.9k→34.6k、30.1k→95.1k）：石基 4 行×2× 石块、墙板 2× 板数+6 段色阶、山墙 24 板条双段、茅草 352 束/侧 + 4 缕檐须 + 288 草簇、屋脊 28 段+9 组绳结+464 步草带、百叶窗/花箱/更多门板、侧棚 180 列+75 折草簇、长凳/花槽加密；`FenceMeshDetailed` 木桩间距 1.24→0.66m、三横栏、石墩、顶帽、交错斜撑与 14 板木门（约 3.4×）。`lod.go` 新增 `selectBuildingLOD`（95/72px，按最大 hut 投影宽度）与 `updateBuildingLOD`，只在近景院子集合变化时重建近/远世界批次，阴影/自然物不动；新增 `TestDetailedYardAndFenceVariants`、`TestBuildingLODChoosesNearYardsWithHysteresis`；全集 **64 项**测试与检查通过。
+
+- 2026-12-23：自然素材近景 LOD 试验（约 4× 面数）：保留 `BroadleafVariants` / `ConiferVariants` / `BushVariants` / `RockVariants` 为 LOD1，新增 `DetailedVariants` 作为 LOD0（`sprayDetail` 扇区与齿数各 ×2：阔叶 4.4k–5.2k、针叶 4.0k、灌木 2.6k；岩石 subdiv2 = 320 面）。`internal/render/lod.go` 按屏幕投影高度 + 滞回选择近景 LOD0（树 260/195 px、灌木 36/25 px、岩石 32/22 px），在原 propLayouts 后追加 LOD0 槽位；`Draw → updateNaturalLOD` 仅在选中集合变化时重建自然物实例槽，草花与阴影 buffer 不变，日志输出 `natural lod updated`。默认全景约 33 棵前景树进入 LOD0，近景截图约 150–190 棵；新增 `TestDetailedNaturalVariantsQuadrupleDetail`、`TestNaturalLODUsesScreenHeightAndHysteresis`、`TestNaturalLODThresholdsForBushAndRock`；全集 62 项测试通过。当前先接入树/灌木/岩石，建筑与草花麦田尚未接入。
+
 - 2026-12-23：麦田风摆调整：原先 `internal/render/resources.go` 中麦丛实例材质 `{X:1,Y:0.20}` 走与草簇相同、整片同相位的风动；现改为 `{X:1,Y:0.25}` 进入 `propsWGSL` 的小强度分支，麦丛以自身位置哈希独立相位/方向，在低频 `0.19/0.31/0.43` 节奏下做稀有度门控的稀疏慢摆——多数麦丛几乎不动，少数各自轻晃，不形成整片波浪。自然草簇/花丛/草穗保留原有轻微风动，麦叶透光/逆光着色不变；同步更新 `shaders.go` 注释、`README.md` 与 `docs/GRAPHICS.md`。
 
 - 2026-12-23：农田麦田素材与四阶段设计（参考 `docs/refs/jm-2-wheat.png` 的初秋收获效果）：

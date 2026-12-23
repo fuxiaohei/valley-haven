@@ -43,15 +43,18 @@ func (b *structureBuilder) thatch(seed uint64) {
 // golden body and a torn, lacy eave. Fine surface tufts break up the courses
 // and give the roof facets that catch the light differently.
 func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
-	const count = 88
+	count := 88
+	if b.detail {
+		count = 352
+	}
 	const span = float32(1.655)
 	type strand [6]math3d.Vec3
 	var prev strand
 	for i := 0; i <= count; i++ {
 		hash := func(k uint64) float32 { return mesh.Hash(seed + uint64(i)*137 + k*977) }
-		u := float32(i) / count
+		u := float32(i) / float32(count)
 		if i > 0 && i < count {
-			u += 0.60 * (hash(81) - 0.5) / count
+			u += 0.60 * (hash(81) - 0.5) / float32(count)
 		}
 		x := (2*u - 1) * span
 		var a strand
@@ -131,7 +134,11 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 				// Torn fringe: two overlapping wisps per sheaf plus a broad
 				// scallop that curves the eave rather than sawing it evenly.
 				wave := 0.5 + 0.5*float32(math.Sin(float64(x*4.8+side*0.95+float32(j)*0.7)))
-				for k := 0; k < 2; k++ {
+				wisps := 2
+				if b.detail {
+					wisps = 4
+				}
+				for k := 0; k < wisps; k++ {
 					hv := hash(uint64(27 + j + k*100))
 					root := tipL.Add(tipR.Sub(tipL).Scale(0.36 * float32(k)))
 					other := root.Add(tipR.Sub(tipL).Scale(0.62))
@@ -173,7 +180,11 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 func (b *structureBuilder) roofTufts(seed uint64, side, span float32, straw math3d.Vec3) {
 	bands := [3][2]float32{{0.10, 0.29}, {0.42, 0.60}, {0.72, 0.90}}
 	n := roofNormal(side)
-	for k := 0; k < 48; k++ {
+	tufts := 48
+	if b.detail {
+		tufts = 288
+	}
+	for k := 0; k < tufts; k++ {
 		ha := mesh.Hash(seed + uint64(k)*317 + 11)
 		hb := mesh.Hash(seed + uint64(k)*491 + 29)
 		hc := mesh.Hash(seed + uint64(k)*617 + 53)
@@ -217,12 +228,20 @@ func (b *structureBuilder) ridge(seed uint64) {
 	const end = float32(1.83)
 	center := func(x float32) math3d.Vec3 { return math3d.Vec3{X: x, Y: ridgeY(x) + 0.066} }
 	ring := [...]math3d.Vec3{{Y: 1}, {Y: 0.81, Z: 0.59}, {Y: 0.31, Z: 0.95}, {Y: -0.31, Z: 0.95}, {Y: -0.81, Z: 0.59}, {Y: -1}, {Y: -0.81, Z: -0.59}, {Y: -0.31, Z: -0.95}, {Y: 0.31, Z: -0.95}, {Y: 0.81, Z: -0.59}}
+	segs := 7
+	if b.detail {
+		segs = 28
+	}
+	ropeSides := 6
+	if b.detail {
+		ropeSides = 10
+	}
 	for i, n := range ring {
 		m := ring[(i+1)%len(ring)]
 		a, c := n.Scale(radius), m.Scale(radius)
 		col := shadeLin(wood, 0.76+0.34*mesh.Hash(seed+uint64(i)*6))
-		for j := -7; j < 7; j++ {
-			p, q := center(end*float32(j)/7), center(end*float32(j+1)/7)
+		for j := -segs; j < segs; j++ {
+			p, q := center(end*float32(j)/float32(segs)), center(end*float32(j+1)/float32(segs))
 			b.quadRaw(p.Add(a), q.Add(a), q.Add(c), p.Add(c), n.Add(m), col)
 		}
 		for _, s := range []float32{-1, 1} {
@@ -249,21 +268,25 @@ func (b *structureBuilder) ridge(seed uint64) {
 	}
 	rope := mesh.HexLinear(0xf1d29a)
 	ropeFrom := len(b.m.Vertices)
-	for _, anchor := range []float32{-1.58, -0.55, 0.54, 1.57} {
+	anchors := []float32{-1.58, -0.55, 0.54, 1.57}
+	if b.detail {
+		anchors = []float32{-1.63, -1.22, -0.82, -0.42, -0.02, 0.38, 0.80, 1.22, 1.62}
+	}
+	for _, anchor := range anchors {
 		for _, tilt := range []float32{-0.048, 0.048} {
 			p := center(anchor)
 			for i, n := range ring {
 				m := ring[(i+1)%len(ring)]
 				from := p.Add(n.Scale(0.098)).Add(math3d.Vec3{X: n.Z * tilt})
 				to := p.Add(m.Scale(0.098)).Add(math3d.Vec3{X: m.Z * tilt})
-				mesh.AppendLimb(b.m, from, to, 0.0125, 0.0125, 6, rope)
+				mesh.AppendLimb(b.m, from, to, 0.0125, 0.0125, ropeSides, rope)
 			}
 			// Short tucked-under tails keep the lashings reading as cord,
 			// not guy-wires stretched across the whole roof.
 			for _, s := range []float32{-1, 1} {
 				from := p.Add(math3d.Vec3{X: s * tilt, Z: s * 0.098})
 				to := roofPoint(anchor+s*tilt*0.8, 0.082, s).Add(roofNormal(s).Scale(0.030))
-				mesh.AppendLimb(b.m, from, to, 0.012, 0.009, 6, rope)
+				mesh.AppendLimb(b.m, from, to, 0.012, 0.009, ropeSides, rope)
 			}
 		}
 	}
@@ -273,8 +296,12 @@ func (b *structureBuilder) ridge(seed uint64) {
 		// A graded strip of sod beds the pole. Low-frequency swell varies
 		// width and height so it reads as a living clump instead of a ribbon.
 		var lastRoot, lastEdge math3d.Vec3
-		for i := 0; i <= 116; i++ {
-			x := -1.65 + 3.30*float32(i)/116
+		sodSteps := 116
+		if b.detail {
+			sodSteps = 464
+		}
+		for i := 0; i <= sodSteps; i++ {
+			x := -1.65 + 3.30*float32(i)/float32(sodSteps)
 			v := mesh.Hash(seed + uint64(i)*47)
 			swell := 0.48 + 0.52*(0.5+0.5*float32(math.Sin(float64(x*2.8+s*0.8+float32(seed%7)*0.4))))
 			green := mixLin(mesh.HexLinear(0x748233), mesh.HexLinear(0xb7bb55), 0.28+0.64*v)

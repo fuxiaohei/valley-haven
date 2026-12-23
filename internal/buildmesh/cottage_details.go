@@ -32,7 +32,10 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	b.box(1.93, 1.238, -0.76, 2.01, 1.31, 0.76, mesh.HexLinear(0x8f5834))
 	b.beam(math3d.Vec3{X: 1.35, Y: 1.43, Z: 0}, math3d.Vec3{X: 2.06, Y: 1.28, Z: 0}, 1.50, 0.065, mesh.HexLinear(0x86512d))
 
-	const cols = 60
+	cols := 60
+	if b.detail {
+		cols = 180
+	}
 	const halfW = float32(0.765)
 	strawBase := shadeLin(mesh.HexLinear(0xfacb70), 0.95+0.08*mesh.Hash(seed+513))
 	first := len(b.m.Vertices)
@@ -56,7 +59,7 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	for ci, spec := range courses {
 		var lastRoot, lastEdge, lastLip math3d.Vec3
 		for i := 0; i <= cols; i++ {
-			z := -halfW + 2*halfW*float32(i)/cols
+			z := -halfW + 2*halfW*float32(i)/float32(cols)
 			hash := func(k uint64) float32 { return mesh.Hash(seed + uint64(ci)*1013 + uint64(i)*137 + k*977) }
 			if i > 0 && i < cols {
 				z += 0.015 * (hash(11) - 0.5)
@@ -123,7 +126,11 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	cn := math3d.Vec3{X: 0.21, Y: 1}.Norm()
 	for ci, spec := range courses {
 		spanX := spec.edgeX - spec.rootX
-		for k := 0; k < 15; k++ {
+		folds := 15
+		if b.detail {
+			folds = 75
+		}
+		for k := 0; k < folds; k++ {
 			fn := func(n uint64) float32 { return mesh.Hash(seed + uint64(ci)*1777 + uint64(k)*347 + n*977) }
 			h1, h2, h3 := fn(1), fn(2), fn(3)
 			zc := -0.66 + 1.32*h1
@@ -160,12 +167,16 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	// Hooped water butt under the canopy.
 	center := math3d.Vec3{X: 1.69, Z: -0.37}
 	ring := func(y float32) math3d.Vec3 { return center.Add(math3d.Vec3{Y: y}) }
-	mesh.AppendLimb(b.m, ring(-0.07), ring(0.185), 0.138, 0.163, 10, wood)
-	mesh.AppendLimb(b.m, ring(0.185), ring(0.37), 0.163, 0.143, 10, wood)
-	for _, y := range []float32{0.09, 0.28} {
-		mesh.AppendLimb(b.m, ring(y), ring(y+0.025), 0.16, 0.16, 10, mesh.HexLinear(0x413126))
+	buttSides := 10
+	if b.detail {
+		buttSides = 16
 	}
-	mesh.AppendLimb(b.m, ring(0.37), ring(0.33), 0.143, 0.002, 10, mesh.HexLinear(0x38271d))
+	mesh.AppendLimb(b.m, ring(-0.07), ring(0.185), 0.138, 0.163, buttSides, wood)
+	mesh.AppendLimb(b.m, ring(0.185), ring(0.37), 0.163, 0.143, buttSides, wood)
+	for _, y := range []float32{0.09, 0.28} {
+		mesh.AppendLimb(b.m, ring(y), ring(y+0.025), 0.16, 0.16, buttSides, mesh.HexLinear(0x413126))
+	}
+	mesh.AppendLimb(b.m, ring(0.37), ring(0.33), 0.143, 0.002, buttSides, mesh.HexLinear(0x38271d))
 }
 
 // A low bench and planted trough flank the stone steps, leaving the yard
@@ -192,7 +203,11 @@ func (b *structureBuilder) doorstepProps(seed uint64) {
 	for _, z := range []float32{0.88, 1.131} {
 		b.box(0.524, 0.152, z-0.019, 1.256, 0.355, z+0.019, wood)
 	}
-	for i := 0; i < 22; i++ {
+	plantCount := 22
+	if b.detail {
+		plantCount = 44
+	}
+	for i := 0; i < plantCount; i++ {
 		v := mesh.Hash(seed + uint64(i)*73)
 		p := math3d.Vec3{X: 0.61 + float32(i)*0.026, Y: 0.314, Z: 0.945 + 0.105*v}
 		tip := p.Add(math3d.Vec3{X: 0.12 * (v - 0.5), Y: 0.08 + 0.13*mesh.Hash(seed+uint64(i)*31), Z: 0.13 * (v - 0.5)})

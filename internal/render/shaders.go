@@ -152,9 +152,12 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	let texel = textureSample(albedo_tex, albedo_samp, in.uv);
 	let painted = texel.rgb;
 	let wp = in.world_pos.xz;
-	let fine = value_noise2(wp * 1.45) * 0.055 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.055;
-	let micro = value_noise2(wp * 4.7 + vec2<f32>(1.3, 9.2)) * 0.035;
-	var base = painted * (0.93 + fine + micro);
+	let fine = value_noise2(wp * 1.45) * 0.050 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.050;
+	// Keep the fine world-space micro mottling restrained so close zoom does
+	// not turn it into a sandpaper grain over the painted albedo.
+	let microFade = 1.0 - smoothstep(0.65, 2.1, length(fwidth(wp * 3.7)));
+	let micro = value_noise2(wp * 3.7 + vec2<f32>(1.3, 9.2)) * 0.022 * microFade;
+	var base = painted * (0.94 + fine + micro);
 	// Slight warm/cool drift with macro noise so open ground is never flat.
 	let drift = value_noise2(wp * 0.16 + vec2<f32>(2.4, 5.1)) - 0.5;
 	base = base * vec3<f32>(1.0 + drift * 0.07, 1.0 + drift * 0.04, 1.0 - drift * 0.03);
@@ -167,13 +170,42 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 		let glint = smoothstep(0.90, 0.99, value_noise2(snowUV + vec2<f32>(2.7, 8.2))) * (1.0 - smoothstep(0.42, 1.65, length(fwidth(snowUV))));
 		base += vec3<f32>(0.035, 0.042, 0.05) * glint;
 	}
-	// The albedo alpha marks unpainted grass only. Fine tapered strokes
-	// disappear into the base texture once they become smaller than a pixel.
-	let grassUV = vec2<f32>(wp.x*14.0 + wp.y*4.0, wp.y*5.0 - wp.x*1.5);
-	let fade = 1.0-smoothstep(0.42,1.65,length(fwidth(grassUV)));
-	let blade = value_noise2(grassUV + vec2<f32>(fine*20.0,0.0));
-	let marks = smoothstep(0.53,0.78,blade) - smoothstep(0.58,0.81,1.0-blade);
-	base *= 1.0+texel.a*fade*0.105*marks;
+	// The albedo alpha marks unpainted grass only. One organic field of
+	// world-space blade strokes adds close-up relief without the regular
+	// cross-hatch of two fixed-direction stripe layers. The stroke grid is
+	// stretched along a slowly wandering local angle, and derivatives fade it
+	// before it can shimmer or turn into specimen noise in the distance.
+	if (texel.a > 0.01) {
+		let grassMask = clamp(texel.a, 0.0, 1.0);
+		let warp = value_noise2(wp * 0.38 + vec2<f32>(3.1, 7.4)) - 0.5;
+		let ang = 0.38 + warp * 1.35;
+		let dir = vec2<f32>(cos(ang), sin(ang));
+		let across = dot(wp, vec2<f32>(-dir.y, dir.x));
+		let along = dot(wp, dir);
+		let bladeUV = vec2<f32>(across * 17.0 + warp * 3.4, along * 2.25 + warp * 1.6);
+		let bladeFade = 1.0 - smoothstep(0.72, 1.95, length(fwidth(bladeUV)));
+		let bladeNoise = value_noise2(bladeUV + vec2<f32>(2.1, 7.3));
+		let bladeStroke = smoothstep(0.50, 0.69, bladeNoise) - smoothstep(0.47, 0.67, 1.0 - bladeNoise);
+		// A sparse second orientation only breaks up selected tufts. It is
+		// masked by a low-frequency clump field so it never forms plaid.
+		let tuftMask = smoothstep(0.56, 0.80, value_noise2(wp * 0.46 + vec2<f32>(6.1, 1.7)));
+		let ang2 = ang + 1.25 + warp * 0.8;
+		let dir2 = vec2<f32>(cos(ang2), sin(ang2));
+		let across2 = dot(wp, vec2<f32>(-dir2.y, dir2.x));
+		let along2 = dot(wp, dir2);
+		let tuftUV = vec2<f32>(across2 * 13.5 + warp * 2.2, along2 * 1.9 + warp * 1.1);
+		let tuftFade = 1.0 - smoothstep(0.70, 1.85, length(fwidth(tuftUV)));
+		let tuftNoise = value_noise2(tuftUV + vec2<f32>(8.4, 3.6));
+		let tuftStroke = smoothstep(0.52, 0.72, tuftNoise) - smoothstep(0.50, 0.70, 1.0 - tuftNoise);
+		let bladeTone = bladeStroke * bladeFade * 0.72 + tuftStroke * tuftFade * 0.28 * tuftMask;
+		base *= 1.0 + grassMask * 0.072 * bladeTone;
+		// Low-frequency clump colour drift keeps big lawns from looking flat
+		// without adding salt-and-pepper noise.
+		let clump = value_noise2(wp * 0.62 + vec2<f32>(1.9, 4.7)) - 0.5;
+		base *= vec3<f32>(1.0 + grassMask * clump * 0.055, 1.0 + grassMask * clump * 0.035, 1.0 - grassMask * clump * 0.025);
+		let warmBlade = grassMask * bladeTone * 0.018;
+		base *= vec3<f32>(1.0 + warmBlade, 1.0 + warmBlade * 0.35, 1.0 - warmBlade * 0.7);
+	}
 	// World-height strata continue across steep slopes without stretching
 	// the top-down terrain texture into vertical streaks.
 	let cliff = (1.0-smoothstep(0.62,0.93,in.normal.y))*(1.0-texel.a);
@@ -489,9 +521,9 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use
 		// local coordinates so they stay attached when instances rotate.
 		let uv = in.local.xz + vec2<f32>(0.31,-0.66)*in.local.y;
-		let patch = value_noise2(uv*4.2);
-		let dots = value_noise2((in.local.xz + vec2<f32>(-0.64,0.72)*in.local.y)*10.0 + vec2<f32>(patch,0.0));
-		let dabs = smoothstep(0.51,0.69,patch*0.45+dots*0.55);
+		let patch = value_noise2(uv*3.4);
+		let dots = value_noise2((in.local.xz + vec2<f32>(-0.64,0.72)*in.local.y)*6.2 + vec2<f32>(patch,0.0));
+		let dabs = smoothstep(0.52,0.74,patch*0.45+dots*0.55);
 		let leafSunDir = normalize(scene.sun_dir.xyz);
 		let ndl = clamp((dot(n, leafSunDir) + 0.24) / 1.24, 0.0, 1.0);
 		let amb = scene.ambient.rgb * scene.ambient.a;
@@ -499,7 +531,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let hemi = mix(vec3<f32>(0.66, 0.72, 0.86), vec3<f32>(1.0, 1.0, 0.98), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
 		let leafLight = amb * hemi + key * ndl;
 		let sunAmt = smoothstep(-0.55,0.91,dot(n,leafSunDir));
-		let detail = 0.85 + patch*0.16 + dabs*0.24;
+		let detail = 0.86 + patch*0.14 + dabs*0.15;
 		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 		let rim = pow(1.0-clamp(dot(n,eye),0.0,1.0),3.0);
 		let rimGlow = 0.35 + 0.65 * clamp(key.g * 1.3, 0.0, 1.0);

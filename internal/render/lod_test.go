@@ -1,0 +1,98 @@
+package render
+
+import (
+	"testing"
+
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
+	"valleyhaven/internal/build"
+	"valleyhaven/internal/geom"
+	"valleyhaven/internal/mapgen"
+)
+
+func TestNaturalLODUsesScreenHeightAndHysteresis(t *testing.T) {
+	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
+	// One tree whose base sits on the camera centreline (Y cancels the half
+	// height used by the projection estimate).
+	treeAt := func(z float32) *mapgen.Tree {
+		return &mapgen.Tree{Pos: mapgen.Vec3{Y: -4.25, Z: z}, Scale: 1}
+	}
+	m := &mapgen.Map{Trees: make([]mapgen.Tree, 1)}
+	prev := naturalLODState{ready: true, trees: []bool{false}}
+
+	m.Trees[0] = *treeAt(-28)
+	near, changed := selectNaturalLOD(m, cam, 720, prev)
+	if !near.trees[0] || !changed {
+		t.Fatal("close tree did not select detailed LOD0")
+	}
+
+	// At an intermediate distance the tree is inside the enter/exit gap: it
+	// keeps whichever LOD it already had instead of flickering.
+	m.Trees[0] = *treeAt(-44)
+	stayNear, _ := selectNaturalLOD(m, cam, 720, near)
+	if !stayNear.trees[0] {
+		t.Fatal("hysteresis dropped LOD0 before the exit threshold")
+	}
+	stayFar, _ := selectNaturalLOD(m, cam, 720, prev)
+	if stayFar.trees[0] {
+		t.Fatal("hysteresis promoted LOD0 before the enter threshold")
+	}
+
+	m.Trees[0] = *treeAt(-70)
+	far, changed := selectNaturalLOD(m, cam, 720, near)
+	if far.trees[0] || !changed {
+		t.Fatal("far tree did not return to the base LOD1 mesh")
+	}
+}
+
+func TestNaturalLODThresholdsForBushAndRock(t *testing.T) {
+	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
+	m := &mapgen.Map{
+		Bushes: []mapgen.Bush{{Pos: mapgen.Vec3{Y: -0.475, Z: -12}, Scale: 1}},
+		Rocks:  []mapgen.Rock{{Pos: mapgen.Vec3{Y: -0.4, Z: -7}, Scale: 1}},
+		Tufts: []mapgen.Tuft{
+			{Pos: mapgen.Vec3{Y: -0.21, Z: -12}, Scale: 1, Kind: 0},
+			{Pos: mapgen.Vec3{Y: -0.20, Z: -12}, Scale: 1, Kind: 1},
+			{Pos: mapgen.Vec3{Y: -0.21, Z: -12}, Scale: 1, Kind: 2},
+		},
+	}
+	next, _ := selectNaturalLOD(m, cam, 720, naturalLODState{})
+	if !next.bushes[0] || !next.rocks[0] {
+		t.Fatalf("close bush/rock did not select LOD0: bush=%v rock=%v", next.bushes[0], next.rocks[0])
+	}
+	if !next.tufts[0] || !next.tufts[1] {
+		t.Fatalf("close grass/flower did not select LOD0: grass=%v flower=%v", next.tufts[0], next.tufts[1])
+	}
+	if next.tufts[2] {
+		t.Fatal("tall stalk should stay on LOD1")
+	}
+}
+
+func TestBuildingLODChoosesNearYardsWithHysteresis(t *testing.T) {
+	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
+	m := &mapgen.Map{Structures: make([]build.Structure, 1)}
+	m.Structures[0] = build.Structure{
+		Kind: build.StructureCottage,
+		Huts: []build.Cottage{{Pos: geom.Vec3{Y: -0.8, Z: -28}, Width: 4.6, Depth: 2.7}},
+	}
+	prev := make([]bool, 1)
+	near, changed := selectBuildingLOD(m, cam, 720, prev, true)
+	if !near[0] || !changed {
+		t.Fatal("close cottage yard did not select detailed LOD0")
+	}
+	// 60m gives ~96px width, inside the enter/exit gate: near state stays.
+	m.Structures[0].Huts[0].Pos.Z = -66.5
+	stay, _ := selectBuildingLOD(m, cam, 720, near, true)
+	if !stay[0] {
+		t.Fatal("building hysteresis dropped LOD0 before exit threshold")
+	}
+	farState, _ := selectBuildingLOD(m, cam, 720, prev, true)
+	if farState[0] {
+		t.Fatal("building hysteresis promoted LOD0 before enter threshold")
+	}
+	m.Structures[0].Huts[0].Pos.Z = -90
+	far, changed := selectBuildingLOD(m, cam, 720, near, true)
+	if far[0] || !changed {
+		t.Fatal("far cottage yard did not return to LOD1")
+	}
+}

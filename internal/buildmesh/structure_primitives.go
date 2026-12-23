@@ -19,7 +19,8 @@ const (
 )
 
 type structureBuilder struct {
-	m *mesh.PropMesh
+	m      *mesh.PropMesh
+	detail bool // near-camera LOD0: finer courses, boards, thatch and fence spacing
 }
 
 // tintLin scales linear RGB per channel, allowing warm highlights and cool

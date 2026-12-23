@@ -38,6 +38,8 @@ type mapResources struct {
 	buildingShadows     *render3d.InstanceBuffer
 	buildingShadowCount uint32
 	buildingKey         uint64
+	buildingLOD         []bool
+	buildingLODReady    bool
 	rev                 uint64
 	season              int
 	params              mapgen.Params
@@ -49,6 +51,7 @@ type mapResources struct {
 	waterY              float32
 	riverX              float32
 	riverZ              float32
+	lod                 naturalLODState
 }
 
 func (m *mapResources) close() {
@@ -92,6 +95,8 @@ func clearBuildingResources(res *mapResources) {
 		res.buildingShadows = nil
 	}
 	res.buildingShadowCount = 0
+	res.buildingLOD = nil
+	res.buildingLODReady = false
 }
 
 // uploadSurfaceTextures creates the albedo (sRGB, mipmapped) and water-map
@@ -153,6 +158,7 @@ func clearInstances(res *mapResources) {
 		res.shadows = nil
 	}
 	res.shadowCount = 0
+	res.lod = naturalLODState{}
 }
 
 // uploadInstances rebuilds the prop instance buffers and dynamic shadow
@@ -181,15 +187,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		// x: leafy crowns and shrubs; y: flexible meadow plants; z: stone
 		// (snow-capped in deep winter). Wood and stone must not inherit leaf
 		// highlights or wind from their tint.
-		var material math3d.Vec4
-		if idx < r.layouts.rockStart {
-			material.X = 1
-		} else if idx >= r.layouts.grass {
-			material.Y = 1
-		} else {
-			material.Z = 1
-		}
-		lists[idx].material = append(lists[idx].material, material)
+		lists[idx].material = append(lists[idx].material, r.layouts.naturalMaterial(idx))
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -312,6 +310,13 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		res.instances[i] = buf
 		res.instCounts[i] = uint32(n)
 	}
+	res.lod = naturalLODState{
+		ready:  true,
+		trees:  make([]bool, len(m.Trees)),
+		bushes: make([]bool, len(m.Bushes)),
+		rocks:  make([]bool, len(m.Rocks)),
+		tufts:  make([]bool, len(m.Tufts)),
+	}
 
 	return firstErr
 }
@@ -403,9 +408,6 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 // places. Batch yards in world space and cast a shadow per roof, not per plot.
 func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
 	clearBuildingResources(res)
-	yards := &mesh.PropMesh{}
-	white := mesh.LinearInstanceColor([3]float32{1, 1, 1})
-	structureMaterial := math3d.Vec4{Z: 1, W: 1} // snow receiver, yard with material/roof codes
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
 	for i := range m.Structures {
@@ -413,7 +415,6 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		if b.Kind != build.StructureCottage {
 			continue
 		}
-		buildmesh.AppendYard(yards, b, m.HeightAt)
 		for _, h := range b.Huts {
 			pos := math3d.Vec3{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z}
 			shadowTransforms = append(shadowTransforms, math3d.TRS(pos, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1}))
@@ -425,14 +426,6 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
-	}
-	if len(yards.Indices) > 0 {
-		identity := math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
-		cp, err := uploadCustomProp(r.cx, dev, "valley.yards", yards, []math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{structureMaterial})
-		if err != nil {
-			return err
-		}
-		res.buildings = append(res.buildings, cp)
 	}
 	if len(shadowTransforms) > 0 {
 		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
@@ -450,8 +443,47 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 			res.buildingShadowCount = uint32(len(shadowTransforms))
 		}
 	}
+	if err := r.uploadBuildingLODBatches(dev, m, res, nil); err != nil {
+		setErr(err)
+	}
+	res.buildingLOD = make([]bool, len(m.Structures))
+	res.buildingLODReady = true
 	res.buildingKey = m.StructureKey(build.StructureCottage)
 	return firstErr
+}
+
+// uploadBuildingLODBatches rebuilds only the cottage yard batches: structures
+// selected in near use the detailed LOD0 mesh, all others keep LOD1. Shadows
+// and the natural prop instance buffers are untouched.
+func (r *Renderer) uploadBuildingLODBatches(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) error {
+	for _, c := range res.buildings {
+		c.close()
+	}
+	res.buildings = nil
+	yards := &mesh.PropMesh{}
+	for i := range m.Structures {
+		b := &m.Structures[i]
+		if b.Kind != build.StructureCottage {
+			continue
+		}
+		if i < len(near) && near[i] {
+			buildmesh.AppendYardDetailed(yards, b, m.HeightAt)
+		} else {
+			buildmesh.AppendYard(yards, b, m.HeightAt)
+		}
+	}
+	if len(yards.Indices) == 0 {
+		return nil
+	}
+	white := mesh.LinearInstanceColor([3]float32{1, 1, 1})
+	structureMaterial := math3d.Vec4{Z: 1, W: 1} // snow receiver, yard with material/roof codes
+	identity := math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
+	cp, err := uploadCustomProp(r.cx, dev, "valley.yards", yards, []math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{structureMaterial})
+	if err != nil {
+		return err
+	}
+	res.buildings = append(res.buildings, cp)
+	return nil
 }
 
 // uploadCustomProp uploads a map-dependent structure mesh and its instance

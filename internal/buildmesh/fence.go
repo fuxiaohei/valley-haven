@@ -12,7 +12,15 @@ import (
 // FenceMesh is the closed version used by fields. A yard replaces one span
 // facing the principal cottage with a cross-braced wooden gate.
 func FenceMesh(poly [][2]float32, heightAt func(float32, float32) float32) *mesh.PropMesh {
-	b := structureBuilder{&mesh.PropMesh{}}
+	b := structureBuilder{m: &mesh.PropMesh{}}
+	b.fence(poly, heightAt, nil)
+	return b.m
+}
+
+// FenceMeshDetailed is the near-camera LOD0 fence with closer posts, stone
+// post shoes, a third rail and added cap/brace detail.
+func FenceMeshDetailed(poly [][2]float32, heightAt func(float32, float32) float32) *mesh.PropMesh {
+	b := structureBuilder{m: &mesh.PropMesh{}, detail: true}
 	b.fence(poly, heightAt, nil)
 	return b.m
 }
@@ -31,7 +39,11 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 	if total < 0.5 {
 		return
 	}
-	n := max(6, int(math.Round(float64(total/1.24))))
+	spacing := float32(1.24)
+	if b.detail {
+		spacing = 0.66
+	}
+	n := max(6, int(math.Round(float64(total/spacing))))
 	nodes := make([]math3d.Vec3, n)
 	midpoints := make([]math3d.Vec3, n)
 	edge := 0
@@ -74,6 +86,14 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 		}
 		b.box(p.X-w, p.Y-0.28, p.Z-w, p.X+w, top, p.Z+w, shadeLin(wood, 0.82+0.28*tint))
 		b.box(p.X-w, top, p.Z-w, p.X+w, top+0.042, p.Z+w, mesh.HexLinear(0xdfb675))
+		if b.detail {
+			// Weathered stone post shoe and a small peaked cap.
+			shoe := len(b.m.Vertices)
+			sw := w + 0.035
+			b.box(p.X-sw, p.Y-0.25, p.Z-sw, p.X+sw, p.Y+0.035, p.Z+sw, shadeLin(mesh.HexLinear(0xc0b099), 0.84+0.14*tint))
+			b.mark(shoe, len(b.m.Vertices), matStone)
+			b.box(p.X-w*0.78, top+0.042, p.Z-w*0.78, p.X+w*0.78, top+0.095, p.Z+w*0.78, shadeLin(wood, 0.74+0.20*tint))
+		}
 		if i == gate {
 			b.yardGate(p, nodes[(i+1)%n])
 			continue
@@ -81,14 +101,27 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 		q, mid := nodes[(i+1)%n], midpoints[i]
 		bend := mid.Sub(p.Add(q).Scale(0.5))
 		col := shadeLin(wood, 0.89+0.21*tint)
-		for _, y := range []float32{0.29, 0.57} {
+		railYs := []float32{0.29, 0.57}
+		if b.detail {
+			railYs = []float32{0.24, 0.43, 0.63}
+		}
+		for _, y := range railYs {
 			lift := math3d.Vec3{Y: y}
-			if bend.Dot(bend) > 0.035*0.035 {
-				b.beam(p.Add(lift), mid.Add(lift), 0.067, 0.092, col)
-				b.beam(mid.Add(lift), q.Add(lift), 0.067, 0.092, col)
-			} else {
-				b.beam(p.Add(lift), q.Add(lift), 0.067, 0.092, col)
+			railW := float32(0.067)
+			if b.detail {
+				railW = 0.055
 			}
+			if bend.Dot(bend) > 0.035*0.035 {
+				b.beam(p.Add(lift), mid.Add(lift), railW, 0.092, col)
+				b.beam(mid.Add(lift), q.Add(lift), railW, 0.092, col)
+			} else {
+				b.beam(p.Add(lift), q.Add(lift), railW, 0.092, col)
+			}
+		}
+		if b.detail && i%2 == 0 && i != 0 {
+			// Alternating short knee braces stiffen the finer rail run without
+			// turning the fence into a lattice.
+			b.beam(p.Add(math3d.Vec3{Y: 0.055}), p.Add(math3d.Vec3{X: (q.X - p.X) * 0.44, Y: 0.27, Z: (q.Z - p.Z) * 0.44}), 0.045, 0.052, shadeLin(wood, 0.86))
 		}
 	}
 }
@@ -106,9 +139,17 @@ func (b *structureBuilder) yardGate(a, c math3d.Vec3) {
 		return p
 	}
 	oak := mesh.HexLinear(0x90522b)
-	for i := 0; i < 7; i++ {
-		t := float32(i) / 7
-		b.beam(at(t+0.006, 0.40), at(t+0.137, 0.40), 0.054, 0.51, shadeLin(oak, 0.75+0.30*mesh.Hash(uint64(i))))
+	planks := 7
+	if b.detail {
+		planks = 14
+	}
+	for i := 0; i < planks; i++ {
+		t := float32(i) / float32(planks)
+		width := float32(0.137)
+		if b.detail {
+			width = 0.067
+		}
+		b.beam(at(t+0.006, 0.40), at(t+width, 0.40), 0.054, 0.51, shadeLin(oak, 0.75+0.30*mesh.Hash(uint64(i))))
 	}
 	for _, h := range []float32{0.15, 0.66} {
 		b.beam(at(0, h), at(1, h), 0.097, 0.072, oak)

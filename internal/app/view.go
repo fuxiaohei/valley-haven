@@ -53,6 +53,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 	return gpu.View(cx, gpu.ViewProps{
 		TestID:          "valley-gpu",
 		DepthFormat:     render.DepthFormat,
+		SampleCount:     4,
 		RetainResources: true,
 		Style:           ui.Fill(),
 		OnReady: func(dev *gpu.Device) {

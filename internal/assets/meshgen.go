@@ -81,7 +81,13 @@ func appendTrunk(b *mesh.PropMesh, r0, r1, y0, y1 float32, sides int, baseColor 
 
 // RockVariants creates four angular pale limestone boulder meshes centered on
 // the ground with base radius ~0.9 m.
-func RockVariants() []*mesh.PropMesh {
+func RockVariants() []*mesh.PropMesh { return rockVariants(1) }
+
+// RockDetailedVariants is the near-camera LOD0 boulder set: the same four
+// limestone shape recipes on a subdivision-2 icosphere (320 triangles each).
+func RockDetailedVariants() []*mesh.PropMesh { return rockVariants(2) }
+
+func rockVariants(subdiv int) []*mesh.PropMesh {
 	out := make([]*mesh.PropMesh, 0, 4)
 	specs := []struct {
 		seed uint64
@@ -94,7 +100,7 @@ func RockVariants() []*mesh.PropMesh {
 	}
 	for _, s := range specs {
 		m := &mesh.PropMesh{}
-		verts, indices := icosphere(1)
+		verts, indices := icosphere(subdiv)
 		deformed := make([]math3d.Vec3, len(verts))
 		for i, d := range verts {
 			h := float32(mesh.Hash(s.seed + uint64(i)*997 + 3))
