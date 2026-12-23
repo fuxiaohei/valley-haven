@@ -13,7 +13,7 @@ func (a *valleyApp) resetCamera() {
 // ---- pointer and wheel input ---------------------------------------------
 
 func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
-	if a.isUIHovered() || a.onTitleScreen() {
+	if a.isLoading() || a.isUIHovered() || a.onTitleScreen() {
 		return
 	}
 	if a.seedFocused.GetUntracked() {
@@ -35,7 +35,7 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 }
 
 func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
-	if a.onTitleScreen() {
+	if a.isLoading() || a.onTitleScreen() {
 		return
 	}
 	if a.placeActive && !a.dragging {
@@ -67,7 +67,7 @@ func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
 }
 
 func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
-	if a.onTitleScreen() {
+	if a.isLoading() || a.onTitleScreen() {
 		a.dragging = false
 		return
 	}
@@ -87,7 +87,7 @@ func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
 }
 
 func (a *valleyApp) onWheel(ev core.WheelEvent) {
-	if a.isUIHovered() || a.onTitleScreen() {
+	if a.isLoading() || a.isUIHovered() || a.onTitleScreen() {
 		return
 	}
 	// Some platforms (notably the web and precision touchpads) report a pinch
@@ -139,7 +139,7 @@ func (a *valleyApp) applyWheelZoom(delta float32) {
 // onPinch follows a trackpad or touch pinch. GestureEvent.Value is the
 // cumulative scale since the gesture began, so zoom by each step's ratio.
 func (a *valleyApp) onPinch(ev core.GestureEvent) {
-	if a.onTitleScreen() {
+	if a.isLoading() || a.onTitleScreen() {
 		a.pinchScale = 0
 		return
 	}

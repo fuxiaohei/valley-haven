@@ -66,3 +66,33 @@ strings:
   title.saveMissing: Save "{slot}" not found.
   title.saveBroken: Save "{slot}" could not be loaded.
   title.saveSummary: "{mode} · {season} · {structures} structures · {slot}"
+  newGame.title: New Game
+  newGame.subtitle: Choose a seed and shape a new valley
+  newGame.seed: World Seed
+  newGame.random: Random
+  newGame.preset: Terrain Preset
+  newGame.presetDefault: Default Valley
+  newGame.presetOpen: Open Valley
+  newGame.presetHigh: High Mountains
+  newGame.presetForest: Dense Forest
+  newGame.presetLake: Lake Basin
+  newGame.terrain: Terrain Options
+  newGame.level0: Much Less
+  newGame.level1: Less
+  newGame.level2: Medium
+  newGame.level3: More
+  newGame.level4: Much More
+  newGame.overwrite: A saved valley already exists. Starting will overwrite its autosave.
+  newGame.seedError: Enter a positive number for the world seed.
+  newGame.note: Spring opening · time flows · autosave
+  newGame.back: Back
+  newGame.start: Generate & Start
+  loading.stepTerrain: Shaping the terrain…
+  loading.stepWater: Gathering lakes and streams…
+  loading.stepVegetation: Planting forests and meadows…
+  loading.stepSurface: Painting the terrain…
+  loading.stepPrepare: Preparing your arrival…
+  loading.cancel: Cancel
+  loading.seedSummary: Seed {seed} · {terrain}
+  loading.customTerrain: Custom terrain
+  loading.failed: Could not generate the valley. Please try again.

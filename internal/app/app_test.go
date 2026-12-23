@@ -4,6 +4,8 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,8 +21,22 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
+var testIconPNG []byte
+
+func readTestAsset(rel string) []byte {
+	_, file, _, ok := runtime.Caller(0)
+	if ok {
+		if data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../..", rel)); err == nil {
+			return data
+		}
+	}
+	data, _ := os.ReadFile(rel)
+	return data
+}
+
 func TestMain(m *testing.M) {
 	registerTestFonts()
+	testIconPNG = readTestAsset("assets/Icon.png")
 	nsgotest.Main(m)
 }
 
@@ -30,18 +46,16 @@ func TestMain(m *testing.M) {
 // validate nothing here.
 func registerTestFonts() {
 	for _, name := range []string{"MiSans-Regular.woff2", "MiSans-Semibold.woff2", "MiSans-Bold.woff2"} {
-		data, err := os.ReadFile("../../resources/fonts/" + name)
-		if err != nil {
-			continue
+		if data := readTestAsset("resources/fonts/" + name); len(data) > 0 {
+			_ = nsgotest.RegisterFont(data)
 		}
-		_ = nsgotest.RegisterFont(data)
 	}
 }
 
 func startValley(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *valleyApp) {
 	t.Helper()
 	var a *valleyApp
-	cfg := Config{Args: []string{"--sandbox"}}
+	cfg := Config{Args: []string{"--sandbox"}, IconPNG: testIconPNG}
 	if os.Getenv("VALLEYHAVEN_TITLE") != "" {
 		cfg.Args = nil
 	}
@@ -76,9 +90,22 @@ func keyStep(app *nsgotest.App, key string) {
 
 func TestValleyRenders(t *testing.T) {
 	app, a := startValley(t, testSize(t))
+	if len(a.cfg.IconPNG) == 0 {
+		t.Fatal("test application icon did not load")
+	}
 	app.Find("id:valley-gpu")
 	if os.Getenv("VALLEYHAVEN_TITLE") != "" {
 		app.Find("id:title-screen")
+		if os.Getenv("VALLEYHAVEN_NEW_GAME") != "" {
+			app.Press("id:title-new-game")
+			app.Advance(120 * time.Millisecond)
+			app.Find("id:new-game-card")
+			if os.Getenv("VALLEYHAVEN_LOADING") != "" {
+				app.Press("id:new-game-start")
+				app.Advance(32 * time.Millisecond)
+				app.Find("id:loading-screen")
+			}
+		}
 		app.Advance(120 * time.Millisecond)
 	} else {
 		app.Find("id:hud-overlay")

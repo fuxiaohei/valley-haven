@@ -16,6 +16,9 @@ func (a *valleyApp) titleView() core.Node {
 		if a.titleOpen == nil || !a.titleOpen.Get() {
 			return core.View{}
 		}
+		if a.newGameOpen != nil && a.newGameOpen.Get() {
+			return a.newGameScreen(cx, float32(cx.Env().Window().Width), float32(cx.Env().Window().Height))
+		}
 		// The menu card is a HoverCard: clear its hover flag when the title
 		// unmounts, or map drag/wheel/pinch stay blocked forever after starting
 		// a session from the menu.
@@ -128,10 +131,7 @@ func (a *valleyApp) titleView() core.Node {
 				key:     "title.newGame",
 				subKey:  "title.newGameSub",
 				primary: !hasSave,
-				onPress: func() {
-					a.startNewSession(modeGame, freshSeed(), defaultSaveSlot, true)
-					a.setTitle(false, "")
-				},
+				onPress: func() { a.openNewGame() },
 			}),
 			a.titleButton(titleButtonConfig{
 				id:     "title-sandbox",
@@ -190,27 +190,9 @@ func (a *valleyApp) titleView() core.Node {
 		cardStyle.ShadowOffset = core.Point{Y: 6}
 		card := ui.HoverCard("title-card", a.onHover, cardStyle, children...)
 
-		wrap := ui.Fill()
-		wrap.Direction = core.Row
-		wrap.AlignItems = core.AlignCenter
-		wrap.JustifyContent = core.JustifyCenter
-		wrap.Background = core.RGBA(0x10231d, 0.16)
-		wrap.Gradients = []core.Gradient{
-			core.LinearGradient(96,
-				core.RGBA(0x0b1f19, 0.90),
-				core.RGBA(0x0b1f19, 0.52),
-				core.RGBA(0x0b1f19, 0.04),
-			),
-		}
-		if winW >= 900 {
-			wrap.JustifyContent = core.JustifyStart
-			wrap.Padding = core.Edges{Left: core.Points(max(72, winW*0.075)), Right: 24}
-		} else {
-			wrap.Padding = core.Symmetric(18, 12)
-		}
 		return core.View{
 			TestID:   "title-screen",
-			Style:    wrap,
+			Style:    titleOverlayStyle(winW),
 			Children: []core.Node{card},
 		}
 	})

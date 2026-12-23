@@ -27,6 +27,10 @@ const (
 )
 
 func (a *valleyApp) showPanel(p hudPanel) {
+	if a.mode == modeGame && p == panelSeason {
+		// A regular game keeps its clock and season in the world's hands.
+		return
+	}
 	if p != panelNone && (a.placeActive || a.paintActive) {
 		a.cancelPlaceTool()
 	}
@@ -145,7 +149,11 @@ func (a *valleyApp) titleBar() core.Node {
 				if width >= 600 {
 					controls = append(controls, a.fpsStat())
 				}
-				controls = append(controls, a.seasonTrigger(showLabels), a.timeToggle(showLabels), divider())
+				// Regular games run on their own clock and season; only the
+				// sandbox exposes manual season switching and time pause.
+				if a.mode != modeGame {
+					controls = append(controls, a.seasonTrigger(showLabels), a.timeToggle(showLabels), divider())
+				}
 			}
 			controls = append(controls,
 				a.barButton("help", "panel.help", func() { a.showPanel(panelHelp) }, core.Text{Content: "?", Style: core.Style{FontSize: 19, FontWeight: core.FontWeightMedium, Color: core.RGB(ui.PaperLight)}}),

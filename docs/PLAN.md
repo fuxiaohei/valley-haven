@@ -91,6 +91,18 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 ## 进度记录
 
+- 2026-12-23：0.1.2 入场加载层（按 `docs/plans/0.1.2.md` 实现）：
+  - 点击新游戏「生成并开始」后展示全屏加载层（`internal/app/loading.go`）：中央仅展示应用图标 `assets/Icon.png`（`main.go` 通过 `go:embed` 传入 `Config.IconPNG`），配呼吸缩放、柔和金色光晕、旋转进度环点与金色进度条，不显示品牌字。
+  - `mapgen.GenerateFullWithProgress` 提供串行化、单调递增的阶段/进度回调（地形 → 水系 → 植被 → 地表 → 入场），64 块流式地表瓦片驱动细分进度；输出与 `Generate` 逐字节一致。
+  - 默认最短展示 1 秒（快生成时在 94%→100% 平滑等待），慢生成不额外等待，完成后约 200ms 淡出进入世界；加载中屏蔽游戏输入、支持取消/Esc 返回设置页且保留种子/预设/分档，失败有内联提示；取消/失败不覆盖已有存档，成功开始淡出时才安装会话并写入 autosave。
+  - 加载层改为静态节点树 + `StyleFunc`/`ContentFunc` 响应式更新，Logo 图片只挂载一次、动画仅作用于外层容器，修复图标每帧重建解码导致的闪烁；新增 `VALLEYHAVEN_LOADING_PREVIEW=5s` 开发预览开关（拉长并均匀展示五个阶段）。
+  - `game.yaml` / `nsgo.yaml` 升至 `0.1.2`；新增 `TestGenerateProgressReportsMonotonicStages`、`TestLoadingOverlayMinimumDurationAndEntry`、`TestLoadingSlowGenerationDoesNotAddDelay`、`TestLoadingCancelPreservesSetupAndSave`、`TestLoadingFailureReturnsToSetup`，更新异步流程测试、README、AGENTS 与 `docs/plans/`。
+
+- 2026-12-23：0.1.1 新游戏世界设置（按 `docs/plans/0.1.1.md` 实现）：
+  - 首页「新游戏」不再直接进图，而是打开一页式设置卡片（`internal/app/newgame.go`）：世界种子默认随机，支持随机按钮与数字输入/退格/Enter/Esc；地形预设五选一（默认山谷、开阔谷地、高山、密林、湖泽）；五项地形（山谷开阔度、山地高度、湖泊水位、地形起伏、森林密度）只给「较少/偏少/适中/较多/偏多」五档选择，不显示滑杆或数值，手动改档会取消预设高亮；默认适中与 `mapgen.DefaultParams()` 地形值一致；已有存档时显示覆盖提示，非法/0 种子内联报错阻止开始。
+  - 新游戏固定创建正式游戏世界（`modeGame`、`autosave`、春天 `SeasonSpring`、默认上午时刻、时间自动流逝），沙盒模式仍是首页独立入口且不经过设置页。正式游戏模式隐藏并禁止季节切换/时间暂停/季节面板，继续存档时恢复保存时刻并继续流逝；沙盒保留季节与时间控件。
+  - `game.yaml` 与 `nsgo.yaml` 升到 `0.1.1`；新增 `TestNewGameSetupDefaultsAndBack`、`TestNewGameSeedEditingAndValidation`、`TestNewGamePresetsTerrainLevelsAndFlow`、`TestNewGameOverwriteWarningAndResumePlaying`，更新标题/命令行流程测试、`README.md`、`AGENTS.md` 与 `docs/plans/`（0.1.1 标记完成）。
+
 - 2026-12-23：体积整理——删除实际未被界面选中的 `resources/fonts/MiSans-Medium.woff2`（保留 Regular/Semibold/Bold，对应 Normal/Medium/Bold 请求），并将 MiSans 字体接入、设置返回首页与悬停修复合并为单个提交后强推，避免旧字体大对象留在远端历史中。
 
 - 2026-12-23：修复从标题首页/设置返回后地图鼠标拖动和触控板缩放失效：原因是 `title-card` 的 HoverCard 在进入游戏卸载时未清除 `uiHover` 标记，`isUIHovered()` 持续为真从而拦截 `onMouseDown/onWheel/onPinch`。现在 `titleView` 动态卸载时 `cx.Cleanup` 删除 `title-card`，并在 `setTitle`、打开/关闭设置时调用 `clearUIHover()` 清理覆盖层切换遗留状态。新增 `TestHoverStateClearsWhenLeavingTitle` 覆盖标题悬停→进入沙盒→左键拖动平移→滚轮缩放→触控板捏合缩放→设置开关后的悬停状态清理。

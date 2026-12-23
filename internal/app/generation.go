@@ -276,7 +276,7 @@ func (a *valleyApp) regenerate() {
 // instead of cutting to the new palette. The log line reports both the
 // synchronous generation cost and the full visual transition duration.
 func (a *valleyApp) switchSeason(value int) {
-	if a.params.Season == value {
+	if a.mode == modeGame || a.params.Season == value {
 		return
 	}
 	a.cancelAsyncGeneration()

@@ -71,6 +71,9 @@ type Config struct {
 	// Args are the command-line launch switches (normally os.Args[1:]) parsed
 	// for --sandbox/--game/--seed/--save. Nil starts at the title screen.
 	Args []string
+	// IconPNG is the encoded application icon (assets/Icon.png), shown as the
+	// logo in the new-game loading overlay.
+	IconPNG []byte
 }
 
 func (c Config) normalized() Config {
@@ -118,6 +121,11 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.seedFocused = core.NewSignal(cx, false)
 	a.titleOpen = core.NewSignal(cx, false)
 	a.titleNotice = core.NewSignal(cx, "")
+	a.newGameOpen = core.NewSignal(cx, false)
+	a.newGameTick = core.NewSignal(cx, uint64(0))
+	a.newGameSeedInput = core.NewSignal(cx, "")
+	a.newGameSeedFocused = core.NewSignal(cx, false)
+	a.loadingTick = core.NewSignal(cx, uint64(0))
 	a.saveTick = core.NewSignal(cx, uint64(0))
 	a.timePlaying = core.NewSignal(cx, a.timePlayingDefault)
 	a.timeTick = core.NewSignal(cx, uint64(0))
@@ -292,6 +300,39 @@ type valleyApp struct {
 	titleNotice *core.Signal[string]
 	saveTick    *core.Signal[uint64]
 
+	// New-game setup shown on the title screen. It only creates a regular
+	// game world (fixed spring opening, autosave) and never hosts sandbox mode.
+	newGameOpen        *core.Signal[bool]
+	newGameTick        *core.Signal[uint64]
+	newGameSeedInput   *core.Signal[string]
+	newGameSeedFocused *core.Signal[bool]
+	newGameSeedReplace bool
+	newGameSeed        uint64
+	newGamePreset      int
+	newGameLevels      [terrainLevelCount]int
+	newGameError       string
+
+	// New-game loading overlay: background full-map generation, progress
+	// events, minimum display time and short fade into the world.
+	loadingActive         bool
+	loadingFading         bool
+	loadingFadeStart      time.Duration
+	loadingStart          time.Duration
+	loadingToken          uint64
+	loadingSeq            atomic.Uint64
+	loadingStage          int
+	loadingProgress       float32
+	loadingSeed           uint64
+	loadingPreset         int
+	loadingParams         mapgen.Params
+	loadingPreview        time.Duration
+	loadingResult         *mapgen.Map
+	loadingResultDuration time.Duration
+	loadingResultReady    bool
+	loadingEvents         chan loadingEvent
+	loadingDone           chan loadingResult
+	loadingTick           *core.Signal[uint64]
+
 	// Settings / accessibility plumbing kept from the NSGo template.
 	actions             *input.Actions
 	loop                *gameloop.Loop
@@ -361,6 +402,11 @@ func newValleyApp(cfg Config) *valleyApp {
 		params.Seed = opts.Seed
 	} else if opts.Mode == launchGame && !envSeed && opts.Save == "" {
 		params.Seed = freshSeed()
+	}
+	if opts.Mode == launchGame {
+		// A regular game always opens in spring with the clock running.
+		params.Season = mapgen.SeasonSpring
+		a.timePlayingDefault = true
 	}
 	a.baseParams = params
 	a.mode = modeSandbox

@@ -41,6 +41,7 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 			a.captionsView(cx),
 			a.settingsView(),
 			a.firstLaunch.View(cx),
+			a.loadingView(),
 			debug.View(cx),
 		},
 	}

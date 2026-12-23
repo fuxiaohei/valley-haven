@@ -72,6 +72,9 @@ func (a *valleyApp) observeFrameTime(dt time.Duration) {
 }
 
 func (a *valleyApp) toggleTimePlay() {
+	if a.mode == modeGame {
+		return
+	}
 	if a.timePlaying != nil {
 		a.timePlaying.Update(func(v bool) bool { return !v })
 	} else {

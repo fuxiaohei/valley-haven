@@ -4,6 +4,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"valleyhaven/internal/build"
@@ -226,6 +227,29 @@ const (
 	DetailPreview
 )
 
+// ProgressStage names the generation phase reported through ProgressFunc.
+type ProgressStage uint8
+
+const (
+	ProgressTerrain ProgressStage = iota
+	ProgressWater
+	ProgressVegetation
+	ProgressSurface
+)
+
+// Progress is one generation milestone. Fraction is an overall 0..1 estimate
+// that callers can drive a loading bar with; progress callbacks are serialized
+// and strictly non-decreasing.
+type Progress struct {
+	Stage    ProgressStage
+	Fraction float32
+}
+
+// ProgressFunc receives generation milestones. It may be called from worker
+// goroutines during tile painting, so it must be safe for concurrent use;
+// generate serializes the calls it makes to this function.
+type ProgressFunc func(Progress)
+
 func (d Detail) albedoSize() int {
 	if d == DetailPreview {
 		return PreviewAlbedoSize
@@ -277,7 +301,14 @@ func GeneratePreview(params Params) *Map {
 // returns (nil, false) when cancelled returns true before completion so a
 // background worker can abandon superseded slider requests quickly.
 func GenerateCancelable(params Params, detail Detail, cancelled func() bool) (*Map, bool) {
-	return generate(params, detail, cancelled, nil, nil)
+	return generate(params, detail, cancelled, nil, nil, nil)
+}
+
+// GenerateFullWithProgress builds a complete full-quality map while reporting
+// coarse stage progress for a loading screen. It is the same deterministic
+// generation as Generate; callbacks never alter its output.
+func GenerateFullWithProgress(params Params, cancelled func() bool, onProgress ProgressFunc, onTile func(AlbedoTileUpdate)) (*Map, bool) {
+	return generate(params, DetailFull, cancelled, nil, onTile, onProgress)
 }
 
 // GenerateFromBase is GenerateFromBaseStream without tile streaming.
@@ -298,7 +329,7 @@ func GenerateFromBaseStream(base *Map, params Params, detail Detail, cancelled f
 func generateFromBase(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate)) (*Map, bool) {
 	p := params.Normalize()
 	if base == nil {
-		return generate(p, detail, cancelled, nil, onTile)
+		return generate(p, detail, cancelled, nil, onTile, nil)
 	}
 	baseGeom := base.Params.GeometryKey()
 	if baseGeom != p.GeometryKey() || base.Params.Season != p.Season ||
@@ -308,14 +339,14 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 			build.HashStructureSites(0x51a7, build.StructureCottage, p.Sites) ||
 		build.HashStructureSites(0x51a7, build.StructureRoad, base.Params.Sites) !=
 			build.HashStructureSites(0x51a7, build.StructureRoad, p.Sites) {
-		return generate(p, detail, cancelled, base, onTile)
+		return generate(p, detail, cancelled, base, onTile, nil)
 	}
 	sameRes := base.AlbedoResolution() == detail.albedoSize() && base.WaterMapResolution() == detail.waterMapSize()
 	if base.Params == p {
 		if sameRes {
 			return base, true
 		}
-		return generate(p, detail, cancelled, base, onTile)
+		return generate(p, detail, cancelled, base, onTile, nil)
 	}
 	// Geometry and season match, so only ForestDensity differs. Terrain,
 	// fields, ground cover and textures are all identical; re-run props only.
@@ -341,14 +372,14 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		m.computeStats(start)
 		return &m, true
 	}
-	return generate(p, detail, cancelled, base, onTile)
+	return generate(p, detail, cancelled, base, onTile, nil)
 }
 
 // generate is the single deterministic implementation behind Generate and
 // GeneratePreview. The same normalized params always produce identical output
 // (apart from Stats.Duration, and apart from incremental tile reuse which
 // produces the same pixels as a fresh paint).
-func generate(params Params, detail Detail, cancelled func() bool, base *Map, onTile func(AlbedoTileUpdate)) (*Map, bool) {
+func generate(params Params, detail Detail, cancelled func() bool, base *Map, onTile func(AlbedoTileUpdate), onProgress ProgressFunc) (*Map, bool) {
 	start := time.Now()
 	p := params.Normalize()
 	m := &Map{
@@ -359,14 +390,46 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 		cancelled:   cancelled,
 	}
 
+	// Serialize progress reports and keep them monotonic even when tile
+	// workers finish out of order.
+	var progressMu sync.Mutex
+	lastStage := ProgressTerrain
+	lastFraction := float32(0)
+	reportProgress := func(stage ProgressStage, fraction float32) {
+		if onProgress == nil {
+			return
+		}
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		if stage < lastStage {
+			stage = lastStage
+		}
+		if fraction < lastFraction {
+			fraction = lastFraction
+		}
+		lastStage, lastFraction = stage, fraction
+		onProgress(Progress{Stage: stage, Fraction: fraction})
+	}
+	reportProgress(ProgressTerrain, 0.01)
+
 	// Structural random choices come from their own stream so tweaking one
 	// slider doesn't reshuffle unrelated features.
 	structRNG := m.buildLandform()
 	if m.aborted() {
 		return nil, false
 	}
+	reportProgress(ProgressTerrain, 0.16)
 	m.applySites()
 	m.buildBankDistance()
+	reportProgress(ProgressWater, 0.18)
+	// Water map only depends on landform/bank distance, so build it before
+	// props to match the loading-stage order without changing its output.
+	m.renderWaterMap()
+	if m.aborted() {
+		return nil, false
+	}
+	reportProgress(ProgressWater, 0.30)
+	reportProgress(ProgressVegetation, 0.31)
 	m.propRNG = structRNG
 	m.placeProps(p, structRNG)
 	m.clearYardPropsAll()
@@ -375,16 +438,31 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 	if m.aborted() {
 		return nil, false
 	}
+	reportProgress(ProgressVegetation, 0.52)
 	m.computeAlbedoTileSigs(p)
-	m.renderAlbedo(p, base, onTile)
+	reportProgress(ProgressSurface, 0.53)
+	tileGrid := AlbedoTileGrid
+	if m.AlbedoResolution()%tileGrid != 0 {
+		tileGrid = 1
+	}
+	tileTotal := int64(tileGrid * tileGrid)
+	var tilesDone atomic.Int64
+	streamTile := func(u AlbedoTileUpdate) {
+		if onTile != nil {
+			onTile(u)
+		}
+		if onProgress != nil {
+			done := tilesDone.Add(1)
+			reportProgress(ProgressSurface, 0.53+0.38*float32(done)/float32(tileTotal))
+		}
+	}
+	m.renderAlbedo(p, base, streamTile)
 	if m.aborted() {
 		return nil, false
 	}
-	m.renderWaterMap()
-	if m.aborted() {
-		return nil, false
-	}
+	reportProgress(ProgressSurface, 0.92)
 	m.computeStats(start)
+	reportProgress(ProgressSurface, 0.93)
 	return m, true
 }
 

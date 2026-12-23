@@ -66,3 +66,33 @@ strings:
   title.saveMissing: 未找到存档「{slot}」。
   title.saveBroken: 存档「{slot}」无法读取。
   title.saveSummary: "{mode} · {season} · {structures} 处建筑 · {slot}"
+  newGame.title: 新游戏
+  newGame.subtitle: 选择世界种子，塑造新的山谷
+  newGame.seed: 世界种子
+  newGame.random: 随机
+  newGame.preset: 地形预设
+  newGame.presetDefault: 默认山谷
+  newGame.presetOpen: 开阔谷地
+  newGame.presetHigh: 高山
+  newGame.presetForest: 密林
+  newGame.presetLake: 湖泽
+  newGame.terrain: 地形选项
+  newGame.level0: 较少
+  newGame.level1: 偏少
+  newGame.level2: 适中
+  newGame.level3: 较多
+  newGame.level4: 偏多
+  newGame.overwrite: 当前已有存档，开始新游戏会覆盖自动存档。
+  newGame.seedError: 请输入大于 0 的数字种子。
+  newGame.note: 春季开局 · 时间自然流逝 · 自动保存
+  newGame.back: 返回
+  newGame.start: 生成并开始
+  loading.stepTerrain: 正在塑造地形…
+  loading.stepWater: 正在汇聚水系…
+  loading.stepVegetation: 正在种植植被…
+  loading.stepSurface: 正在渲染地表…
+  loading.stepPrepare: 正在准备入场…
+  loading.cancel: 取消
+  loading.seedSummary: 种子 {seed} · {terrain}
+  loading.customTerrain: 自定义地形
+  loading.failed: 山谷生成失败，请重试。

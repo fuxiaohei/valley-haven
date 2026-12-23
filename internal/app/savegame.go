@@ -180,9 +180,22 @@ func (a *valleyApp) ensureBackdropMap() {
 }
 
 func (a *valleyApp) setTitle(open bool, notice string) {
+	if open && a.loadingActive {
+		a.cancelLoading()
+	}
 	a.clearUIHover()
 	if a.titleOpen != nil {
 		a.titleOpen.Update(func(bool) bool { return open })
+	}
+	if open {
+		if a.newGameOpen != nil {
+			a.newGameOpen.Set(false)
+		}
+		if a.newGameSeedFocused != nil {
+			a.newGameSeedFocused.Set(false)
+		}
+		a.newGameError = ""
+		a.bumpNewGame()
 	}
 	if a.titleNotice != nil {
 		a.titleNotice.Update(func(string) string { return notice })
@@ -201,11 +214,37 @@ func (a *valleyApp) setTitle(open bool, notice string) {
 // camera and time settings, then saves the initial state when the session is
 // persistent.
 func (a *valleyApp) startNewSession(mode gameMode, seed uint64, slot string, saveNow bool) {
+	p := a.baseParams
+	p.Seed = seed
+	p.Sites = nil
+	a.startSessionWithParams(mode, p, slot, saveNow)
+}
+
+// startSessionWithParams starts a fresh session from an explicit parameter
+// snapshot. New Game uses this to apply the world setup choices; CLI launches
+// use startNewSession's defaults. A regular game always opens in spring with
+// the clock running, while sandbox keeps the debug/season overrides.
+func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot string, saveNow bool) {
 	a.cancelAsyncGeneration()
 	a.cancelPlaceTool()
 	a.showPanel(panelNone)
 	a.transitioning = false
 	a.render.CancelTransition()
+	if mode == modeGame {
+		p.Season = mapgen.SeasonSpring
+	}
+	p.Sites = nil
+	p = p.Normalize()
+	start := time.Now()
+	m := mapgen.Generate(p)
+	genTime := time.Since(start)
+	a.installSessionMap(mode, m, genTime, slot, saveNow)
+}
+
+// installSessionMap adopts an already generated map as the active session,
+// resets camera/time state and persists the initial autosave when requested.
+// New-game loading calls it after background generation and the 1s minimum.
+func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time.Duration, slot string, saveNow bool) {
 	a.mode = mode
 	a.saveSlot = slot
 	if mode == modeGame && a.saveSlot == "" {
@@ -217,20 +256,18 @@ func (a *valleyApp) startNewSession(mode gameMode, seed uint64, slot string, sav
 			a.saveSlot = ""
 		}
 	}
-	p := a.baseParams
-	p.Seed = seed
-	p.Sites = nil
-	a.params = p.Normalize()
-	start := time.Now()
-	m := mapgen.Generate(a.params)
 	a.mapData = m
 	a.params = m.Params
 	a.mapRev++
-	a.mapDuration = time.Since(start)
+	a.mapDuration = genTime
 	a.timeOfDay = a.baseTimeOfDay
 	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
+	playing := a.timePlayingDefault
+	if mode == modeGame {
+		playing = true
+	}
 	if a.timePlaying != nil {
-		a.timePlaying.Set(a.timePlayingDefault)
+		a.timePlaying.Set(playing)
 	}
 	if a.timeTick != nil {
 		a.timeTick.Update(func(n uint64) uint64 { return n + 1 })
@@ -302,8 +339,14 @@ func (a *valleyApp) loadSave(slot string) error {
 		a.timeOfDay = a.baseTimeOfDay
 	}
 	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
+	playing := data.TimePlaying
+	if a.mode == modeGame {
+		// Regular games always keep the clock running; older saves that stored
+		// a paused clock resume naturally when continued.
+		playing = true
+	}
 	if a.timePlaying != nil {
-		a.timePlaying.Set(data.TimePlaying)
+		a.timePlaying.Set(playing)
 	}
 	if a.timeTick != nil {
 		a.timeTick.Update(func(n uint64) uint64 { return n + 1 })

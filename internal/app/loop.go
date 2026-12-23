@@ -14,6 +14,30 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 	a.advanceSeasonTransition()
 	a.advanceTime(dt)
 	a.pumpGeneration()
+	a.pumpLoading()
+	// Raw key presses for seed editing and shortcuts that do not pass through
+	// the action map while a text field is focused.
+	keys := core.KeysDown(a.cx)
+	pressed := make([]string, 0, 4)
+	for _, k := range keys {
+		if !a.prevKeys[k] {
+			pressed = append(pressed, k)
+		}
+	}
+	nextHeld := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		nextHeld[k] = true
+	}
+	a.prevKeys = nextHeld
+	if a.loadingActive {
+		if !a.loadingFading && slices.Contains(pressed, "escape") {
+			a.cancelLoading()
+		}
+		if a.captions != nil {
+			a.captions.Update(dt)
+		}
+		return
+	}
 	if a.actions != nil {
 		a.actions.Step()
 	}
@@ -37,26 +61,18 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 	if a.onTitleScreen() {
 		// The title screen is a live backdrop: keep the clock/captions
 		// advancing, but do not let gameplay shortcuts touch the map.
+		if a.newGameOpen != nil && a.newGameOpen.GetUntracked() {
+			if a.newGameSeedFocused.GetUntracked() {
+				a.handleNewGameSeedKeys(pressed)
+			} else if slices.Contains(pressed, "escape") {
+				a.closeNewGame()
+			}
+		}
 		if a.captions != nil {
 			a.captions.Update(dt)
 		}
 		return
 	}
-
-	// Raw key presses for seed editing and shortcuts that do not pass through
-	// the action map while a text field is focused.
-	keys := core.KeysDown(a.cx)
-	pressed := make([]string, 0, 4)
-	for _, k := range keys {
-		if !a.prevKeys[k] {
-			pressed = append(pressed, k)
-		}
-	}
-	nextHeld := make(map[string]bool, len(keys))
-	for _, k := range keys {
-		nextHeld[k] = true
-	}
-	a.prevKeys = nextHeld
 
 	if a.seedFocused.GetUntracked() {
 		a.handleSeedKeys(pressed)

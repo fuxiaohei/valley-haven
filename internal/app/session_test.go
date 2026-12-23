@@ -15,7 +15,7 @@ func startValleyWithArgs(t *testing.T, args []string, opts ...nsgotest.Option) (
 	t.Helper()
 	var a *valleyApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return root(cx, Config{Args: args}, func(v *valleyApp) { a = v })
+		return root(cx, Config{Args: args, IconPNG: testIconPNG}, func(v *valleyApp) { a = v })
 	}, opts...)
 	if a == nil {
 		t.Fatal("the app did not start")
@@ -109,16 +109,34 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 		t.Fatal("ephemeral sandbox created a Continue slot")
 	}
 
-	// New Game creates an autosaved game session.
+	// New Game opens the one-page world setup instead of entering directly.
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
+	if !a.onTitleScreen() {
+		t.Fatal("new game setup closed the title screen")
+	}
+	app.Find("id:new-game-card")
+	if app.Exists("id:new-game-overwrite") {
+		t.Fatal("overwrite notice shown without an existing save")
+	}
+	seed := a.newGameSeed
+	app.Press("id:new-game-start")
+	waitForNewGameStarted(t, app, a)
 	if a.onTitleScreen() || a.mode != modeGame || a.saveSlot != defaultSaveSlot {
 		t.Fatalf("new game start = title:%v mode:%v slot:%q", a.onTitleScreen(), a.mode, a.saveSlot)
+	}
+	if a.params.Seed != seed || a.params.Season != mapgen.SeasonSpring {
+		t.Fatalf("new game seed=%d season=%d, want seed=%d spring", a.params.Seed, a.params.Season, seed)
+	}
+	if !a.isTimePlaying() {
+		t.Fatal("new game should start with time flowing")
+	}
+	if app.Exists("id:choose-season") || app.Exists("id:toggle-time-play") {
+		t.Fatal("regular game exposed manual season/time controls")
 	}
 	if !a.saveStore.Exists(defaultSaveSlot) {
 		t.Fatal("new game did not write its initial autosave")
 	}
-	seed := a.params.Seed
 	bSite, _, found := findValidSites(a, false)
 	if !found {
 		t.Fatal("could not find a site for the save test")
@@ -130,7 +148,6 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 	if wantStructures != 1 {
 		t.Fatalf("structures after placing = %d, want 1", wantStructures)
 	}
-	a.timePlaying.Set(false)
 	a.timeOfDay = 0.31
 	a.cam.TargetX, a.cam.TargetZ, a.cam.Dist = 12.5, -7.25, 42
 	a.touchSave()
@@ -159,7 +176,7 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 	if a.params.Sites == nil || len(a.params.Sites.Structures) != 1 {
 		t.Fatalf("restored Sites = %+v", a.params.Sites)
 	}
-	if a.timeOfDay < 0.30 || a.timeOfDay > 0.32 || a.isTimePlaying() {
+	if a.timeOfDay < 0.30 || a.timeOfDay > 0.33 || !a.isTimePlaying() {
 		t.Fatalf("restored time = %v playing=%v", a.timeOfDay, a.isTimePlaying())
 	}
 	if a.cam.TargetX != 12.5 || a.cam.TargetZ != -7.25 || a.cam.Dist != 42 {
@@ -224,10 +241,13 @@ func TestCLIModesAndNamedSaveRoundTrip(t *testing.T) {
 		t.Fatalf("loaded camera target=%v dist=%v", reloaded.cam.TargetX, reloaded.cam.Dist)
 	}
 
-	// --game=SEED starts a new autosaved game directly.
+	// --game=SEED starts a new autosaved game directly in spring with time flowing.
 	_, game := startValleyWithArgs(t, []string{"--game=12345"}, nsgotest.Size(900, 640))
 	if game.onTitleScreen() || game.mode != modeGame || game.params.Seed != 12345 || game.saveSlot != defaultSaveSlot {
 		t.Fatalf("cli game = title:%v mode:%v seed:%d slot:%q", game.onTitleScreen(), game.mode, game.params.Seed, game.saveSlot)
+	}
+	if game.params.Season != mapgen.SeasonSpring || !game.isTimePlaying() {
+		t.Fatalf("cli game season=%d playing=%v, want spring and playing", game.params.Season, game.isTimePlaying())
 	}
 	if !game.saveStore.Exists(defaultSaveSlot) {
 		t.Fatal("--game did not write initial autosave")
