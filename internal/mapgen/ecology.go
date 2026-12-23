@@ -9,15 +9,16 @@ func foliageColor(r *rng, season int, grove float32) [3]float32 {
 	// and season shift together instead of mixing per tree.
 	x := r.float()*0.52 + grove*0.48
 	if season == SeasonSpring {
-		// Mostly fresh lime greens, a compact band of muted rose/cream
-		// blossoms in selected groves, and a few chartreuse tips.
+		// 0.1.4 B: olive spring greens (#879D3D family) hold the canopy
+		// quieter than lime; a compact rose/cream blossom band and muted
+		// chartreuse tips keep the spring identity.
 		switch {
 		case x < 0.71:
-			return pickColor(r, 0x7fbf4a, 0x94cd58, 0x6fb344, 0xa3d665, 0x88c452, 0x99d05e)
+			return pickColor(r, 0x879d3d, 0x93a94a, 0x7b9238, 0x9fb055, 0x8ba344, 0x8aa24a)
 		case x < 0.82:
 			return pickColor(r, 0xf6d6de, 0xf2c2d0, 0xf8dde2, 0xedb3c4, 0xf5e4d6)
 		default:
-			return pickColor(r, 0xc7dc5b, 0xd3e46a, 0xb9d24f, 0xdfe97c)
+			return pickColor(r, 0xafba58, 0xbac464, 0xa6b150, 0xc4cc6e)
 		}
 	}
 	switch season {
@@ -60,7 +61,9 @@ func foliageColor(r *rng, season int, grove float32) [3]float32 {
 func pickConiferColor(r *rng, season int) [3]float32 {
 	switch season {
 	case SeasonSpring:
-		return pickColor(r, 0x5aa36b, 0x64ae74, 0x69b57b, 0x4f9a65, 0x76bd82)
+		// 0.1.4 B: spruce green stays distinct from broadleaf olive while
+		// dropping the bright teal highlights (#497B48 family).
+		return pickColor(r, 0x497b48, 0x537f50, 0x5a8755, 0x437347, 0x608b5a)
 	case SeasonEarlyWinter:
 		return pickColor(r, 0x547663, 0x4b6d5a, 0x5f7f6b, 0x456753, 0x5a7c67)
 	case SeasonDeepWinter:
@@ -100,7 +103,9 @@ func (m *Map) placeGroundCover(p Params) {
 	coverFactor := float32(1)
 	switch p.Season {
 	case SeasonSpring:
-		grassPalette = []uint32{0xa9d953, 0xb9e060, 0x96cd4a, 0xc4e46d, 0xa2d456}
+		// 0.1.4 A: muted spring grass instances blend into the warm base coat
+		// instead of forming bright lime dots over the meadow.
+		grassPalette = []uint32{0x9fb856, 0xa9c05e, 0x94ae4f, 0xb0c168, 0x9dba5a}
 		flowerGroups = [][]uint32{
 			{0xfff7f2, 0xfff1b8, 0xffe6c8},
 			{0xffd7e4, 0xf7a8c4, 0xf3b6c6},

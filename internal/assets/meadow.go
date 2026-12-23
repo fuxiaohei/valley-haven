@@ -24,8 +24,8 @@ func GrassTuftMesh() *mesh.PropMesh {
 		n := d.Scale(0.5).Add(math3d.Vec3Up()).Norm()
 		base := uint32(len(m.Vertices))
 		lo := math3d.Vec4{X: 0.28, Y: 0.39, Z: 0.26, W: 1}
-		hi := math3d.Vec4{X: 1.36, Y: 1.2, Z: 0.95, W: 1}
-		green := math3d.Vec4{X: 0.88, Y: 0.94, Z: 0.71, W: 1}
+		hi := math3d.Vec4{X: 1.18, Y: 1.12, Z: 0.88, W: 1}
+		green := math3d.Vec4{X: 0.84, Y: 0.90, Z: 0.70, W: 1}
 		m.Vertices = append(m.Vertices,
 			mesh.PropVertex{Pos: root.Sub(width), Normal: n, Color: lo}, mesh.PropVertex{Pos: root.Add(width), Normal: n, Color: lo},
 			mesh.PropVertex{Pos: mid.Sub(width.Scale(0.65)), Normal: n, Color: green}, mesh.PropVertex{Pos: mid.Add(width.Scale(0.65)), Normal: n, Color: green},
@@ -77,8 +77,8 @@ func GrassTuftDetailedMesh() *mesh.PropMesh {
 	rng := mesh.Rand{State: 0xacf}
 	up := math3d.Vec3Up()
 	lo := math3d.Vec4{X: 0.28, Y: 0.39, Z: 0.26, W: 1}
-	green := math3d.Vec4{X: 0.88, Y: 0.94, Z: 0.71, W: 1}
-	hi := math3d.Vec4{X: 1.36, Y: 1.2, Z: 0.95, W: 1}
+	green := math3d.Vec4{X: 0.84, Y: 0.90, Z: 0.70, W: 1}
+	hi := math3d.Vec4{X: 1.18, Y: 1.12, Z: 0.88, W: 1}
 	mixCol := func(a, b math3d.Vec4, t float32) math3d.Vec4 {
 		return math3d.Vec4{X: a.X + (b.X-a.X)*t, Y: a.Y + (b.Y-a.Y)*t, Z: a.Z + (b.Z-a.Z)*t, W: 1}
 	}

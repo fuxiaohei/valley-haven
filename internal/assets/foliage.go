@@ -106,7 +106,7 @@ func BroadleafVariants() []*mesh.PropMesh { return broadleafVariants(1) }
 func BroadleafDetailedVariants() []*mesh.PropMesh { return broadleafVariants(2) }
 
 func broadleafVariants(detail int) []*mesh.PropMesh {
-	wood := mesh.HexLinear(0x94613b)
+	wood := mesh.HexLinear(0x87694c)
 	var out []*mesh.PropMesh
 	for i, spec := range []struct {
 		height, width float32
@@ -176,7 +176,7 @@ func coniferVariants(detail int) []*mesh.PropMesh {
 		h := spec.height
 		m := &mesh.PropMesh{}
 		rng := mesh.Rand{State: uint64(9101 + i)}
-		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, mesh.HexLinear(0x895939))
+		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, mesh.HexLinear(0x7d6950))
 		for j := 0; j < spec.tiers; j++ {
 			t := float32(j) / float32(spec.tiers-1)
 			y := h * (0.36 + 0.455*t)

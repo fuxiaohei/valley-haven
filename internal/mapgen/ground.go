@@ -63,11 +63,13 @@ func (m *Map) newGroundStyle() *groundStyle {
 	}
 	switch p.Season {
 	case SeasonSpring:
-		g.cDry = rgb{0.736, 0.796, 0.438}
-		g.cLight = rgb{0.640, 0.760, 0.396}
-		g.cMid = rgb{0.548, 0.702, 0.346}
-		g.cLush = rgb{0.404, 0.620, 0.304}
-		g.cDeep = rgb{0.305, 0.530, 0.268}
+		// 0.1.4 A: quiet warm grass base (#A9BC60 / #A3B957) instead of
+		// bright yellow-lime so the village roofs and fields lead the frame.
+		g.cDry = rgb{0.663, 0.737, 0.376}
+		g.cLight = rgb{0.639, 0.725, 0.341}
+		g.cMid = rgb{0.549, 0.671, 0.325}
+		g.cLush = rgb{0.408, 0.608, 0.306}
+		g.cDeep = rgb{0.302, 0.506, 0.267}
 	case SeasonLate:
 		g.cLight = rgb{0.720, 0.706, 0.372}
 		g.cMid = rgb{0.612, 0.648, 0.322}

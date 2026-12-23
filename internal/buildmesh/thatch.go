@@ -23,7 +23,7 @@ func roofNormal(side float32) math3d.Vec3 {
 }
 
 func (b *structureBuilder) thatch(seed uint64) {
-	straw := shadeLin(mesh.HexLinear(0xfacb70), 0.96+0.07*mesh.Hash(seed))
+	straw := shadeLin(mesh.HexLinear(0xf0cb8a), 0.96+0.07*mesh.Hash(seed))
 	first := len(b.m.Vertices)
 	for _, s := range []float32{-1, 1} {
 		b.reeds(seed, s, straw)
@@ -92,7 +92,7 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 				b.quadRaw(l, r, r.Add(shift), l.Add(shift), math3d.Vec3{Y: -1}, shadeLin(straw, 0.23))
 			}
 			// Exposed rafter tails under the two corners.
-			b.beam(math3d.Vec3{X: x * 0.81, Y: 1.455, Z: side * 0.949}, math3d.Vec3{X: x * 1.024, Y: 1.455, Z: side * 0.949}, 0.112, 0.108, mesh.HexLinear(0x99603a))
+			b.beam(math3d.Vec3{X: x * 0.81, Y: 1.455, Z: side * 0.949}, math3d.Vec3{X: x * 1.024, Y: 1.455, Z: side * 0.949}, 0.112, 0.108, mesh.HexLinear(0x8c6b50))
 		}
 		if i > 0 {
 			tone := 0.91 + 0.16*hash(17)
@@ -223,7 +223,7 @@ func (b *structureBuilder) roofTufts(seed uint64, side, span float32, straw math
 // A curved ridge log with continuous bark strips, circular end grain and
 // crossed cream rope lashings. The grass is attached to the roof, not terrain.
 func (b *structureBuilder) ridge(seed uint64) {
-	wood := mesh.HexLinear(0xa4653c)
+	wood := mesh.HexLinear(0x936e52)
 	const radius = float32(0.089)
 	const end = float32(1.83)
 	center := func(x float32) math3d.Vec3 { return math3d.Vec3{X: x, Y: ridgeY(x) + 0.066} }
@@ -246,7 +246,7 @@ func (b *structureBuilder) ridge(seed uint64) {
 		}
 		for _, s := range []float32{-1, 1} {
 			p := center(end * s)
-			b.triRaw(p, p.Add(a), p.Add(c), math3d.Vec3{X: s}, mesh.HexLinear(0x8f5835))
+			b.triRaw(p, p.Add(a), p.Add(c), math3d.Vec3{X: s}, mesh.HexLinear(0x866a52))
 		}
 	}
 	// Concentric end-grain rings give the cut pole ends some age and weight.

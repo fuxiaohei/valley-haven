@@ -326,9 +326,11 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	// a consistent width on both the steep creek bed and the flat lake floor.
 	let surface = value_noise2(wp * 0.85 + vec2<f32>(0.09*t, -0.13*t));
 	let water = clamp(0.5 * depth + 0.5 * (1.0 - shore) + 0.055 * (surface-0.5), 0.0, 1.0);
-	let pool = mix(vec3<f32>(0.002,0.237,0.326), vec3<f32>(0.001,0.177,0.336), maps.b);
-	var col = mix(vec3<f32>(0.008,0.485,0.366), pool, smoothstep(0.12,0.93,water));
-	col = mix(col, vec3<f32>(0.49,0.77,0.54), (1.0-smoothstep(0.0,0.135,water))*0.51);
+	// 0.1.4 B: emerald-green shallows and a greyer lake blue narrow the
+	// luminance jump against bank grass while preserving depth and ripples.
+	let pool = mix(vec3<f32>(0.035,0.205,0.285), vec3<f32>(0.030,0.160,0.285), maps.b);
+	var col = mix(vec3<f32>(0.018,0.360,0.215), pool, smoothstep(0.12,0.93,water));
+	col = mix(col, vec3<f32>(0.34,0.58,0.40), (1.0-smoothstep(0.0,0.135,water))*0.40);
 
 	// Short wind-aligned ripples. Break the glints into dashes with a second,
 	// slower wave instead of a single broad specular spot over the lake.

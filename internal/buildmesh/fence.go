@@ -76,7 +76,7 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 			}
 		}
 	}
-	wood := mesh.HexLinear(0x985635)
+	wood := mesh.HexLinear(0xa87556)
 	for i, p := range nodes {
 		tint := mesh.Hash(uint64(i)*97 + 81)
 		w, top := float32(0.057), p.Y+0.71+0.07*tint
@@ -85,7 +85,7 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 			top += 0.09
 		}
 		b.box(p.X-w, p.Y-0.28, p.Z-w, p.X+w, top, p.Z+w, shadeLin(wood, 0.82+0.28*tint))
-		b.box(p.X-w, top, p.Z-w, p.X+w, top+0.042, p.Z+w, mesh.HexLinear(0xdfb675))
+		b.box(p.X-w, top, p.Z-w, p.X+w, top+0.042, p.Z+w, mesh.HexLinear(0xd0aa7c))
 		if b.detail {
 			// Weathered stone post shoe and a small peaked cap.
 			shoe := len(b.m.Vertices)
@@ -138,7 +138,7 @@ func (b *structureBuilder) yardGate(a, c math3d.Vec3) {
 		p.Y += h
 		return p
 	}
-	oak := mesh.HexLinear(0x90522b)
+	oak := mesh.HexLinear(0x996b4a)
 	planks := 7
 	if b.detail {
 		planks = 14
@@ -154,6 +154,6 @@ func (b *structureBuilder) yardGate(a, c math3d.Vec3) {
 	for _, h := range []float32{0.15, 0.66} {
 		b.beam(at(0, h), at(1, h), 0.097, 0.072, oak)
 	}
-	b.beam(at(0, 0.16), at(1, 0.65), 0.088, 0.06, mesh.HexLinear(0xc08a4a))
-	b.beam(at(0.8, 0.55), at(1, 0.55), 0.112, 0.049, mesh.HexLinear(0x413325))
+	b.beam(at(0, 0.16), at(1, 0.65), 0.088, 0.06, mesh.HexLinear(0xb18a64))
+	b.beam(at(0.8, 0.55), at(1, 0.55), 0.112, 0.049, mesh.HexLinear(0x4d3d30))
 }

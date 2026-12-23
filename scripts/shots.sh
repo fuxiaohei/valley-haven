@@ -32,9 +32,40 @@ render() {
   echo "rendered $out/$name.$([[ -f "$out/$name.webp" ]] && echo webp || echo png)"
 }
 
+art_render() {
+  local name="$1"
+  local scene
+  case "$name" in
+    art-village) scene=village ;;
+    art-wide)    scene=wide ;;
+    art-yard)    scene=yard ;;
+    art-forest)  scene=forest ;;
+    art-bank)    scene=bank ;;
+    *)
+      echo "unknown art shot: $name" >&2
+      exit 2 ;;
+  esac
+  local png="$out/$name.png"
+  local log="$out/.$name.log"
+  if ! env VALLEYHAVEN_ART="$scene" VALLEYHAVEN_SHOT="$png" \
+    go tool nsgo test -target macos -v -run TestArtRenders ./internal/app >"$log" 2>&1; then
+    cat "$log" >&2
+    exit 1
+  fi
+  grep -m1 -E "art shot:" "$log" || cat "$log"
+  rm -f "$log"
+  echo "rendered $png"
+}
+
 shot() {
   local name="$1"
   case "$name" in
+    art-village|art-wide|art-yard|art-forest|art-bank)
+      art_render "$name" ;;
+    art)
+      for s in art-village art-wide art-yard art-forest art-bank; do
+        art_render "$s"
+      done ;;
     title)
       render valley-title env VALLEYHAVEN_TITLE=1 VALLEYHAVEN_TIME=10:05 VALLEYHAVEN_TIME_PLAY=0 ;;
     valley)
