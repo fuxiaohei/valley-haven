@@ -578,9 +578,30 @@ func TestYardClearsNaturalPropsInsideOnly(t *testing.T) {
 		t.Fatalf("yard placement failed: ok=%v dirty=%v", ok, len(dirty))
 	}
 	assertYardRules(t, before, m, &st)
-	if len(m.Trees) != len(beforeTrees)-1 || len(m.Bushes) != len(beforeBushes)-1 || len(m.Rocks) != len(beforeRocks)-1 {
-		t.Fatalf("unexpected removals: trees %d->%d bushes %d->%d rocks %d->%d",
-			len(beforeTrees), len(m.Trees), len(beforeBushes), len(m.Bushes), len(beforeRocks), len(m.Rocks))
+	countInside := func(n int, in func(i int) bool) int {
+		total := 0
+		for i := 0; i < n; i++ {
+			if in(i) {
+				total++
+			}
+		}
+		return total
+	}
+	wantTrees := countInside(len(beforeTrees), func(i int) bool {
+		p := beforeTrees[i].Pos
+		return build.PointInPoly(p.X, p.Z, st.Poly)
+	})
+	wantBushes := countInside(len(beforeBushes), func(i int) bool {
+		p := beforeBushes[i].Pos
+		return build.PointInPoly(p.X, p.Z, st.Poly)
+	})
+	wantRocks := countInside(len(beforeRocks), func(i int) bool {
+		p := beforeRocks[i].Pos
+		return build.PointInPoly(p.X, p.Z, st.Poly)
+	})
+	if len(m.Trees) != len(beforeTrees)-wantTrees || len(m.Bushes) != len(beforeBushes)-wantBushes || len(m.Rocks) != len(beforeRocks)-wantRocks {
+		t.Fatalf("unexpected removals: trees %d->%d (want -%d) bushes %d->%d (want -%d) rocks %d->%d (want -%d)",
+			len(beforeTrees), len(m.Trees), wantTrees, len(beforeBushes), len(m.Bushes), wantBushes, len(beforeRocks), len(m.Rocks), wantRocks)
 	}
 	_, _, _, bf, bw := propsInYard(before, &st)
 	_, _, _, af, aw := propsInYard(m, &st)

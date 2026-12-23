@@ -255,23 +255,28 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	}
 	for i := range m.Trees {
 		t := &m.Trees[i]
+		ts := treeInstanceScale(t)
+		// Follow the tree's own height/width jitter so the soft cast shadow
+		// and the tight contact blob belong to the visible crown.
+		hs := ts.Y
+		ws := float32(math.Sqrt(float64((ts.X*ts.X + ts.Z*ts.Z) * 0.5)))
 		if t.Kind == mapgen.TreeConifer {
-			rad := float32(1.90) * t.Scale
-			addShadow(t.Pos, 5.40*t.Scale, rad, 0.22, rad+0.70*t.Scale)
+			rad := float32(1.90) * ws
+			addShadow(t.Pos, 5.40*hs, rad, 0.22, rad+0.70*ws)
 		} else {
-			rad := float32(2.45) * t.Scale
-			addShadow(t.Pos, 4.90*t.Scale, rad, 0.22, rad+0.90*t.Scale)
+			rad := float32(2.45) * ws
+			addShadow(t.Pos, 4.90*hs, rad, 0.22, rad+0.90*ws)
 		}
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
-		rad := float32(0.90) * b.Scale
-		addShadow(b.Pos, 0.82*b.Scale, rad, 0.14, rad*1.20)
+		rad := float32(0.98) * b.Scale
+		addShadow(b.Pos, 0.82*b.Scale, rad, 0.17, rad*1.16)
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
-		rad := float32(0.60) * rk.Scale
-		addShadow(rk.Pos, 0.45*rk.Scale, rad, 0.18, rad*1.25)
+		rad := float32(0.96) * rk.Scale
+		addShadow(rk.Pos, 0.55*rk.Scale, rad, 0.24, rad+0.28*rk.Scale)
 	}
 	if len(shadowTransforms) > 0 {
 		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{

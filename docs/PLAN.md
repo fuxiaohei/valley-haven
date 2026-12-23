@@ -194,6 +194,13 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
   - 树冠轮廓：`assets/foliage.go` 扩到 6 种阔叶、4 种针叶变体（高矮/宽窄/层数不同），`sprayCloud` 子叶团的偏移、半径、高度差与明暗差加大；`render/resources.go` 新增按位置哈希的 `treeInstanceScale`（±10% 高、±20% 宽、单轴水平拉伸，LOD0/LOD1 两路实例一致），同一网格不再出现完全相同的轮廓。
   - 验证：`go tool nsgo test ./...` 全通过（含新增 `TestTreeInstanceScaleVariesTreeShape`）、`nsgo check`/`game check`/`game project check` 通过；seed 427 春季截图见 `.shots/p2/spring.webp`。P3（岩石硬朗造型、接触投影与后期）待做。
 
+- 2026-12-23：开局视觉 P3（岩石硬朗造型与材质、接触投影、分布留白、后期调色）：
+  - **岩石**：`assets/meshgen.go:rockVariants` 由随机鼓包改为「椭球 + 5 个切面半空间两轮投影」的凿面石块（底面压平微沉），逐面法线保留硬朗折线；顶点色改冷灰（顶部受光、底部潮湿压暗），实例色收敛到 `0.52–0.68` 冷灰；岸边石换冷灰 `0x8e948c` 等。`propsWGSL` 新增 `stone` 材质分支：局部坐标矿物斑块/细颗粒/层理缝/低处苔藓，深冬仍叠雪帽。新增 `TestRockVariantsHaveChiselledFacets` 验证每个变体至少 3 组共面三角、最宽共面组 ≥4 面。
+  - **接触投影**：`resources.go` 树影跟随 `treeInstanceScale` 实际高宽；灌木/岩石投影半径覆盖根部（岩石 0.96×scale、强度 0.24、灌木 0.17）；`shadowWGSL` 加宽并加强根部接触椭圆（`contactR=1.02*rad`、基础接触 ×1.32、拉伸投影 ×1.42），让物体坐进草地。
+  - **分布留白**：新增 `clearingField` 共享低频林窗场（阈值 0.58–0.84），谷底空地减少阔叶 80%/针叶 50%/灌木 55%，空地保留点状草花；`placeGroundCover` 按 `clearingField` 与 `Forest` 调整草花密度，花簇改用低频 `hue` 分组的同色系漂移；`overlay_test.go` 的院落清理计数改为按放置前实际位于 `Poly` 内的自然物数量断言（不再假设测试院址内恰好无自然物）。seed 427 春季：树 1808（花冠约 116）、草丛 5.0 万 / 花 9.4 千。
+  - **后期调色**：`render` 新增 `postWGSL` 全屏通道与 `postRT` 离屏场景目标（同表面格式/采样数、带深度并配 `ResolveTarget`）；常规帧与季节过渡合成都先画入 `postRT` 再经后处理输出表面：轻降饱和、冷阴影/暖高光分离、0.46 枢轴对比曲线与 8.5% 柔和暗角；尺寸变化重建目标，`postPipe` 不可用时回退直接绘制。`Renderer.Setup` 新增 `postPipe`，资源随 `closeAll` 释放。
+  - **验证**：`go tool nsgo test ./...` 97 项通过，`nsgo check`/`game check`/`game project check` 通过；输出 `.shots/p3/{spring,valley,valley-deep-winter,closeup}.webp` 核对春/初秋/深冬与近景。同步更新 `README.md`、`docs/GRAPHICS.md`。
+
 - 2026-12-22：新增「地形起伏」参数（`Params.ValleyRelief`，滑杆 `0.2–1.6×`，默认 `1.0×`），控制谷底小山头、小山坡与阶地状短崖的**数量**而非整体抬升：
   - `ridges.go:valleyLandform` 以 `fbm(u*8.5, v*8.5)` 候选场 + 随起伏倍率下移的阈值决定覆盖范围；两次阈值 `smoothstep` 形成低/高两级平顶台地，1–2 格宽的边缘由坡度着色画成浅灰断崖，台顶仍是草地/树林。
   - 单座起伏高度 0.9–2.85m（远低于 `MountainHeight` 山麓），并避开湖岸 1.0–1.22 岸距、河床（`carveRiver` 仍切过）、山麓 `Rim` 与地图边缘山口。

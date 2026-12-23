@@ -92,3 +92,26 @@ func TestDetailedNaturalVariantsQuadrupleDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestRockVariantsHaveChiselledFacets(t *testing.T) {
+	for vi, m := range RockVariants() {
+		counts := map[[3]int32]int{}
+		for i := 0; i < len(m.Indices); i += 3 {
+			n := m.Vertices[m.Indices[i]].Normal
+			key := [3]int32{int32(n.X * 1000), int32(n.Y * 1000), int32(n.Z * 1000)}
+			counts[key]++
+		}
+		coplanar, widest := 0, 0
+		for _, c := range counts {
+			if c >= 2 {
+				coplanar++
+			}
+			if c > widest {
+				widest = c
+			}
+		}
+		if coplanar < 3 || widest < 4 {
+			t.Fatalf("rock %d lacks broad chiselled facets: %d coplanar groups, widest %d", vi, coplanar, widest)
+		}
+	}
+}

@@ -82,12 +82,12 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ### 3.4 针叶树与灌木
 
-- 针叶树：2 个变体，5 层 `spray` 从下到上逐渐缩窄、变亮，顶部为尖顶；`sectors = 10 - j` 减少上层扇区，轮廓更干净。
+- 针叶树：4 个变体（9.8 / 11.2 / 8.6 / 10.4m 高，不同冠幅与 4–5 层数），5 层 `spray` 从下到上逐渐缩窄、变亮，顶部为尖顶；`sectors = 10 - j` 减少上层扇区，轮廓更干净。
 - 灌木：2 个变体，3 个低矮错位叶团 + 1 个较亮顶团，扇区数 6~8；几何尺寸放大 1.5 倍形成可读的中层团块。
 
 ### 3.5 岩石、草簇、花丛、草穗
 
-- **岩石**：细分 1 的二十面体球（42 顶点 / 80 面）按变体轴向缩放并做哈希变形，再把部分方向压向轴平面形成「碎裂块」轮廓；底面压扁并向地下偏移。逐三角面法线 + 顶点明暗：顶面日照漂白，侧面偏冷，底部潮湿压暗。
+- **岩石**：细分 1 的二十面体球（42 顶点 / 80 面）放大到轴向椭球后，用每个变体 5 个切面半空间（`rockPlane`，两轮投影）把超出平面的顶点压平，形成宽大的共面凿面与硬朗折线轮廓；底面压平并沉入地面。逐三角面法线 + 顶点明暗（冷灰石色，顶面受光、底部潮湿压暗）。`propsWGSL` 的 `stone` 分支再叠加局部坐标的矿物斑块、细颗粒、层理缝与低处苔藓；深浅雪季再覆雪帽。
 - **草簇**（`GrassTuftMesh`）：13 片草叶，每片用底宽、中宽、尖点 5 个共享顶点折出弯曲；根部向外张开，即使正俯视也有占位。由于渲染管线 `CullMode: None`，单面叶片双面可见。
 - **花丛**（`FlowerMesh`）：4 朵雏菊，花茎用 `appendLimb`（alpha 0 固定绿色），花盘金黄色固定，花瓣白色带 alpha 1 由实例色决定整片花丛颜色。
 - **草穗**（`StalkMesh`）：4 根细杆，每根切成两段受光渐变，顶端有十字交叉的麦穗片。
@@ -136,10 +136,10 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ### 5.3 地被与树木布点
 
-- **地被成片**：`placeGroundCover` 以 0.88m 抖动网格采样；低频 `fbm(x*0.13, z*0.13)` 漂移场决定成片草丛密度（空处仅 3.5% 覆盖，漂移带内 60%+），每簇按漂移强度 1–8 株散开；花丛由独立的低频花斑场决定（基准 1.8% + 花斑内最高 46%，春季 3.2% + 68%），花斑内成片 5–15 株同色花，边缘稀疏过渡；草穗概率随草丛漂移带提高，并避开水面与陡坡。
+- **地被成片**：`placeGroundCover` 以 0.88m 抖动网格采样；低频 `fbm(x*0.13, z*0.13)` 漂移场决定成片草丛密度，每簇 2–10 株散开；花丛由独立的低频花斑场决定（基准 1.2% + 花斑内最高约 62%，春季 1.6% + 86%），每簇 8–20 株，并由低频 `hue` 噪声选择同一色系调色板分组（春：奶油/粉/黄橙/紫蓝），相邻花簇同色系成片；草穗随草丛漂移带出现；林下减弱、林窗空地（`clearingField`）增强，避开水面与陡坡。
 - **灌木沿林缘成带**：`placeProps` 以 `Forest` 场的空间梯度识别林缘，林缘过渡带权重 0.85 + 林内厚丛 0.30，叠加 `thicket` 噪声成团，开阔草地只保留少量零星灌木（基础 4% × 密度）。
-- **树成林且有林窗**：阔叶树在抖动网格上采样，概率同时受森林掩码、水分、坡度、谷底开阔度、树线、`grove` 低频噪声和高度影响；`grove` 形成密林与空地的交替，低地草甸保持通透。针叶树按 `stand` 噪声和山脊权重混入阔叶林。
-- **岩石更克制**：高山脊概率从 0.16 降到 0.09，颜色压暗到 `0.63~0.84`，让浅色岩石不再像均匀撒点。
+- **树成林且有林窗**：阔叶树在抖动网格上采样，概率同时受森林掩码、水分、坡度、谷底开阔度、树线、`grove` 低频噪声和高度影响；另用共享的低频 `clearingField`（阈值 0.58–0.84）把谷底划出较大林窗/草甸空地（阔叶 80% 减量、针叶 50%、灌木 55%），空地保留点状草花。针叶树按 `stand` 噪声和山脊权重混入阔叶林。
+- **岩石更克制**：高山脊概率从 0.16 降到 0.09，实例色收敛到冷灰 `0.52~0.68`（岸边石 `0x8e948c` 等），不再泛白泛粉，也不像均匀撒点。
 
 ### 5.4 近景自然素材 LOD0（约 4× 面数）
 - **重绘式 LOD0**：`internal/assets` 为树冠新增 `sprayCloud`（中心主伞盖 + 3 团偏移、略低、略小的圆润叶簇），保留 LOD1 的原始 `spray` 不动。`BroadleafDetailedVariants` 保持四种树规格与高度/宽度包络：阔叶 **4,548–5,380 面**（原 1,194–1,402，约 3.8–4.0×），每层主冠/侧枝由 4 团重叠叶簇构成（6 齿宽边，不加密锯齿）。`ConiferDetailedVariants` 约 **4,188 面**（原 1,068，3.9×），每层由 4 团针叶簇叠成更蓬松的层裙。`BushDetailedVariants` 为 **2,704 面**（原 676，4.0×）。`RockDetailedVariants` 改用细分 2 的二十面体 **320 面**（原 80，4×）。
@@ -279,7 +279,7 @@ internal/render  ── WGSL 管线 ──────────────�
   - 太阳低于地平线后直接光淡出，月光再渐入，中间留出只靠暖色/冷色环境光与天空色的晨昏过渡。
   - 每日/晨昏/夜晚三段分别给出环境光色、天空雾色、清屏色与主光；日落日出为暖橙/粉红低角度光，夜晚为深蓝天空与蓝调月光。季节底色沿用四季/初冬/深冬参数，再做时间加权。
   - 阴影色随时间在三段间混合：白天为季节阴影色（秋绿、冬蓝），晨昏偏紫，夜晚压暗成海军蓝；`ShadowOpacity` 随直射光强弱变化，主光贴地平线时仅保留根部接触阴影。
-- **动态阴影（`shadowWGSL`）**：高树、灌木与岩石不再把方向投影烘焙进 albedo（仅草簇保留很小的接触印）。`uploadMap` 为每个树/灌木/岩石创建一个实例化阴影记录：模型矩阵存根部位置，`custom = (castHeight, radialSize, strength, majorLength)`；树冠放大后阴影高度/半径同步调整，强度调柔：树 0.22、灌木 0.14、岩石 0.18、每间小屋 0.44。顶点着色器按当前 `scene.sun_dir` 的水平方向与高度计算投影长度（`height * horiz / max(sun.y, 0.24)`），把单位 quad 沿阴影方向拉伸并覆盖根部；片元着色器叠加拉长的伞盖椭圆投影与根部接触椭圆，用世界坐标噪声轻微打散边缘，输出 alpha 混合的 `scene.extra.rgb`。管线深度测试 `LessEqual`、不写深度，绘制顺序在地形/水面之后、自然物之前，因此会落在地表与水面/冰面上。
+- **动态阴影（`shadowWGSL`）**：高树、灌木与岩石不再把方向投影烘焙进 albedo（仅草簇保留很小的接触印）。`uploadMap` 为每个树/灌木/岩石创建一个实例化阴影记录：模型矩阵存根部位置，`custom = (castHeight, radialSize, strength, majorLength)`；树影跟随 `treeInstanceScale` 的实际宽高，尺寸覆盖整块岩石根部，强度：树 0.22、灌木 0.17、岩石 0.24、每间小屋 0.44；片元加宽并加强根部接触椭圆（`contactR = rad*1.02`、`baseAmt *1.32`），拉伸投影约 `*1.42`，让树/灌木/岩石各自坐进地面。顶点着色器按当前 `scene.sun_dir` 的水平方向与高度计算投影长度（`height * horiz / max(sun.y, 0.24)`），把单位 quad 沿阴影方向拉伸并覆盖根部；片元着色器叠加拉长的伞盖椭圆投影与根部接触椭圆，用世界坐标噪声轻微打散边缘，输出 alpha 混合的 `scene.extra.rgb`。管线深度测试 `LessEqual`、不写深度，绘制顺序在地形/水面之后、自然物之前，因此会落在地表与水面/冰面上。
 - **统一环境光**：`scene.ambient.rgb` 改为直接存放“颜色 × 强度”的有效线性向量（`ambient.a = 1`）；新增 `scene.extra = (shadowTint rgb, shadowOpacity)`，`sceneUniformSize` 112。`waterWGSL` 用水体环境项 `(ambient*0.85 + key*0.62)` 对水/冰乘色并反射当前天空；`propsWGSL` 的叶片分支改用与地形相同的主光 + 半球环境光（并保留叶面细节、霜雪与暖色边缘光），夜晚叶片、树干、岩石与地表一起变暗偏蓝。
 - **测试与截图**：`internal/render/lighting_test.go` 验证太阳/月亮方向、晨昏暖色、夜间亮度/天空/阴影衰减、时钟格式化与解析；`app_test.go` 覆盖 1.2 秒推进量、顶栏暂停/恢复与 `VALLEYHAVEN_TIME(_PLAY)`；正午/日落/夜晚截图通过 `scripts/shots.sh noon sunset night` 生成到 `.shots/`（seed 427 深秋 12:00 / 17:30 / 22:00）；全集 32 项测试通过。
 
@@ -327,7 +327,8 @@ internal/render  ── WGSL 管线 ──────────────�
 
 ### 12.3 剩余瓶颈与验证
 
-- **4× MSAA**：`app/view.go` 的 `gpu.ViewProps` 请求 `SampleCount: 4`；`Renderer.Setup` 按 `dev.Features().MSAA4x` 取 4 或回退 1，terrain/water/props/shadow/composite 全部 pipeline 与季节过渡 offscreen target 使用同一采样数。过渡目标 4× 时颜色附件同时给出 `ResolveTarget`，合成 bind group 改采样 resolve 纹理；无 MSAA 设备自动回退单采样，不改变逻辑和截图接口。
+- **4× MSAA**：`app/view.go` 的 `gpu.ViewProps` 请求 `SampleCount: 4`；`Renderer.Setup` 按 `dev.Features().MSAA4x` 取 4 或回退 1，terrain/water/props/shadow/composite/post 全部 pipeline 与季节过渡/后期离屏 target 使用同一采样数。过渡目标 4× 时颜色附件同时给出 `ResolveTarget`，合成 bind group 改采样 resolve 纹理；无 MSAA 设备自动回退单采样，不改变逻辑和截图接口。
+- **后期调色（`postWGSL`）**：常规帧与季节过渡合成先画入 `postRT`（与表面同格式/采样数、带深度），再由全屏三角形渲染到表面：轻微降饱和（`mix(lum, col, 0.95)`）、冷阴影/暖高光分离、围绕 0.46 的 `1.045×` 对比曲线与 8.5% 四角暗角。`Draw`/`drawTransition` 尺寸变化时重建目标，`postPipe` 不可用时回退直接绘制表面。
 - 对 ValleySize/MountainHeight/WaterLevel/ValleyRelief 这类真正改变地形的滑杆，全量 3072² 地表贴图仍是主要计算量（优化后整次生成约 0.33–0.35s，其中已缓存的平滑场采样、全分辨率 stroke/nFine 噪声、逐像素颜色混合仍受 CPU 核数限制；已放在后台，不阻塞拖拽）。交互时先用 1024² 预览（约 0.09–0.12s）流式刷新，松手全量瓦片在后台生成并逐块写入待提交 GPU 纹理，完成后只补 mip 1..N 并原子提升（测试日志 `albedo stream promoted: 3072px`、`map updated ... upload=17ms`）。若要继续压缩 CPU 生成，下一步可把 albedo 部分着色迁到 GPU。
 - `mapgen`：`TestPreviewDetailKeepsMapLayoutWithSmallerTextures` 验证预览尺寸、与全量同高度/水面/布点数且确定性；`TestGenerateCancelableAbortsQuickly` 验证取消与未取消一致性；`TestGenerateFromBaseReusesLayersExactly` 验证森林密度快速路径复用 albedo 切片且结果与全新生成逐字节一致、地形参数变化回退完整生成。
 - `app`：`TestSliderDragUpdatesParamAndRegenerates` 改为等待后台全量结果并验证最终贴图回到 3072px；`TestSliderPreviewUpgradesToFullQuality` 验证预览 1024px → 松手全量 3072px 的升级流程；`mapgen` `TestIncrementalAlbedoReuseMatchesFresh` 验证增量瓦片/流式回调重建结果与最终/全新生成逐字节一致，并覆盖非整除分辨率回退；`render` `TestStreamedAlbedoPromotesToSamePixels` 使用软件 GPU 逐瓦片写入、提升后回读 mip0/mip1，验证与 CPU albedo 逐字节一致。临时流式/提交 albedo 纹理使用 `Retained:false`，避免 NSGo retained shadow 额外分配并拷贝整张 37MB 纹理。`-target macos` 渲染测试日志确认预览/全量均流式提升（`albedo stream promoted: 1024px/3072px`），初始 `map rendered upload≈96ms`，全量只补 mip `map updated upload≈17ms`，森林密度快速路径 `generate=34–79ms` / `upload=11–34ms`，均无 GPU 状态错误；全集 46 项测试通过。
@@ -392,7 +393,7 @@ internal/render  ── WGSL 管线 ──────────────�
 | `internal/mapgen/generate.go` | 地形、湖溪、树木与岩石布点、`GenerateFromBase` 分层复用 |
 | `internal/render/lighting.go` | 日夜时刻与季节光照计算、太阳/月亮弧线、时钟格式化与解析 |
 | `internal/render/albedo_stream.go` | GPU albedo 纹理、mip 链生成、瓦片流写入与提升 |
-| `internal/render/shaders.go` | 地形、水体、自然物、动态阴影（`shadowWGSL`）与合成 WGSL |
+| `internal/render/shaders.go` | 地形、水体、自然物（含岩石材质）、动态阴影（`shadowWGSL`）、季节合成与后期调色（`postWGSL`） |
 | `internal/render/terrain.go` | 地形网格与仅湿单元水面网格 |
 | `internal/render/camera.go` | 轨道相机、地表射线拾取（`GroundPoint`）与屏幕投影 |
 | `internal/render/renderer.go` | 网格/阴影/草屋/农田围栏与麦穗独立资源上传、`buildingKey`/`farmKey` 增量刷新、场景 uniform |

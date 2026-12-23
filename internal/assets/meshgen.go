@@ -79,7 +79,7 @@ func appendTrunk(b *mesh.PropMesh, r0, r1, y0, y1 float32, sides int, baseColor 
 	}
 }
 
-// RockVariants creates four angular pale limestone boulder meshes centered on
+// RockVariants creates four chiselled limestone boulder meshes centered on
 // the ground with base radius ~0.9 m.
 func RockVariants() []*mesh.PropMesh { return rockVariants(1) }
 
@@ -87,39 +87,93 @@ func RockVariants() []*mesh.PropMesh { return rockVariants(1) }
 // limestone shape recipes on a subdivision-2 icosphere (320 triangles each).
 func RockDetailedVariants() []*mesh.PropMesh { return rockVariants(2) }
 
+// rockPlane is a clipping half-space in the unit sphere's space: anything
+// beyond dot(p, n) > d is pressed back onto the plane. Flat-shaded triangles
+// that share a plane read as broad chiselled facets instead of a rounded ball.
+type rockPlane struct {
+	n math3d.Vec3
+	d float32
+}
+
 func rockVariants(subdiv int) []*mesh.PropMesh {
-	out := make([]*mesh.PropMesh, 0, 4)
 	specs := []struct {
-		seed uint64
-		rad  math3d.Vec3
+		seed  uint64
+		rad   math3d.Vec3
+		chips []rockPlane
 	}{
-		{seed: 0x3101, rad: math3d.Vec3{X: 0.95, Y: 0.74, Z: 0.88}},
-		{seed: 0x3202, rad: math3d.Vec3{X: 1.18, Y: 0.58, Z: 0.95}},
-		{seed: 0x3303, rad: math3d.Vec3{X: 0.72, Y: 1.02, Z: 0.76}},
-		{seed: 0x3404, rad: math3d.Vec3{X: 1.24, Y: 0.43, Z: 1.00}},
+		{
+			seed: 0x3101,
+			rad:  math3d.Vec3{X: 0.95, Y: 0.74, Z: 0.88},
+			chips: []rockPlane{
+				{math3d.Vec3{X: 0.82, Y: 0.36, Z: 0.44}.Norm(), 0.70},
+				{math3d.Vec3{X: -0.70, Y: 0.34, Z: 0.62}.Norm(), 0.72},
+				{math3d.Vec3{X: -0.25, Y: 0.86, Z: -0.44}.Norm(), 0.78},
+				{math3d.Vec3{X: 0.35, Y: -0.20, Z: 0.91}.Norm(), 0.78},
+				{math3d.Vec3{X: -0.45, Y: -0.05, Z: -0.89}.Norm(), 0.66},
+			},
+		},
+		{
+			seed: 0x3202,
+			rad:  math3d.Vec3{X: 1.18, Y: 0.58, Z: 0.95},
+			chips: []rockPlane{
+				{math3d.Vec3{X: 0.15, Y: 0.97, Z: 0.16}.Norm(), 0.62},
+				{math3d.Vec3{X: 0.78, Y: 0.12, Z: 0.61}.Norm(), 0.74},
+				{math3d.Vec3{X: -0.80, Y: 0.14, Z: 0.58}.Norm(), 0.70},
+				{math3d.Vec3{X: 0.24, Y: 0.20, Z: -0.95}.Norm(), 0.72},
+				{math3d.Vec3{X: -0.35, Y: 0.30, Z: -0.88}.Norm(), 0.68},
+			},
+		},
+		{
+			seed: 0x3303,
+			rad:  math3d.Vec3{X: 0.72, Y: 1.02, Z: 0.76},
+			chips: []rockPlane{
+				{math3d.Vec3{X: 0.92, Y: 0.15, Z: 0.36}.Norm(), 0.60},
+				{math3d.Vec3{X: -0.88, Y: 0.18, Z: 0.43}.Norm(), 0.58},
+				{math3d.Vec3{X: 0.16, Y: 0.25, Z: -0.95}.Norm(), 0.62},
+				{math3d.Vec3{X: -0.25, Y: 0.15, Z: 0.96}.Norm(), 0.66},
+				{math3d.Vec3{X: 0.30, Y: 0.92, Z: -0.25}.Norm(), 0.82},
+			},
+		},
+		{
+			seed: 0x3404,
+			rad:  math3d.Vec3{X: 1.24, Y: 0.43, Z: 1.00},
+			chips: []rockPlane{
+				{math3d.Vec3{X: 0.10, Y: 0.95, Z: 0.30}.Norm(), 0.56},
+				{math3d.Vec3{X: 0.72, Y: 0.18, Z: 0.67}.Norm(), 0.66},
+				{math3d.Vec3{X: -0.75, Y: 0.10, Z: 0.65}.Norm(), 0.68},
+				{math3d.Vec3{X: 0.62, Y: 0.15, Z: -0.77}.Norm(), 0.70},
+				{math3d.Vec3{X: -0.60, Y: 0.20, Z: -0.77}.Norm(), 0.66},
+			},
+		},
 	}
+	out := make([]*mesh.PropMesh, 0, len(specs))
 	for _, s := range specs {
 		m := &mesh.PropMesh{}
 		verts, indices := icosphere(subdiv)
 		deformed := make([]math3d.Vec3, len(verts))
 		for i, d := range verts {
 			h := float32(mesh.Hash(s.seed + uint64(i)*997 + 3))
-			j := 0.84 + 0.34*h
-			// Squash some directions toward axis-aligned planes so the
-			// silhouette reads as a chipped block rather than a ball.
-			px := d.X * s.rad.X * j
-			py := d.Y * s.rad.Y * j
-			pz := d.Z * s.rad.Z * j
-			if px > s.rad.X*0.52 {
-				px = s.rad.X*0.52 + (px-s.rad.X*0.52)*0.55
+			j := 0.90 + 0.18*h
+			p := d.Scale(j)
+			// Press vertices outside each chip plane back onto it. Two passes
+			// settle corners that belong to more than one plane.
+			for pass := 0; pass < 2; pass++ {
+				for _, c := range s.chips {
+					over := p.Dot(c.n) - c.d
+					if over > 0 {
+						p = p.Sub(c.n.Scale(over))
+					}
+				}
 			}
-			if pz > s.rad.Z*0.52 {
-				pz = s.rad.Z*0.52 + (pz-s.rad.Z*0.52)*0.55
+			px := p.X * s.rad.X
+			py := p.Y * s.rad.Y
+			pz := p.Z * s.rad.Z
+			// A flattened, slightly sunken base beds the block into the turf.
+			floorY := -0.34 * s.rad.Y
+			if py < floorY {
+				py = floorY
 			}
-			if py < 0 {
-				py *= 0.42
-			}
-			py -= 0.14 * s.rad.Y
+			py -= 0.10 * s.rad.Y
 			deformed[i] = math3d.Vec3{X: px, Y: py, Z: pz}
 		}
 		for i := 0; i < len(indices); i += 3 {
@@ -130,15 +184,14 @@ func rockVariants(subdiv int) []*mesh.PropMesh {
 				n = n.Neg()
 			}
 			h := float32(mesh.Hash(s.seed + uint64(i/3)*761 + 19))
-			// Top faces are sun-bleached, undersides sit in blue-grey shade.
+			// Top faces are sun-bleached, undersides sit in cool shade; a
+			// per-face step sharpens the chiselled planar contrast.
 			up := mesh.Clamp01(n.Y*0.5 + 0.5)
-			shade := 0.66 + 0.35*up + 0.14*(h-0.5)
+			shade := 0.62 + 0.40*up + 0.14*(h-0.5)
 			base := uint32(len(m.Vertices))
 			for _, v := range [...]math3d.Vec3{a, b, c} {
-				// Darken the damp base and cool the sides, keeping the sunlit
-				// ridges pale. Varying this per vertex softens the contact line.
-				lift := mesh.Clamp01(v.Y / s.rad.Y * 1.75)
-				col := math3d.Vec4{X: shade * (0.56 + 0.5*lift), Y: shade * (0.63 + 0.38*lift), Z: shade * (0.73 + 0.23*lift), W: 1}
+				lift := mesh.Clamp01((v.Y + 0.30*s.rad.Y) / (s.rad.Y * 1.20))
+				col := math3d.Vec4{X: shade * (0.53 + 0.35*lift), Y: shade * (0.57 + 0.33*lift), Z: shade * (0.62 + 0.29*lift), W: 1}
 				m.Vertices = append(m.Vertices, mesh.PropVertex{Pos: v, Normal: n, Color: col})
 			}
 			m.Indices = append(m.Indices, base, base+1, base+2)

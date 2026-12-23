@@ -105,6 +105,7 @@ type Renderer struct {
 	compositePipe *gpu.Pipeline
 	compositeLB   *gpu.BindGroupLayout
 	compositeVB   *gpu.Buffer
+	postPipe      *gpu.Pipeline
 	shadowMeshVB  *gpu.Buffer
 	shadowMeshIB  *gpu.Buffer
 	shadowIndices uint32
@@ -129,6 +130,12 @@ type Renderer struct {
 	transH   int
 	transBG  *gpu.BindGroup
 
+	// Offscreen scene target used for the fullscreen color-grade pass.
+	postRT *gpu.RenderTarget
+	postBG *gpu.BindGroup
+	postW  int
+	postH  int
+
 	// Streaming albedo texture accumulated from background generator tiles.
 	stream            *albedoStream
 	commitStreamToken uint64
@@ -137,6 +144,15 @@ type Renderer struct {
 	// MSAA4x, otherwise 1). Every pipeline targeting the swapchain and the
 	// season-transition targets share it.
 	samples int
+}
+
+func (r *Renderer) closePostTarget() {
+	if r.postRT != nil {
+		_ = r.postRT.Close()
+		r.postRT = nil
+	}
+	r.postBG = nil
+	r.postW, r.postH = 0, 0
 }
 
 func (r *Renderer) closeTransitionTargets() {
@@ -159,6 +175,7 @@ func (r *Renderer) closeAll() {
 	r.hasPrevious = false
 	r.keepPreviousOnUpload = false
 	r.closeTransitionTargets()
+	r.closePostTarget()
 	if r.terrainPipe != nil {
 		_ = r.terrainPipe.Close()
 		r.terrainPipe = nil
@@ -186,6 +203,10 @@ func (r *Renderer) closeAll() {
 	if r.compositePipe != nil {
 		_ = r.compositePipe.Close()
 		r.compositePipe = nil
+	}
+	if r.postPipe != nil {
+		_ = r.postPipe.Close()
+		r.postPipe = nil
 	}
 	if r.compositeVB != nil {
 		_ = r.compositeVB.Close()
@@ -493,6 +514,33 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	})
 	if err != nil {
 		return fmt.Errorf("composite pipeline: %w", err)
+	}
+
+	// Fullscreen post-process color grade (scene -> offscreen -> surface).
+	postMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.post", Source: postWGSL})
+	if err != nil {
+		return fmt.Errorf("post shader: %w", err)
+	}
+	r.postPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:    "valley.post",
+		Vertex:   gpu.ShaderStage{Module: postMod, EntryPoint: "vs_main"},
+		Fragment: gpu.ShaderStage{Module: postMod, EntryPoint: "fs_main"},
+		Layouts:  []*gpu.BindGroupLayout{r.sceneLayout, r.texLayout},
+		VertexBuffers: []gpu.VertexBufferLayout{{
+			Stride:   16,
+			StepMode: gpu.StepVertex,
+			Attributes: []gpu.VertexAttribute{
+				{Format: gpu.VertexFloat32x2, Offset: 0, Location: 0},
+				{Format: gpu.VertexFloat32x2, Offset: 8, Location: 1},
+			},
+		}},
+		Primitive:   gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		Targets:     targets,
+		SampleCount: r.samples,
+		Retained:    true,
+	})
+	if err != nil {
+		return fmt.Errorf("post pipeline: %w", err)
 	}
 
 	// Static procedural prop meshes.

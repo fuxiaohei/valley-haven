@@ -517,6 +517,25 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			lit *= mix(vec3<f32>(0.94,0.97,1.025), vec3<f32>(1.045,1.015,0.955), smoothstep(0.32,0.78,broad));
 		}
 	}
+	if (in.stone > 0.5) {
+		// Chiselled limestone: mottled mineral patches, fine grit, thin strata
+		// seams and a little damp moss low on shaded faces. Coordinates are
+		// local to the block so the grain stays attached as instances rotate.
+		let sp = in.local;
+		let broad = value_noise2(sp.xz * 1.7 + vec2<f32>(sp.y * 1.3, 3.7));
+		let mid = value_noise2(vec2<f32>((sp.x - sp.z) * 4.6, sp.y * 5.2 + broad * 1.8));
+		let fine = value_noise2(vec2<f32>((sp.x + sp.z) * 13.0, sp.y * 15.5 + mid * 2.2));
+		let strata = value_noise2(vec2<f32>(sp.x * 2.6 + sp.z * 1.4, sp.y * 9.5 + broad * 2.5));
+		let seam = smoothstep(0.45, 0.51, strata) * (1.0 - smoothstep(0.51, 0.59, strata));
+		let grit = value_noise2(sp.xz * 27.0 + vec2<f32>(sp.y * 21.0, 4.1));
+		lit *= 0.84 + 0.26 * (broad - 0.5) + 0.24 * (mid - 0.5) + 0.14 * (fine - 0.5) + 0.10 * (grit - 0.5);
+		lit *= 1.0 - 0.20 * seam;
+		lit *= mix(vec3<f32>(0.90, 0.97, 1.08), vec3<f32>(1.08, 1.02, 0.91), smoothstep(0.32, 0.78, broad));
+		let mossNoise = value_noise2(sp.xz * 3.1 + vec2<f32>(sp.y * 4.3, 8.2));
+		let moss = smoothstep(0.48, 0.76, mossNoise + 0.16 * n.y) * smoothstep(0.85, -0.35, sp.y) * 0.48;
+		let mossLight = (scene.ambient.rgb * scene.ambient.a + scene.sun_color.rgb * scene.sun_dir.w * 0.55);
+		lit = mix(lit, vec3<f32>(0.17, 0.28, 0.10) * mossLight, moss);
+	}
 	if (in.leaf > 0.5) {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use
 		// local coordinates so they stay attached when instances rotate.
@@ -633,14 +652,16 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	let rad = in.params.z;
 	let strength = in.params.w;
 	let qCast = length(vec2<f32>((s - offLen) / max(major, 0.001), t / max(rad, 0.001)));
-	let castFall = 1.0 - smoothstep(0.28, 1.0, qCast);
-	let contactR = rad * 0.82;
+	let castFall = 1.0 - smoothstep(0.22, 1.0, qCast);
+	let contactR = rad * 1.02;
 	let qBase = length(vec2<f32>(s / max(contactR, 0.001), t / max(contactR, 0.001)));
-	let baseFall = 1.0 - smoothstep(0.22, 1.0, qBase);
+	let baseFall = 1.0 - smoothstep(0.20, 1.0, qBase);
 	let noise = value_noise2(in.world_xz * 1.7 + vec2<f32>(3.1, 7.4));
-	let castAmt = strength * castFall * (0.82 + 0.30 * noise) * 1.58;
-	let baseAmt = strength * baseFall * 1.05;
-	let alpha = clamp(clamp(castAmt + baseAmt, 0.0, 0.62) * scene.extra.a, 0.0, 0.68);
+	// Contact darkening under the base is stronger and slightly wider than
+	// the foot of each prop so rocks, shrubs and trunks sit in the turf.
+	let castAmt = strength * castFall * (0.86 + 0.24 * noise) * 1.42;
+	let baseAmt = strength * baseFall * 1.32;
+	let alpha = clamp(clamp(castAmt + baseAmt, 0.0, 0.64) * scene.extra.a, 0.0, 0.68);
 	return vec4<f32>(scene.extra.rgb, alpha);
 }
 `
@@ -686,6 +707,61 @@ fn fs_main(in: CompositeOut) -> @location(0) vec4<f32> {
 	let old_col = textureSample(old_tex, samp, in.uv);
 	let new_col = textureSample(new_tex, samp, in.uv);
 	return mix(old_col, new_col, clamp(scene.fade.x, 0.0, 1.0));
+}
+`
+
+// postWGSL grades the rendered scene in one fullscreen pass: a restrained
+// split-tone grade (cooler shadows, warmer highlights), slight desaturation
+// and contrast, and a soft vignette that pulls the eye toward the valley.
+const postWGSL = `
+struct SceneUniform {
+	sun_dir: vec4<f32>,
+	sun_color: vec4<f32>,
+	ambient: vec4<f32>,
+	sky: vec4<f32>,
+	misc: vec4<f32>,
+	fade: vec4<f32>,
+	extra: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> scene: SceneUniform;
+@group(1) @binding(0) var scene_tex: texture_2d<f32>;
+@group(1) @binding(1) var scene_samp: sampler;
+
+struct PostIn {
+	@location(0) pos: vec2<f32>,
+	@location(1) uv: vec2<f32>,
+}
+
+struct PostOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(in: PostIn) -> PostOut {
+	var out: PostOut;
+	out.clip = vec4<f32>(in.pos, 0.0, 1.0);
+	out.uv = in.uv;
+	return out;
+}
+
+@fragment
+fn fs_main(in: PostOut) -> @location(0) vec4<f32> {
+	let col = textureSample(scene_tex, scene_samp, in.uv).rgb;
+	let lum = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+	var c = mix(vec3<f32>(lum), col, 0.95);
+	// Cooler shadows, warmer highlights.
+	let shadowW = 1.0 - smoothstep(0.0, 0.58, lum);
+	let highW = smoothstep(0.52, 1.0, lum);
+	c += vec3<f32>(-0.010, 0.003, 0.016) * shadowW;
+	c += vec3<f32>(0.022, 0.012, -0.014) * highW;
+	// Gentle contrast curve and a soft corner vignette.
+	c = (c - 0.46) * 1.045 + 0.46;
+	let d = (in.uv - vec2<f32>(0.5)) * vec2<f32>(1.0, 0.82);
+	let vig = 1.0 - 0.085 * smoothstep(0.28, 0.78, length(d));
+	c *= vig;
+	return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 `
 

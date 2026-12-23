@@ -75,6 +75,13 @@ func pickColor(r *rng, colors ...uint32) [3]float32 {
 	return [3]float32{clamp01(float32(c>>16)/255 + jitter), clamp01(float32(c>>8&255)/255 + jitter), clamp01(float32(c&255)/255 + jitter)}
 }
 
+// clearingField marks open sunlit meadows kept mostly free of trees. It is
+// shared by tree/bush placement and ground cover so clearings read as open
+// flower-rich glades while the surrounding woods stay dense.
+func clearingField(x, z float32, seed uint64) float32 {
+	return smoothstep(0.58, 0.84, fbm(x*0.048+4.7, z*0.048+8.3, seed^0x7a11, 2))
+}
+
 // Broad swaths of longer grass, with small single-species drifts rather than
 // isolated multicolored dots. Test every offset, not just the cluster center.
 func (m *Map) placeGroundCover(p Params) {
@@ -124,9 +131,13 @@ func (m *Map) placeGroundCover(p Params) {
 			}
 			drift := smoothstep(0.36, 0.72, fbm(x*0.13+1.7, z*0.13+4.3, p.Seed^0x5b3, 2))
 			patch := smoothstep(0.31, 0.72, fbm(x*0.18, z*0.18, p.Seed^0x419, 2))
+			clearing := clearingField(x, z, p.Seed)
+			forest := smoothstep(0.42, 0.80, m.SampleGrid(m.Forest, x, z))
 			// Sparse ground between dense clumps reads as one meadow with
-			// clumps instead of an even scatter.
-			if !r.chance((0.016 + 0.78*drift*drift) * coverFactor) {
+			// clumps instead of an even scatter; deep woods stay quieter and
+			// open clearings keep a low dotted meadow instead of bare lawn.
+			cover := (1 - 0.30*forest) * (0.020 + 0.74*drift*drift + 0.20*clearing)
+			if !r.chance(cover * coverFactor) {
 				continue
 			}
 			kind := uint8(0)
@@ -137,7 +148,7 @@ func (m *Map) placeGroundCover(p Params) {
 			flowerChance := float32(0)
 			if flowerBase > 0 || flowerDrift > 0 {
 				flowerPatch := smoothstep(0.54, 0.80, fbm(x*0.105+8.2, z*0.105+2.6, p.Seed^0xf1a, 2))
-				flowerChance = flowerBase + flowerDrift*flowerPatch*flowerPatch
+				flowerChance = (flowerBase + flowerDrift*flowerPatch*flowerPatch) * (0.55 + 1.15*clearing) * (1 - 0.35*forest)
 				if r.chance(flowerChance) {
 					kind = 1
 					hue := clamp01(valueNoise(x*0.048+3.1, z*0.048+7.4, p.Seed^0xf22) + r.rangeFloat(-0.06, 0.06))
@@ -226,7 +237,7 @@ func (m *Map) dressBanks() {
 				if high {
 					s *= 1.4
 				}
-				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0x8c8a7c, 0x7c8076, 0x99917f, 0x878577)})
+				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0x8e948c, 0x7e8781, 0x989a8d, 0x868d84)})
 			} else {
 				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: r.rangeFloat(1.15, 2.3), RotY: angle, Color: pickColor(&r, reeds...)})
 			}

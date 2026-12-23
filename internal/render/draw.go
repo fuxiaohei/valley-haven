@@ -134,6 +134,66 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 	}
 }
 
+func (r *Renderer) postAvailable() bool {
+	return r.postPipe != nil && r.postPipe.Valid() && r.compositeVB != nil && r.compositeVB.Valid()
+}
+
+func (r *Renderer) ensurePostTarget(w, h int) error {
+	if r.postRT != nil && r.postW == w && r.postH == h && r.postBG != nil {
+		return nil
+	}
+	r.closePostTarget()
+	rt, err := r.dev.CreateRenderTarget(r.cx, gpu.RenderTargetDesc{
+		Label:       "valley.post.scene",
+		Width:       uint32(w),
+		Height:      uint32(h),
+		ColorFormat: r.dev.SurfaceFormat(),
+		DepthFormat: DepthFormat,
+		SampleCount: r.samples,
+		Retained:    true,
+	})
+	if err != nil {
+		return fmt.Errorf("post scene target: %w", err)
+	}
+	color := rt.Color
+	if rt.Resolve != nil {
+		color = rt.Resolve
+	}
+	bg, err := r.dev.CreateBindGroupDesc(r.cx, gpu.BindGroupDesc{
+		Label:  "valley.post_bind",
+		Layout: r.texLayout,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, Texture: color},
+			{Binding: 1, Sampler: r.sampler.Sampler()},
+		},
+	})
+	if err != nil {
+		_ = rt.Close()
+		return fmt.Errorf("post bind group: %w", err)
+	}
+	r.postRT = rt
+	r.postBG = bg
+	r.postW, r.postH = w, h
+	return nil
+}
+
+func (r *Renderer) drawPostPass(frame *gpu.Frame) error {
+	if r.postBG == nil {
+		return errors.New("valley: post bind group unavailable")
+	}
+	pass := frame.BeginRenderPass(gpu.RenderPassDesc{Label: "valley.post"})
+	if pass == nil {
+		return errors.New("valley: begin post pass failed")
+	}
+	pass.SetPipeline(r.postPipe)
+	pass.SetBindGroup(0, r.sceneGroup)
+	pass.SetBindGroup(1, r.postBG)
+	pass.SetVertexBuffer(0, r.compositeVB, 0)
+	pass.Draw(3, 0)
+	pass.End()
+	return nil
+}
+
 func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	if r.transW == w && r.transH == h && r.transOld != nil && r.transOld.Valid() && r.transNew != nil && r.transNew.Valid() && r.transBG != nil && r.transBG.Valid() {
 		return nil
@@ -199,6 +259,12 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	if err := r.ensureTransitionTargets(w, h); err != nil {
 		return err
 	}
+	usePost := r.postAvailable()
+	if usePost {
+		if err := r.ensurePostTarget(w, h); err != nil {
+			return err
+		}
+	}
 	clear := core.RGB(environment.LightingAt(tod, r.current.season).ClearColor)
 	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod)
 	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod)
@@ -249,13 +315,18 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	r.drawScene(newPass, &r.current, r.sceneGroup)
 	newPass.End()
 
+	compAttachments := []gpu.ColorAttachment{{
+		LoadOp:     gpu.LoadClear,
+		StoreOp:    gpu.StoreStore,
+		ClearColor: clear,
+	}}
+	if usePost {
+		compAttachments[0].Texture = r.postRT.Color
+		compAttachments[0].ResolveTarget = r.postRT.Resolve
+	}
 	compPass := frame.BeginRenderPass(gpu.RenderPassDesc{
-		Label: "valley.transition.composite",
-		ColorAttachments: []gpu.ColorAttachment{{
-			LoadOp:     gpu.LoadClear,
-			StoreOp:    gpu.StoreStore,
-			ClearColor: clear,
-		}},
+		Label:            "valley.transition.composite",
+		ColorAttachments: compAttachments,
 	})
 	if compPass == nil {
 		return errors.New("valley: begin composite pass failed")
@@ -266,6 +337,11 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	compPass.SetVertexBuffer(0, r.compositeVB, 0)
 	compPass.Draw(3, 0)
 	compPass.End()
+	if usePost {
+		if err := r.drawPostPass(frame); err != nil {
+			return err
+		}
+	}
 
 	frame.Submit()
 	r.frames++
@@ -335,6 +411,40 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 
 	light := environment.LightingAt(tod, r.current.season)
 	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1, tod)
+	if r.postAvailable() {
+		if err := r.ensurePostTarget(w, h); err != nil {
+			return err
+		}
+		rt := r.postRT
+		pass := frame.BeginRenderPass(gpu.RenderPassDesc{
+			Label: "valley.forward",
+			ColorAttachments: []gpu.ColorAttachment{{
+				Texture:       rt.Color,
+				ResolveTarget: rt.Resolve,
+				LoadOp:        gpu.LoadClear,
+				StoreOp:       gpu.StoreStore,
+				ClearColor:    core.RGB(light.ClearColor),
+			}},
+			DepthStencil: &gpu.DepthStencilAttachment{
+				Texture:       rt.Depth,
+				DepthLoadOp:   gpu.LoadClear,
+				DepthStoreOp:  gpu.StoreStore,
+				ClearDepth:    1,
+				StencilLoadOp: gpu.LoadClear,
+			},
+		})
+		if pass == nil {
+			return errors.New("valley: begin render pass failed")
+		}
+		r.drawScene(pass, &r.current, r.sceneGroup)
+		pass.End()
+		if err := r.drawPostPass(frame); err != nil {
+			return err
+		}
+		frame.Submit()
+		r.frames++
+		return nil
+	}
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{Label: "valley.forward"})
 	if pass == nil {
 		return errors.New("valley: begin render pass failed")

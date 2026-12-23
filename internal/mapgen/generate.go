@@ -672,6 +672,8 @@ func (m *Map) placeProps(p Params, r rng) {
 				prob *= clampRange(p.ForestDensity, 0.2, 1.6)
 				// Clearings alternate with groups of trees and younger saplings.
 				grove := fbm(x*0.075, z*0.075, seed^0x958, 2)
+				clearing := clearingField(x, z, seed)
+				prob *= 1 - 0.80*clearing
 				if !r.chance(prob * (0.07 + 1.12*smoothstep(0.31, 0.61, grove))) {
 					continue
 				}
@@ -723,6 +725,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				}
 				forest := m.SampleGrid(m.Forest, x, z)
 				prob := (0.32 + 0.55*forest) * clampRange(p.ForestDensity, 0.2, 1.6) * 0.60
+				prob *= 1 - 0.50*clearingField(x, z, seed)
 				if !r.chance(prob) {
 					continue
 				}
@@ -769,6 +772,7 @@ func (m *Map) placeProps(p Params, r rng) {
 				interior := smoothstep(0.45, 0.78, forest)
 				thicket := smoothstep(0.28, 0.64, valueNoise(x*0.17, z*0.17, seed^0xb531))
 				prob := (0.04 + (0.85*edge+0.30*interior)*thicket) * p.ForestDensity
+				prob *= 1 - 0.55*clearingField(x, z, seed)
 				if !r.chance(prob) {
 					continue
 				}
@@ -829,14 +833,14 @@ func (m *Map) placeProps(p Params, r rng) {
 				if h < waterY+0.8 && slope > 0.35 {
 					continue
 				}
-				gray := r.rangeFloat(0.52, 0.70)
-				warm := r.rangeFloat(-0.016, 0.026)
+				gray := r.rangeFloat(0.52, 0.68)
+				cool := r.rangeFloat(-0.008, 0.020)
 				m.Rocks = append(m.Rocks, Rock{
 					Pos:     Vec3{X: x, Y: h, Z: z},
 					Scale:   r.rangeFloat(0.42, 1.42),
 					RotY:    r.rangeFloat(0, 2*math.Pi),
 					Variant: uint8(r.intn(4)),
-					Color:   [3]float32{clamp01(gray + warm), clamp01(gray + warm*0.35), clamp01(gray - 0.025)},
+					Color:   [3]float32{clamp01(gray - 0.012 + cool*0.3), clamp01(gray), clamp01(gray + 0.014 + cool)},
 				})
 			}
 		}
