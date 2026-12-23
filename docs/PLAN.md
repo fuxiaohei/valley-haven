@@ -188,6 +188,12 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
   - 玩家土路 `overlay_road.go` 重绘：蜂蜜棕/赭石暖色三阶、中央踩实亮带 + 边缘湿暗带、砂砾高光与深色石粒，提高中段连续性并收敛外沿灰晕；`roadCoverage`/`roadDirtColor` 仍为纯函数且保持增量重绘与全量生成一致。
   - 验证：`go tool nsgo test ./...` 95 项通过，`nsgo check`/`game check`/`game project check` 通过；对比 seed 427 春/初秋截图与 1024 albedo，灰色蜿蜒带消失、草地更耐看。P2/P3（草花聚类、树冠/岩石造型、接触投影与分布留白）待做。
 
+- 2026-12-23：开局视觉 P2（草花成丛聚类、树冠轮廓随机化、粉/奶油树收敛）：
+  - `ecology.go:placeGroundCover` 改为更强的斑块门控（`(0.016+0.78*drift²)*coverFactor`）与更大的簇团（草丛 2–10 株、花簇 8–20 株），花簇按低频 `hue` 噪声选择调色板分组（春：奶油/粉/黄橙/紫蓝四组），相邻花簇同色系成片而非多色碎点；冬季地被稀疏排序与春季 >1000 花簇断言保持通过。
+  - 春季花冠：`foliageColor` 混入更大 `grove` 权重（0.48）并按林分带控制，粉色/奶油花冠由近白高饱和调为灰粉/暖奶油色，占比收敛到约 6–7%（seed 427 约 132/2003 棵，成丛出现）；其余季节不受影响。
+  - 树冠轮廓：`assets/foliage.go` 扩到 6 种阔叶、4 种针叶变体（高矮/宽窄/层数不同），`sprayCloud` 子叶团的偏移、半径、高度差与明暗差加大；`render/resources.go` 新增按位置哈希的 `treeInstanceScale`（±10% 高、±20% 宽、单轴水平拉伸，LOD0/LOD1 两路实例一致），同一网格不再出现完全相同的轮廓。
+  - 验证：`go tool nsgo test ./...` 全通过（含新增 `TestTreeInstanceScaleVariesTreeShape`）、`nsgo check`/`game check`/`game project check` 通过；seed 427 春季截图见 `.shots/p2/spring.webp`。P3（岩石硬朗造型、接触投影与后期）待做。
+
 - 2026-12-22：新增「地形起伏」参数（`Params.ValleyRelief`，滑杆 `0.2–1.6×`，默认 `1.0×`），控制谷底小山头、小山坡与阶地状短崖的**数量**而非整体抬升：
   - `ridges.go:valleyLandform` 以 `fbm(u*8.5, v*8.5)` 候选场 + 随起伏倍率下移的阈值决定覆盖范围；两次阈值 `smoothstep` 形成低/高两级平顶台地，1–2 格宽的边缘由坡度着色画成浅灰断崖，台顶仍是草地/树林。
   - 单座起伏高度 0.9–2.85m（远低于 `MountainHeight` 山麓），并避开湖岸 1.0–1.22 岸距、河床（`carveRiver` 仍切过）、山麓 `Rim` 与地图边缘山口。

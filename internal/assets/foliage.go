@@ -85,15 +85,15 @@ func sprayCloud(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, he
 	// One full-height core keeps the crown's top unchanged from LOD1.
 	spray(m, rng, center, radius*0.80, height, light*1.02, sectors, pine)
 	for i := 1; i < clusters; i++ {
-		angle := phase + 2*math.Pi*float32(i-1)/float32(clusters-1) + rng.Range(-0.32, 0.32)
-		offset := radius * rng.Range(0.38, 0.48)
-		subR := radius * rng.Range(0.52, 0.62)
-		subH := height * rng.Range(0.74, 0.88)
+		angle := phase + 2*math.Pi*float32(i-1)/float32(clusters-1) + rng.Range(-0.44, 0.44)
+		offset := radius * rng.Range(0.34, 0.54)
+		subR := radius * rng.Range(0.44, 0.66)
+		subH := height * rng.Range(0.66, 0.92)
 		c := center.Add(radial(angle).Scale(offset))
-		c.Y -= radius * rng.Range(0.07, 0.14)
+		c.Y -= radius * rng.Range(0.05, 0.18)
 		// Inner/satellite clumps sit a little darker so overlapping layers
 		// read as depth instead of one smooth blob.
-		spray(m, rng, c, subR, subH, light*(0.86+0.08*mesh.Hash(uint64(i)*97+uint64(math.Float32bits(center.X)*7%613))), sectors, pine)
+		spray(m, rng, c, subR, subH, light*(0.84+0.10*mesh.Hash(uint64(i)*97+uint64(math.Float32bits(center.X)*7%613))), sectors, pine)
 	}
 }
 
@@ -113,6 +113,7 @@ func broadleafVariants(detail int) []*mesh.PropMesh {
 		forks, tiers  int
 	}{
 		{8.2, 2.35, 3, 3}, {9.2, 2.05, 3, 3}, {7.4, 2.55, 4, 2}, {8.6, 2.2, 3, 2},
+		{7.8, 2.78, 4, 3}, {9.8, 1.90, 3, 3},
 	} {
 		m := &mesh.PropMesh{}
 		rng := mesh.Rand{State: uint64(117 + i*319)}
@@ -166,14 +167,20 @@ func ConiferDetailedVariants() []*mesh.PropMesh { return coniferVariants(2) }
 
 func coniferVariants(detail int) []*mesh.PropMesh {
 	var out []*mesh.PropMesh
-	for i, h := range []float32{9.8, 11.2} {
+	for i, spec := range []struct {
+		height, width float32
+		tiers         int
+	}{
+		{9.8, 1.85, 5}, {11.2, 1.68, 5}, {8.6, 1.74, 4}, {10.4, 2.02, 5},
+	} {
+		h := spec.height
 		m := &mesh.PropMesh{}
 		rng := mesh.Rand{State: uint64(9101 + i)}
 		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, mesh.HexLinear(0x895939))
-		for j := 0; j < 5; j++ {
-			t := float32(j) / 4
+		for j := 0; j < spec.tiers; j++ {
+			t := float32(j) / float32(spec.tiers-1)
 			y := h * (0.36 + 0.455*t)
-			w := (1.85 - 0.17*float32(i)) * (1 - 0.62*t)
+			w := spec.width * (1 - 0.62*t)
 			sectors := 10 - j
 			light := 0.76 + 0.34*t
 			height := h * (0.24 - 0.055*t)

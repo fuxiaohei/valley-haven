@@ -54,10 +54,13 @@ type propInstanceBatch struct {
 }
 
 func (b *propInstanceBatch) add(pos geom.Vec3, rotY, scale float32, color [3]float32, material math3d.Vec4) {
+	b.addScaled(pos, rotY, math3d.Vec3{X: scale, Y: scale, Z: scale}, color, material)
+}
+
+func (b *propInstanceBatch) addScaled(pos geom.Vec3, rotY float32, scale math3d.Vec3, color [3]float32, material math3d.Vec4) {
 	q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
 	b.transforms = append(b.transforms, math3d.TRS(
-		math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q,
-		math3d.Vec3{X: scale, Y: scale, Z: scale}))
+		math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, scale))
 	b.colors = append(b.colors, mesh.LinearInstanceColor(color))
 	b.materials = append(b.materials, material)
 }
@@ -231,14 +234,14 @@ func fillNaturalLODLists(m *mapgen.Map, l propLayouts, lod naturalLODState, list
 			if near(lod.trees, i) {
 				slot = l.lodConiferStart + v%l.lodConiferCount
 			}
-			lists[slot].add(t.Pos, t.RotY, t.Scale, t.Color, leafMat)
+			lists[slot].addScaled(t.Pos, t.RotY, treeInstanceScale(t), t.Color, leafMat)
 		} else {
 			v := pickPropVariant(t.Pos.X, t.Pos.Z, l.broadleafCount)
 			slot := l.broadleafStart + v
 			if near(lod.trees, i) {
 				slot = l.lodBroadleafStart + v%l.lodBroadleafCount
 			}
-			lists[slot].add(t.Pos, t.RotY, t.Scale, t.Color, leafMat)
+			lists[slot].addScaled(t.Pos, t.RotY, treeInstanceScale(t), t.Color, leafMat)
 		}
 	}
 	for i := range m.Bushes {

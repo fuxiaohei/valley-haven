@@ -5,15 +5,17 @@ import "math"
 // Groves share part of their seasonal timing. The rest is per-tree so a grove
 // changes color gradually rather than all trees switching at its boundary.
 func foliageColor(r *rng, season int, grove float32) [3]float32 {
-	x := r.float()*0.69 + grove*0.31
+	// Grove noise carries almost half the decision so groves share a colour
+	// and season shift together instead of mixing per tree.
+	x := r.float()*0.52 + grove*0.48
 	if season == SeasonSpring {
-		// Fresh lime greens with a band of blossoming pink/cream crowns and a
-		// few chartreuse tips; grove noise makes blossom clusters contiguous.
+		// Mostly fresh lime greens, a compact band of muted rose/cream
+		// blossoms in selected groves, and a few chartreuse tips.
 		switch {
-		case x < 0.70:
+		case x < 0.71:
 			return pickColor(r, 0x7fbf4a, 0x94cd58, 0x6fb344, 0xa3d665, 0x88c452, 0x99d05e)
-		case x < 0.855:
-			return pickColor(r, 0xffe4ec, 0xf7bfd1, 0xffd4df, 0xf4aec7, 0xfff0e6)
+		case x < 0.82:
+			return pickColor(r, 0xf6d6de, 0xf2c2d0, 0xf8dde2, 0xedb3c4, 0xf5e4d6)
 		default:
 			return pickColor(r, 0xc7dc5b, 0xd3e46a, 0xb9d24f, 0xdfe97c)
 		}
@@ -78,15 +80,27 @@ func pickColor(r *rng, colors ...uint32) [3]float32 {
 func (m *Map) placeGroundCover(p Params) {
 	r := newRNG(p.Seed ^ 0x5ed9)
 	grassPalette := []uint32{0x8cb93e, 0xa6c849, 0x77aa36, 0xadc04c, 0x90b743}
-	flowerPalette := []uint32{0xfff9db, 0xfff8ee, 0xfbd04b, 0xff8867, 0x9f9afa, 0x8cb6fc}
+	// Flowers grow as colour-region drifts: low-frequency hue noise picks one
+	// palette group so neighbouring clusters share a family instead of
+	// sprinkling every colour together.
+	flowerGroups := [][]uint32{
+		{0xfff9db, 0xfff8ee, 0xffee9e},
+		{0xfbd04b, 0xff8867, 0xffb36b},
+		{0x9f9afa, 0x8cb6fc, 0xb8c8ff},
+	}
 	// Ground cover and flowers grow in broad drifts instead of uniform speckles.
-	flowerBase, flowerDrift, stalkChance, flowerScale := float32(0.018), float32(0.46), float32(0.055), float32(0.92)
+	flowerBase, flowerDrift, stalkChance, flowerScale := float32(0.012), float32(0.62), float32(0.055), float32(0.94)
 	coverFactor := float32(1)
 	switch p.Season {
 	case SeasonSpring:
 		grassPalette = []uint32{0xa9d953, 0xb9e060, 0x96cd4a, 0xc4e46d, 0xa2d456}
-		flowerPalette = []uint32{0xfff7f2, 0xffd7e4, 0xf7a8c4, 0xfff1b8, 0xfbd04b, 0xd9c4ff, 0xb8d4ff, 0xff9f8a}
-		flowerBase, flowerDrift, stalkChance, flowerScale = 0.032, 0.68, 0.022, 1.0
+		flowerGroups = [][]uint32{
+			{0xfff7f2, 0xfff1b8, 0xffe6c8},
+			{0xffd7e4, 0xf7a8c4, 0xf3b6c6},
+			{0xfbd04b, 0xff9f8a, 0xffc266},
+			{0xd9c4ff, 0xb8d4ff, 0xc9bdf2},
+		}
+		flowerBase, flowerDrift, stalkChance, flowerScale = 0.016, 0.86, 0.022, 1.02
 	case SeasonEarlyWinter:
 		grassPalette = []uint32{0xaba57c, 0xb9b288, 0x959571, 0xc3ba90, 0x8e916f}
 		flowerBase, flowerDrift, stalkChance = 0, 0, 0.085
@@ -110,25 +124,32 @@ func (m *Map) placeGroundCover(p Params) {
 			}
 			drift := smoothstep(0.36, 0.72, fbm(x*0.13+1.7, z*0.13+4.3, p.Seed^0x5b3, 2))
 			patch := smoothstep(0.31, 0.72, fbm(x*0.18, z*0.18, p.Seed^0x419, 2))
-			if !r.chance((0.035 + 0.62*drift) * coverFactor) {
+			// Sparse ground between dense clumps reads as one meadow with
+			// clumps instead of an even scatter.
+			if !r.chance((0.016 + 0.78*drift*drift) * coverFactor) {
 				continue
 			}
 			kind := uint8(0)
-			count := 1 + r.intn(3) + int(3.5*drift*drift+1.5*patch)
+			count := 2 + r.intn(2) + int(1.5+4.6*drift*drift+1.4*patch)
 			color := pickColor(&r, grassPalette...)
-			scale := 0.66 + drift*0.42 + patch*0.10
-			spread := float32(0.18) + drift*0.12
+			scale := 0.62 + drift*0.46 + patch*0.12
+			spread := 0.20 + drift*0.15
 			flowerChance := float32(0)
 			if flowerBase > 0 || flowerDrift > 0 {
-				flowerPatch := smoothstep(0.50, 0.78, fbm(x*0.105+8.2, z*0.105+2.6, p.Seed^0xf1a, 2))
+				flowerPatch := smoothstep(0.54, 0.80, fbm(x*0.105+8.2, z*0.105+2.6, p.Seed^0xf1a, 2))
 				flowerChance = flowerBase + flowerDrift*flowerPatch*flowerPatch
 				if r.chance(flowerChance) {
 					kind = 1
-					color = pickColor(&r, flowerPalette...)
-					count = 5 + r.intn(7) + int(4*flowerPatch)
-					scale = flowerScale * (0.88 + 0.24*flowerPatch)
-					spread = 0.20 + flowerPatch*0.16
-				} else if r.chance(stalkChance * (0.35 + 0.90*drift)) {
+					hue := clamp01(valueNoise(x*0.048+3.1, z*0.048+7.4, p.Seed^0xf22) + r.rangeFloat(-0.06, 0.06))
+					gi := int(hue * float32(len(flowerGroups)))
+					if gi >= len(flowerGroups) {
+						gi = len(flowerGroups) - 1
+					}
+					color = pickColor(&r, flowerGroups[gi]...)
+					count = 8 + r.intn(6) + int(6*flowerPatch)
+					scale = flowerScale * (0.86 + 0.30*flowerPatch)
+					spread = 0.24 + 0.22*flowerPatch
+				} else if r.chance(stalkChance * (0.12 + 1.05*drift)) {
 					kind = 2
 					color = pickColor(&r, 0xefd374, 0xdbc251, 0xf8de72)
 					switch p.Season {
@@ -137,16 +158,26 @@ func (m *Map) placeGroundCover(p Params) {
 					case SeasonDeepWinter:
 						color = pickColor(&r, 0xb3a07b, 0xa3906c, 0xc2b08b)
 					}
+					count = 1 + r.intn(2) + int(2.0*drift)
 					scale = 0.92
+					spread = 0.14 + drift*0.10
 				}
-			} else if r.chance(stalkChance * (0.35 + 0.90*drift)) {
+			} else if r.chance(stalkChance * (0.12 + 1.05*drift)) {
 				kind = 2
 				color = pickColor(&r, 0xefd374, 0xdbc251, 0xf8de72)
+				switch p.Season {
+				case SeasonEarlyWinter:
+					color = pickColor(&r, 0xb9a676, 0xa79668, 0xc8b585)
+				case SeasonDeepWinter:
+					color = pickColor(&r, 0xb3a07b, 0xa3906c, 0xc2b08b)
+				}
+				count = 1 + r.intn(2) + int(2.0*drift)
 				scale = 0.92
+				spread = 0.14 + drift*0.10
 			}
 			for i := 0; i < count; i++ {
 				a := r.rangeFloat(0, 2*math.Pi)
-				d := r.rangeFloat(spread*0.55, spread) * float32(math.Sqrt(float64(i)))
+				d := spread * float32(math.Sqrt(float64(i)+0.35)/float64(count))
 				px, pz := x+d*float32(math.Cos(float64(a))), z+d*float32(math.Sin(float64(a)))
 				y := m.HeightAt(px, pz)
 				if y < m.WaterAt(px, pz)+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 {

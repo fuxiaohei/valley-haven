@@ -1,6 +1,7 @@
 package render
 
 import (
+	"math"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
@@ -94,5 +95,26 @@ func TestBuildingLODChoosesNearYardsWithHysteresis(t *testing.T) {
 	far, changed := selectBuildingLOD(m, cam, 720, near, true)
 	if far[0] || !changed {
 		t.Fatal("far cottage yard did not return to LOD1")
+	}
+}
+
+func TestTreeInstanceScaleVariesTreeShape(t *testing.T) {
+	widths := map[float32]bool{}
+	heights := map[float32]bool{}
+	for i := 0; i < 24; i++ {
+		tr := &mapgen.Tree{Pos: mapgen.Vec3{X: float32(i)*3.7 - 40, Z: float32(i)*5.3 - 60}, Scale: 1}
+		s := treeInstanceScale(tr)
+		w := float32(math.Sqrt(float64(s.X * s.Z)))
+		if w < 0.88 || w > 1.13 || s.Y < 0.86 || s.Y > 1.12 {
+			t.Fatalf("tree shape jitter out of range: %+v (width=%.3f)", s, w)
+		}
+		if s.X < 0.74 || s.X > 1.27 || s.Z < 0.74 || s.Z > 1.27 {
+			t.Fatalf("tree horizontal stretch out of range: %+v", s)
+		}
+		widths[float32(int(w*100))] = true
+		heights[float32(int(s.Y*100))] = true
+	}
+	if len(widths) < 8 || len(heights) < 8 {
+		t.Fatalf("tree shape jitter not varied enough: widths=%d heights=%d", len(widths), len(heights))
 	}
 }

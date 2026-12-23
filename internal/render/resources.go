@@ -179,15 +179,18 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		material   []math3d.Vec4
 	}
 	lists := make([]instList, r.layouts.total)
-	add := func(idx int, pos geom.Vec3, rotY, scale float32, color [3]float32) {
+	addScaled := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color [3]float32) {
 		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
-		tf := math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, math3d.Vec3{X: scale, Y: scale, Z: scale})
+		tf := math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, scale)
 		lists[idx].transforms = append(lists[idx].transforms, tf)
 		lists[idx].colors = append(lists[idx].colors, mesh.LinearInstanceColor(color))
 		// x: leafy crowns and shrubs; y: flexible meadow plants; z: stone
 		// (snow-capped in deep winter). Wood and stone must not inherit leaf
 		// highlights or wind from their tint.
 		lists[idx].material = append(lists[idx].material, r.layouts.naturalMaterial(idx))
+	}
+	add := func(idx int, pos geom.Vec3, rotY, scale float32, color [3]float32) {
+		addScaled(idx, pos, rotY, math3d.Vec3{X: scale, Y: scale, Z: scale}, color)
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -202,12 +205,13 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	}
 	for i := range m.Trees {
 		t := &m.Trees[i]
+		scale := treeInstanceScale(t)
 		if t.Kind == mapgen.TreeConifer {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
-			add(r.layouts.coniferStart+v, t.Pos, t.RotY, t.Scale, t.Color)
+			addScaled(r.layouts.coniferStart+v, t.Pos, t.RotY, scale, t.Color)
 		} else {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
-			add(r.layouts.broadleafStart+v, t.Pos, t.RotY, t.Scale, t.Color)
+			addScaled(r.layouts.broadleafStart+v, t.Pos, t.RotY, scale, t.Color)
 		}
 	}
 	for i := range m.Bushes {
@@ -674,6 +678,22 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 }
 
 // pickVariantHash returns a deterministic [0,1) hash from a ground position.
+// treeInstanceScale breaks up repeated crown silhouettes without touching
+// mapgen data: each tree gets a stable height and one stretched horizontal
+// axis derived from its own position hash.
+func treeInstanceScale(t *mapgen.Tree) math3d.Vec3 {
+	a := float32(pickVariantHash(t.Pos.X+11.3, t.Pos.Z-7.9))
+	b := float32(pickVariantHash(t.Pos.X-5.7, t.Pos.Z+13.1))
+	c := float32(pickVariantHash(t.Pos.X+19.1, t.Pos.Z+2.3))
+	width := t.Scale * (0.90 + 0.20*a)
+	height := t.Scale * (0.88 + 0.22*c)
+	return math3d.Vec3{
+		X: width * (0.93 + 0.14*b),
+		Y: height,
+		Z: width * (1.07 - 0.14*b),
+	}
+}
+
 func pickVariantHash(x, z float32) float64 {
 	h := uint64(math.Float32bits(x))*0x9e3779b97f4a7c15 ^ uint64(math.Float32bits(z))*0xc2b2ae3d27d4eb4f
 	h ^= h >> 29
