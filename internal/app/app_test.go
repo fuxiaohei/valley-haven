@@ -24,8 +24,12 @@ func TestMain(m *testing.M) { nsgotest.Main(m) }
 func startValley(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *valleyApp) {
 	t.Helper()
 	var a *valleyApp
+	cfg := Config{Args: []string{"--sandbox"}}
+	if os.Getenv("VALLEYHAVEN_TITLE") != "" {
+		cfg.Args = nil
+	}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return root(cx, Config{}, func(v *valleyApp) { a = v })
+		return root(cx, cfg, func(v *valleyApp) { a = v })
 	}, opts...)
 	if a == nil {
 		t.Fatal("the app did not start")
@@ -56,45 +60,50 @@ func keyStep(app *nsgotest.App, key string) {
 func TestValleyRenders(t *testing.T) {
 	app, a := startValley(t, testSize(t))
 	app.Find("id:valley-gpu")
-	app.Find("id:hud-overlay")
-	if os.Getenv("VALLEYHAVEN_SETTINGS") != "" {
-		app.Press("id:open-settings")
-		app.Advance(32 * time.Millisecond)
-		app.Find("id:settings-menu")
-		if n, _ := strconv.Atoi(os.Getenv("VALLEYHAVEN_SETTINGS_TAB")); n > 0 {
-			for range n {
-				keyStep(app, "]")
+	if os.Getenv("VALLEYHAVEN_TITLE") != "" {
+		app.Find("id:title-screen")
+		app.Advance(120 * time.Millisecond)
+	} else {
+		app.Find("id:hud-overlay")
+		if os.Getenv("VALLEYHAVEN_SETTINGS") != "" {
+			app.Press("id:open-settings")
+			app.Advance(32 * time.Millisecond)
+			app.Find("id:settings-menu")
+			if n, _ := strconv.Atoi(os.Getenv("VALLEYHAVEN_SETTINGS_TAB")); n > 0 {
+				for range n {
+					keyStep(app, "]")
+				}
 			}
 		}
-	}
-	if os.Getenv("VALLEYHAVEN_PANEL") == "terrain" {
-		app.Press("id:edit-terrain")
-		app.Advance(120 * time.Millisecond)
-	}
-	if os.Getenv("VALLEYHAVEN_DEMO_SITES") != "" {
-		placeDemoSites(t, app, a)
-	}
-	if os.Getenv("VALLEYHAVEN_DEMO_HOVER") != "" {
-		placeDemoHover(t, app, a)
-	}
-	// Optional reproducible camera framing for documentation screenshots:
-	// VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch".
-	if v := os.Getenv("VALLEYHAVEN_CAM"); v != "" {
-		parts := strings.Split(v, ",")
-		if len(parts) != 5 {
-			t.Fatalf("VALLEYHAVEN_CAM needs 5 comma-separated values, got %q", v)
+		if os.Getenv("VALLEYHAVEN_PANEL") == "terrain" {
+			app.Press("id:edit-terrain")
+			app.Advance(120 * time.Millisecond)
 		}
-		var vals [5]float32
-		for i, part := range parts {
-			f, err := strconv.ParseFloat(strings.TrimSpace(part), 32)
-			if err != nil {
-				t.Fatalf("VALLEYHAVEN_CAM[%d]: %v", i, err)
+		if os.Getenv("VALLEYHAVEN_DEMO_SITES") != "" {
+			placeDemoSites(t, app, a)
+		}
+		if os.Getenv("VALLEYHAVEN_DEMO_HOVER") != "" {
+			placeDemoHover(t, app, a)
+		}
+		// Optional reproducible camera framing for documentation screenshots:
+		// VALLEYHAVEN_CAM="targetX,targetZ,dist,yaw,pitch".
+		if v := os.Getenv("VALLEYHAVEN_CAM"); v != "" {
+			parts := strings.Split(v, ",")
+			if len(parts) != 5 {
+				t.Fatalf("VALLEYHAVEN_CAM needs 5 comma-separated values, got %q", v)
 			}
-			vals[i] = float32(f)
+			var vals [5]float32
+			for i, part := range parts {
+				f, err := strconv.ParseFloat(strings.TrimSpace(part), 32)
+				if err != nil {
+					t.Fatalf("VALLEYHAVEN_CAM[%d]: %v", i, err)
+				}
+				vals[i] = float32(f)
+			}
+			a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch = vals[0], vals[1], vals[2], vals[3], vals[4]
+			a.cam.Clamp()
+			app.Advance(120 * time.Millisecond)
 		}
-		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch = vals[0], vals[1], vals[2], vals[3], vals[4]
-		a.cam.Clamp()
-		app.Advance(120 * time.Millisecond)
 	}
 	app.Advance(32 * time.Millisecond)
 	if st := app.Query("id:gpu-status"); st != nil {

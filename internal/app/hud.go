@@ -77,6 +77,9 @@ func (a *valleyApp) label(key string, color uint32, size core.Points) core.Text 
 func (a *valleyApp) titleBar() core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		e := cx.Env()
+		if a.titleOpen.Get() {
+			return core.View{}
+		}
 		insets := desktop.TitleBar(cx)
 		launch := a.firstLaunchOpen.Get()
 		visible := a.hudVisible.Get() && !launch
@@ -105,7 +108,11 @@ func (a *valleyApp) titleBar() core.Node {
 			brand = append(brand, core.Text{TestID: "brand-name", Content: "Valleyhaven", Style: core.Style{FontSize: 21, Color: core.RGB(ui.PaperLight), FontWeight: core.FontWeightBold}})
 		}
 		if visible && width >= 1050 {
-			brand = append(brand, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), Padding: core.Symmetric(4, 9), CornerRadius: 9}, Children: []core.Node{a.label("subtitle", ui.Mint, 12)}})
+			subtitleKey := "subtitle"
+			if a.mode == modeGame {
+				subtitleKey = "subtitle.game"
+			}
+			brand = append(brand, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), Padding: core.Symmetric(4, 9), CornerRadius: 9}, Children: []core.Node{a.label(subtitleKey, ui.Mint, 12)}})
 		}
 		items := []core.Node{core.View{TestID: "brand", Style: row(9), Children: brand}}
 		space := func() core.Node { return core.View{Style: core.Style{FlexGrow: 1}} }

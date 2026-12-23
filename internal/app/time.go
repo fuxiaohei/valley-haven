@@ -85,6 +85,7 @@ func (a *valleyApp) toggleTimePlay() {
 	} else {
 		log.Printf("time control clicked: pause playing=false time=%s", environment.FormatClock(a.timeOfDay))
 	}
+	a.touchSave()
 }
 
 func seasonName(season int) string {

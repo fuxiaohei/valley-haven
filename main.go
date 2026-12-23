@@ -5,6 +5,8 @@
 package main
 
 import (
+	"os"
+
 	"github.com/nsgo-dev/nsgo"
 	"valleyhaven/internal/app"
 )
@@ -18,6 +20,7 @@ func main() {
 		WindowWidth:  w,
 		WindowHeight: h,
 		BindInput:    Project.BindInput,
+		Args:         os.Args[1:],
 	}),
 		nsgo.WindowSize(Project.WindowSize()),
 		nsgo.WindowConstraints(Project.WindowConstraints()),

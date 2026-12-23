@@ -37,7 +37,7 @@ Rules:
 - `internal/assets` imports `internal/mesh` only (natural props); `internal/buildmesh` imports `build`/`geom`/`mesh` (built structures); `internal/environment` owns time/season lighting and imports only mapgen season constants.
 - `internal/render` reads `*mapgen.Map`, `internal/build`, `internal/environment`, `internal/assets`, `internal/buildmesh` and `internal/mesh`; it never reaches into `internal/app`.
 - `internal/ui` widgets take callbacks/values; they do not import app state or mapgen.
-- `internal/app` is the only package that touches NSGo lifecycle, settings, storage and input device plumbing.
+- `internal/app` is the only package that touches NSGo lifecycle, settings, storage and input device plumbing. Startup/session/save live in `launch.go` (CLI flags), `title.go` (main menu) and `savegame.go` (mode, slots, autosave): no args shows the title screen; `--sandbox[=SEED]`, `--game[=SEED]`, `--seed=SEED` and `--save=SLOT` skip it. Saves store mode, normalized `Params`, player `Sites`, time of day/play state and camera; terrain is regenerated from the seed. CLI flags are developer/launcher-facing and must not be shown in player-facing UI. Game mode autosaves to `autosave`; sandbox is ephemeral unless `--save=SLOT` is given.
 - Keep `game.yaml` canonical and synced (`go tool game project fmt && go tool game project sync`).
 - Runtime art is procedurally generated; if third-party assets are ever added, register them in `CREDITS.md`.
 

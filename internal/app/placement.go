@@ -212,6 +212,7 @@ func (a *valleyApp) placeStructureSite(site build.StructureSite) bool {
 	if a.mapTick != nil {
 		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
+	a.touchSave()
 	return true
 }
 

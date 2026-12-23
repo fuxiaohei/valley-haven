@@ -3,6 +3,7 @@ version: 1
 locale: en
 strings:
   subtitle: Sandbox
+  subtitle.game: New Game
   settings: Settings
   panel.title: Shape Valley
   panel.help: Controls
@@ -50,3 +51,17 @@ strings:
   hint.placeRoadBlocked: Paths need dry ground and cannot cover water, buildings or farms
   hint.placeInvalid: Needs flat dry ground clear of buildings
   gpu.unsupported: This device has no GPU the 3D view can draw with.
+  title.subtitle: A VALLEY HAVEN
+  title.tagline: Raise a quiet valley cabin by cabin, field by field, through every season.
+  title.continue: Continue
+  title.noSave: No saved valley yet
+  title.newGame: New Game
+  title.newGameSub: Start a fresh valley with autosave
+  title.sandbox: Sandbox
+  title.sandboxSub: Shape terrain, seasons and building freely
+  title.settings: Settings
+  title.settingsSub: Display, language, controls and accessibility
+  title.quit: Quit
+  title.saveMissing: Save "{slot}" not found.
+  title.saveBroken: Save "{slot}" could not be loaded.
+  title.saveSummary: "{mode} · {season} · {structures} structures · {slot}"

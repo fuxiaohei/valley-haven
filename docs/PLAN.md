@@ -91,6 +91,15 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 ## 进度记录
 
+- 2026-12-23：应用图标——新增 `assets/Icon.png`（1024×1024 圆角方形，暖纸色渐变底 + 与首页 `ui.Valley` 一致的太阳/雪山/草坡/蜿蜒浅色小径徽标，透明圆角与柔和投影）；NSGo 自动发现 `assets/Icon.png` 并用于 macOS/Windows/Linux/Web/移动端构建，`nsgo build -target macos_arm64` 已生成对应 `AppIcon.icns`。
+
+- 2026-12-23：标题首页、模式会话与存档壳：
+  - `internal/app/launch.go` 解析 `--sandbox[=SEED]`、`--game[=SEED]`、`--seed=SEED`、`--save=SLOT`（等号与空格形式，未知参数忽略）；无参数启动进入首页，`--sandbox` 保持旧行为且默认不存档；`--game`/带 `--save` 的沙盒自动保存。
+  - `internal/app/title.go` 新增纸质菜单首页（实时山谷背景 + 渐变遮罩、品牌名、副标题与标语、继续游戏/新游戏/沙盒模式/设置/退出游戏）；继续游戏显示存档摘要，无存档时置灰；设置模态可直接从首页打开。首页不向玩家展示任何启动参数/开发提示（CLI 说明只留在源码注释与 README）。
+  - `internal/app/savegame.go` 用 `save.NewStorageStore` 持久化命名槽位：保存模式、`mapgen.Params`、玩家 `build.Sites`、时刻/播放状态与相机，地形按种子重建；新游戏默认槽 `autosave`，界面返回首页后再继续可完整恢复落子、时间、相机与模式。所有落子/全量重生成/季节切换/暂停时间触发 0.6s 防抖自动存档，退出时 `OnQuit` 补写；缺失或损坏存档回首页显示提示。
+  - 标题显示期间隐藏顶栏与 HUD、屏蔽地图鼠标/键盘操作；顶栏模式标签区分「沙盒模式 / 新游戏」。`main.go` 传入 `os.Args[1:]`，`Config.Args` 便于测试直接指定启动参数。
+  - 新增 `TestParseLaunchArgs`、`TestTitleScreenAndSessionFlow`、`TestCLIModesAndNamedSaveRoundTrip`、`TestSandboxTitleStartsDefaultSeedAndKeepsNoSave`；`TestValleyRenders` 支持 `VALLEYHAVEN_TITLE=1` 渲染首页预览；全集 **68 项**测试与检查通过。
+
 - 2026-12-23：放大粗糙问题四项修复（继续保留自然素材 LOD 试验）：
   1. **4× MSAA**：`app/view.go` 请求 `SampleCount: 4`；`Renderer.Setup` 按 `dev.Features().MSAA4x` 选 4/1，全部主视图 pipeline（terrain/water/props/shadow/composite）与季节过渡 offscreen target 使用同一采样数，过渡目标启用 ResolveTarget 并在合成 bind group 采样 resolve 纹理；无 MSAA 自动回退单采样。
   2. **重绘树冠 LOD0**：新增 `sprayCloud` 用中心主伞盖 + 3 团偏移圆润叶簇替代“扇区/齿数×2”的细锯齿方案；阔叶 4.5k–5.4k、针叶 4.2k、灌木 2.7k（均约 4×），树冠保持原高宽包络，边缘改为更低频的叶簇波形。

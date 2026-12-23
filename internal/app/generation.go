@@ -247,6 +247,9 @@ func (a *valleyApp) applyGeneratedMap(res genResult) {
 		verb, p.Seed, seasonName(p.Season), s.Trees, s.Rocks, s.Fields,
 		s.WaterFraction*100, s.PeakHeight, res.duration.Round(time.Millisecond),
 		m.AlbedoResolution(), m.AlbedoReusedTiles, mapgen.AlbedoTileGrid*mapgen.AlbedoTileGrid, tag)
+	if res.detail == mapgen.DetailFull {
+		a.touchSave()
+	}
 }
 
 // regenerate rebuilds the map for the current params synchronously. Buttons,
@@ -266,6 +269,7 @@ func (a *valleyApp) regenerate() {
 		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
 	a.logMap("map regenerated", "")
+	a.touchSave()
 }
 
 // switchSeason regenerates with a new season and crossfades from the old map
@@ -299,4 +303,5 @@ func (a *valleyApp) switchSeason(value int) {
 	a.transitionGenTime = genTime
 	a.transitionFrom = from
 	a.transitionTo = a.params.Season
+	a.touchSave()
 }

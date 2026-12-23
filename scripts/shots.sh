@@ -35,6 +35,8 @@ render() {
 shot() {
   local name="$1"
   case "$name" in
+    title)
+      render valley-title env VALLEYHAVEN_TITLE=1 VALLEYHAVEN_TIME=10:05 VALLEYHAVEN_TIME_PLAY=0 ;;
     valley)
       render valley env VALLEYHAVEN_TIME=10:05 VALLEYHAVEN_TIME_PLAY=0 ;;
     overview)
@@ -76,7 +78,7 @@ shot() {
     farm-preview)
       render valley-farm-preview env VALLEYHAVEN_DEMO_HOVER=farm VALLEYHAVEN_TIME=10:05 VALLEYHAVEN_TIME_PLAY=0 ;;
     all)
-      for s in valley overview autumn noon sunset night early-winter deep-winter frozen-lake forest lake spring pass ridges terrain cottage farm sites build-preview farm-preview; do
+      for s in title valley overview autumn noon sunset night early-winter deep-winter frozen-lake forest lake spring pass ridges terrain cottage farm sites build-preview farm-preview; do
         shot "$s"
       done ;;
     *)

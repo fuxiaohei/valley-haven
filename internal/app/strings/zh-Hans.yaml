@@ -3,6 +3,7 @@ version: 1
 locale: zh-Hans
 strings:
   subtitle: 沙盒模式
+  subtitle.game: 新游戏
   settings: 设置
   panel.title: 塑造山谷
   panel.help: 操作指南
@@ -50,3 +51,17 @@ strings:
   hint.placeRoadBlocked: 道路需要干燥陆地，且不能压到水域、建筑或农田
   hint.placeInvalid: 需要平坦的干燥陆地，且不能压到建筑
   gpu.unsupported: 此设备没有可绘制 3D 视图的 GPU。
+  title.subtitle: 山谷栖居
+  title.tagline: 在群山之间，一间屋、一方田，慢慢过完四季。
+  title.continue: 继续游戏
+  title.noSave: 还没有保存的山谷
+  title.newGame: 新游戏
+  title.newGameSub: 从新的山谷开始，自动保存进度
+  title.sandbox: 沙盒模式
+  title.sandboxSub: 自由调整地形、季节与建筑
+  title.settings: 设置
+  title.settingsSub: 显示、语言、按键与辅助功能
+  title.quit: 退出游戏
+  title.saveMissing: 未找到存档「{slot}」。
+  title.saveBroken: 存档「{slot}」无法读取。
+  title.saveSummary: "{mode} · {season} · {structures} 处建筑 · {slot}"

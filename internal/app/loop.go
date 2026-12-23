@@ -34,6 +34,14 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		}
 		return
 	}
+	if a.onTitleScreen() {
+		// The title screen is a live backdrop: keep the clock/captions
+		// advancing, but do not let gameplay shortcuts touch the map.
+		if a.captions != nil {
+			a.captions.Update(dt)
+		}
+		return
+	}
 
 	// Raw key presses for seed editing and shortcuts that do not pass through
 	// the action map while a text field is focused.
@@ -114,4 +122,5 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 	if a.captions != nil {
 		a.captions.Update(dt)
 	}
+	a.tickAutoSave()
 }

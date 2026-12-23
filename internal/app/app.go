@@ -68,6 +68,9 @@ type Config struct {
 	// BindInput binds game.yaml's input actions; main passes Project.BindInput.
 	// When nil, the built-in defaults matching game.yaml are installed.
 	BindInput func(*input.Actions)
+	// Args are the command-line launch switches (normally os.Args[1:]) parsed
+	// for --sandbox/--game/--seed/--save. Nil starts at the title screen.
+	Args []string
 }
 
 func (c Config) normalized() Config {
@@ -113,10 +116,14 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.mapTick = core.NewSignal(cx, uint64(0))
 	a.seedInput = core.NewSignal(cx, strconv.FormatUint(a.params.Seed, 10))
 	a.seedFocused = core.NewSignal(cx, false)
+	a.titleOpen = core.NewSignal(cx, false)
+	a.titleNotice = core.NewSignal(cx, "")
+	a.saveTick = core.NewSignal(cx, uint64(0))
 	a.timePlaying = core.NewSignal(cx, a.timePlayingDefault)
 	a.timeTick = core.NewSignal(cx, uint64(0))
 	a.fpsTick = core.NewSignal(cx, uint64(0))
 	a.placeTick = core.NewSignal(cx, uint64(0))
+	a.bootstrapLaunch(cx)
 	a.startGenerationWorker()
 	cx.Cleanup(a.stopGenerationWorker)
 
@@ -157,10 +164,10 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.loop.Run(cx)
 
 	node := a.view(cx, debug)
-	log.Printf("startup: %s v%s window=%dx%d locale=%s seed=%d season=%s time=%s playing=%v",
+	log.Printf("startup: %s v%s window=%dx%d locale=%s mode=%s title=%v seed=%d season=%s time=%s playing=%v slot=%q",
 		cfg.Name, cfg.Version, int(cfg.WindowWidth), int(cfg.WindowHeight),
-		a.locale.GetUntracked(), a.params.Seed, seasonName(a.params.Season),
-		environment.FormatClock(a.timeOfDay), a.isTimePlaying())
+		a.locale.GetUntracked(), a.mode, a.titleOpen.GetUntracked(), a.params.Seed, seasonName(a.params.Season),
+		environment.FormatClock(a.timeOfDay), a.isTimePlaying(), a.saveSlot)
 	if ready != nil {
 		ready(a)
 	}
@@ -195,11 +202,19 @@ type valleyApp struct {
 	previewAt          time.Duration
 	previewNextAllowed time.Duration
 
-	// Map state.
+	// Map state and session identity.
 	params      mapgen.Params
+	baseParams  mapgen.Params // default + env overrides, used for fresh sessions
 	mapData     *mapgen.Map
 	mapRev      uint64
 	mapDuration time.Duration
+	mode        gameMode
+	launch      launchOptions
+	saveSlot    string
+	saveStore   *save.Store
+	storage     core.Storage
+	saveDirty   bool
+	saveDirtyAt time.Duration
 
 	// Season crossfade state. Generation happens synchronously; rendering
 	// blends from the previous map to the new one over seasonTransitionTime.
@@ -213,6 +228,7 @@ type valleyApp struct {
 	// Time of day 0..1 (0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset).
 	// timePlaying toggles whether the day/night cycle advances on its own.
 	timeOfDay          float32
+	baseTimeOfDay      float32
 	timePlayingDefault bool
 	timePlaying        *core.Signal[bool]
 	timeTick           *core.Signal[uint64]
@@ -272,6 +288,9 @@ type valleyApp struct {
 	seedInput   *core.Signal[string]
 	seedFocused *core.Signal[bool]
 	seedReplace bool
+	titleOpen   *core.Signal[bool]
+	titleNotice *core.Signal[string]
+	saveTick    *core.Signal[uint64]
 
 	// Settings / accessibility plumbing kept from the NSGo template.
 	actions             *input.Actions
@@ -291,11 +310,13 @@ type valleyApp struct {
 
 func newValleyApp(cfg Config) *valleyApp {
 	params := mapgen.DefaultParams()
+	envSeed := false
 	// Optional environment overrides make reproducible screenshots and
 	// command-line runs easy without touching the UI.
 	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SEED")); v != "" {
 		if seed, err := strconv.ParseUint(v, 10, 64); err == nil && seed != 0 {
 			params.Seed = seed
+			envSeed = true
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SEASON")); v != "" {
@@ -308,8 +329,10 @@ func newValleyApp(cfg Config) *valleyApp {
 			params.ValleyRelief = float32(f)
 		}
 	}
+	opts := parseLaunchArgs(cfg.Args)
 	a := &valleyApp{
 		cfg:                cfg,
+		launch:             opts,
 		cam:                render.NewCamera(),
 		prevKeys:           map[string]bool{},
 		uiHover:            map[string]bool{},
@@ -330,7 +353,27 @@ func newValleyApp(cfg Config) *valleyApp {
 			a.timePlayingDefault = false
 		}
 	}
+	a.baseTimeOfDay = a.timeOfDay
 	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
+	// CLI seed overrides the base params; a direct --game without a seed gets
+	// a fresh valley seed, while the title/sandbox keep the default seed.
+	if opts.SeedSet {
+		params.Seed = opts.Seed
+	} else if opts.Mode == launchGame && !envSeed && opts.Save == "" {
+		params.Seed = freshSeed()
+	}
+	a.baseParams = params
+	a.mode = modeSandbox
+	if opts.Mode == launchGame {
+		a.mode = modeGame
+		a.saveSlot = defaultSaveSlot
+	}
+	if opts.Save != "" {
+		// A save slot supplies its own params; bootstrap loads it after the
+		// storage-backed save store exists.
+		return a
+	}
+	a.params = params
 	a.mapData = mapgen.Generate(params)
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
