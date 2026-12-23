@@ -84,7 +84,9 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 			a.toggleHUD()
 		}
 		if slices.Contains(pressed, "escape") {
-			if a.placeActive || a.paintActive {
+			if a.buildMenuOpen() {
+				a.closeBuildMenu()
+			} else if a.placeActive || a.paintActive {
 				a.cancelPlaceTool()
 			} else if a.panel.GetUntracked() != panelNone {
 				a.showPanel(panelNone)

@@ -250,8 +250,7 @@ func TestPlaceRoad(t *testing.T) {
 	a.cam.Clamp()
 	app.Advance(32 * time.Millisecond)
 
-	app.Press("id:place-road")
-	app.Advance(16 * time.Millisecond)
+	pressBuildTool(t, app, "place-road")
 	if !a.placeActive || a.placeKind != build.StructureRoad {
 		t.Fatalf("road tool = active:%v kind:%v", a.placeActive, a.placeKind)
 	}

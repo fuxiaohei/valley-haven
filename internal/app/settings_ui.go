@@ -64,6 +64,7 @@ func (g *valleyApp) openSettingsTab(tab settingsTab) {
 		return
 	}
 	g.clearUIHover()
+	g.closeBuildMenu()
 	if g.settingsMenu == nil {
 		return
 	}

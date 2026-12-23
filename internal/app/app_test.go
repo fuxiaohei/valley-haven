@@ -122,6 +122,17 @@ func TestValleyRenders(t *testing.T) {
 			app.Press("id:edit-terrain")
 			app.Advance(120 * time.Millisecond)
 		}
+		if os.Getenv("VALLEYHAVEN_BUILD_MENU") != "" {
+			if tool := os.Getenv("VALLEYHAVEN_BUILD_TOOL"); tool != "" {
+				app.Press("id:open-build-menu")
+				app.Advance(16 * time.Millisecond)
+				app.Press("id:place-" + tool)
+				app.Advance(16 * time.Millisecond)
+			}
+			app.Press("id:open-build-menu")
+			app.Advance(32 * time.Millisecond)
+			app.Find("id:build-menu")
+		}
 		if os.Getenv("VALLEYHAVEN_DEMO_SITES") != "" {
 			placeDemoSites(t, app, a)
 		}
@@ -694,6 +705,19 @@ func albedoPixel(m *mapgen.Map, x, z float32) [3]byte {
 	return [3]byte{m.Albedo[i], m.Albedo[i+1], m.Albedo[i+2]}
 }
 
+// pressBuildTool opens the toolbar build picker when needed and clicks the
+// requested tool card (place-building, place-farm or place-road).
+func pressBuildTool(t *testing.T, app *nsgotest.App, id string) {
+	t.Helper()
+	if !app.Exists("id:" + id) {
+		app.Press("id:open-build-menu")
+		app.Advance(16 * time.Millisecond)
+		app.Find("id:build-menu")
+	}
+	app.Press("id:" + id)
+	app.Advance(16 * time.Millisecond)
+}
+
 // paintCellsWithInput drives the real toolbar tool with mouse input on the app
 // goroutine: press the tool button, hold left at the first cell, drag through
 // the connected paint walk, then release to build/plant.
@@ -705,8 +729,7 @@ func paintCellsWithInput(t *testing.T, app *nsgotest.App, a *valleyApp, buttonID
 	a.cam.Pitch = 0.74
 	a.cam.Clamp()
 	app.Advance(32 * time.Millisecond)
-	app.Press("id:" + buttonID)
-	app.Advance(16 * time.Millisecond)
+	pressBuildTool(t, app, buttonID)
 	wantKind := build.StructureCottage
 	if buttonID == "place-farm" {
 		wantKind = build.StructureFarm
@@ -759,8 +782,7 @@ func placeDemoHover(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	a.cam.Pitch = 0.74
 	a.cam.Clamp()
 	app.Advance(32 * time.Millisecond)
-	app.Press("id:" + button)
-	app.Advance(16 * time.Millisecond)
+	pressBuildTool(t, app, button)
 	walk := paintWalk(cells)
 	pts := make([]core.Point, len(walk))
 	for i, c := range walk {
@@ -882,8 +904,14 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if !found {
 		t.Fatal("could not find buildable sites on the default valley")
 	}
+	app.Press("id:open-build-menu")
+	app.Advance(16 * time.Millisecond)
+	app.Find("id:build-menu")
 	app.Find("id:place-building")
 	app.Find("id:place-farm")
+	app.Find("id:place-road")
+	app.Press("id:build-menu-close")
+	app.Advance(16 * time.Millisecond)
 
 	// ---- Paint an irregular L-shaped (14-cell, 5x4 bbox) cottage footprint.
 	rev := a.mapRev
@@ -902,8 +930,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 		t.Fatalf("test yard has too few weeds (%d) to verify half-thinning", yardWeeds)
 	}
 	seqBefore := a.genSeq.Load()
-	app.Press("id:place-building")
-	app.Advance(16 * time.Millisecond)
+	pressBuildTool(t, app, "place-building")
 	if !a.placeActive || a.placeKind != build.StructureCottage {
 		t.Fatalf("building tool = active:%v kind:%v, want cottage active", a.placeActive, a.placeKind)
 	}
@@ -1037,8 +1064,7 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	albedoBefore := albedoPixel(a.mapData, fx, fz)
 	rev = a.mapRev
 	seqBefore = a.genSeq.Load()
-	app.Press("id:place-farm")
-	app.Advance(16 * time.Millisecond)
+	pressBuildTool(t, app, "place-farm")
 	if !a.placeActive || a.placeKind != build.StructureFarm {
 		t.Fatalf("farm tool = active:%v kind:%v, want farm active", a.placeActive, a.placeKind)
 	}

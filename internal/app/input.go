@@ -7,6 +7,7 @@ import (
 )
 
 func (a *valleyApp) resetCamera() {
+	a.closeBuildMenu()
 	a.cam.Reset()
 }
 
@@ -19,6 +20,10 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 	if a.seedFocused.GetUntracked() {
 		a.seedFocused.Set(false)
 		a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
+		return
+	}
+	if a.buildMenuOpen() {
+		a.closeBuildMenu()
 		return
 	}
 	if a.placeActive && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {

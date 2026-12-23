@@ -10,6 +10,7 @@ import (
 )
 
 func (a *valleyApp) randomizeSeed() {
+	a.closeBuildMenu()
 	// Mix wall-clock time so repeated presses give different maps; the seed is
 	// still a normal deterministic map seed once chosen. Keep it within ten
 	// decimal digits so it fits the seed field without wrapping.

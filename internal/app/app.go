@@ -113,6 +113,7 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.frame = core.NewSignal(cx, uint64(0))
 	a.hudVisible = core.NewSignal(cx, true)
 	a.panel = core.NewSignal(cx, panelNone)
+	a.buildMenu = core.NewSignal(cx, false)
 	a.locale = core.NewSignal(cx, valleyLocale(cx.Env().Locale()))
 	a.gpuStatus = core.NewSignal(cx, "")
 	a.paramsTick = core.NewSignal(cx, uint64(0))
@@ -292,6 +293,7 @@ type valleyApp struct {
 	frame       *core.Signal[uint64]
 	hudVisible  *core.Signal[bool]
 	panel       *core.Signal[hudPanel]
+	buildMenu   *core.Signal[bool]
 	locale      *core.Signal[string]
 	gpuStatus   *core.Signal[string]
 	paramsTick  *core.Signal[uint64]

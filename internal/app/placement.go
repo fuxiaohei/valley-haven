@@ -18,6 +18,7 @@ func (a *valleyApp) bumpPlace() {
 }
 
 func (a *valleyApp) togglePlaceTool(kind build.StructureKind) {
+	a.closeBuildMenu()
 	if a.placeActive && a.placeKind == kind {
 		a.cancelPlaceTool()
 		return
@@ -34,6 +35,7 @@ func (a *valleyApp) togglePlaceTool(kind build.StructureKind) {
 }
 
 func (a *valleyApp) cancelPlaceTool() {
+	a.closeBuildMenu()
 	if !a.placeActive {
 		return
 	}
@@ -221,7 +223,11 @@ func (a *valleyApp) placementHint() core.Node {
 		if a.placeTick != nil {
 			_ = a.placeTick.Get()
 		}
-		if !a.placeActive {
+		menuOpen := false
+		if a.buildMenu != nil {
+			menuOpen = a.buildMenu.Get()
+		}
+		if !a.placeActive || menuOpen {
 			return core.View{}
 		}
 		key, title := "hint.placeBuilding", "button.build"
@@ -237,10 +243,26 @@ func (a *valleyApp) placementHint() core.Node {
 			text = a.placeError
 			color = 0x9c3b2c
 		}
+		textColor := uint32(ui.PaperLight)
+		if a.placeError != "" {
+			textColor = 0xffd9c9
+		} else if a.placeKind != build.StructureCottage {
+			// Keep the per-tool accent readable on the dark pill.
+			_ = color
+		}
 		st := core.Style{Position: core.Absolute, Bottom: core.Pt(84), Left: core.Pt(0), Right: core.Pt(0), AlignItems: core.AlignCenter}
-		card := core.Style{Background: core.RGBA(0xf7f1e1, 0.94), BorderWidth: 1, BorderColor: core.RGBA(ui.Brass, 0.7), CornerRadius: 10, Padding: core.Symmetric(5, 12)}
+		card := core.Style{
+			Background:   core.RGBA(0x1b3a33, 0.94),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGBA(0xd8b36a, 0.72),
+			CornerRadius: 10,
+			Padding:      core.Symmetric(6, 14),
+			ShadowColor:  core.RGBA(0x05130f, 0.42),
+			ShadowOffset: core.Point{Y: 4},
+			ShadowRadius: 10,
+		}
 		return core.View{PointerEvents: core.PointerEventsNone, Style: st, Children: []core.Node{
-			core.View{Style: card, Children: []core.Node{core.Text{TestID: "place-hint", Content: text, Style: core.Style{Color: core.RGB(color), FontSize: 12}}}},
+			core.View{Style: card, Children: []core.Node{core.Text{TestID: "place-hint", Content: text, Style: core.Style{Color: core.RGB(textColor), FontSize: 12}}}},
 		}}
 	})
 }

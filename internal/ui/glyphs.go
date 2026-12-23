@@ -33,6 +33,7 @@ const (
 	GlyphClock
 	GlyphGrid
 	GlyphInfo
+	GlyphClose
 )
 
 func (g Glyph) Icon(size core.Points, color uint32) core.Node {
@@ -175,6 +176,9 @@ func (g Glyph) Icon(size core.Points, color uint32) core.Node {
 			circle(16, 16, 11.5, false)
 			circle(16, 10, 1.8, true)
 			stroke(16, 15, 16, 23)
+		case GlyphClose:
+			stroke(8, 8, 24, 24)
+			stroke(24, 8, 8, 24)
 		}
 	}}
 }

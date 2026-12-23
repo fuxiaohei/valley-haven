@@ -9,7 +9,6 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/ui"
 )
@@ -31,6 +30,7 @@ func (a *valleyApp) showPanel(p hudPanel) {
 		// A regular game keeps its clock and season in the world's hands.
 		return
 	}
+	a.closeBuildMenu()
 	if p != panelNone && (a.placeActive || a.paintActive) {
 		a.cancelPlaceTool()
 	}
@@ -45,6 +45,7 @@ func (a *valleyApp) showPanel(p hudPanel) {
 }
 
 func (a *valleyApp) toggleHUD() {
+	a.closeBuildMenu()
 	if a.hudVisible.GetUntracked() {
 		a.cancelPlaceTool()
 	}
@@ -375,77 +376,218 @@ func (a *valleyApp) hudView(cx *core.Scope) core.Node {
 	}}
 }
 
+func (a *valleyApp) buildButtonSelected() bool {
+	open := false
+	if a.buildMenu != nil {
+		open = a.buildMenu.Get()
+	}
+	active := false
+	if a.placeTick != nil {
+		_ = a.placeTick.Get()
+		active = a.placeActive
+	}
+	return open || active
+}
+
 func (a *valleyApp) dock(width core.Points) core.Node {
 	_ = a.settingsOpen.Get() // refresh keycaps after rebinding
-	gap, pad, iconSize := core.Points(8), core.Points(12), core.Points(28)
-	if width < 600 {
-		gap, pad, iconSize = 6, 7, 26
+	gap, pad, iconSize, btnH := core.Points(8), core.Points(12), core.Points(28), core.Points(46)
+	if width < 720 {
+		gap, pad, iconSize, btnH = 6, 8, 26, 44
+	}
+	if width < 520 {
+		gap, pad, iconSize, btnH = 4, 6, 24, 42
 	}
 	if width < 400 {
-		gap, pad, iconSize = 4, 4, 23
+		gap, pad, iconSize, btnH = 3, 4, 22, 40
 	}
-	button := func(id, key, action string, icon ui.Badge, press func(), selected func() bool) core.Node {
-		primary := icon == ui.Atlas
-		st := row(gap)
-		st.Height, st.CornerRadius = core.Pt(46), 11
-		st.Padding = core.Symmetric(0, pad)
-		st.Active = &core.Style{Opacity: core.Alpha(0.76)}
-		st.Hover = &core.Style{Background: core.RGB(ui.PineLight)}
-		color := uint32(ui.PaperLight)
-		if primary {
-			st.Background = core.RGB(ui.Gold)
-			st.Hover = &core.Style{Background: core.RGB(0xffdb84)}
-			color = ui.DarkText
+	showLabels := width >= 820
+	showKey := width >= 1040
+	baseLabelSize := core.Points(14)
+	if width < 720 {
+		baseLabelSize = 13
+	}
+	keycap := func(action string) (core.Node, bool) {
+		if !showKey || action == "" {
+			return nil, false
 		}
-		children := []core.Node{icon.Icon(iconSize)}
-		showLabel := width >= 860 || primary && width >= 360
-		if showLabel {
-			children = append(children, a.label(key, color, 14))
-		}
-		if width >= 1000 && action != "" {
-			for _, binding := range a.actions.Bindings(action) {
-				if len(binding.Key) == 1 {
-					children = append(children, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), BorderColor: core.RGBA(ui.Mint, 0.35), BorderWidth: 1, CornerRadius: 5, Padding: core.Symmetric(2, 5)}, Children: []core.Node{core.Text{Content: strings.ToUpper(binding.Key), Style: core.Style{FontSize: 11, Color: core.RGB(ui.Mint), FontWeight: core.FontWeightMedium}}}})
-					break
-				}
+		for _, binding := range a.actions.Bindings(action) {
+			if len(binding.Key) == 1 {
+				return core.View{
+					Style: core.Style{
+						MinWidth:       core.Pt(22),
+						Height:         core.Pt(21),
+						Padding:        core.Symmetric(0, 4),
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifyCenter,
+						Background:     core.RGBA(0x0b211c, 0.55),
+						BorderWidth:    1,
+						BorderColor:    core.RGBA(0xd8c28a, 0.34),
+						CornerRadius:   5,
+					},
+					Children: []core.Node{core.Text{
+						Content: strings.ToUpper(binding.Key),
+						Style:   core.Style{Color: core.RGB(ui.Mint), FontSize: 10.5, FontWeight: core.FontWeightMedium},
+					}},
+				}, true
 			}
 		}
-		btn := base.Button{TestID: id, LabelFunc: func() string { return a.t(key) }, OnPress: func(core.PressEvent) { press() }, Style: st, Children: children}
+		return nil, false
+	}
+	button := func(id, key, action string, icon func(core.Points) core.Node, press func(), opts ...func() bool) base.Button {
+		st := row(gap)
+		st.Height, st.CornerRadius = core.Pt(btnH), 12
+		st.Padding = core.Symmetric(0, pad)
+		st.Background = core.Transparent
+		st.BorderWidth = 1.5
+		st.BorderColor = core.Transparent
+		st.Hover = &core.Style{Background: core.RGBA(0xf4f8ed, 0.10)}
+		st.Active = &core.Style{Opacity: core.Alpha(0.74)}
+		var selected func() bool
+		for _, fn := range opts {
+			if fn != nil {
+				selected = fn
+				break
+			}
+		}
+		color := uint32(ui.PaperLight)
+		if selected != nil {
+			baseSt := st
+			baseSt.Hover = &core.Style{Background: core.RGBA(0xf4f8ed, 0.10)}
+		}
+		children := []core.Node{icon(iconSize)}
+		if showLabels {
+			labelColor := color
+			if selected != nil {
+				children = append(children, core.Text{
+					ContentFunc: func() string { return a.t(key) },
+					StyleFunc: func() core.Style {
+						fg := uint32(ui.PaperLight)
+						if selected() {
+							fg = ui.DarkText
+						}
+						_ = labelColor
+						return core.Style{Color: core.RGB(fg), FontSize: baseLabelSize, FontWeight: core.FontWeightNormal}
+					},
+				})
+			} else {
+				children = append(children, a.label(key, labelColor, baseLabelSize))
+			}
+		}
+		if cap, ok := keycap(action); ok {
+			children = append(children, cap)
+		}
+		btn := base.Button{
+			TestID:    id,
+			LabelFunc: func() string { return a.t(key) },
+			OnPress:   func(core.PressEvent) { press() },
+			Style:     st,
+			Desktop:   core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+			Children:  children,
+		}
 		if selected != nil {
 			baseSt := st
 			btn.StyleFunc = func() core.Style {
 				s := baseSt
 				if selected() {
-					s.Background = core.RGBA(ui.Gold, 0.30)
-					s.BorderWidth = 1.5
-					s.BorderColor = core.RGBA(ui.Gold, 0.85)
+					s.Background = core.RGB(0xe8bc60)
+					s.Gradients = []core.Gradient{core.LinearGradient(180, core.RGBA(0xfbe4a8, 1), core.RGBA(0xe2b152, 1))}
+					s.BorderWidth = 2.5
+					s.BorderColor = core.RGB(0xfff3c4)
+					s.ShadowColor = core.RGBA(0xf7d078, 0.55)
+					s.ShadowOffset = core.Point{Y: 0}
+					s.ShadowRadius = 12
+					s.Hover = &core.Style{Background: core.RGB(0xf6d98e), BorderColor: core.RGB(0xfff7da)}
 				}
 				return s
 			}
 		}
-		if len(children) == 1 {
+		if !showLabels {
 			btn.Tooltip = a.label(key, ui.PaperLight, 12)
-		}
-		if primary {
-			btn.Expanded = func() bool { return a.panel.Get() == panelTerrain }
 		}
 		return btn
 	}
-	st := ui.PaperCard()
-	st.Background = core.RGB(ui.Pine)
-	st.Padding, st.Gap, st.Direction, st.AlignItems = core.All(6), 4, core.Row, core.AlignCenter
+
+	primary := base.Button{
+		TestID:    "edit-terrain",
+		LabelFunc: func() string { return a.t("panel.title") },
+		OnPress:   func(core.PressEvent) { a.showPanel(panelTerrain) },
+		Style: core.Style{
+			Direction:    core.Row,
+			AlignItems:   core.AlignCenter,
+			Gap:          gap,
+			Height:       core.Pt(btnH),
+			Padding:      core.Symmetric(0, pad),
+			Background:   core.RGB(0xe8bc61),
+			Gradients:    []core.Gradient{core.LinearGradient(180, core.RGBA(0xf7db97, 1), core.RGBA(0xe2b257, 1))},
+			BorderWidth:  1.5,
+			BorderColor:  core.RGBA(0xfff0c8, 0.78),
+			CornerRadius: 12,
+			Hover:        &core.Style{Background: core.RGB(0xf6dc9b)},
+			Active:       &core.Style{Opacity: core.Alpha(0.8)},
+			ShadowColor:  core.RGBA(0x0a1c17, 0.32),
+			ShadowOffset: core.Point{Y: 2},
+			ShadowRadius: 5,
+		},
+		Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+		Expanded: func() bool { return a.panel.Get() == panelTerrain },
+		Children: func() []core.Node {
+			ch := []core.Node{ui.ArtMap(iconSize)}
+			if showLabels || width >= 380 {
+				ch = append(ch, a.labelMedium("panel.title", ui.DarkText, baseLabelSize))
+			}
+			return ch
+		}(),
+	}
+
+	buildActive := func() bool { return a.buildButtonSelected() }
+	buildButton := button("open-build-menu", "toolbar.build", "", ui.ArtHouse, a.toggleBuildMenu, buildActive)
+	buildButton.Selected = buildActive
+	buildButton.Expanded = func() bool {
+		if a.buildMenu == nil {
+			return false
+		}
+		return a.buildMenu.Get()
+	}
+
+	st := core.Style{
+		Direction:    core.Row,
+		AlignItems:   core.AlignCenter,
+		Gap:          gap,
+		Padding:      core.Symmetric(6, 8),
+		Background:   core.RGBA(0x17342e, 0.96),
+		Gradients:    []core.Gradient{core.LinearGradient(180, core.RGBA(0x2c4b42, 0.97), core.RGBA(0x142e29, 0.98))},
+		BorderWidth:  1.5,
+		BorderColor:  core.RGBA(0xd8b36a, 0.72),
+		CornerRadius: 16,
+		ShadowColor:  core.RGBA(0x05130f, 0.55),
+		ShadowOffset: core.Point{Y: 7},
+		ShadowRadius: 20,
+	}
 	if width < 400 {
 		st.Padding, st.Gap = core.All(4), 2
 	}
+	dividerNode := core.View{Style: core.Style{Width: core.Pt(1.5), Height: core.Pt(26), Margin: core.Symmetric(0, 2), Background: core.RGBA(0xd8c28a, 0.26)}}
+	buildSlot := core.View{
+		Style: core.Style{Position: core.Relative, Direction: core.Row, AlignItems: core.AlignCenter},
+		Children: []core.Node{
+			buildButton,
+			a.buildMenuPopup(float32(width), btnH),
+		},
+	}
 	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st,
-		button("edit-terrain", "panel.title", "", ui.Atlas, func() { a.showPanel(panelTerrain) }, nil),
-		button("place-building", "button.build", "", ui.Cottage, func() { a.togglePlaceTool(build.StructureCottage) }, a.isToolSelected(build.StructureCottage)),
-		button("place-farm", "button.farm", "", ui.Farm, func() { a.togglePlaceTool(build.StructureFarm) }, a.isToolSelected(build.StructureFarm)),
-		button("place-road", "button.road", "", ui.Road, func() { a.togglePlaceTool(build.StructureRoad) }, a.isToolSelected(build.StructureRoad)),
-		button("random-seed", "button.random", actionRegenerate, ui.Die, func() { a.seedFocused.Set(false); a.randomizeSeed() }, nil),
-		divider(),
-		button("reset-camera", "button.resetCamera", actionResetCamera, ui.Compass, a.resetCamera, nil),
-		button("toggle-hud", "button.hideHUD", actionHud, ui.Eye, a.toggleHUD, nil),
+		primary,
+		buildSlot,
+		button("random-seed", "button.random", actionRegenerate, ui.ArtValley, func() {
+			a.closeBuildMenu()
+			if a.seedFocused != nil {
+				a.seedFocused.Set(false)
+			}
+			a.randomizeSeed()
+		}),
+		dividerNode,
+		button("reset-camera", "button.resetCamera", actionResetCamera, ui.ArtCompass, func() { a.closeBuildMenu(); a.resetCamera() }),
+		button("toggle-hud", "button.hideHUD", actionHud, ui.ArtEye, a.toggleHUD),
 	))
 }
 
