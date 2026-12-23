@@ -152,7 +152,7 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	let texel = textureSample(albedo_tex, albedo_samp, in.uv);
 	let painted = texel.rgb;
 	let wp = in.world_pos.xz;
-	let fine = value_noise2(wp * 1.45) * 0.050 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.050;
+	let fine = value_noise2(wp * 1.45) * 0.058 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.055;
 	// Keep the fine world-space micro mottling restrained so close zoom does
 	// not turn it into a sandpaper grain over the painted albedo.
 	let microFade = 1.0 - smoothstep(0.65, 2.1, length(fwidth(wp * 3.7)));
@@ -198,11 +198,11 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 		let tuftNoise = value_noise2(tuftUV + vec2<f32>(8.4, 3.6));
 		let tuftStroke = smoothstep(0.52, 0.72, tuftNoise) - smoothstep(0.50, 0.70, 1.0 - tuftNoise);
 		let bladeTone = bladeStroke * bladeFade * 0.72 + tuftStroke * tuftFade * 0.28 * tuftMask;
-		base *= 1.0 + grassMask * 0.072 * bladeTone;
+		base *= 1.0 + grassMask * 0.086 * bladeTone;
 		// Low-frequency clump colour drift keeps big lawns from looking flat
 		// without adding salt-and-pepper noise.
 		let clump = value_noise2(wp * 0.62 + vec2<f32>(1.9, 4.7)) - 0.5;
-		base *= vec3<f32>(1.0 + grassMask * clump * 0.055, 1.0 + grassMask * clump * 0.035, 1.0 - grassMask * clump * 0.025);
+		base *= vec3<f32>(1.0 + grassMask * clump * 0.066, 1.0 + grassMask * clump * 0.042, 1.0 - grassMask * clump * 0.030);
 		let warmBlade = grassMask * bladeTone * 0.018;
 		base *= vec3<f32>(1.0 + warmBlade, 1.0 + warmBlade * 0.35, 1.0 - warmBlade * 0.7);
 	}

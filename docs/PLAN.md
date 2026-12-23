@@ -182,6 +182,12 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
   - `assets` 再分层：`internal/mesh` 提供网格打包/线性色/RNG/`AppendLimb` 等公共能力；`internal/assets` 只保留自然素材，建筑、茅草、围栏、院落细节移入 `internal/buildmesh`。
   - `app/app.go` 按生成 worker、时间季节、参数种子、主循环、视图、输入拆成 `generation.go`/`time.go`/`params.go`/`loop.go`/`view.go`/`input.go`；测试随包迁移/更新（新增 `build` 院落布局与长边弯曲测试），同步更新 `README.md`、`AGENTS.md`。`nsgo check`/`game check`/`game project check` 与全集测试通过。
 
+- 2026-12-23：开局视觉 P1（地表/岩石/土路调校）：
+  - 查实实机画面里的灰色蜿蜒带并非土路，而是 `ground.go` 对谷底小山头/阶地陡边（`cliffAmt`）刷上的灰岩色；现提高坡度阈值并用 `rim` 门控（仅真正山麓/高坡断崖露岩，谷底阶地保持草地，由地形法线和既有层理着色表现起伏），同时压掉灰岩细带。
+  - 草地色板整体降饱和、拉开干湿/深浅层次（春季 `cLight/cMid/cLush/cDeep` 与默认/初秋/盛夏同步微调），`terrainWGSL` 细颗粒与草叶笔触略加强；岸边石与岩石实例调成中明度暖灰（去掉泛白/泛粉大石）。
+  - 玩家土路 `overlay_road.go` 重绘：蜂蜜棕/赭石暖色三阶、中央踩实亮带 + 边缘湿暗带、砂砾高光与深色石粒，提高中段连续性并收敛外沿灰晕；`roadCoverage`/`roadDirtColor` 仍为纯函数且保持增量重绘与全量生成一致。
+  - 验证：`go tool nsgo test ./...` 95 项通过，`nsgo check`/`game check`/`game project check` 通过；对比 seed 427 春/初秋截图与 1024 albedo，灰色蜿蜒带消失、草地更耐看。P2/P3（草花聚类、树冠/岩石造型、接触投影与分布留白）待做。
+
 - 2026-12-22：新增「地形起伏」参数（`Params.ValleyRelief`，滑杆 `0.2–1.6×`，默认 `1.0×`），控制谷底小山头、小山坡与阶地状短崖的**数量**而非整体抬升：
   - `ridges.go:valleyLandform` 以 `fbm(u*8.5, v*8.5)` 候选场 + 随起伏倍率下移的阈值决定覆盖范围；两次阈值 `smoothstep` 形成低/高两级平顶台地，1–2 格宽的边缘由坡度着色画成浅灰断崖，台顶仍是草地/树林。
   - 单座起伏高度 0.9–2.85m（远低于 `MountainHeight` 山麓），并避开湖岸 1.0–1.22 岸距、河床（`carveRiver` 仍切过）、山麓 `Rim` 与地图边缘山口。

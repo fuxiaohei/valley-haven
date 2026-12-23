@@ -46,11 +46,11 @@ func (m *Map) newGroundStyle() *groundStyle {
 		snowLine:    snowLine,
 		snowRimMin:  snowRimMin,
 		slopeCut:    slopeCut,
-		cDry:        rgb{0.778, 0.806, 0.406},
-		cLight:      rgb{0.691, 0.784, 0.354},
-		cMid:        rgb{0.577, 0.731, 0.315},
-		cLush:       rgb{0.441, 0.672, 0.293},
-		cDeep:       rgb{0.346, 0.582, 0.259},
+		cDry:        rgb{0.745, 0.765, 0.420},
+		cLight:      rgb{0.652, 0.735, 0.365},
+		cMid:        rgb{0.555, 0.678, 0.322},
+		cLush:       rgb{0.432, 0.612, 0.298},
+		cDeep:       rgb{0.342, 0.526, 0.262},
 		cSand:       rgb{0.851, 0.796, 0.588},
 		cWetSand:    rgb{0.741, 0.686, 0.502},
 		cUnder:      rgb{0.204, 0.384, 0.353},
@@ -63,16 +63,16 @@ func (m *Map) newGroundStyle() *groundStyle {
 	}
 	switch p.Season {
 	case SeasonSpring:
-		g.cDry = rgb{0.760, 0.842, 0.431}
-		g.cLight = rgb{0.682, 0.828, 0.392}
-		g.cMid = rgb{0.561, 0.773, 0.341}
-		g.cLush = rgb{0.396, 0.686, 0.298}
-		g.cDeep = rgb{0.302, 0.592, 0.267}
+		g.cDry = rgb{0.736, 0.796, 0.438}
+		g.cLight = rgb{0.640, 0.760, 0.396}
+		g.cMid = rgb{0.548, 0.702, 0.346}
+		g.cLush = rgb{0.404, 0.620, 0.304}
+		g.cDeep = rgb{0.305, 0.530, 0.268}
 	case SeasonLate:
-		g.cLight = rgb{0.754, 0.750, 0.367}
-		g.cMid = rgb{0.646, 0.707, 0.314}
+		g.cLight = rgb{0.720, 0.706, 0.372}
+		g.cMid = rgb{0.612, 0.648, 0.322}
 	case SeasonSummer:
-		g.cMid = rgb{0.546, 0.781, 0.301}
+		g.cMid = rgb{0.520, 0.702, 0.310}
 	case SeasonEarlyWinter:
 		g.cDry = rgb{0.760, 0.752, 0.700}
 		g.cLight = rgb{0.704, 0.728, 0.682}
@@ -185,7 +185,10 @@ func (g *groundStyle) pixel(m *Map, x, z float32) (rgb, float32) {
 	}
 
 	mountainAmt := smoothstep(0.24, 0.58, rim+(nMeso-0.5)*0.18)
-	cliffAmt := smoothstep(0.58, 1.10, slope+(nMeso-0.5)*0.22)
+	// Only genuine cliff faces expose rock. Low valley-floor creases are steep
+	// enough to pass the gradient test but should stay grassy instead of
+	// painting thin grey rock ribbons across the meadows.
+	cliffAmt := smoothstep(0.86, 1.38, slope+(nMeso-0.5)*0.20) * smoothstep(0.10, 0.40, rim+0.35*slope)
 	rockAmt := max32(mountainAmt, cliffAmt)
 	if rockAmt > 0 {
 		band := sampleSmoothNoise(g.smooth.band, x, z)

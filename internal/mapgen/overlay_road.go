@@ -73,7 +73,7 @@ func roadCoverage(x, z float32, roads map[build.GridCell]struct{}) (float32, flo
 	tooth2 := valueNoise(x*11.2+3.3, z*11.2+7.4, roadSeed^0xCC)
 	fine := valueNoise(x*15.5+7.7, z*15.5+2.9, roadSeed^0x22)
 	edge := d + 0.17*(lobe-0.5) + 0.23*(tooth-0.5) + 0.13*(tooth2-0.5) + 0.05*(fine-0.5)
-	core := 1 - smoothstep(-0.08, 0.045, edge)
+	core := 1 - smoothstep(-0.05, 0.05, edge)
 
 	// Thin grass fingers and hair-like bites fray the rim inward.
 	bite := valueNoise(x*4.3+6.4, z*4.3+2.8, roadSeed^0xAB)
@@ -82,17 +82,19 @@ func roadCoverage(x, z float32, roads map[build.GridCell]struct{}) (float32, flo
 	core *= 1 - max32(finger*0.86, hair*0.88)
 
 	// Bristly smears and hair-thin dirt teeth reach a little past the main rim.
+	// Keep these restrained so the rim frays without turning into a grey halo.
 	bristleNoise := valueNoise(x*8.6+3.1, z*8.6+9.4, roadSeed^0x33)
-	bristle := smoothstep(0.55, 0.78, tooth*0.50+bristleNoise*0.50) * (1 - smoothstep(0.04, 0.34, d+0.06))
-	fray := smoothstep(0.70, 0.90, fine) * (1 - smoothstep(0.0, 0.26, d+0.05))
-	smear := smoothstep(0.68, 0.88, lobe*0.55+tooth2*0.45) * (1 - smoothstep(0.08, 0.46, d+0.10))
-	spike := smoothstep(0.60, 0.80, tooth2*0.55+tooth*0.45) * (1 - smoothstep(0.03, 0.32, d+0.08))
-	cov := max32(core, max32(max32(bristle*0.85, spike*0.84), max32(fray*0.68, smear*0.78)))
+	bristle := smoothstep(0.55, 0.78, tooth*0.50+bristleNoise*0.50) * (1 - smoothstep(0.04, 0.30, d+0.06))
+	fray := smoothstep(0.72, 0.90, fine) * (1 - smoothstep(0.0, 0.22, d+0.05))
+	smear := smoothstep(0.72, 0.90, lobe*0.55+tooth2*0.45) * (1 - smoothstep(0.08, 0.38, d+0.10))
+	spike := smoothstep(0.62, 0.80, tooth2*0.55+tooth*0.45) * (1 - smoothstep(0.03, 0.28, d+0.08))
+	cov := max32(core, max32(max32(bristle*0.72, spike*0.72), max32(fray*0.60, smear*0.52)))
 
 	// Worn, grassy breaks interrupt the dirt so the trail feels used and old.
+	// Keep the center largely continuous while letting the edges break up.
 	wear := valueNoise(x*0.55+5.6, z*0.55+2.4, roadSeed^0x44)
 	wear2 := valueNoise(x*1.70+1.9, z*1.70+8.2, roadSeed^0x55)
-	solid := smoothstep(0.29, 0.38, wear*0.70+wear2*0.30)
+	solid := smoothstep(0.24, 0.33, wear*0.66+wear2*0.34)
 	cov *= solid
 
 	// Scattered dirt flecks further soften the transition into grass.
@@ -103,22 +105,27 @@ func roadCoverage(x, z float32, roads map[build.GridCell]struct{}) (float32, flo
 }
 
 func roadDirtColor(x, z, d float32) rgb {
-	light := rgb{0.83, 0.73, 0.49}
-	mid := rgb{0.75, 0.63, 0.39}
-	dark := rgb{0.58, 0.46, 0.28}
+	light := rgb{0.878, 0.776, 0.545}
+	mid := rgb{0.742, 0.602, 0.372}
+	dark := rgb{0.494, 0.376, 0.228}
+	deep := rgb{0.392, 0.300, 0.184}
 	nA := valueNoise(x*2.4+4.6, z*2.4+9.1, roadSeed^0x77)
 	nB := valueNoise(x*8.5+2.2, z*8.5+5.3, roadSeed^0x88)
 	nC := valueNoise(x*23.0+1.7, z*23.0+6.8, roadSeed^0x99)
-	dirt := mixRGB(light, mid, clamp01(0.35+0.50*nA))
-	edge := smoothstep(-0.45, -0.04, d)
-	dirt = mixRGB(dirt, dark, edge*0.50)
-	dust := smoothstep(0.55, 0.82, nB) * (1 - edge) * 0.22
-	dirt = mixRGB(dirt, light, dust)
-	if nC < 0.24 {
-		dirt = mixRGB(dirt, dark, (0.24-nC)*1.4)
+	nD := valueNoise(x*41.0+3.1, z*41.0+9.4, roadSeed^0xBA)
+	// Worn, swept centre: lighter where feet and carts pass; darker, moister
+	// and slightly greener-looking soil toward the edges.
+	center := 1 - smoothstep(-0.78, -0.30, d)
+	dirt := mixRGB(mid, light, clamp01(0.30+0.45*nA+0.30*center))
+	edge := smoothstep(-0.30, -0.02, d)
+	dirt = mixRGB(dirt, dark, edge*0.58)
+	grit := smoothstep(0.58, 0.82, nC)*0.24 + smoothstep(0.66, 0.88, nD)*0.16
+	dirt = mixRGB(dirt, light, grit*(1-edge*0.55))
+	if nC < 0.22 {
+		dirt = mixRGB(dirt, deep, (0.22-nC)*1.3)
 	}
 	if nB > 0.86 {
-		dirt = mixRGB(dirt, rgb{0.88, 0.82, 0.67}, 0.35)
+		dirt = mixRGB(dirt, light, 0.30)
 	}
 	return dirt
 }

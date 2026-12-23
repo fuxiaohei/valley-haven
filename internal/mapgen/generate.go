@@ -829,8 +829,8 @@ func (m *Map) placeProps(p Params, r rng) {
 				if h < waterY+0.8 && slope > 0.35 {
 					continue
 				}
-				gray := r.rangeFloat(0.63, 0.84)
-				warm := r.rangeFloat(-0.022, 0.030)
+				gray := r.rangeFloat(0.52, 0.70)
+				warm := r.rangeFloat(-0.016, 0.026)
 				m.Rocks = append(m.Rocks, Rock{
 					Pos:     Vec3{X: x, Y: h, Z: z},
 					Scale:   r.rangeFloat(0.42, 1.42),

@@ -195,7 +195,7 @@ func (m *Map) dressBanks() {
 				if high {
 					s *= 1.4
 				}
-				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0xb8b3a1, 0x9e9d90, 0xd6c7ae)})
+				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0x8c8a7c, 0x7c8076, 0x99917f, 0x878577)})
 			} else {
 				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: r.rangeFloat(1.15, 2.3), RotY: angle, Color: pickColor(&r, reeds...)})
 			}
