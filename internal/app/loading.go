@@ -73,7 +73,7 @@ func (a *valleyApp) isLoading() bool { return a.loadingActive }
 // shows the logo loading overlay. The session is only installed (and the
 // autosave written) after generation finishes and the minimum display time has
 // elapsed, so cancel/failure leaves any existing save untouched.
-func (a *valleyApp) startNewGameLoading(params mapgen.Params) {
+func (a *valleyApp) startNewGameLoading(params mapgen.Params, name worldName) {
 	if a.loadingActive {
 		return
 	}
@@ -97,6 +97,7 @@ func (a *valleyApp) startNewGameLoading(params mapgen.Params) {
 	a.loadingStage = 0
 	a.loadingProgress = 0.01
 	a.loadingSeed = params.Seed
+	a.loadingName = name
 	a.loadingPreset = a.newGamePreset
 	a.loadingParams = params
 	a.loadingPreview = loadingPreviewFromEnv()
@@ -104,7 +105,7 @@ func (a *valleyApp) startNewGameLoading(params mapgen.Params) {
 	a.loadingResultDuration = 0
 	a.loadingResultReady = false
 	a.bumpLoadingTick()
-	log.Printf("new game loading started: seed=%d preset=%d", params.Seed, a.newGamePreset)
+	log.Printf("new game loading started: seed=%d preset=%d name=%q", params.Seed, a.newGamePreset, a.displayWorldName(name))
 
 	go func() {
 		defer func() {
@@ -267,15 +268,15 @@ func (a *valleyApp) beginLoadingFade() {
 	a.showPanel(panelNone)
 	a.transitioning = false
 	a.render.CancelTransition()
-	a.installSessionMap(modeGame, m, genTime, defaultSaveSlot, true)
+	a.installSessionMap(modeGame, m, genTime, defaultSaveSlot, true, a.loadingName)
 	a.newGameOpen.Set(false)
 	a.newGameSeedFocused.Set(false)
 	a.newGameSeedReplace = false
-	a.newGameError = ""
+	a.setNewGameError("")
 	a.bumpNewGame()
 	a.setTitle(false, "")
-	log.Printf("new game loading ready: seed=%d generate=%s elapsed=%s",
-		m.Params.Seed, genTime.Round(time.Millisecond), (a.elapsed - a.loadingStart).Round(time.Millisecond))
+	log.Printf("new game loading ready: seed=%d name=%q generate=%s elapsed=%s",
+		m.Params.Seed, a.displayWorldName(a.worldName), genTime.Round(time.Millisecond), (a.elapsed - a.loadingStart).Round(time.Millisecond))
 }
 
 func (a *valleyApp) finishLoading() {
@@ -289,7 +290,8 @@ func (a *valleyApp) finishLoading() {
 	a.loadingProgress = 0
 	a.loadingStage = 0
 	a.loadingPreview = 0
-	log.Printf("new game loading finished: seed=%d", a.params.Seed)
+	a.loadingName = worldName{}
+	log.Printf("new game loading finished: seed=%d name=%q", a.params.Seed, a.displayWorldName(a.worldName))
 }
 
 // cancelLoading aborts generation and returns to the new-game setup card with
@@ -309,6 +311,7 @@ func (a *valleyApp) cancelLoading() {
 	a.loadingProgress = 0
 	a.loadingStage = 0
 	a.loadingPreview = 0
+	a.loadingName = worldName{}
 	a.clearUIHover()
 	a.bumpLoadingTick()
 	log.Printf("new game loading cancelled")
@@ -329,10 +332,12 @@ func (a *valleyApp) failLoading(err error) {
 	a.loadingProgress = 0
 	a.loadingStage = 0
 	a.loadingPreview = 0
-	a.newGameError = a.t("loading.failed")
+	name := a.loadingName
+	a.loadingName = worldName{}
+	a.setNewGameError(a.t("loading.failed"))
 	a.bumpNewGame()
 	a.bumpLoadingTick()
-	log.Printf("new game loading failed: %v", err)
+	log.Printf("new game loading failed: seed=%d name=%q %v", a.loadingSeed, a.displayWorldName(name), err)
 }
 
 // loadingOverlayStyle is the static full-screen backdrop behind the loading
@@ -605,7 +610,12 @@ func (a *valleyApp) loadingOverlay() core.Node {
 					if a.loadingPreset >= 0 && a.loadingPreset < len(terrainPresets) {
 						terrainKey = terrainPresets[a.loadingPreset].key
 					}
+					name := a.displayWorldName(a.loadingName)
+					if name == "" {
+						name = localized("newGame.unnamed")
+					}
 					return a.t("loading.seedSummary",
+						l10n.Param("name", name),
 						l10n.Param("seed", strconv.FormatUint(a.loadingSeed, 10)),
 						l10n.Param("terrain", localized(terrainKey)))
 				},

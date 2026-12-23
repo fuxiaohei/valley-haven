@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/mapgen"
@@ -83,6 +84,13 @@ func (a *valleyApp) bumpNewGame() {
 	}
 }
 
+func (a *valleyApp) setNewGameError(msg string) {
+	a.newGameError = msg
+	if a.newGameErrorSig != nil {
+		a.newGameErrorSig.Set(msg)
+	}
+}
+
 func (a *valleyApp) openNewGame() {
 	if a.newGameOpen == nil {
 		return
@@ -95,13 +103,18 @@ func (a *valleyApp) openNewGame() {
 	a.newGameSeedReplace = false
 	a.newGamePreset = 0
 	a.newGameLevels = defaultNewGameLevels()
-	a.newGameError = ""
+	a.setNewGameError("")
+	name := randomWorldName(a.newGameName.Key)
+	a.newGameName = name
+	if a.newGameNameText != nil {
+		a.newGameNameText.Set(a.displayWorldName(name))
+	}
 	if a.titleNotice != nil {
 		a.titleNotice.Set("")
 	}
 	a.newGameOpen.Set(true)
 	a.bumpNewGame()
-	log.Printf("new game setup opened: seed=%d", seed)
+	log.Printf("new game setup opened: seed=%d name=%q", seed, a.displayWorldName(name))
 }
 
 func (a *valleyApp) closeNewGame() {
@@ -112,7 +125,7 @@ func (a *valleyApp) closeNewGame() {
 	a.newGameOpen.Set(false)
 	a.newGameSeedFocused.Set(false)
 	a.newGameSeedReplace = false
-	a.newGameError = ""
+	a.setNewGameError("")
 	a.bumpNewGame()
 	log.Printf("new game setup closed")
 }
@@ -123,7 +136,7 @@ func (a *valleyApp) randomNewGameSeed() {
 	a.newGameSeedInput.Set(strconv.FormatUint(seed, 10))
 	a.newGameSeedFocused.Set(false)
 	a.newGameSeedReplace = false
-	a.newGameError = ""
+	a.setNewGameError("")
 	a.bumpNewGame()
 }
 
@@ -157,13 +170,14 @@ func (a *valleyApp) parseNewGameSeed() (uint64, bool) {
 func (a *valleyApp) handleNewGameSeedKeys(pressed []string) {
 	const maxLen = 10
 	buf := a.newGameSeedInput.GetUntracked()
+	changed := false
 	for _, k := range pressed {
 		switch {
 		case k == "escape":
 			a.newGameSeedInput.Set(strconv.FormatUint(a.newGameSeed, 10))
 			a.newGameSeedFocused.Set(false)
 			a.newGameSeedReplace = false
-			a.newGameError = ""
+			a.setNewGameError("")
 			a.bumpNewGame()
 			return
 		case k == "enter":
@@ -172,9 +186,9 @@ func (a *valleyApp) handleNewGameSeedKeys(pressed []string) {
 				a.newGameSeedInput.Set(strconv.FormatUint(seed, 10))
 				a.newGameSeedFocused.Set(false)
 				a.newGameSeedReplace = false
-				a.newGameError = ""
+				a.setNewGameError("")
 			} else {
-				a.newGameError = a.t("newGame.seedError")
+				a.setNewGameError(a.t("newGame.seedError"))
 			}
 			a.bumpNewGame()
 			return
@@ -182,8 +196,10 @@ func (a *valleyApp) handleNewGameSeedKeys(pressed []string) {
 			if a.newGameSeedReplace {
 				buf = ""
 				a.newGameSeedReplace = false
+				changed = true
 			} else if len(buf) > 0 {
 				buf = buf[:len(buf)-1]
+				changed = true
 			}
 		case len(k) == 1 && k[0] >= '0' && k[0] <= '9':
 			if a.newGameSeedReplace {
@@ -192,12 +208,22 @@ func (a *valleyApp) handleNewGameSeedKeys(pressed []string) {
 			}
 			if len(buf) < maxLen {
 				buf += k
+				changed = true
 			}
-			a.newGameError = ""
+			a.setNewGameError("")
 		}
 	}
-	a.newGameSeedInput.Set(buf)
-	a.bumpNewGame()
+	if a.newGameSeedInput.GetUntracked() != buf {
+		a.newGameSeedInput.Set(buf)
+		changed = true
+	}
+	// Only rebuild the setup card when the visible seed actually changed. While
+	// the custom seed field holds keyboard focus this runs every loop tick; an
+	// unconditional bump remounted the card every frame and swallowed button
+	// presses (the press-up landed on a freshly rebuilt button).
+	if changed {
+		a.bumpNewGame()
+	}
 }
 
 func (a *valleyApp) newGameParams(seed uint64, levels [terrainLevelCount]int) mapgen.Params {
@@ -223,22 +249,32 @@ func (a *valleyApp) startFromNewGame() {
 	}
 	seed, ok := a.parseNewGameSeed()
 	if !ok {
-		a.newGameError = a.t("newGame.seedError")
+		a.setNewGameError(a.t("newGame.seedError"))
 		a.newGameSeedFocused.Set(true)
 		a.newGameSeedReplace = true
 		a.bumpNewGame()
 		return
 	}
+	name, nameErr := a.resolvedNewGameName()
+	if nameErr != "" {
+		a.setNewGameError(a.t(nameErr))
+		a.bumpNewGame()
+		return
+	}
 	a.newGameSeed = seed
 	a.newGameSeedInput.Set(strconv.FormatUint(seed, 10))
+	a.newGameName = name
+	if a.newGameNameText != nil {
+		a.newGameNameText.Set(a.displayWorldName(name))
+	}
 	params := a.newGameParams(seed, a.newGameLevels)
 	a.newGameSeedFocused.Set(false)
 	a.newGameSeedReplace = false
-	a.newGameError = ""
-	log.Printf("new game requested: seed=%d preset=%d levels=%v", seed, a.newGamePreset, a.newGameLevels)
-	// Keep the setup state (seed/preset/levels) intact under the loading
+	a.setNewGameError("")
+	log.Printf("new game requested: seed=%d preset=%d levels=%v name=%q", seed, a.newGamePreset, a.newGameLevels, a.displayWorldName(name))
+	// Keep the setup state (seed/preset/name/levels) intact under the loading
 	// overlay so cancel or failure returns to the same choices.
-	a.startNewGameLoading(params)
+	a.startNewGameLoading(params, name)
 }
 
 // newGameScreen is the one-page world setup shown instead of the title card
@@ -347,7 +383,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 			a.newGameSeedInput.Set(strconv.FormatUint(a.newGameSeed, 10))
 			a.newGameSeedFocused.Set(true)
 			a.newGameSeedReplace = true
-			a.newGameError = ""
+			a.setNewGameError("")
 			a.bumpNewGame()
 		},
 		Children: []core.Node{core.Text{
@@ -363,6 +399,44 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 			core.View{Style: core.Style{Width: core.Pt(82)}, Children: []core.Node{a.labelMedium("newGame.seed", ui.BrownDeep, 12)}},
 			seedBox,
 			ui.SmallButton("new-game-random-seed", func() string { return localized("newGame.random") }, a.randomNewGameSeed, false),
+		},
+	}
+
+	// World name row: controlled native text input so typing, IME composition
+	// and paste work; only the field itself updates while typing.
+	nameInput := core.Input{
+		TestID: "new-game-name-input",
+		Value: func() string {
+			_ = a.newGameNameText.Get()
+			if a.newGameName.Key != "" && presetWorldNameKey(a.newGameName.Key) {
+				return a.displayWorldName(a.newGameName)
+			}
+			return a.newGameNameText.Get()
+		},
+		Placeholder: localized("newGame.namePlaceholder"),
+		OnChange:    func(text string) { a.setNewGameNameText(text) },
+		Style: core.Style{
+			FlexGrow:         1,
+			Height:           core.Pt(30),
+			Background:       core.RGB(ui.PaperLight),
+			BorderWidth:      1,
+			BorderColor:      core.RGB(ui.PanelBorder),
+			CornerRadius:     8,
+			Padding:          core.Symmetric(0, 9),
+			Color:            core.RGB(ui.Pine),
+			FontSize:         14,
+			FontWeight:       core.FontWeightMedium,
+			PlaceholderColor: core.RGB(ui.BrownMuted),
+			SelectionColor:   core.RGBA(ui.Brass, 0.35),
+		},
+	}
+	nameRow := core.View{
+		TestID: "new-game-name-row",
+		Style:  row(8),
+		Children: []core.Node{
+			core.View{Style: core.Style{Width: core.Pt(82)}, Children: []core.Node{a.labelMedium("newGame.name", ui.BrownDeep, 12)}},
+			nameInput,
+			ui.SmallButton("new-game-random-name", func() string { return localized("newGame.random") }, a.randomNewGameName, false),
 		},
 	}
 
@@ -429,6 +503,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 
 	children := []core.Node{
 		header,
+		nameRow,
 		seedRow,
 		core.View{Style: core.Style{Gap: 4}, Children: []core.Node{
 			a.labelMedium("newGame.preset", ui.BrownDeep, 12),
@@ -446,16 +521,38 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 				CornerRadius: 8,
 				Padding:      core.Symmetric(6, 9),
 			},
-			Children: []core.Node{a.label("newGame.overwrite", ui.BrownDeep, 11)},
+			Children: []core.Node{core.Text{
+				TestID: "new-game-overwrite-text",
+				ContentFunc: func() string {
+					if a.locale != nil {
+						_ = a.locale.Get()
+					}
+					return a.t("newGame.overwrite", l10n.Param("name", a.currentNewGameNameDisplay()))
+				},
+				Style: core.Style{Color: core.RGB(ui.BrownDeep), FontSize: 11},
+			}},
 		})
 	}
-	if a.newGameError != "" {
-		children = append(children, core.Text{
-			TestID:  "new-game-error",
-			Content: a.newGameError,
-			Style:   core.Style{Color: core.RGB(0xa23b2b), FontSize: 11, FontWeight: core.FontWeightMedium},
-		})
-	}
+	children = append(children, core.Show{
+		When: func() bool {
+			if a.newGameErrorSig != nil {
+				return a.newGameErrorSig.Get() != ""
+			}
+			return a.newGameError != ""
+		},
+		Then: func(cx *core.Scope) core.Node {
+			return core.Text{
+				TestID: "new-game-error",
+				ContentFunc: func() string {
+					if a.newGameErrorSig != nil {
+						return a.newGameErrorSig.Get()
+					}
+					return a.newGameError
+				},
+				Style: core.Style{Color: core.RGB(0xa23b2b), FontSize: 11, FontWeight: core.FontWeightMedium},
+			}
+		},
+	})
 
 	backButton := base.Button{
 		TestID:    "new-game-back",

@@ -65,9 +65,10 @@ strings:
   title.quit: 退出游戏
   title.saveMissing: 未找到存档「{slot}」。
   title.saveBroken: 存档「{slot}」无法读取。
-  title.saveSummary: "{mode} · {season} · {structures} 处建筑 · {slot}"
+  title.saveSummary: "{name} · {mode} · {season} · {structures} 处建筑"
   newGame.title: 新游戏
   newGame.subtitle: 选择世界种子，塑造新的山谷
+  newGame.name: 世界名称
   newGame.seed: 世界种子
   newGame.random: 随机
   newGame.preset: 地形预设
@@ -82,7 +83,12 @@ strings:
   newGame.level2: 适中
   newGame.level3: 较多
   newGame.level4: 偏多
-  newGame.overwrite: 当前已有存档，开始新游戏会覆盖自动存档。
+  newGame.namePlaceholder: 为这片山谷取个名字
+  newGame.unnamed: 未命名山谷
+  newGame.nameEmpty: 请输入山谷名称。
+  newGame.nameTooLong: 山谷名称最多 20 个字符。
+  newGame.nameInvalid: 山谷名称不能包含换行或控制字符。
+  newGame.overwrite: 当前已有存档，开始新游戏将以「{name}」覆盖当前存档。
   newGame.seedError: 请输入大于 0 的数字种子。
   newGame.note: 春季开局 · 时间自然流逝 · 自动保存
   newGame.back: 返回
@@ -93,6 +99,46 @@ strings:
   loading.stepSurface: 正在渲染地表…
   loading.stepPrepare: 正在准备入场…
   loading.cancel: 取消
-  loading.seedSummary: 种子 {seed} · {terrain}
+  loading.seedSummary: "{name} · 种子 {seed} · {terrain}"
   loading.customTerrain: 自定义地形
   loading.failed: 山谷生成失败，请重试。
+  worldNames.morningmist: 晨雾谷
+  worldNames.pinewatch: 青松谷
+  worldNames.brooksong: 溪语谷
+  worldNames.sunwarm: 暖阳谷
+  worldNames.moonwell: 月泉谷
+  worldNames.windbell: 风铃谷
+  worldNames.deersong: 鹿鸣谷
+  worldNames.cloudrest: 云栖谷
+  worldNames.maplerise: 枫红谷
+  worldNames.mistveil: 雾隐谷
+  worldNames.stonewell: 石泉谷
+  worldNames.blossomrun: 花溪谷
+  worldNames.starfall: 星落谷
+  worldNames.pinewind: 松风谷
+  worldNames.creekbend: 溪畔谷
+  worldNames.goldenreed: 金穗谷
+  worldNames.snowcedar: 雪松谷
+  worldNames.firefly: 萤火谷
+  worldNames.lakemere: 湖心谷
+  worldNames.birchlight: 白桦谷
+  worldNames.mossgrove: 苔藓谷
+  worldNames.duskglow: 晚霞谷
+  worldNames.dawnbreak: 晨曦谷
+  worldNames.rainwhisper: 细雨谷
+  worldNames.berrywild: 野莓谷
+  worldNames.wheatwave: 麦浪谷
+  worldNames.birdrest: 归鸟谷
+  worldNames.autumnleaf: 秋叶谷
+  worldNames.springmeadow: 春草谷
+  worldNames.summerbough: 夏荫谷
+  worldNames.wintergreen: 冬青谷
+  worldNames.clearpond: 清潭谷
+  worldNames.timberbridge: 木桥谷
+  worldNames.millwind: 风车谷
+  worldNames.stonebridge: 石桥谷
+  worldNames.lanternbrook: 灯溪谷
+  worldNames.honeywood: 蜜林谷
+  worldNames.sheepfold: 羊群谷
+  worldNames.belltone: 钟声谷
+  worldNames.farview: 远望谷

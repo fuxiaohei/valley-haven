@@ -53,6 +53,8 @@ func parseGameMode(s string) gameMode {
 // --save listings can describe a slot without decoding the whole session.
 type saveHeader struct {
 	Mode       string `json:"mode"`
+	NameKey    string `json:"nameKey,omitempty"`
+	NameCustom string `json:"nameCustom,omitempty"`
 	Seed       uint64 `json:"seed"`
 	Season     int    `json:"season"`
 	Structures int    `json:"structures"`
@@ -69,6 +71,8 @@ type saveCamera struct {
 // state need to be stored.
 type saveGame struct {
 	Mode        string        `json:"mode"`
+	NameKey     string        `json:"nameKey,omitempty"`
+	NameCustom  string        `json:"nameCustom,omitempty"`
 	Params      mapgen.Params `json:"params"`
 	Sites       *build.Sites  `json:"sites,omitempty"`
 	TimeOfDay   float32       `json:"timeOfDay"`
@@ -194,7 +198,7 @@ func (a *valleyApp) setTitle(open bool, notice string) {
 		if a.newGameSeedFocused != nil {
 			a.newGameSeedFocused.Set(false)
 		}
-		a.newGameError = ""
+		a.setNewGameError("")
 		a.bumpNewGame()
 	}
 	if a.titleNotice != nil {
@@ -217,14 +221,18 @@ func (a *valleyApp) startNewSession(mode gameMode, seed uint64, slot string, sav
 	p := a.baseParams
 	p.Seed = seed
 	p.Sites = nil
-	a.startSessionWithParams(mode, p, slot, saveNow)
+	var name worldName
+	if mode == modeGame {
+		name = fallbackWorldName(seed)
+	}
+	a.startSessionWithParams(mode, p, slot, saveNow, name)
 }
 
 // startSessionWithParams starts a fresh session from an explicit parameter
 // snapshot. New Game uses this to apply the world setup choices; CLI launches
 // use startNewSession's defaults. A regular game always opens in spring with
 // the clock running, while sandbox keeps the debug/season overrides.
-func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot string, saveNow bool) {
+func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot string, saveNow bool, name worldName) {
 	a.cancelAsyncGeneration()
 	a.cancelPlaceTool()
 	a.showPanel(panelNone)
@@ -238,14 +246,22 @@ func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot 
 	start := time.Now()
 	m := mapgen.Generate(p)
 	genTime := time.Since(start)
-	a.installSessionMap(mode, m, genTime, slot, saveNow)
+	a.installSessionMap(mode, m, genTime, slot, saveNow, name)
 }
 
 // installSessionMap adopts an already generated map as the active session,
 // resets camera/time state and persists the initial autosave when requested.
 // New-game loading calls it after background generation and the 1s minimum.
-func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time.Duration, slot string, saveNow bool) {
+func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time.Duration, slot string, saveNow bool, name worldName) {
 	a.mode = mode
+	name = name.normalized()
+	if mode == modeGame && name.isZero() {
+		name = fallbackWorldName(m.Params.Seed)
+	}
+	if mode != modeGame {
+		name = worldName{}
+	}
+	a.worldName = name
 	a.saveSlot = slot
 	if mode == modeGame && a.saveSlot == "" {
 		a.saveSlot = defaultSaveSlot
@@ -326,6 +342,16 @@ func (a *valleyApp) loadSave(slot string) error {
 	if params.Sites == nil {
 		params.Sites = nil
 	}
+	name := worldName{Key: data.NameKey, Custom: data.NameCustom}.normalized()
+	migratedName := false
+	if a.mode == modeGame && name.isZero() {
+		name = fallbackWorldName(params.Seed)
+		migratedName = true
+	}
+	a.worldName = name
+	if migratedName {
+		log.Printf("world name missing in save, assigned: slot=%q name=%q", slot, name.Key)
+	}
 	a.params = params
 	start := time.Now()
 	m := mapgen.Generate(a.params)
@@ -378,6 +404,9 @@ func (a *valleyApp) loadSave(slot string) error {
 	a.logMap("map restored", "save:"+slot)
 	a.logSession("save loaded")
 	a.setTitle(false, "")
+	if migratedName {
+		_ = a.saveSession()
+	}
 	return nil
 }
 
@@ -398,13 +427,24 @@ func (a *valleyApp) returnToTitle() {
 	a.setTitle(true, "")
 }
 
+func (a *valleyApp) savedWorldName() worldName {
+	name := a.worldName.normalized()
+	if a.mode == modeGame && name.isZero() {
+		name = fallbackWorldName(a.params.Seed)
+	}
+	return name
+}
+
 func (a *valleyApp) saveData() saveGame {
 	cam := &saveCamera{
 		Yaw: a.cam.Yaw, Pitch: a.cam.Pitch, Dist: a.cam.Dist,
 		TargetX: a.cam.TargetX, TargetZ: a.cam.TargetZ,
 	}
+	name := a.savedWorldName()
 	return saveGame{
 		Mode:        a.mode.String(),
+		NameKey:     name.Key,
+		NameCustom:  name.Custom,
 		Params:      a.params,
 		Sites:       a.params.Sites,
 		TimeOfDay:   a.timeOfDay,
@@ -418,8 +458,11 @@ func (a *valleyApp) saveHeader() saveHeader {
 	if a.params.Sites != nil {
 		sites = len(a.params.Sites.Structures)
 	}
+	name := a.savedWorldName()
 	return saveHeader{
 		Mode:       a.mode.String(),
+		NameKey:    name.Key,
+		NameCustom: name.Custom,
 		Seed:       a.params.Seed,
 		Season:     a.params.Season,
 		Structures: sites,
@@ -530,6 +573,14 @@ func (a *valleyApp) continueSlot() (string, saveHeader, bool) {
 	return "", saveHeader{}, false
 }
 
+func headerWorldName(h saveHeader) worldName {
+	name := worldName{Key: h.NameKey, Custom: h.NameCustom}.normalized()
+	if name.isZero() && parseGameMode(h.Mode) == modeGame {
+		name = fallbackWorldName(h.Seed)
+	}
+	return name
+}
+
 func (a *valleyApp) continueSummary() string {
 	slot, h, ok := a.continueSlot()
 	if !ok {
@@ -546,9 +597,13 @@ func (a *valleyApp) continueSummary() string {
 			break
 		}
 	}
+	name := a.displayWorldName(headerWorldName(h))
+	if name == "" {
+		name = slot
+	}
 	return a.t("title.saveSummary",
+		l10n.Param("name", name),
 		l10n.Param("mode", a.t(modeKey)),
 		l10n.Param("season", a.t(seasonKey)),
-		l10n.Param("structures", strconv.Itoa(h.Structures)),
-		l10n.Param("slot", slot))
+		l10n.Param("structures", strconv.Itoa(h.Structures)))
 }

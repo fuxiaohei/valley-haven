@@ -116,27 +116,33 @@ func (a *valleyApp) titleBar() core.Node {
 		st.Padding = core.Edges{Left: left + 14, Right: right + 14}
 		st.Background = core.RGB(ui.Pine)
 		st.ShadowColor, st.ShadowRadius, st.ShadowOffset = core.RGBA(0x16261a, 0.30), 7, core.Point{Y: 3}
-		brand := []core.Node{ui.Valley.Icon(35)}
-		// Budget for the wider English labels. On small desktops prefer
-		// counts and controls over the wordmark and decorative mode tag.
+		// The title bar's left side names the current valley instead of showing
+		// the Valleyhaven wordmark or a mode badge. Sandbox has no formal world
+		// name and falls back to its sandbox label.
 		showStats := visible && width >= 540
-		if width >= 700 || (!showStats && width >= 390) {
-			mark := core.SVGView{
-				TestID: "brand-name",
-				Label:  "Valleyhaven",
-				SVG:    valleyWordmarkLight,
-				Style:  core.Style{Width: core.Pt(112), Height: core.Pt(112 * wordmarkH / wordmarkW)},
-			}
-			brand = append(brand, mark)
+		brandSt := row(9)
+		brandSt.FlexShrink = core.Shrink(1)
+		brandSt.MinWidth = core.Pt(0)
+		logo := core.View{
+			TestID:        "brand-logo",
+			PointerEvents: core.PointerEventsNone,
+			Style:         core.Style{Width: core.Pt(35), Height: core.Pt(35)},
+			Children:      []core.Node{ui.Valley.Icon(35)},
 		}
-		if visible && width >= 1050 {
-			subtitleKey := "subtitle"
-			if a.mode == modeGame {
-				subtitleKey = "subtitle.game"
-			}
-			brand = append(brand, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), Padding: core.Symmetric(4, 9), CornerRadius: 9}, Children: []core.Node{a.label(subtitleKey, ui.Mint, 12)}})
+		worldTitle := core.Text{
+			TestID:        "title-bar-world-name",
+			ContentFunc:   func() string { return a.hudWorldTitle() },
+			MaxLines:      1,
+			EllipsizeMode: core.EllipsizeTail,
+			Style: core.Style{
+				Color:      core.RGB(ui.PaperLight),
+				FontSize:   16,
+				FontWeight: core.FontWeightMedium,
+				FlexShrink: core.Shrink(1),
+				MinWidth:   core.Pt(0),
+			},
 		}
-		items := []core.Node{core.View{TestID: "brand", Style: row(9), Children: brand}}
+		items := []core.Node{core.View{TestID: "brand", Style: brandSt, Children: []core.Node{logo, worldTitle}}}
 		space := func() core.Node { return core.View{Style: core.Style{FlexGrow: 1}} }
 		items = append(items, space())
 		if showStats {
@@ -167,6 +173,28 @@ func (a *valleyApp) titleBar() core.Node {
 		bar.Desktop = core.DesktopViewProps{WindowDrag: core.WindowDragOn}
 		return bar
 	})
+}
+
+// hudWorldTitle is the reactive title-bar name: the current world's map name
+// for a regular game, or the sandbox label when no formal world is loaded.
+func (a *valleyApp) hudWorldTitle() string {
+	if a.locale != nil {
+		_ = a.locale.Get()
+	}
+	if a.mapTick != nil {
+		_ = a.mapTick.Get()
+	}
+	if a.mode != modeGame {
+		return a.t("subtitle")
+	}
+	name := a.worldName.normalized()
+	if name.isZero() {
+		name = fallbackWorldName(a.params.Seed)
+	}
+	if text := a.displayWorldName(name); text != "" {
+		return text
+	}
+	return a.t("newGame.unnamed")
 }
 
 func (a *valleyApp) barButton(id, key string, press func(), children ...core.Node) core.Node {

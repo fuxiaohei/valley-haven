@@ -125,6 +125,8 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.newGameTick = core.NewSignal(cx, uint64(0))
 	a.newGameSeedInput = core.NewSignal(cx, "")
 	a.newGameSeedFocused = core.NewSignal(cx, false)
+	a.newGameNameText = core.NewSignal(cx, "")
+	a.newGameErrorSig = core.NewSignal(cx, "")
 	a.loadingTick = core.NewSignal(cx, uint64(0))
 	a.saveTick = core.NewSignal(cx, uint64(0))
 	a.timePlaying = core.NewSignal(cx, a.timePlayingDefault)
@@ -217,6 +219,7 @@ type valleyApp struct {
 	mapRev      uint64
 	mapDuration time.Duration
 	mode        gameMode
+	worldName   worldName
 	launch      launchOptions
 	saveSlot    string
 	saveStore   *save.Store
@@ -308,9 +311,12 @@ type valleyApp struct {
 	newGameSeedFocused *core.Signal[bool]
 	newGameSeedReplace bool
 	newGameSeed        uint64
+	newGameName        worldName
+	newGameNameText    *core.Signal[string]
 	newGamePreset      int
 	newGameLevels      [terrainLevelCount]int
 	newGameError       string
+	newGameErrorSig    *core.Signal[string]
 
 	// New-game loading overlay: background full-map generation, progress
 	// events, minimum display time and short fade into the world.
@@ -323,6 +329,7 @@ type valleyApp struct {
 	loadingStage          int
 	loadingProgress       float32
 	loadingSeed           uint64
+	loadingName           worldName
 	loadingPreset         int
 	loadingParams         mapgen.Params
 	loadingPreview        time.Duration
@@ -413,6 +420,7 @@ func newValleyApp(cfg Config) *valleyApp {
 	if opts.Mode == launchGame {
 		a.mode = modeGame
 		a.saveSlot = defaultSaveSlot
+		a.worldName = fallbackWorldName(params.Seed)
 	}
 	if opts.Save != "" {
 		// A save slot supplies its own params; bootstrap loads it after the

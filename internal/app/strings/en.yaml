@@ -65,9 +65,10 @@ strings:
   title.quit: Quit
   title.saveMissing: Save "{slot}" not found.
   title.saveBroken: Save "{slot}" could not be loaded.
-  title.saveSummary: "{mode} · {season} · {structures} structures · {slot}"
+  title.saveSummary: "{name} · {mode} · {season} · {structures} structures"
   newGame.title: New Game
   newGame.subtitle: Choose a seed and shape a new valley
+  newGame.name: World Name
   newGame.seed: World Seed
   newGame.random: Random
   newGame.preset: Terrain Preset
@@ -82,7 +83,12 @@ strings:
   newGame.level2: Medium
   newGame.level3: More
   newGame.level4: Much More
-  newGame.overwrite: A saved valley already exists. Starting will overwrite its autosave.
+  newGame.namePlaceholder: Name this valley
+  newGame.unnamed: Unnamed Valley
+  newGame.nameEmpty: Enter a name for the valley.
+  newGame.nameTooLong: Valley names can be at most 20 characters.
+  newGame.nameInvalid: Valley names cannot contain line breaks or control characters.
+  newGame.overwrite: A saved valley already exists. Starting will overwrite it with "{name}".
   newGame.seedError: Enter a positive number for the world seed.
   newGame.note: Spring opening · time flows · autosave
   newGame.back: Back
@@ -93,6 +99,46 @@ strings:
   loading.stepSurface: Painting the terrain…
   loading.stepPrepare: Preparing your arrival…
   loading.cancel: Cancel
-  loading.seedSummary: Seed {seed} · {terrain}
+  loading.seedSummary: "{name} · Seed {seed} · {terrain}"
   loading.customTerrain: Custom terrain
   loading.failed: Could not generate the valley. Please try again.
+  worldNames.morningmist: Morningmist Vale
+  worldNames.pinewatch: Pinewatch Vale
+  worldNames.brooksong: Brooksong Vale
+  worldNames.sunwarm: Sunwarm Vale
+  worldNames.moonwell: Moonwell Vale
+  worldNames.windbell: Windbell Vale
+  worldNames.deersong: Deersong Vale
+  worldNames.cloudrest: Cloudrest Vale
+  worldNames.maplerise: Maplerise Vale
+  worldNames.mistveil: Mistveil Vale
+  worldNames.stonewell: Stonewell Vale
+  worldNames.blossomrun: Blossomrun Vale
+  worldNames.starfall: Starfall Vale
+  worldNames.pinewind: Pinewind Vale
+  worldNames.creekbend: Creekbend Vale
+  worldNames.goldenreed: Goldenreed Vale
+  worldNames.snowcedar: Snowcedar Vale
+  worldNames.firefly: Firefly Vale
+  worldNames.lakemere: Lakemere Vale
+  worldNames.birchlight: Birchlight Vale
+  worldNames.mossgrove: Mossgrove Vale
+  worldNames.duskglow: Duskglow Vale
+  worldNames.dawnbreak: Dawnbreak Vale
+  worldNames.rainwhisper: Rainwhisper Vale
+  worldNames.berrywild: Berrywild Vale
+  worldNames.wheatwave: Wheatwave Vale
+  worldNames.birdrest: Birdrest Vale
+  worldNames.autumnleaf: Autumnleaf Vale
+  worldNames.springmeadow: Springmeadow Vale
+  worldNames.summerbough: Summerbough Vale
+  worldNames.wintergreen: Wintergreen Vale
+  worldNames.clearpond: Clearpond Vale
+  worldNames.timberbridge: Timberbridge Vale
+  worldNames.millwind: Millwind Vale
+  worldNames.stonebridge: Stonebridge Vale
+  worldNames.lanternbrook: Lanternbrook Vale
+  worldNames.honeywood: Honeywood Vale
+  worldNames.sheepfold: Sheepfold Vale
+  worldNames.belltone: Belltone Vale
+  worldNames.farview: Farview Vale
