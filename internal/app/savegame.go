@@ -180,6 +180,7 @@ func (a *valleyApp) ensureBackdropMap() {
 }
 
 func (a *valleyApp) setTitle(open bool, notice string) {
+	a.clearUIHover()
 	if a.titleOpen != nil {
 		a.titleOpen.Update(func(bool) bool { return open })
 	}
@@ -340,6 +341,9 @@ func (a *valleyApp) loadSave(slot string) error {
 // returnToTitle flushes pending changes and brings the main menu back over the
 // current valley.
 func (a *valleyApp) returnToTitle() {
+	if a.settingsOpen != nil && a.settingsOpen.GetUntracked() {
+		a.closeSettings()
+	}
 	if a.saveDirty {
 		_ = a.saveSession()
 	}

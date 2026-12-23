@@ -240,7 +240,7 @@ func (a *valleyApp) placementHint() core.Node {
 		st := core.Style{Position: core.Absolute, Bottom: core.Pt(84), Left: core.Pt(0), Right: core.Pt(0), AlignItems: core.AlignCenter}
 		card := core.Style{Background: core.RGBA(0xf7f1e1, 0.94), BorderWidth: 1, BorderColor: core.RGBA(ui.Brass, 0.7), CornerRadius: 10, Padding: core.Symmetric(5, 12)}
 		return core.View{PointerEvents: core.PointerEventsNone, Style: st, Children: []core.Node{
-			core.View{Style: card, Children: []core.Node{core.Text{TestID: "place-hint", Content: text, Style: core.Style{Color: core.RGB(color), FontSize: 12, FontWeight: core.FontWeightSemibold}}}},
+			core.View{Style: card, Children: []core.Node{core.Text{TestID: "place-hint", Content: text, Style: core.Style{Color: core.RGB(color), FontSize: 12}}}},
 		}}
 	})
 }

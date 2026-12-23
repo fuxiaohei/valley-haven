@@ -26,5 +26,10 @@ func main() {
 		nsgo.WindowConstraints(Project.WindowConstraints()),
 		nsgo.Appearance(Project.Appearance()),
 		nsgo.WindowTitleBar(Project.TitleBar(), app.TitleBarHeight),
+		nsgo.Fonts(
+			"fonts/MiSans-Regular.woff2",
+			"fonts/MiSans-Semibold.woff2",
+			"fonts/MiSans-Bold.woff2",
+		),
 	)
 }

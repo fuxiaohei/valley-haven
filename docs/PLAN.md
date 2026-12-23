@@ -91,6 +91,21 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 ## 进度记录
 
+- 2026-12-23：体积整理——删除实际未被界面选中的 `resources/fonts/MiSans-Medium.woff2`（保留 Regular/Semibold/Bold，对应 Normal/Medium/Bold 请求），并将 MiSans 字体接入、设置返回首页与悬停修复合并为单个提交后强推，避免旧字体大对象留在远端历史中。
+
+- 2026-12-23：修复从标题首页/设置返回后地图鼠标拖动和触控板缩放失效：原因是 `title-card` 的 HoverCard 在进入游戏卸载时未清除 `uiHover` 标记，`isUIHovered()` 持续为真从而拦截 `onMouseDown/onWheel/onPinch`。现在 `titleView` 动态卸载时 `cx.Cleanup` 删除 `title-card`，并在 `setTitle`、打开/关闭设置时调用 `clearUIHover()` 清理覆盖层切换遗留状态。新增 `TestHoverStateClearsWhenLeavingTitle` 覆盖标题悬停→进入沙盒→左键拖动平移→滚轮缩放→触控板捏合缩放→设置开关后的悬停状态清理。
+
+- 2026-12-23：设置菜单新增「返回首页」按钮（`settings-home`）：位于设置卡片右上角，点击后关闭设置、补写当前会话存档并调用 `returnToTitle` 回到标题首页，可在首页继续/新游戏/沙盒重开；标题页打开的设置点击则仅关闭设置。新增 `TestSettingsReturnHome`。
+
+- 2026-12-23：调整 MiSans 字重层级，解决界面整体偏粗：
+  - 默认正文/标签/工具栏按钮/统计名称/提示条改为 `FontWeightNormal`（MiSans Regular）；数字统计、时钟/FPS、季节按钮、面板标题、首页按钮与滑块数值使用 `FontWeightMedium`（500，CoreText/Web 对应 MiSans Semibold 520）；设置菜单主题字体改为 Regular；不再大面积使用 `Bold`/`Semibold`。
+  - 同步刷新 `.shots/valley-title.webp` 与 `.shots/valley.webp` 预览。
+
+- 2026-12-23：界面字体切换为 MiSans + 手绘品牌字：
+  - 新增 `resources/fonts/` 原始官方 MiSans Regular/Semibold/Bold WOFF2 与 `MiSans-LICENSE.txt`（未使用的 Medium 文件已移除）（未裁剪/未改字形，遵守许可并在 `CREDITS.md` 注明）；`main.go` 通过 `nsgo.Fonts` 启动注册，根视图与 `valleySettingsTheme` 统一 `FontFamily: "MiSans, sans-serif"`，`TestMain` 在目标渲染测试前注册同一批字体以便截图一致。
+  - 首页品牌标题由字体描边改为手绘 SVG 美术字：`internal/app/wordmark.svg`（暖纸卡松绿+金色错位套印）与 `wordmark-light.svg`（顶栏浅色版），`wordmark.go` 嵌入并用 `core.SVGView` 响应式缩放；不再使用衬线系统字体或 Canvas 文字效果。
+  - 更新 `README.md`、`CREDITS.md`、`AGENTS.md`；全集 **68 项**测试与检查通过。
+
 - 2026-12-23：应用图标——新增 `assets/Icon.png`（1024×1024 圆角方形，暖纸色渐变底 + 与首页 `ui.Valley` 一致的太阳/雪山/草坡/蜿蜒浅色小径徽标，透明圆角与柔和投影）；NSGo 自动发现 `assets/Icon.png` 并用于 macOS/Windows/Linux/Web/移动端构建，`nsgo build -target macos_arm64` 已生成对应 `AppIcon.icns`。
 
 - 2026-12-23：标题首页、模式会话与存档壳：

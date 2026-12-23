@@ -59,6 +59,12 @@ func (a *valleyApp) onHover(id string, over bool) {
 
 func (a *valleyApp) isUIHovered() bool { return len(a.uiHover) > 0 }
 
+// clearUIHover drops hover flags for UI that is about to be covered or
+// replaced (title cards, settings modal, session switch). Without it a card
+// that unmounts while the pointer is over it leaves a stale flag and blocks
+// map drag, wheel and pinch input.
+func (a *valleyApp) clearUIHover() { clear(a.uiHover) }
+
 func row(gap core.Points) core.Style {
 	return core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: gap}
 }
@@ -68,7 +74,13 @@ func divider() core.Node {
 }
 
 func (a *valleyApp) label(key string, color uint32, size core.Points) core.Text {
-	return core.Text{ContentFunc: func() string { return a.t(key) }, Style: core.Style{Color: core.RGB(color), FontSize: size, FontWeight: core.FontWeightSemibold}}
+	return core.Text{ContentFunc: func() string { return a.t(key) }, Style: core.Style{Color: core.RGB(color), FontSize: size, FontWeight: core.FontWeightNormal}}
+}
+
+func (a *valleyApp) labelMedium(key string, color uint32, size core.Points) core.Text {
+	t := a.label(key, color, size)
+	t.Style.FontWeight = core.FontWeightMedium
+	return t
 }
 
 // The native insets can change at runtime (including when entering full
@@ -105,7 +117,13 @@ func (a *valleyApp) titleBar() core.Node {
 		// counts and controls over the wordmark and decorative mode tag.
 		showStats := visible && width >= 540
 		if width >= 700 || (!showStats && width >= 390) {
-			brand = append(brand, core.Text{TestID: "brand-name", Content: "Valleyhaven", Style: core.Style{FontSize: 21, Color: core.RGB(ui.PaperLight), FontWeight: core.FontWeightBold}})
+			mark := core.SVGView{
+				TestID: "brand-name",
+				Label:  "Valleyhaven",
+				SVG:    valleyWordmarkLight,
+				Style:  core.Style{Width: core.Pt(112), Height: core.Pt(112 * wordmarkH / wordmarkW)},
+			}
+			brand = append(brand, mark)
 		}
 		if visible && width >= 1050 {
 			subtitleKey := "subtitle"
@@ -130,7 +148,7 @@ func (a *valleyApp) titleBar() core.Node {
 				controls = append(controls, a.seasonTrigger(showLabels), a.timeToggle(showLabels), divider())
 			}
 			controls = append(controls,
-				a.barButton("help", "panel.help", func() { a.showPanel(panelHelp) }, core.Text{Content: "?", Style: core.Style{FontSize: 19, FontWeight: core.FontWeightBold, Color: core.RGB(ui.PaperLight)}}),
+				a.barButton("help", "panel.help", func() { a.showPanel(panelHelp) }, core.Text{Content: "?", Style: core.Style{FontSize: 19, FontWeight: core.FontWeightMedium, Color: core.RGB(ui.PaperLight)}}),
 				a.barButton("open-settings", "settings", func() { a.showPanel(panelNone); a.openSettings() }, ui.Gear.Icon(21)))
 		} else if !launch {
 			controls = append(controls, a.barButton("restore-hud", "button.showHUD", a.toggleHUD, ui.Eye.Icon(20), a.label("button.showHUD", ui.PaperLight, 12)))
@@ -161,7 +179,7 @@ func (a *valleyApp) statsBar(width core.Points) core.Node {
 		if showNames {
 			children = append(children, a.label("stat."+name, ui.Mint, 12))
 		}
-		children = append(children, core.Text{TestID: "stat-" + name, ContentFunc: func() string { _ = a.mapTick.Get(); return value() }, Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 14, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums}})
+		children = append(children, core.Text{TestID: "stat-" + name, ContentFunc: func() string { _ = a.mapTick.Get(); return value() }, Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 14, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums}})
 		return core.View{Style: row(5), Children: children}
 	}
 	gap := core.Points(12)
@@ -195,7 +213,7 @@ func (a *valleyApp) fpsStat() core.Node {
 				}
 				return strconv.Itoa(a.fpsValue)
 			},
-			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 14, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
+			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 14, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums},
 		},
 	}}
 }
@@ -212,7 +230,7 @@ func (a *valleyApp) seasonTrigger(showName bool) core.Node {
 		}
 		children := []core.Node{season.icon.Icon(23)}
 		if showName {
-			children = append(children, a.label(season.key, ui.PaperLight, 13))
+			children = append(children, a.labelMedium(season.key, ui.PaperLight, 13))
 		}
 		return a.barButton("choose-season", "label.season", func() { a.showPanel(panelSeason) }, append(children, ui.Down.Icon(11))...)
 	})
@@ -242,7 +260,7 @@ func (a *valleyApp) timeToggle(showName bool) core.Node {
 				}
 				return environment.FormatClock(a.timeOfDay)
 			},
-			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums},
+			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums},
 		})
 		stateIcon := core.Dynamic(func(*core.Scope) core.Node {
 			icon := ui.Pause
@@ -351,7 +369,7 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 		if width >= 1000 && action != "" {
 			for _, binding := range a.actions.Bindings(action) {
 				if len(binding.Key) == 1 {
-					children = append(children, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), BorderColor: core.RGBA(ui.Mint, 0.35), BorderWidth: 1, CornerRadius: 5, Padding: core.Symmetric(2, 5)}, Children: []core.Node{core.Text{Content: strings.ToUpper(binding.Key), Style: core.Style{FontSize: 11, Color: core.RGB(ui.Mint), FontWeight: core.FontWeightBold}}}})
+					children = append(children, core.View{Style: core.Style{Background: core.RGB(ui.PineLight), BorderColor: core.RGBA(ui.Mint, 0.35), BorderWidth: 1, CornerRadius: 5, Padding: core.Symmetric(2, 5)}, Children: []core.Node{core.Text{Content: strings.ToUpper(binding.Key), Style: core.Style{FontSize: 11, Color: core.RGB(ui.Mint), FontWeight: core.FontWeightMedium}}}})
 					break
 				}
 			}

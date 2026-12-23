@@ -38,7 +38,7 @@ func valleySettingsTheme() *gameui.Theme {
 	th.CornerRadius = 10
 	th.BorderWidth = 1.5
 	th.FocusWidth = 2
-	th.Font = core.Font{Size: 14, Weight: core.FontWeightMedium}
+	th.Font = core.Font{Family: ui.FontFamily, Size: 14, Weight: core.FontWeightNormal}
 	th.FocusRing = &gameui.FocusRingStyle{
 		Color:        core.RGBA(ui.Brass, 0.9),
 		Width:        2,

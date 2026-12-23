@@ -5,6 +5,7 @@ strings:
   subtitle: Sandbox
   subtitle.game: New Game
   settings: Settings
+  settings.home: Main Menu
   panel.title: Shape Valley
   panel.help: Controls
   button.close: Close

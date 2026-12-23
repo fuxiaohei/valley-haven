@@ -27,7 +27,7 @@ func SmallButton(id string, label func() string, onPress func(), accent bool) co
 			Active:         &core.Style{Opacity: core.Alpha(0.82)},
 			Hover:          &core.Style{Opacity: core.Alpha(0.92)},
 		},
-		Children: []core.Node{core.Text{ContentFunc: label, Style: core.Style{Color: fg, FontSize: 12, FontWeight: core.FontWeightBold}}},
+		Children: []core.Node{core.Text{ContentFunc: label, Style: core.Style{Color: fg, FontSize: 12, FontWeight: core.FontWeightMedium}}},
 	}
 }
 
@@ -72,7 +72,7 @@ func ToggleButton(cfg ToggleButtonConfig) core.Node {
 			if cfg.Selected() {
 				fg = core.RGB(PaperLight)
 			}
-			return core.Style{Color: fg, FontSize: 12, FontWeight: core.FontWeightSemibold}
+			return core.Style{Color: fg, FontSize: 12}
 		}}},
 	}
 }
@@ -143,10 +143,10 @@ func Slider(cfg SliderConfig) core.Node {
 		},
 		Children: []core.Node{
 			core.View{Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter}, Children: []core.Node{
-				core.Text{ContentFunc: cfg.Label, Style: core.Style{Color: core.RGB(Brown), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+				core.Text{ContentFunc: cfg.Label, Style: core.Style{Color: core.RGB(Brown), FontSize: 12}},
 				core.Text{TestID: "slider-value-" + cfg.ID, ContentFunc: func() string {
 					return cfg.Format(value())
-				}, Style: core.Style{Color: core.RGB(BrownDeep), FontSize: 12, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums}},
+				}, Style: core.Style{Color: core.RGB(BrownDeep), FontSize: 12, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums}},
 			}},
 			core.View{
 				TestID:        "slider-track-" + cfg.ID,

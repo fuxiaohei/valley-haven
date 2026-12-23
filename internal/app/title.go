@@ -16,6 +16,10 @@ func (a *valleyApp) titleView() core.Node {
 		if a.titleOpen == nil || !a.titleOpen.Get() {
 			return core.View{}
 		}
+		// The menu card is a HoverCard: clear its hover flag when the title
+		// unmounts, or map drag/wheel/pinch stay blocked forever after starting
+		// a session from the menu.
+		cx.Cleanup(func() { delete(a.uiHover, "title-card") })
 		if a.saveTick != nil {
 			_ = a.saveTick.Get()
 		}
@@ -47,28 +51,20 @@ func (a *valleyApp) titleView() core.Node {
 			TestID: "title-brand",
 			Style:  row(12),
 			Children: []core.Node{
-				ui.Valley.Icon(52),
+				ui.Valley.Icon(58),
 				core.View{
 					Style: core.Style{Gap: 0},
 					Children: []core.Node{
+						a.brandWordmark(cardW),
 						core.Text{
-							TestID: "title-wordmark",
-							ContentFunc: func() string {
-								if a.locale != nil {
-									_ = a.locale.Get()
-								}
-								return "Valleyhaven"
-							},
-							Style: core.Style{Color: core.RGB(ui.Pine), FontSize: 36, FontWeight: core.FontWeightBold},
-						},
-						core.Text{
+							TestID: "title-subtitle-lines",
 							ContentFunc: func() string {
 								if a.locale != nil {
 									_ = a.locale.Get()
 								}
 								return a.t("title.subtitle")
 							},
-							Style: core.Style{Color: core.RGB(ui.Brass), FontSize: 12, FontWeight: core.FontWeightSemibold, LetterSpacing: 1.2},
+							Style: core.Style{Color: core.RGB(0xa27a3c), FontSize: 12, FontWeight: core.FontWeightMedium, LetterSpacing: 2.0, Margin: core.Edges{Left: 9}},
 						},
 					},
 				},
@@ -102,7 +98,7 @@ func (a *valleyApp) titleView() core.Node {
 				},
 				Children: []core.Node{core.Text{
 					Content: notice,
-					Style:   core.Style{Color: core.RGB(ui.BrownDeep), FontSize: 12, FontWeight: core.FontWeightSemibold},
+					Style:   core.Style{Color: core.RGB(ui.BrownDeep), FontSize: 12, FontWeight: core.FontWeightMedium},
 				}},
 			})
 		}
@@ -179,7 +175,7 @@ func (a *valleyApp) titleView() core.Node {
 							}
 							return a.t("title.quit")
 						},
-						Style: core.Style{Color: core.RGB(ui.BrownMuted), FontSize: 12, FontWeight: core.FontWeightSemibold},
+						Style: core.Style{Color: core.RGB(ui.BrownMuted), FontSize: 12},
 					}},
 				},
 			},
@@ -278,7 +274,7 @@ func (a *valleyApp) titleButton(cfg titleButtonConfig) core.Node {
 			}
 			return a.t(cfg.key)
 		},
-		Style: core.Style{Color: core.RGB(fg), FontSize: 15, FontWeight: core.FontWeightBold},
+		Style: core.Style{Color: core.RGB(fg), FontSize: 15, FontWeight: core.FontWeightMedium},
 	}}
 	if cfg.subKey != "" {
 		sub := core.Text{
@@ -326,4 +322,27 @@ func (a *valleyApp) titleButton(cfg titleButtonConfig) core.Node {
 
 func (a *valleyApp) onTitleScreen() bool {
 	return a.titleOpen != nil && a.titleOpen.GetUntracked()
+}
+
+// brandWordmark lays out the hand-drawn Valleyhaven wordmark beside the
+// valley badge. The SVG scales to the available card width while keeping its
+// aspect ratio, and stays labelled for assistive technology.
+func (a *valleyApp) brandWordmark(cardW float32) core.Node {
+	const gap, pad, iconSize = float32(12), float32(22), float32(58)
+	avail := cardW - pad*2 - iconSize - gap
+	if avail < 120 {
+		avail = 120
+	}
+	w := float32(wordmarkW)
+	h := float32(wordmarkH)
+	if avail < w {
+		h = avail * h / w
+		w = avail
+	}
+	return core.SVGView{
+		TestID: "title-wordmark",
+		Label:  "Valleyhaven",
+		SVG:    valleyWordmark,
+		Style:  core.Style{Width: core.Pt(core.Points(w)), Height: core.Pt(core.Points(h))},
+	}
 }

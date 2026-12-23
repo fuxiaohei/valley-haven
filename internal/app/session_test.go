@@ -272,3 +272,100 @@ func TestSandboxTitleStartsDefaultSeedAndKeepsNoSave(t *testing.T) {
 		t.Fatalf("title sandbox should stay ephemeral: slot=%q keys=%v", a.saveSlot, a.storage.Keys())
 	}
 }
+
+func TestSettingsReturnHome(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
+	if a.onTitleScreen() {
+		t.Fatal("--game should start in the valley")
+	}
+	app.Press("id:open-settings")
+	app.Advance(32 * time.Millisecond)
+	app.Find("id:settings-menu")
+	app.Find("id:settings-home")
+	app.Press("id:settings-home")
+	app.Advance(32 * time.Millisecond)
+	if !a.onTitleScreen() {
+		t.Fatal("settings home button did not return to the title screen")
+	}
+	if app.Query("id:settings-menu") != nil {
+		t.Fatal("settings modal stayed open after returning home")
+	}
+	app.Find("id:title-screen")
+	if !a.saveStore.Exists(defaultSaveSlot) {
+		t.Fatal("returning home did not preserve the autosave")
+	}
+	if slot, _, ok := a.continueSlot(); !ok || slot != defaultSaveSlot {
+		t.Fatalf("continue slot after returning home = %q ok:%v", slot, ok)
+	}
+	// Opening settings from the title and choosing the home button just closes it.
+	app.Press("id:title-settings")
+	app.Advance(32 * time.Millisecond)
+	app.Find("id:settings-menu")
+	app.Press("id:settings-home")
+	app.Advance(32 * time.Millisecond)
+	if !a.onTitleScreen() || app.Query("id:settings-menu") != nil {
+		t.Fatal("settings home from title did not close settings and stay on title")
+	}
+}
+
+func TestHoverStateClearsWhenLeavingTitle(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
+	if !a.onTitleScreen() {
+		t.Fatal("expected title screen")
+	}
+	app.Hover("id:title-card")
+	app.Advance(16 * time.Millisecond)
+	if !a.isUIHovered() {
+		t.Fatal("hovering the title card did not register UI hover")
+	}
+	app.Press("id:title-sandbox")
+	app.Advance(32 * time.Millisecond)
+	if a.onTitleScreen() {
+		t.Fatal("sandbox did not start from the title card")
+	}
+	if a.isUIHovered() {
+		t.Fatalf("stale UI hover after leaving title: %v", a.uiHover)
+	}
+
+	// Left-drag must pan the map again.
+	x0, z0 := a.cam.TargetX, a.cam.TargetZ
+	app.HoverAt("id:valley-root", core.Point{X: 450, Y: 320})
+	app.Advance(8 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", core.Point{X: 450, Y: 320}, core.MouseButtonLeft)
+	app.Advance(8 * time.Millisecond)
+	app.HoverAt("id:valley-root", core.Point{X: 520, Y: 360})
+	app.Advance(8 * time.Millisecond)
+	app.MouseUpAt("id:valley-root", core.Point{X: 520, Y: 360}, core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	if a.cam.TargetX == x0 && a.cam.TargetZ == z0 {
+		t.Fatal("map drag did not pan after closing the title screen")
+	}
+
+	// Wheel and trackpad pinch must zoom again.
+	dist := a.cam.Dist
+	app.Wheel("id:valley-root", core.Point{Y: 40}, core.Modifiers{})
+	app.Advance(16 * time.Millisecond)
+	if a.cam.Dist <= dist {
+		t.Fatalf("wheel zoom did not work after closing title: %v -> %v", dist, a.cam.Dist)
+	}
+	dist = a.cam.Dist
+	app.Pinch("id:valley-root", 1, 1.5)
+	app.Advance(16 * time.Millisecond)
+	if a.cam.Dist >= dist {
+		t.Fatalf("pinch zoom did not work after closing title: %v -> %v", dist, a.cam.Dist)
+	}
+
+	// Opening and closing settings from the valley must not leave hover
+	// flags behind either.
+	app.Press("id:open-settings")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:close-settings")
+	app.Advance(32 * time.Millisecond)
+	if a.isUIHovered() {
+		t.Fatalf("stale UI hover after closing settings: %v", a.uiHover)
+	}
+}

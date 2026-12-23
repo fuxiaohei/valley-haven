@@ -19,7 +19,24 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestMain(m *testing.M) { nsgotest.Main(m) }
+func TestMain(m *testing.M) {
+	registerTestFonts()
+	nsgotest.Main(m)
+}
+
+// registerTestFonts registers the bundled interface fonts with the target's
+// native text engine for rasterized test frames. Production registers them
+// through nsgo.Fonts in main.go; headless hosts have no text engine and
+// validate nothing here.
+func registerTestFonts() {
+	for _, name := range []string{"MiSans-Regular.woff2", "MiSans-Semibold.woff2", "MiSans-Bold.woff2"} {
+		data, err := os.ReadFile("../../resources/fonts/" + name)
+		if err != nil {
+			continue
+		}
+		_ = nsgotest.RegisterFont(data)
+	}
+}
 
 func startValley(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *valleyApp) {
 	t.Helper()

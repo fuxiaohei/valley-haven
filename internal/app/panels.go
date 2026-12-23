@@ -15,7 +15,7 @@ func (a *valleyApp) heading(key string) core.Node {
 	st := row(10)
 	st.JustifyContent = core.JustifySpaceBetween
 	return core.View{Style: st, Children: []core.Node{
-		a.label(key, ui.Pine, 17),
+		a.labelMedium(key, ui.Pine, 17),
 		base.Button{TestID: "close-panel", LabelFunc: func() string { return a.t("button.close") }, OnPress: func(core.PressEvent) { a.showPanel(panelNone) }, Style: core.Style{Padding: core.All(4), CornerRadius: 7, Hover: &core.Style{Background: core.RGB(ui.Track)}}, Children: []core.Node{ui.Close.Icon(18)}},
 	}}
 }
@@ -77,7 +77,7 @@ func (a *valleyApp) seedRow() core.Node {
 			v += "|"
 		}
 		return v
-	}, Style: core.Style{Color: core.RGB(ui.Pine), FontSize: 15, FontWeight: core.FontWeightBold, FontVariant: core.FontTabularNums}}}}
+	}, Style: core.Style{Color: core.RGB(ui.Pine), FontSize: 15, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums}}}}
 	return core.View{Style: row(9), Children: []core.Node{
 		a.label("label.seed", ui.Brown, 13), seedBox,
 		ui.SmallButton("regenerate", func() string { return a.t("button.generate") }, func() { a.seedFocused.Set(false); a.applySeedInput() }, false),

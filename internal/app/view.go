@@ -21,7 +21,7 @@ var disableRenderForTest bool
 func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 	root := core.View{
 		TestID: "valley-root",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(render.BackgroundColor), Overflow: core.Hidden},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(render.BackgroundColor), Overflow: core.Hidden, FontFamily: ui.FontFamily},
 		OnLayout: func(b core.Bounds) {
 			a.viewW = float32(b.Size.Width)
 			a.viewH = float32(b.Size.Height)

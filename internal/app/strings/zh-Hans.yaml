@@ -5,6 +5,7 @@ strings:
   subtitle: 沙盒模式
   subtitle.game: 新游戏
   settings: 设置
+  settings.home: 返回首页
   panel.title: 塑造山谷
   panel.help: 操作指南
   button.close: 关闭

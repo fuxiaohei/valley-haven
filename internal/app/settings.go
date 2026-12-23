@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/gameui"
 	"github.com/nsgo-dev/nsgo-game/pkg/save"
 	"github.com/nsgo-dev/nsgo-game/pkg/screen"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/ui"
 )
@@ -186,6 +187,7 @@ func (g *valleyApp) openSettingsTab(tab gameui.SettingsTab) {
 	if g.settingsOpen.GetUntracked() {
 		return
 	}
+	g.clearUIHover()
 	if valleyLocale(g.currentLocale()) != g.settingsBuiltLocale {
 		g.buildSettingsMenu(g.cx)
 	}
@@ -203,6 +205,7 @@ func (g *valleyApp) closeSettings() {
 	if !g.settingsOpen.GetUntracked() {
 		return
 	}
+	g.clearUIHover()
 	g.settingsOpen.Set(false)
 	g.actions.Reset()
 	log.Printf("settings closed")
@@ -433,6 +436,7 @@ func (g *valleyApp) settingsView() core.Node {
 						},
 						Children: []core.Node{ui.Close.Icon(16)},
 					},
+					g.settingsHomeButton(),
 				},
 			}
 			return core.View{
@@ -451,6 +455,54 @@ func (g *valleyApp) settingsView() core.Node {
 				Children: []core.Node{card},
 			}
 		},
+	}
+}
+
+// settingsHomeButton returns to the title screen from any settings tab. It
+// flushes the current session first, so Continue still offers the valley that
+// was left behind while New Game/Sandbox can start over from the title menu.
+func (g *valleyApp) settingsHomeButton() core.Node {
+	st := core.Style{
+		Position:       core.Absolute,
+		Top:            core.Pt(6),
+		Right:          core.Pt(18),
+		Height:         core.Pt(28),
+		Padding:        core.Symmetric(4, 12),
+		Direction:      core.Row,
+		AlignItems:     core.AlignCenter,
+		JustifyContent: core.JustifyCenter,
+		Background:     core.RGB(ui.PaperLight),
+		BorderWidth:    1.5,
+		BorderColor:    core.RGB(ui.PanelBorder),
+		CornerRadius:   9,
+		Hover:          &core.Style{Background: core.RGB(ui.Track)},
+		Active:         &core.Style{Opacity: core.Alpha(0.78)},
+		ShadowColor:    core.RGBA(0x3a2a1b, 0.15),
+		ShadowOffset:   core.Point{X: 0, Y: 2},
+		ShadowRadius:   3,
+	}
+	label := func() string {
+		if g.locale != nil {
+			_ = g.locale.Get()
+		}
+		return g.t("settings.home")
+	}
+	return base.Button{
+		TestID:    "settings-home",
+		LabelFunc: label,
+		OnPress: func(core.PressEvent) {
+			g.closeSettings()
+			g.flushSave()
+			g.returnToTitle()
+			log.Printf("settings: returned to title")
+		},
+		Style:   st,
+		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+		Children: []core.Node{core.Text{
+			TestID:      "settings-home-label",
+			ContentFunc: label,
+			Style:       core.Style{Color: core.RGB(ui.Pine), FontSize: 12, FontWeight: core.FontWeightMedium},
+		}},
 	}
 }
 

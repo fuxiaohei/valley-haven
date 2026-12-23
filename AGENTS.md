@@ -39,7 +39,7 @@ Rules:
 - `internal/ui` widgets take callbacks/values; they do not import app state or mapgen.
 - `internal/app` is the only package that touches NSGo lifecycle, settings, storage and input device plumbing. Startup/session/save live in `launch.go` (CLI flags), `title.go` (main menu) and `savegame.go` (mode, slots, autosave): no args shows the title screen; `--sandbox[=SEED]`, `--game[=SEED]`, `--seed=SEED` and `--save=SLOT` skip it. Saves store mode, normalized `Params`, player `Sites`, time of day/play state and camera; terrain is regenerated from the seed. CLI flags are developer/launcher-facing and must not be shown in player-facing UI. Game mode autosaves to `autosave`; sandbox is ephemeral unless `--save=SLOT` is given.
 - Keep `game.yaml` canonical and synced (`go tool game project fmt && go tool game project sync`).
-- Runtime art is procedurally generated; if third-party assets are ever added, register them in `CREDITS.md`.
+- Runtime art is procedurally generated; if third-party assets are ever added, register them in `CREDITS.md`. Interface text uses the bundled MiSans WOFF2 files in `resources/fonts/`: register them with `nsgo.Fonts` in `main.go`, set `ui.FontFamily` on the root view and the settings theme, and register them in `TestMain` (`registerTestFonts`) so macos screenshot tests render the same font. Do not subset or modify the MiSans files. Brand wordmarks are hand-drawn SVGs embedded from `internal/app/wordmark*.svg`, not text.
 
 ## Commands
 

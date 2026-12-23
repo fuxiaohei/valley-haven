@@ -22,6 +22,11 @@ const (
 	Brass       = 0xc39b54
 	Track       = 0xe2d2b4
 	DarkText    = 0x4a2f1a
+
+	// FontFamily is the interface font stack: bundled MiSans weights with the
+	// platform sans-serif as fallback. Registered in main.go via nsgo.Fonts (and
+	// by the app tests for rasterized screenshots).
+	FontFamily = "MiSans, sans-serif"
 )
 
 // Fill returns an absolutely-positioned style spanning the parent.

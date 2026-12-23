@@ -25,4 +25,13 @@ release builds; they only guide the visual direction.
 
 ## Fonts
 
-UI text uses the NSGo platform font stack (including system CJK fallback).
+Interface text uses **MiSans** (Regular, Semibold and Bold WOFF2 files
+under `resources/fonts/`), © Xiaomi Inc., used unmodified under the MiSans
+Font Intellectual Property License included at
+`resources/fonts/MiSans-LICENSE.txt`. The fonts are registered with
+`nsgo.Fonts` at startup; missing characters fall back to the platform's
+`sans-serif`.
+
+The Valleyhaven wordmarks in `internal/app/wordmark.svg` and
+`internal/app/wordmark-light.svg` are original hand-drawn vector artwork
+created for this project, not font glyphs.
