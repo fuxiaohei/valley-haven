@@ -360,7 +360,8 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 	}
 	// Farm wheat is drawn as instanced clump batches grouped by procedural
 	// variant for the current crop stage. custom.x enables leaf lighting (soft
-	// backlit straw/heads) and custom.y enables the wind sway.
+	// backlit straw/heads); custom.y < 0.5 selects the sparse, slow, per-clump
+	// wheat sway instead of the meadow's broader wind wave.
 	wheatVariants := buildmesh.WheatVariants(m.WheatStage())
 	type wheatBatch struct {
 		transforms []math3d.Mat4
@@ -380,7 +381,7 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 				math3d.Vec3{X: tf.Pos.X, Y: tf.Pos.Y, Z: tf.Pos.Z}, q,
 				math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}))
 			batches[vi].colors = append(batches[vi].colors, mesh.LinearInstanceColor(tf.Color))
-			batches[vi].materials = append(batches[vi].materials, math3d.Vec4{X: 1, Y: 0.20})
+			batches[vi].materials = append(batches[vi].materials, math3d.Vec4{X: 1, Y: 0.25})
 		}
 	}
 	for vi, batch := range batches {

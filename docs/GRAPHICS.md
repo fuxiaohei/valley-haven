@@ -189,6 +189,7 @@ internal/render  ── WGSL 管线 ──────────────�
 - 顶点阶段：
   - `color = in.color.rgb * mix(1, inst_color, in.color.a)` —— 树干 alpha 0 保持木色，叶片/花瓣/草叶 alpha 1 继承实例色；
   - `custom.y > 0.5` 时按 `sin(1.75*time + dot(instance_xz, windDir))` 推动顶点，位移随 `pos.y²` 增长（根部不动、梢部摆动），只作用于草簇 / 花丛 / 草穗；
+  - 麦田 `custom.y=0.25`（`<0.5`）走独立的稀疏慢摆分支：每个麦丛按自身位置哈希相位与方向，极慢的 `0.19/0.31/0.43` 节奏叠加稀有度门控，多数麦丛静止、少数麦丛各自轻摆，不形成整片同步波浪；
   - 法线用模型矩阵变换，参与统一光照。
 - 片元阶段：
   - `leaf = color.a * custom.x`：只有树冠和灌木进入叶片路径；
@@ -343,7 +344,7 @@ internal/render  ── WGSL 管线 ──────────────�
 ### 13.3 渲染增量与网格
 
 - **建筑资源与院落地表独立**：`mapResources.buildings` + `buildingShadows`，用 `Map.StructureKey(StructureCottage)` 跟踪；`updateMap` 在 `buildingKey` 变化时调用 `uploadBuildingResources` 重建草屋网格/实例/建筑阴影。草屋、农田与土路站点同时进入 `PropKey`，所以放置三者都会触发 `uploadInstances` 重建清理后的自然物实例与阴影；`placeStructureSite` 把 `repaintStructureAlbedo` 返回的脏瓦片交由 `UpdateAlbedoTiles` 上传并重建 mip 链。地形、水体与地面底色均不重画。
-- **农田资源与局部 albedo 更新**：`Map.StructureKey(StructureFarm)` 哈希季节 + 农田结构格子；`render.UpdateAlbedoTiles(m, dirty)` 用 `WriteTextureRegion` 只把受影响 albedo 瓦片写回当前 GPU 纹理的 mip0，再用 `writeMipChain(... includeBase=false)` 重建 mip 链，不重建地形/水体/自然物实例。`uploadFarmResources` 从农田 `Structures` 重建围栏网格（`FenceMesh` 沿 `Structure.Poly` 贴合地形生成木桩+双横栏）与一块独立的麦穗实例批次（`assets.StalkMesh()` + `Map.FarmWheat(st)` 的位置/颜色/风动材质），放入 `res.custom`；`updateMap` 在 `farmKey` 变化时只调用它。实测日志：`site placed: farm cells=11 ... incremental (no regenerate, tiles=1)` → `map updated: ... textures=false instances=false buildings=false farms=true albedo=3072 upload=0s`。农田与土路放置同样经 `UpdateAlbedoTiles` 上传重绘瓦片，并由 `PropKey` 变化触发自然物实例重建；土路不新增 GPU 网格/实例批次，只更新地表 albedo 与自然物批次。
+- **农田资源与局部 albedo 更新**：`Map.StructureKey(StructureFarm)` 哈希季节 + 农田结构格子；`render.UpdateAlbedoTiles(m, dirty)` 用 `WriteTextureRegion` 只把受影响 albedo 瓦片写回当前 GPU 纹理的 mip0，再用 `writeMipChain(... includeBase=false)` 重建 mip 链，不重建地形/水体/自然物实例。`uploadFarmResources` 从农田 `Structures` 重建围栏网格（`FenceMesh` 沿 `Structure.Poly` 贴合地形生成木桩+双横栏）与一块独立的麦穗实例批次（`Map.FarmWheat(st)` 的位置/颜色/叶面受光材质；麦田使用 `custom.y=0.25` 进入稀疏慢摆分支），放入 `res.custom`；`updateMap` 在 `farmKey` 变化时只调用它。实测日志：`site placed: farm cells=11 ... incremental (no regenerate, tiles=1)` → `map updated: ... textures=false instances=false buildings=false farms=true albedo=3072 upload=0s`。农田与土路放置同样经 `UpdateAlbedoTiles` 上传重绘瓦片，并由 `PropKey` 变化触发自然物实例重建；土路不新增 GPU 网格/实例批次，只更新地表 albedo 与自然物批次。
 - **围栏院子与小屋**：`mapgen.layoutYard` 按地势与门前净空选择 1–3 间房的落点和朝向。用分离轴检测完整屋顶与凹边的相交，屋顶面积预算为院子的 46%，屋顶外接圆之间留 1.4 m。`assets.AppendYard` 将整座院落合成一批世界空间网格。围栏沿 `Structure.Poly` 贴地，转弯处增加横杆中间采样，朝主屋门口的一跨换成带斜撑的木栅门。每间独立采样高度并投影，深冬沿用 `stone` 材质挂雪。
   - `structures.go` 和 `cottage_details.go`：错缝石基承托角柱、竖板墙和带横梁的山墙。正门留出凹入的门洞、渐变暗室与地板，台阶两侧摆长凳和花槽；一端山墙开木门，另一端伸出带斜撑、三层叠草和木桶的侧棚。竖板墙用四段顶点色做出接地微暗、中段受光与檐下冷阴影，石基按高度和冷暖石色变化，门窗有厚木框、2×2 格栅及暖冷渐变玻璃，门前木阶与室内地板均独立着色。主体偏移，为侧棚让位，所有部件随房宽等比缩放，仍收在原布局校验的 4 × 2.36 局部包围框内。
   - `thatch.go`：双坡各铺三层错落的草束，每束由深琥珀色根部过渡到受光草尖，檐口用长短不一的草尖和角部下垂构成参差轮廓；表面散布两片折面的金褐色草簇。微弯脊木带年轮切面，两组斜向交叉的浅色绳圈贴住原木并把短绳尾压进草里，脊上草带按低频起伏变化宽高。合批前将材质标签与局部横向坐标写入顶点 alpha（主顶用 X，侧棚用 Z），旋转后纤维仍顺坡。`propsWGSL` 按材质分别绘制：茅草/绳/脊草/木纹/石基各自使用方向性噪声与冷暖染色，并用 `fwidth` 淡出远处高频细节，不叠加任何外部贴图。

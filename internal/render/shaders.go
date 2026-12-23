@@ -378,10 +378,27 @@ fn vs_main(in: PropIn) -> PropOut {
 	let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
 	var world = model * vec4<f32>(in.pos, 1.0);
 	if (in.custom.y > 0.001) {
-		// custom.y is the wind sway strength: 1.0 for meadow tufts/stalks,
-		// lower for the much taller wheat clumps.
-		let wind = sin(1.75*scene.misc.x + dot(in.m3.xz,vec2<f32>(0.87,0.45)));
-		world.x += 0.14 * in.custom.y * wind * max(in.pos.y,0.0) * in.pos.y;
+		if (in.custom.y < 0.5) {
+			// Farm wheat: most clumps stay still while a sparse subset takes a
+			// slow, individual breath of wind. The phase and direction come
+			// from each clump's own position, so the field does not sway as one
+			// coherent wave.
+			let clump = in.m3.xz;
+			let phase = hash21(clump * 0.37 + vec2<f32>(3.1, 7.7)) * 6.2831853;
+			let t = scene.misc.x;
+			let rarity = hash21(clump * 1.13 + vec2<f32>(9.4, 1.7));
+			let breath = 0.5 + 0.5*sin(0.31*t + phase*1.8);
+			let active = smoothstep(0.72, 1.05, rarity*0.60 + breath*0.50);
+			let sway = 0.68*sin(0.43*t + phase*2.6) + 0.32*sin(0.19*t + phase*0.7);
+			let swayDir = vec2<f32>(cos(phase*1.7), sin(phase*1.7));
+			let offset = swayDir * (0.14 * in.custom.y * active * sway * max(in.pos.y, 0.0) * in.pos.y);
+			world.x += offset.x;
+			world.z += offset.y;
+		} else {
+			// Meadow tufts, flowers and tall stalks keep their light shared sway.
+			let wind = sin(1.75*scene.misc.x + dot(in.m3.xz,vec2<f32>(0.87,0.45)));
+			world.x += 0.14 * in.custom.y * wind * max(in.pos.y,0.0) * in.pos.y;
+		}
 	}
 	var out: PropOut;
 	out.world_pos = world.xyz;
