@@ -34,6 +34,8 @@ const (
 	GlyphGrid
 	GlyphInfo
 	GlyphClose
+	GlyphArrowRight
+	GlyphReturn
 )
 
 func (g Glyph) Icon(size core.Points, color uint32) core.Node {
@@ -179,6 +181,16 @@ func (g Glyph) Icon(size core.Points, color uint32) core.Node {
 		case GlyphClose:
 			stroke(8, 8, 24, 24)
 			stroke(24, 8, 8, 24)
+		case GlyphArrowRight:
+			stroke(6, 16, 26, 16)
+			stroke(18, 8, 26, 16)
+			stroke(18, 24, 26, 16)
+		case GlyphReturn:
+			d.BeginPath().MoveTo(27, 23).
+				CubicTo(25, 13, 15, 10, 6, 15).
+				Stroke()
+			stroke(6, 15, 13, 8)
+			stroke(6, 15, 13, 21)
 		}
 	}}
 }

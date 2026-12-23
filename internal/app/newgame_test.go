@@ -309,3 +309,33 @@ func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 		t.Fatalf("resumed game time = %v, want near 0.30", reloaded.timeOfDay)
 	}
 }
+
+func TestNewGamePanelLayoutFollowsStartupReference(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, _ := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
+	app.Press("id:title-new-game")
+	app.Advance(32 * time.Millisecond)
+
+	for _, id := range []string{"new-game-header", "new-game-title", "new-game-subtitle", "new-game-form-panel", "new-game-terrain-options", "new-game-footer"} {
+		app.Find("id:" + id)
+	}
+	card := app.Find("id:new-game-card").Bounds()
+	if card.Size.Width < 590 || card.Size.Width > 602 {
+		t.Fatalf("new game card width = %.1f, want reference-scaled 596", card.Size.Width)
+	}
+	if card.Size.Height < 605 || card.Size.Height > 645 {
+		t.Fatalf("new game card height = %.1f, want roughly 620", card.Size.Height)
+	}
+	center := card.Origin.X + card.Size.Width/2
+	if center < 637 || center > 643 {
+		t.Fatalf("new game card center x = %.1f, want centered at 640", center)
+	}
+	header := app.Find("id:new-game-header").Bounds()
+	panel := app.Find("id:new-game-form-panel").Bounds()
+	footer := app.Find("id:new-game-footer").Bounds()
+	if !(card.Origin.Y <= header.Origin.Y && header.Origin.Y+header.Size.Height <= panel.Origin.Y &&
+		panel.Origin.Y+panel.Size.Height <= footer.Origin.Y && footer.Origin.Y+footer.Size.Height <= card.Origin.Y+card.Size.Height) {
+		t.Fatalf("new game sections are not stacked inside the card: card=%+v header=%+v panel=%+v footer=%+v", card, header, panel, footer)
+	}
+}

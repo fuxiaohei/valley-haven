@@ -133,6 +133,149 @@ func artRound(d *core.Drawing, c core.Color, x, y, w, h, r float32) {
 	d.SetFillColor(c).BeginPath().RoundRect(x, y, w, h, r).Fill()
 }
 
+// New-game artwork -----------------------------------------------------------
+
+// ValleyCrest draws the gold hexagonal valley crest centered at the top of
+// the new-game panel: layered mountains under a small cloud inside a warm
+// cream-and-brass badge.
+func ValleyCrest(size core.Points) core.Node {
+	return core.Canvas{
+		Style: core.Style{
+			Width:        core.Pt(size),
+			Height:       core.Pt(size),
+			ShadowColor:  core.RGBA(0x071813, 0.42),
+			ShadowOffset: core.Point{Y: 3},
+			ShadowRadius: 6,
+		},
+		Draw: func(d *core.Drawing, s core.Size) {
+			d.Scale(float32(s.Width)/128, float32(s.Height)/128)
+			d.SetLineCap(core.CapRound).SetLineJoin(core.JoinRound)
+			// Squat gold hexagon with a rounded rim (near-square, matching
+			// the startup reference crest).
+			artPoly(d, core.RGB(0xc39341), 64, 8, 122, 36, 122, 92, 64, 120, 6, 92, 6, 36)
+			artLine(d, core.RGB(0xe8c271), 4.2, 64, 10, 120, 37, 120, 91, 64, 118, 8, 91, 8, 37, 64, 10)
+			// Inner cream and pale-gold layers.
+			artPoly(d, core.RGB(0xf2d083), 64, 15, 114, 40, 114, 88, 64, 113, 14, 88, 14, 40)
+			artPoly(d, core.RGB(0xfbf0cd), 64, 19, 110, 42, 110, 86, 64, 109, 18, 86, 18, 42)
+			artPoly(d, core.RGB(0xf8e6b0), 64, 23, 106, 44, 106, 84, 64, 105, 22, 84, 22, 44)
+			// Small cloud above the peaks.
+			artEllipse(d, core.RGB(0xfff9e5), 77, 39, 11, 5.2)
+			artEllipse(d, core.RGB(0xfff9e5), 67.5, 40.5, 7.0, 4.2)
+			artEllipse(d, core.RGB(0xfff9e5), 86.5, 41.0, 6.8, 3.8)
+			// Back alpine range with snow caps.
+			artPoly(d, core.RGB(0x6da960), 28, 84, 48, 47, 63, 65, 79, 43, 102, 84)
+			artPoly(d, core.RGB(0x9fc978), 48, 47, 62, 72, 54, 69, 47, 58, 41, 73, 28, 84)
+			artPoly(d, core.RGB(0xf8f0d5), 48, 47, 55, 58, 50, 57, 47, 53, 44, 62, 40, 57)
+			artPoly(d, core.RGB(0xf8f0d5), 79, 43, 87, 56, 82, 56, 79, 51, 75, 60, 70, 56)
+			artPoly(d, core.RGB(0x4f8d5f), 61, 84, 71, 63, 83, 73, 102, 84)
+			// Front rolling meadow fills down to the shield tip, with a pale
+			// winding trail through the valley.
+			artPoly(d, core.RGB(0x6ca856), 25, 84, 45, 73, 63, 83, 81, 71, 103, 84, 64, 104)
+			artPoly(d, core.RGB(0x98c968), 32, 84, 53, 77, 67, 85, 84, 75, 97, 84, 64, 96)
+			artLine(d, core.RGB(0xf5e2ac), 3.4, 63, 96, 58, 84, 64, 77, 58, 67)
+			// Fine inner rim highlight.
+			artLine(d, core.RGB(0xfff5d9), 2.0, 64, 19, 110, 42, 110, 86, 64, 109, 18, 86, 18, 42, 64, 19)
+		},
+	}
+}
+
+// PresetArt identifies the small illustrated landscape on a terrain preset
+// chip.
+type PresetArt int
+
+const (
+	PresetValley PresetArt = iota
+	PresetOpen
+	PresetHigh
+	PresetForest
+	PresetLake
+)
+
+// Icon renders one terrain-preset illustration on a 128-point grid.
+func (p PresetArt) Icon(size core.Points) core.Node {
+	return artCanvas(size, func(d *core.Drawing) {
+		switch p {
+		case PresetValley:
+			artEllipse(d, core.RGB(0xffd978), 96, 25, 11, 11)
+			artEllipse(d, core.RGBA(0xffe9a6, 0.7), 96, 25, 18, 18)
+			artPoly(d, core.RGB(0x4e8f63), 6, 101, 43, 38, 81, 101)
+			artPoly(d, core.RGB(0x78b56f), 43, 38, 59, 71, 49, 63, 42, 74, 33, 59, 24, 67)
+			artPoly(d, core.RGB(0xf5edcb), 43, 38, 52, 55, 46, 52, 43, 57, 38, 49, 34, 53)
+			artPoly(d, core.RGB(0x5d9d68), 59, 101, 85, 53, 119, 101)
+			artPoly(d, core.RGB(0xf5edcb), 85, 53, 94, 68, 88, 66, 85, 71, 80, 62, 76, 67)
+			artPoly(d, core.RGB(0xa4cf78), 7, 101, 31, 85, 57, 95, 82, 82, 117, 98, 113, 106, 13, 106)
+			artLine(d, core.RGB(0xf5e2ad), 4.0, 63, 103, 57, 91, 65, 82, 56, 73)
+		case PresetOpen:
+			artRound(d, core.RGB(0xc6e5e1), 6, 14, 116, 78, 15)
+			artEllipse(d, core.RGB(0xffe08a), 96, 32, 10, 10)
+			artPoly(d, core.RGB(0x86bd6c), 8, 85, 35, 68, 64, 79, 93, 64, 120, 82, 120, 102, 8, 102)
+			// Two pines: dark silhouette layers with a lit left face.
+			for _, tree := range [][3]float32{{42, 67, 1.0}, {86, 61, 0.86}} {
+				cx, top, sc := tree[0], tree[1], tree[2]
+				artRound(d, core.RGB(0x8c5a34), cx-3*sc, 78, 6*sc, 18*sc, 2)
+				artPoly(d, core.RGB(0x2e7351), cx, top-24*sc, cx-24*sc, top+10*sc, cx+24*sc, top+10*sc)
+				artPoly(d, core.RGB(0x2e7351), cx, top-8*sc, cx-29*sc, top+31*sc, cx+29*sc, top+31*sc)
+				artPoly(d, core.RGB(0x448961), cx, top-24*sc, cx-12*sc, top-4*sc, cx-3*sc, top+6*sc)
+				artPoly(d, core.RGB(0x448961), cx, top-8*sc, cx-15*sc, top+17*sc, cx-3*sc, top+28*sc)
+				artLine(d, core.RGB(0x8dc27b), 3.0, cx, top-19*sc, cx-16*sc, top+6*sc)
+			}
+			artPoly(d, core.RGB(0x9fce79), 10, 96, 38, 87, 66, 97, 96, 87, 120, 96, 116, 104, 14, 104)
+		case PresetHigh:
+			artPoly(d, core.RGB(0x86a1b2), 8, 103, 35, 55, 65, 103)
+			artPoly(d, core.RGB(0xf4efd9), 35, 55, 43, 70, 37, 68, 33, 74, 27, 66, 23, 72)
+			artPoly(d, core.RGB(0x5e7e90), 36, 103, 71, 20, 111, 103)
+			artPoly(d, core.RGB(0x7c99aa), 71, 20, 71, 103, 36, 103)
+			artPoly(d, core.RGB(0xf8f2de), 71, 20, 81, 44, 74, 41, 70, 48, 64, 39, 59, 45)
+			artPoly(d, core.RGB(0x6da762), 8, 107, 30, 91, 56, 102, 82, 88, 120, 105, 112, 113, 14, 113)
+			artPoly(d, core.RGB(0x9acb78), 17, 106, 36, 98, 56, 107, 84, 97, 108, 108, 96, 111, 26, 111)
+		case PresetForest:
+			artEllipse(d, core.RGBA(0x234936, 0.26), 64, 107, 42, 9)
+			artPoly(d, core.RGB(0x79b760), 18, 104, 37, 94, 64, 100, 88, 93, 112, 102, 103, 111, 27, 111)
+			artRound(d, core.RGB(0x7f522f), 57, 66, 14, 42, 5)
+			artRound(d, core.RGB(0xa56d3e), 60, 67, 6, 39, 3)
+			artEllipse(d, core.RGB(0x32734f), 42, 57, 25, 25)
+			artEllipse(d, core.RGB(0x32734f), 86, 57, 25, 25)
+			artEllipse(d, core.RGB(0x3d7f53), 64, 37, 29, 29)
+			artEllipse(d, core.RGB(0x529457), 58, 42, 23, 21)
+			artEllipse(d, core.RGB(0x6eae61), 55, 36, 15, 14)
+			artEllipse(d, core.RGB(0x4a8c56), 85, 54, 19, 18)
+			artEllipse(d, core.RGB(0x70b064), 83, 50, 11, 10)
+			artEllipse(d, core.RGB(0x4a8c56), 42, 58, 18, 17)
+			artEllipse(d, core.RGB(0x70b064), 39, 54, 10, 9)
+			artEllipse(d, core.RGB(0x32734f), 102, 92, 13, 13)
+			artEllipse(d, core.RGB(0x559658), 99, 89, 7, 7)
+		case PresetLake:
+			artRound(d, core.RGB(0xd4e8e0), 6, 14, 116, 86, 15)
+			artEllipse(d, core.RGB(0xffdf86), 96, 34, 10, 10)
+			artPoly(d, core.RGB(0x75af69), 8, 67, 29, 44, 53, 61, 77, 39, 98, 58, 120, 46, 120, 73, 8, 73)
+			artPoly(d, core.RGB(0x95c777), 8, 68, 31, 56, 55, 68, 79, 51, 101, 64, 120, 56, 120, 73, 8, 73)
+			artEllipse(d, core.RGB(0x4fb0d5), 64, 82, 53, 22)
+			artEllipse(d, core.RGB(0x77c9e2), 64, 86, 46, 16)
+			artLine(d, core.RGBA(0xf2fbfa, 0.85), 4.0, 26, 76, 44, 76)
+			artLine(d, core.RGBA(0xf2fbfa, 0.85), 4.0, 59, 88, 84, 88)
+			artLine(d, core.RGBA(0xf2fbfa, 0.75), 3.4, 86, 78, 101, 78)
+			artLine(d, core.RGB(0x3d8f5e), 3.2, 30, 96, 37, 82)
+			artLine(d, core.RGB(0x3d8f5e), 3.2, 37, 96, 45, 85)
+			artLine(d, core.RGB(0x3d8f5e), 3.2, 96, 97, 91, 85)
+		}
+	})
+}
+
+// RidgeMotif draws the small dew-line mountain flourish tucked at the bottom
+// right of the new-game panel.
+func RidgeMotif(width, height core.Points) core.Node {
+	return core.Canvas{
+		Style: core.Style{Width: core.Pt(width), Height: core.Pt(height)},
+		Draw: func(d *core.Drawing, s core.Size) {
+			d.Scale(float32(s.Width)/128, float32(s.Height)/64)
+			d.SetLineCap(core.CapRound).SetLineJoin(core.JoinRound)
+			artLine(d, core.RGB(0xd3a95b), 2.4, 6, 45, 65, 45)
+			artLine(d, core.RGB(0xd3a95b), 2.4, 78, 52, 91, 22, 99, 38, 106, 28, 122, 52)
+			artLine(d, core.RGB(0xf0ce84), 2.0, 84, 50, 92, 31, 97, 41)
+		},
+	}
+}
+
 // ArtCompass draws the gold-rimmed compass used on the reset-camera action.
 func ArtCompass(size core.Points) core.Node {
 	return artCanvas(size, func(d *core.Drawing) {
@@ -376,6 +519,39 @@ func FarmArtwork(size core.Points) core.Node {
 			artPoly(d, core.RGB(0xa0cc65), p[0], p[1]+5, p[0]+3*p[2], p[1]-4*p[2], p[0]+4, p[1]+4)
 		}
 	})
+}
+
+// Title-screen artwork ------------------------------------------------------
+
+// TitleFlourish draws one side of the ornamental gold rule flanking the
+// title subtitle: a small pair of leaves, a dashed line and a diamond near
+// the text. flip mirrors it for the right side.
+func TitleFlourish(width core.Points, flip bool) core.Node {
+	return core.Canvas{
+		Style: core.Style{Width: core.Pt(width), Height: core.Pt(width * 26 / 210)},
+		Draw: func(d *core.Drawing, s core.Size) {
+			d.Scale(float32(s.Width)/210, float32(s.Height)/26)
+			if flip {
+				d.Translate(210, 0).Scale(-1, 1)
+			}
+			d.SetLineCap(core.CapRound).SetLineJoin(core.JoinRound)
+			gold := core.RGB(0xd6ad5d)
+			// Leaf pair at the outer end.
+			artPoly(d, core.RGB(0xe4bd6b), 4, 9, 17, 11, 7, 16)
+			artPoly(d, core.RGB(0xc99a4a), 12, 17, 23, 16, 15, 22)
+			artLine(d, core.RGB(0xf0d086), 1.4, 7, 11, 14, 12)
+			// Dashed gold rule.
+			for x := float32(34); x < 180; x += 14 {
+				artLine(d, gold, 1.9, x, 14, x+8, 14)
+			}
+			// Tiny dot and diamond toward the subtitle.
+			artEllipse(d, gold, 188, 14, 2.5, 2.5)
+			artPoly(d, gold, 200, 9, 205, 14, 200, 19, 195, 14)
+			// A faint second dotted accent near the leaf.
+			artEllipse(d, core.RGBA(0xd6ad5d, 0.8), 27, 21, 1.6, 1.6)
+			artEllipse(d, core.RGBA(0xd6ad5d, 0.8), 25, 7, 1.4, 1.4)
+		},
+	}
 }
 
 // RoadArtwork draws a neat isometric grassy slab with a pale dirt road.

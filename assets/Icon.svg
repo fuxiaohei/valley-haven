@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Valleyhaven app icon</title>
+  <defs>
+    <linearGradient id="paper" gradientUnits="userSpaceOnUse" x1="0" y1="95" x2="0" y2="931">
+      <stop offset="0" stop-color="#fdf8ec"/>
+      <stop offset="0.48" stop-color="#f6ecd8"/>
+      <stop offset="1" stop-color="#eedfc3"/>
+    </linearGradient>
+    <linearGradient id="sun" gradientUnits="userSpaceOnUse" x1="0" y1="203" x2="0" y2="489">
+      <stop offset="0" stop-color="#f0a743"/>
+      <stop offset="0.55" stop-color="#f9bd5d"/>
+      <stop offset="1" stop-color="#fdd06b"/>
+    </linearGradient>
+    <filter id="tileShadow" x="20" y="40" width="984" height="984" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="16" stdDeviation="22" flood-color="#1d1711" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+
+  <!-- Rounded paper tile and soft drop shadow -->
+  <rect x="94" y="95" width="836" height="836" rx="230" fill="url(#paper)" filter="url(#tileShadow)"/>
+
+  <!-- Sun behind the right peak -->
+  <circle cx="644" cy="346" r="153.5" fill="url(#sun)"/>
+
+  <!-- Left snow peak -->
+  <polygon points="422,228 297,461 379,401 403,442 445,379 530,420" fill="#fff4cc"/>
+
+  <!-- Teal mountain ranges -->
+  <polygon points="445,380 402,444 378,402 291,467 240,564 356,577 461,620 494,607 493,600 427,579 492,592 455,386" fill="#71aaaa" stroke="#71aaaa" stroke-width="0.8" stroke-linejoin="round"/>
+  <polygon points="205,624 184,665 235,665 234,659 208,624" fill="#71aaaa" stroke="#71aaaa" stroke-width="0.8" stroke-linejoin="round"/>
+  <polygon points="455,386 495,593 522,598 752,535 708,467 621,425 610,449 599,554 545,453 533,445 538,438 530,423" fill="#467777" stroke="#467777" stroke-width="0.8" stroke-linejoin="round"/>
+  <polygon points="804,612 784,668 839,666" fill="#467777" stroke="#467777" stroke-width="0.8" stroke-linejoin="round"/>
+  <polygon points="544,450 592,542 600,554 610,451 598,468" fill="#71aaaa" stroke="#71aaaa" stroke-width="0.8" stroke-linejoin="round"/>
+  <polygon points="620,337 535,446 600,466 623,423 704,463 624,340" fill="#e5f1e4" stroke="#e5f1e4" stroke-width="0.8" stroke-linejoin="round"/>
+
+  <!-- Green valley slopes -->
+  <polygon points="837,512 522,597 522,600 620,622 470,710 596,763 775,688 838,520 840,513" fill="#58a37a" stroke="#58a37a" stroke-width="0.8" stroke-linejoin="round"/>
+  <polygon points="499,604 273,710 462,779 461,775 379,710 553,623 550,620" fill="#58a37a" stroke="#58a37a" stroke-width="0.8" stroke-linejoin="round"/>
+  <polygon points="163,556 164,563 269,708 460,623 457,619 358,578" fill="#9fca61" stroke="#9fca61" stroke-width="0.8" stroke-linejoin="round"/>
+
+  <!-- Winding cream trail -->
+  <polygon points="457,586 458,588 555,622 384,708 383,711 489,797 618,776 616,773 468,710 616,624 618,621" fill="#fff4cc" stroke="#fff4cc" stroke-width="0.8" stroke-linejoin="round"/>
+</svg>
