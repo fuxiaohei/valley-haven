@@ -136,6 +136,9 @@ func TestValleyRenders(t *testing.T) {
 		if os.Getenv("VALLEYHAVEN_DEMO_SITES") != "" {
 			placeDemoSites(t, app, a)
 		}
+		if os.Getenv("VALLEYHAVEN_DEMO_ROAD") != "" {
+			placeDemoRoad(t, app, a)
+		}
 		if os.Getenv("VALLEYHAVEN_DEMO_HOVER") != "" {
 			placeDemoHover(t, app, a)
 		}
@@ -850,6 +853,213 @@ func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	}
 	a.cam.Clamp()
 	app.Advance(80 * time.Millisecond)
+}
+
+// placeDemoRoad paints a real dirt road from the demo cottage yard to the
+// demo farm through the road tool and real mouse drag input, then frames all
+// three structures for the "road" regression screenshot.
+func placeDemoRoad(t *testing.T, app *nsgotest.App, a *valleyApp) {
+	t.Helper()
+	cottages := structuresOf(a.mapData, build.StructureCottage)
+	farms := structuresOf(a.mapData, build.StructureFarm)
+	if len(cottages) == 0 || len(farms) == 0 {
+		t.Fatal("road demo needs a placed cottage and farm")
+	}
+	cottage, farm := cottages[0], farms[len(farms)-1]
+	// Start the demo road in the open meadow south-west of the yard so the
+	// trail crosses visible ground before reaching the farm instead of hiding
+	// in the narrow gap between the two fenced plots.
+	ccx0, ccz0 := cottage.Cells[0].X, cottage.Cells[0].Z
+	for _, c := range cottage.Cells {
+		if c.X < ccx0 {
+			ccx0 = c.X
+		}
+		if c.Z > ccz0 {
+			ccz0 = c.Z
+		}
+	}
+	path := demoRoadPath(t, a, build.GridCell{X: ccx0 - 4, Z: ccz0 + 8}, cottage.Cells, farm.Cells)
+	if len(path) < 8 {
+		t.Fatalf("demo road path too short: %d cells", len(path))
+	}
+	all := append([]build.GridCell{}, cottage.Cells...)
+	all = append(all, farm.Cells...)
+	all = append(all, path...)
+	minX, minZ, maxX, maxZ := cellsBounds(all)
+	a.cam.TargetX, a.cam.TargetZ = (minX+maxX)*0.5, (minZ+maxZ)*0.5
+	span := max32F(maxX-minX, maxZ-minZ)
+	a.cam.Dist = min32F(74, 28+span*0.78)
+	a.cam.Pitch = 0.78
+	a.cam.Clamp()
+	app.Advance(32 * time.Millisecond)
+
+	pressBuildTool(t, app, "place-road")
+	if !a.placeActive || a.placeKind != build.StructureRoad {
+		t.Fatal("road tool did not activate")
+	}
+	pts := make([]core.Point, len(path))
+	for i, c := range path {
+		p, ok := cellCenterScreenPoint(a, c)
+		if !ok {
+			t.Fatalf("road demo cell %+v not visible", c)
+		}
+		pts[i] = p
+	}
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(16 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	for _, p := range pts[1:] {
+		app.HoverAt("id:valley-root", p)
+		app.Advance(8 * time.Millisecond)
+	}
+	app.MouseUpAt("id:valley-root", pts[len(pts)-1], core.MouseButtonLeft)
+	app.Advance(32 * time.Millisecond)
+	keyStep(app, "escape")
+	app.Advance(16 * time.Millisecond)
+	if len(structuresOf(a.mapData, build.StructureRoad)) != 1 {
+		t.Fatalf("demo road was not placed: roads=%d", len(structuresOf(a.mapData, build.StructureRoad)))
+	}
+	a.cam.TargetX, a.cam.TargetZ = (minX+maxX)*0.5, (minZ+maxZ)*0.5
+	a.cam.Dist = min32F(74, 28+span*0.78)
+	a.cam.Yaw = -0.62
+	a.cam.Pitch = 0.78
+	a.cam.Clamp()
+	app.Advance(80 * time.Millisecond)
+}
+
+func cellCenterScreenPoint(a *valleyApp, c build.GridCell) (core.Point, bool) {
+	return screenWorld(a, (float32(c.X)+0.5)*build.BuildingModule, (float32(c.Z)+0.5)*build.BuildingModule)
+}
+
+func max32F(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// demoRoadPath runs a small BFS from the roadable cell nearest desired to a
+// roadable cell adjacent to the farm, winding around water and existing plots.
+func demoRoadPath(t *testing.T, a *valleyApp, desired build.GridCell, cottage, farm []build.GridCell) []build.GridCell {
+	t.Helper()
+	blocked := map[build.GridCell]bool{}
+	for _, c := range cottage {
+		blocked[c] = true
+	}
+	for _, c := range farm {
+		blocked[c] = true
+	}
+	adjacent := func(cells []build.GridCell) []build.GridCell {
+		seen := map[build.GridCell]bool{}
+		var out []build.GridCell
+		for _, c := range cells {
+			for _, d := range [...]build.GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+				n := build.GridCell{X: c.X + d.X, Z: c.Z + d.Z}
+				if blocked[n] || seen[n] || !a.mapData.CellRoadable(n) {
+					continue
+				}
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	target := map[build.GridCell]bool{}
+	for _, c := range adjacent(farm) {
+		target[c] = true
+	}
+	if len(target) == 0 {
+		return nil
+	}
+	// Find the dry start cell closest to the desired meadow point.
+	var start build.GridCell
+	bestDist := int(1e9)
+	foundStart := false
+	for r := 0; r <= 10 && !foundStart; r++ {
+		for dz := -r; dz <= r; dz++ {
+			for dx := -r; dx <= r; dx++ {
+				if absInt(dx) != r && absInt(dz) != r {
+					continue
+				}
+				c := build.GridCell{X: desired.X + dx, Z: desired.Z + dz}
+				if blocked[c] || !a.mapData.CellRoadable(c) {
+					continue
+				}
+				d := absInt(dx) + absInt(dz)
+				if d < bestDist {
+					bestDist, start, foundStart = d, c, true
+				}
+			}
+		}
+	}
+	if !foundStart {
+		return nil
+	}
+	loX, loZ, hiX, hiZ := start.X, start.Z, start.X, start.Z
+	for src := range target {
+		if src.X < loX {
+			loX = src.X
+		}
+		if src.X > hiX {
+			hiX = src.X
+		}
+		if src.Z < loZ {
+			loZ = src.Z
+		}
+		if src.Z > hiZ {
+			hiZ = src.Z
+		}
+	}
+	loX -= 8
+	loZ -= 8
+	hiX += 8
+	hiZ += 8
+	parent := map[build.GridCell]build.GridCell{}
+	seen := map[build.GridCell]bool{start: true}
+	queue := []build.GridCell{start}
+	var end build.GridCell
+	found := false
+	for len(queue) > 0 && !found {
+		c := queue[0]
+		queue = queue[1:]
+		if target[c] {
+			end, found = c, true
+			break
+		}
+		for _, d := range [...]build.GridCell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+			n := build.GridCell{X: c.X + d.X, Z: c.Z + d.Z}
+			if n.X < loX || n.X > hiX || n.Z < loZ || n.Z > hiZ || seen[n] || blocked[n] || !a.mapData.CellRoadable(n) {
+				continue
+			}
+			seen[n] = true
+			parent[n] = c
+			queue = append(queue, n)
+		}
+	}
+	if !found {
+		return nil
+	}
+	var rev []build.GridCell
+	for c := end; ; {
+		rev = append(rev, c)
+		prev, ok := parent[c]
+		if !ok {
+			break
+		}
+		c = prev
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // pointInPolyForTest mirrors mapgen's point-in-polygon rule for asserting that
