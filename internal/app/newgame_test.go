@@ -212,19 +212,43 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 	if !a.saveStore.Exists(defaultSaveSlot) {
 		t.Fatal("started new game did not write the autosave")
 	}
-	if app.Exists("id:choose-season") || app.Exists("id:toggle-time-play") {
-		t.Fatal("regular game should hide season switch and time toggle")
+	if app.Exists("id:choose-season") {
+		t.Fatal("regular game should hide the season switch")
+	}
+	app.Find("id:toggle-time-play")
+	if app.Exists("id:stats") {
+		t.Fatal("regular game should hide terrain statistics")
+	}
+	for _, id := range []string{"edit-terrain", "random-seed"} {
+		if app.Exists("id:" + id) {
+			t.Fatalf("regular game should hide sandbox control %s", id)
+		}
+	}
+	for _, id := range []string{"open-build-menu", "reset-camera", "toggle-hud"} {
+		app.Find("id:" + id)
 	}
 
-	// Time flows on its own and cannot be paused or season-switched in game mode.
+	// Time flows on its own and can be paused/resumed in game mode, while
+	// manual season switching stays locked.
 	t0 := a.timeOfDay
 	app.Advance(time.Second)
 	if sq := float64(a.timeOfDay - t0); sq <= 0 {
 		t.Fatalf("game time did not advance: %v -> %v", t0, a.timeOfDay)
 	}
-	a.toggleTimePlay()
+	app.Press("id:toggle-time-play")
+	app.Advance(32 * time.Millisecond)
+	if a.isTimePlaying() {
+		t.Fatal("regular game time toggle did not pause")
+	}
+	pausedAt := a.timeOfDay
+	app.Advance(time.Second)
+	if a.timeOfDay != pausedAt {
+		t.Fatalf("paused regular game time advanced: %v -> %v", pausedAt, a.timeOfDay)
+	}
+	app.Press("id:toggle-time-play")
+	app.Advance(32 * time.Millisecond)
 	if !a.isTimePlaying() {
-		t.Fatal("regular game allowed pausing time")
+		t.Fatal("regular game time toggle did not resume")
 	}
 	a.switchSeason(mapgen.SeasonSummer)
 	if a.params.Season != mapgen.SeasonSpring {
@@ -234,14 +258,21 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 	if a.panel.GetUntracked() != panelNone {
 		t.Fatal("regular game opened the season panel")
 	}
+	a.showPanel(panelTerrain)
+	if a.panel.GetUntracked() != panelNone {
+		t.Fatal("regular game opened the terrain panel")
+	}
 
-	// Sandbox keeps the manual season/time controls.
+	// Sandbox keeps the manual season/time controls and terrain tools.
 	a.returnToTitle()
 	app.Advance(32 * time.Millisecond)
 	app.Press("id:title-sandbox")
 	app.Advance(32 * time.Millisecond)
 	app.Find("id:choose-season")
 	app.Find("id:toggle-time-play")
+	app.Find("id:edit-terrain")
+	app.Find("id:random-seed")
+	app.Find("id:stats")
 	app.Press("id:toggle-time-play")
 	app.Advance(16 * time.Millisecond)
 	if a.isTimePlaying() {
@@ -294,19 +325,23 @@ func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 		t.Fatalf("save after overwrite = ok:%v %+v", ok, h)
 	}
 
-	// A game save with a paused clock (for example an older save or one
-	// written by tests) resumes flowing when continued in game mode.
+	// A game save with a paused clock resumes paused when continued, matching
+	// the pause toggle in the regular game HUD.
 	a.timePlaying.Set(false)
 	a.timeOfDay = 0.30
 	a.touchSave()
 	app.Advance(750 * time.Millisecond)
 	entries := captureStorage(a)
 	_, reloaded := startValleyWithArgs(t, []string{"--save=autosave"}, nsgotest.Storage(entries), nsgotest.Size(900, 640))
-	if reloaded.mode != modeGame || !reloaded.isTimePlaying() {
-		t.Fatalf("resumed game = mode:%v playing:%v, want game and playing", reloaded.mode, reloaded.isTimePlaying())
+	if reloaded.mode != modeGame || reloaded.isTimePlaying() {
+		t.Fatalf("resumed game = mode:%v playing:%v, want game and paused", reloaded.mode, reloaded.isTimePlaying())
 	}
 	if reloaded.timeOfDay < 0.29 || reloaded.timeOfDay > 0.34 {
 		t.Fatalf("resumed game time = %v, want near 0.30", reloaded.timeOfDay)
+	}
+	reloaded.toggleTimePlay()
+	if !reloaded.isTimePlaying() {
+		t.Fatal("resumed paused game could not resume time")
 	}
 }
 

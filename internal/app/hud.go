@@ -26,8 +26,9 @@ const (
 )
 
 func (a *valleyApp) showPanel(p hudPanel) {
-	if a.mode == modeGame && p == panelSeason {
-		// A regular game keeps its clock and season in the world's hands.
+	if a.mode == modeGame && (p == panelSeason || p == panelTerrain) {
+		// A regular game owns its world: seasons and terrain are fixed once the
+		// valley is generated.
 		return
 	}
 	a.closeBuildMenu()
@@ -120,7 +121,9 @@ func (a *valleyApp) titleBar() core.Node {
 		// The title bar's left side names the current valley instead of showing
 		// the Valleyhaven wordmark or a mode badge. Sandbox has no formal world
 		// name and falls back to its sandbox label.
-		showStats := visible && width >= 540
+		// The terrain stats are a sandbox editing readout; regular games keep
+		// the title bar focused on the world name, clock and controls.
+		showStats := visible && width >= 540 && a.mode != modeGame
 		brandSt := row(9)
 		brandSt.FlexShrink = core.Shrink(1)
 		brandSt.MinWidth = core.Pt(0)
@@ -156,10 +159,14 @@ func (a *valleyApp) titleBar() core.Node {
 				if width >= 600 {
 					controls = append(controls, a.fpsStat())
 				}
-				// Regular games run on their own clock and season; only the
-				// sandbox exposes manual season switching and time pause.
+				// Regular games fix the season at spring and hide the season
+				// picker, but still expose the clock and pause toggle.
 				if a.mode != modeGame {
-					controls = append(controls, a.seasonTrigger(showLabels), a.timeToggle(showLabels), divider())
+					controls = append(controls, a.seasonTrigger(showLabels))
+				}
+				controls = append(controls, a.timeToggle(showLabels))
+				if a.mode != modeGame {
+					controls = append(controls, divider())
 				}
 			}
 			controls = append(controls,
@@ -575,20 +582,24 @@ func (a *valleyApp) dock(width core.Points) core.Node {
 			a.buildMenuPopup(float32(width), btnH),
 		},
 	}
-	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st,
-		primary,
-		buildSlot,
-		button("random-seed", "button.random", actionRegenerate, ui.ArtValley, func() {
+	controls := []core.Node{buildSlot}
+	if a.mode != modeGame {
+		// Terrain shaping and seed rerolls are sandbox tools; a regular game
+		// keeps its generated valley and only offers building and view controls.
+		controls = append([]core.Node{primary}, controls...)
+		controls = append(controls, button("random-seed", "button.random", actionRegenerate, ui.ArtValley, func() {
 			a.closeBuildMenu()
 			if a.seedFocused != nil {
 				a.seedFocused.Set(false)
 			}
 			a.randomizeSeed()
-		}),
-		dividerNode,
+		}))
+	}
+	controls = append(controls, dividerNode,
 		button("reset-camera", "button.resetCamera", actionResetCamera, ui.ArtCompass, func() { a.closeBuildMenu(); a.resetCamera() }),
 		button("toggle-hud", "button.hideHUD", actionHud, ui.ArtEye, a.toggleHUD),
-	))
+	)
+	return bottomCenter(18, ui.HoverCard("dock", a.onHover, st, controls...))
 }
 
 func bottomCenter(offset core.Points, child core.Node) core.Node {

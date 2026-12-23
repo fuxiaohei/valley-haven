@@ -10,6 +10,10 @@ import (
 )
 
 func (a *valleyApp) randomizeSeed() {
+	if a.mode == modeGame {
+		// Regular games keep the seed chosen when the valley was generated.
+		return
+	}
 	a.closeBuildMenu()
 	// Mix wall-clock time so repeated presses give different maps; the seed is
 	// still a normal deterministic map seed once chosen. Keep it within ten

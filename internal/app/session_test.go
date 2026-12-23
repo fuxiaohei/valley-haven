@@ -131,8 +131,8 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 	if !a.isTimePlaying() {
 		t.Fatal("new game should start with time flowing")
 	}
-	if app.Exists("id:choose-season") || app.Exists("id:toggle-time-play") {
-		t.Fatal("regular game exposed manual season/time controls")
+	if app.Exists("id:choose-season") || !app.Exists("id:toggle-time-play") {
+		t.Fatal("regular game should hide season switch while keeping the time toggle")
 	}
 	if !a.saveStore.Exists(defaultSaveSlot) {
 		t.Fatal("new game did not write its initial autosave")

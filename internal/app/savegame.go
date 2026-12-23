@@ -366,11 +366,6 @@ func (a *valleyApp) loadSave(slot string) error {
 	}
 	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
 	playing := data.TimePlaying
-	if a.mode == modeGame {
-		// Regular games always keep the clock running; older saves that stored
-		// a paused clock resume naturally when continued.
-		playing = true
-	}
 	if a.timePlaying != nil {
 		a.timePlaying.Set(playing)
 	}

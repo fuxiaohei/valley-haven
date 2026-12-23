@@ -97,8 +97,8 @@ func TestLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
 	if !a.saveStore.Exists(defaultSaveSlot) {
 		t.Fatal("new game autosave was not written at entry")
 	}
-	if app.Exists("id:choose-season") || app.Exists("id:toggle-time-play") {
-		t.Fatal("regular game exposed season/time controls after loading")
+	if app.Exists("id:choose-season") || !app.Exists("id:toggle-time-play") {
+		t.Fatal("regular game should hide season switch while keeping the time toggle")
 	}
 
 	// Fade completes, overlay unmounts and normal HUD is ready.
