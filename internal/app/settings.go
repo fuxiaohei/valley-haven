@@ -126,7 +126,7 @@ func (g *valleyApp) initSettings(cx *core.Scope) {
 		Initial: &defaults,
 		OnMoreOptions: func() {
 			if g.completeFirstLaunch() {
-				g.openSettingsTab(gameui.SettingsTabAccessibility)
+				g.openSettingsTab(settingsTabAccessibility)
 			}
 		},
 		OnComplete: func(s save.Settings) error {
@@ -164,7 +164,7 @@ func (g *valleyApp) watchSettingsKeys(cx *core.Scope) {
 			}
 			held = slices.Clone(keys)
 			for _, k := range pressed {
-				if g.settingsOpen.GetUntracked() && g.settingsMenu.OnKeyDown(core.KeyEvent{Key: k}) {
+				if g.settingsOpen.GetUntracked() && g.handleSettingsKey(k) {
 					g.bumpSettings()
 				}
 			}
@@ -179,36 +179,6 @@ func (g *valleyApp) completeFirstLaunch() bool {
 	g.actions.Reset()
 	log.Printf("first launch complete")
 	return true
-}
-
-func (g *valleyApp) openSettings() { g.openSettingsTab(g.settingsMenu.Tab()) }
-
-func (g *valleyApp) openSettingsTab(tab gameui.SettingsTab) {
-	if g.settingsOpen.GetUntracked() {
-		return
-	}
-	g.clearUIHover()
-	if valleyLocale(g.currentLocale()) != g.settingsBuiltLocale {
-		g.buildSettingsMenu(g.cx)
-	}
-	pads := g.actions.Gamepads()
-	g.actions.Reset()
-	g.settingsMenu.SetText(g.settingsText())
-	g.settingsMenu.SetTab(tab)
-	g.settingsMenu.SyncGamepad(pads)
-	g.settingsOpen.Set(true)
-	g.bumpSettings()
-	log.Printf("settings opened: tab=%s", tab.String())
-}
-
-func (g *valleyApp) closeSettings() {
-	if !g.settingsOpen.GetUntracked() {
-		return
-	}
-	g.clearUIHover()
-	g.settingsOpen.Set(false)
-	g.actions.Reset()
-	log.Printf("settings closed")
 }
 
 func (g *valleyApp) bumpSettings() { g.settingsTick.Update(func(n uint64) uint64 { return n + 1 }) }
@@ -356,106 +326,6 @@ func (g *valleyApp) currentLocale() string {
 		return "en"
 	}
 	return g.locale.Get()
-}
-
-func (g *valleyApp) settingsView() core.Node {
-	return core.Show{
-		When: g.settingsOpen.Get,
-		Then: func(cx *core.Scope) core.Node {
-			var ref core.Ref
-			focused := false
-			handled := func(ok bool) {
-				if ok {
-					g.bumpSettings()
-				}
-			}
-			win := cx.Env().Window()
-			cardW := min(840, max(300, win.Width-64))
-			cardH := min(620, max(240, win.Height-72))
-			card := core.View{
-				TestID:    "settings-card",
-				Ref:       &ref,
-				Focusable: func() bool { return true },
-				Style: core.Style{
-					Width:        core.Pt(cardW),
-					Height:       core.Pt(cardH),
-					Background:   core.RGB(ui.Paper),
-					BorderWidth:  2,
-					BorderColor:  core.RGB(ui.Brass),
-					CornerRadius: 18,
-					ShadowColor:  core.RGBA(0x0e2420, 0.36),
-					ShadowOffset: core.Point{X: 0, Y: 10},
-					ShadowRadius: 28,
-					Overflow:     core.Visible,
-				},
-				OnLayout: func(core.Bounds) {
-					if !focused {
-						focused = true
-						cx.Post(func() { ref.Focus() })
-					}
-				},
-				OnMouseMove: func(ev core.MouseEvent) { handled(g.settingsMenu.OnPointerMove(ev.Position)) },
-				OnPressDown: func(ev core.PressEvent) { handled(g.settingsMenu.OnPointerDown(ev.Position)) },
-				OnPressUp:   func(ev core.PressEvent) { handled(g.settingsMenu.OnPointerUp(ev.Position)) },
-				OnTouch: func(ev core.TouchEvent) {
-					handled(g.settingsMenu.OnTouch(ev))
-					ev.StopPropagation()
-				},
-				Children: []core.Node{
-					core.Canvas{
-						TestID: "settings-canvas",
-						Label:  "Settings",
-						Style:  core.Style{FlexGrow: 1},
-						Draw: func(d *core.Drawing, size core.Size) {
-							_ = g.frame.Get()
-							_ = g.settingsTick.Get()
-							g.polishSettingsChrome()
-							g.settingsMenu.Draw(d, core.Bounds{Size: size})
-						},
-					},
-					core.View{
-						TestID:  "close-settings",
-						NoFocus: true,
-						OnPress: func(core.PressEvent) { g.closeSettings() },
-						Style: core.Style{
-							Position:       core.Absolute,
-							Top:            core.Pt(-13),
-							Right:          core.Pt(-13),
-							Width:          core.Pt(34),
-							Height:         core.Pt(34),
-							Background:     core.RGB(ui.Paper),
-							BorderWidth:    2,
-							BorderColor:    core.RGB(ui.Brass),
-							CornerRadius:   17,
-							AlignItems:     core.AlignCenter,
-							JustifyContent: core.JustifyCenter,
-							ShadowColor:    core.RGBA(0x0e2420, 0.28),
-							ShadowOffset:   core.Point{X: 0, Y: 3},
-							ShadowRadius:   6,
-							Hover:          &core.Style{Background: core.RGB(ui.PaperLight)},
-						},
-						Children: []core.Node{ui.Close.Icon(16)},
-					},
-					g.settingsHomeButton(),
-				},
-			}
-			return core.View{
-				TestID: "settings-menu",
-				Style: core.Style{
-					Position:       core.Absolute,
-					Top:            core.Pt(0),
-					Right:          core.Pt(0),
-					Bottom:         core.Pt(0),
-					Left:           core.Pt(0),
-					Background:     core.RGBA(0x102a25, 0.6),
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifyCenter,
-					PaddingEnv:     core.EnvAll(core.EnvSafeArea),
-				},
-				Children: []core.Node{card},
-			}
-		},
-	}
 }
 
 // settingsHomeButton returns to the title screen from any settings tab. It

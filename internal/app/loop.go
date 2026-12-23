@@ -5,7 +5,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nsgo-dev/nsgo-game/pkg/gameui"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -42,7 +41,7 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		a.actions.Step()
 	}
 	if a.settingsOpen.GetUntracked() {
-		if a.settingsMenu.StepGamepad(a.actions.Gamepads()) {
+		if a.settingsMenu.CapturingAction() != "" && a.settingsMenu.StepGamepad(a.actions.Gamepads()) {
 			a.bumpSettings()
 		}
 		return
@@ -51,7 +50,7 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		switch {
 		case a.actions.JustPressed(actionSettings):
 			if a.completeFirstLaunch() {
-				a.openSettingsTab(gameui.SettingsTabAccessibility)
+				a.openSettingsTab(settingsTabAccessibility)
 			}
 		case a.actions.JustPressed(actionRegenerate):
 			a.completeFirstLaunch()

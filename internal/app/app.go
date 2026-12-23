@@ -354,6 +354,8 @@ type valleyApp struct {
 	settingsOpen        *core.Signal[bool]
 	settingsTick        *core.Signal[uint64]
 	settingsBuiltLocale string
+	settingsTab         settingsTab
+	settingsStatus      string
 }
 
 func newValleyApp(cfg Config) *valleyApp {

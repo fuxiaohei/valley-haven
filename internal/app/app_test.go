@@ -113,10 +113,9 @@ func TestValleyRenders(t *testing.T) {
 			app.Press("id:open-settings")
 			app.Advance(32 * time.Millisecond)
 			app.Find("id:settings-menu")
-			if n, _ := strconv.Atoi(os.Getenv("VALLEYHAVEN_SETTINGS_TAB")); n > 0 {
-				for range n {
-					keyStep(app, "]")
-				}
+			if n, _ := strconv.Atoi(os.Getenv("VALLEYHAVEN_SETTINGS_TAB")); n > 0 && n < settingsTabCount {
+				app.Press("id:settings-tab-" + strconv.Itoa(n))
+				app.Advance(32 * time.Millisecond)
 			}
 		}
 		if os.Getenv("VALLEYHAVEN_PANEL") == "terrain" {
