@@ -41,11 +41,11 @@ func paintTuftShadowsTile(albedo []byte, size int, m *Map, gp *groundStyle, px0,
 
 // paintFreshTile rebuilds one complete albedo tile from current map state:
 // natural ground, farm wheat, remaining tuft shadows and dirt-road overlays.
-func paintFreshTile(albedo []byte, size int, m *Map, gp *groundStyle, fields []tileField, c1, c2 rgb, seed uint64, roads map[build.GridCell]struct{}, tx, ty, tilePx int) {
+func paintFreshTile(albedo []byte, size int, m *Map, gp *groundStyle, fields []tileField, look farmLook, seed uint64, roads map[build.GridCell]struct{}, tx, ty, tilePx int) {
 	px0, py0 := tx*tilePx, ty*tilePx
 	px1, py1 := px0+tilePx, py0+tilePx
 	paintBaseTile(albedo, size, m, gp, px0, py0, px1, py1, nil)
-	paintFarmTile(albedo, size, m, fields, c1, c2, seed, px0, py0, px1, py1)
+	paintFarmTile(albedo, size, m, fields, look, seed, px0, py0, px1, py1)
 	paintTuftShadowsTile(albedo, size, m, gp, px0, py0, px1, py1)
 	paintRoadTile(albedo, size, roads, px0, py0, px1, py1)
 }
@@ -63,13 +63,13 @@ func (m *Map) repaintTilesFresh(tiles []int) {
 	}
 	gp := m.newGroundStyle()
 	fields := farmFields(m, size)
-	c1, c2 := fieldWheatColors(m.Params.Season)
+	look := farmLookForSeason(m.Params.Season)
 	roads := roadCellSet(m)
 	for _, ti := range tiles {
 		if ti < 0 || ti >= grid*grid {
 			continue
 		}
-		paintFreshTile(m.Albedo, size, m, gp, fields, c1, c2, m.Params.Seed, roads, ti%grid, ti/grid, tilePx)
+		paintFreshTile(m.Albedo, size, m, gp, fields, look, m.Params.Seed, roads, ti%grid, ti/grid, tilePx)
 	}
 }
 

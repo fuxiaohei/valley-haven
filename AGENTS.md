@@ -11,14 +11,15 @@ main.go / project.go / game.yaml / nsgo.yaml   NSGo entry + project metadata
 internal/geom/      shared Vec2/Vec3 value types (no dependencies)
 internal/build/     construction domain (no mapgen/render/NSGo): grid cells, sites,
                     structure kinds, boundary polygons, placement rules, yard layout,
-                    road-facing rule and grid brush/raster helpers
+                    crop stage enum, road-facing rule and grid brush/raster helpers
 internal/mapgen/    pure Go generation core (no NSGo imports): params, noise,
                     heightfield/ecology/river/props, albedo & water maps; applies
                     build sites as map overlays (prop clearing, farm/road painting)
 internal/mesh/      shared procedural mesh primitives, packing, linear color conversion
 internal/assets/    natural procedural CPU meshes (trees, bushes, rocks, tufts, flowers,
                     stalks)
-internal/buildmesh/ procedural building meshes (thatched cottages, wooden fences, yards)
+internal/buildmesh/ procedural building meshes (thatched cottages, wooden fences, yards,
+                    four-stage wheat clump variants)
 internal/environment/ time-of-day/season lighting model and clock helpers
 internal/render/    GPU layer: WGSL shaders, renderer, terrain/water mesh build,
                     orbit camera; reads mapgen/build/environment/assets/buildmesh/mesh
@@ -32,7 +33,7 @@ docs/               PLAN.md, refs/ (mood-board images, never shipped), screensho
 Rules:
 
 - `internal/mapgen` stays deterministic and pure: the same normalized `Params` produces identical heights, props, textures and player sites. Do not import NSGo there. Construction rules, geometry, validation, yard layout, road-facing and brush helpers live in `internal/build`; mapgen imports build only to store `Params.Sites *build.Sites` / `Map.Structures []build.Structure` and apply sites as overlays. Player placement snapshots are immutable and pointer-comparable; cottages (`build.StructureCottage`), farms (`build.StructureFarm`) and roads (`build.StructureRoad`) share the unified `build.StructureSite`/`build.Structure` model and `Map.PlaceStructure` incremental overlay path; they never enter `GeometryKey` and never regenerate the map. A placed cottage yard clears trees, bushes, rocks and flowers inside its fence and thins non-flower weeds (grass clumps and tall stalks) to about half; ground colours and all props outside stay unchanged. A farm similarly clears every natural tree, bush, rock and ground-cover clump inside its fence and fills the area with crops; natural props no longer block farm placement (only water, steepness and existing structures do). Roads use an ordered 1×1 stamped stroke (4-connected, no enclosed fill), clear natural props inside their cells, keep water and cottage/farm cells blocked, and paint a ragged, intermittent dirt track directly into the albedo (no extra mesh batch). Each exposes its own `build.HashStructureSites` fingerprint in `PropKey`/cache guards and preserves outside props. When a new cottage is resolved/placed, roads that already exist within 15 m of a hut rotate its doors toward the closest road side only when a valid roof orientation exists inside the unchanged yard polygon; otherwise the existing layout is preserved. Built cottages are immutable and never rotate when roads are added later; future 'road required to build' rules belong to gameplay/placement, not rendering. `StructureKey(build.StructureCottage)` hashes hut orientation as part of the built structure. Keep that split if you add more structure kinds.
-- `internal/build` is pure Go and must not import mapgen/render/assets/NSGo; `internal/mapgen` imports build/geom and owns overlay mutation/painting only.
+- `internal/build` is pure Go and must not import mapgen/render/assets/NSGo; `internal/mapgen` imports build/geom and owns overlay mutation/painting only. Farm crop stages live in `build.CropStage` (growing/full/harvest/withered); mapgen maps seasons to stages (`WheatStageForSeason`), paints the field ground (`farmLookForSeason`), and scatters stage density/variant instances (`Map.FarmWheat`); `internal/buildmesh.WheatVariants(stage)` owns the three procedural clump meshes per stage. Keep stage mapping and mesh variants in sync when adding seasons or crop looks.
 - `internal/assets` imports `internal/mesh` only (natural props); `internal/buildmesh` imports `build`/`geom`/`mesh` (built structures); `internal/environment` owns time/season lighting and imports only mapgen season constants.
 - `internal/render` reads `*mapgen.Map`, `internal/build`, `internal/environment`, `internal/assets`, `internal/buildmesh` and `internal/mesh`; it never reaches into `internal/app`.
 - `internal/ui` widgets take callbacks/values; they do not import app state or mapgen.

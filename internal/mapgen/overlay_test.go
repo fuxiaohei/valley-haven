@@ -341,7 +341,7 @@ func TestGenerateWithStructures(t *testing.T) {
 		t.Fatalf("only %d wheat stalks generated for the farm", len(wheat))
 	}
 	for _, w := range wheat {
-		if !build.PointInPoly(w.Pos.X, w.Pos.Z, farm.Poly) || w.Kind != 2 {
+		if !build.PointInPoly(w.Pos.X, w.Pos.Z, farm.Poly) || w.Variant >= 3 {
 			t.Fatalf("invalid wheat stalk: %+v", w)
 		}
 	}

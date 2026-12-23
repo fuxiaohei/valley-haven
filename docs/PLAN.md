@@ -91,6 +91,12 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：用程序�
 
 ## 进度记录
 
+- 2026-12-23：农田麦田素材与四阶段设计（参考 `docs/refs/jm-2-wheat.png` 的初秋收获效果）：
+  - 新增 `build.CropStage`（`CropGrowing` 生长中 / `CropFull` 大成 / `CropHarvest` 收获 / `CropWithered` 枯萎）；`WheatStageForSeason` 按季节推进：春季绿苗、盛夏青金高秆、初秋金麦收获（默认参考图视角）、深秋稀疏枯秆、初冬/深冬干秆挂霜覆雪。
+  - `internal/buildmesh/wheat.go` 生成每阶段 3 种程序化麦丛网格：曲茎双面窄带、窄叶、多排 2 平面羽状麦穗、麦芒；收获期麦丛更高更密（约 1.0–1.35 m）、茎细穗阔且微垂，生长中低矮多叶、枯萎稀疏弯折；全部顶点走叶面光照 + 风摆。
+  - `internal/mapgen/overlay_farm.go` 重写麦田地表绘制：阶段调色 + 低频色块/窄垄/斑驳/草缘/围栏边带；`FarmWheat` 改为高密度实例（约 0.34 m 网格，每株带 3 变体与深金/金/淡麦/绿边调色），收获期最密、枯萎期留干斑；`Renderer` 按阶段变体分组上传实例并启用叶面透光/风摆材质。
+  - 新增 `TestWheatStagesFollowSeasons`、`TestWheatStagesHaveDistinctHeights`，更新农场测试与文档；渲染验证四阶段与默认初秋农场/组合截图，刷新 `docs/screenshots/valley-farm.webp`/`valley-sites.webp`；视觉复核后将麦丛实例密度调低约三分之一，并把高秆麦田的风摆强度降到 `0.20`（材质 `custom.y` 现作为摆动强度，自然草穗仍为 `1.0`）；全集 59 项测试与检查通过。
+
 - 2026-12-23：按职责拆分过度集中的包，保持行为与确定性输出不变：
   - 新增 `internal/build`：从 `mapgen` 迁出建设领域模型与规则（`GridCell`、`StructureKind/Site/Sites/Structure`、`Cottage`、`BoundaryOptions`、边界多边形平滑/RDP、`World` 放置校验、`ResolveStructure`、院落布局与门朝路规则、站点/边界哈希）；从 `app` 迁出笔刷/栅格/闭合填充算法（`BrushCells`/`StampCells`/`PlacementCell`/`RasterLine`/`RasterRoadLine`/`FillEnclosed`）。`mapgen` 仅保留地图生成与叠加层写入（清理自然物、麦田/土路绘制、`Map.PlaceStructure`/`StructureKey`）。
   - 新增 `internal/geom` 共享 `Vec2/Vec3`；`internal/mapgen` 保留类型别名兼容现有调用；`Params.Sites` / `Map.Structures` 改用 `build` 类型。

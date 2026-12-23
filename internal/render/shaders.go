@@ -377,9 +377,11 @@ struct PropOut {
 fn vs_main(in: PropIn) -> PropOut {
 	let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
 	var world = model * vec4<f32>(in.pos, 1.0);
-	if (in.custom.y > 0.5) {
+	if (in.custom.y > 0.001) {
+		// custom.y is the wind sway strength: 1.0 for meadow tufts/stalks,
+		// lower for the much taller wheat clumps.
 		let wind = sin(1.75*scene.misc.x + dot(in.m3.xz,vec2<f32>(0.87,0.45)));
-		world.x += 0.14 * wind * max(in.pos.y,0.0) * in.pos.y;
+		world.x += 0.14 * in.custom.y * wind * max(in.pos.y,0.0) * in.pos.y;
 	}
 	var out: PropOut;
 	out.world_pos = world.xyz;

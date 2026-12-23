@@ -10,7 +10,6 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
-	"valleyhaven/internal/assets"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/buildmesh"
 	"valleyhaven/internal/geom"
@@ -359,27 +358,36 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 		}
 		res.custom = append(res.custom, cp)
 	}
-	// Farm wheat stalks are drawn as their own instanced batch using StalkMesh
-	// with wind enabled; natural ground cover stays in its original buffers.
-	var transforms []math3d.Mat4
-	var colors []core.Color
-	var materials []math3d.Vec4
+	// Farm wheat is drawn as instanced clump batches grouped by procedural
+	// variant for the current crop stage. custom.x enables leaf lighting (soft
+	// backlit straw/heads) and custom.y enables the wind sway.
+	wheatVariants := buildmesh.WheatVariants(m.WheatStage())
+	type wheatBatch struct {
+		transforms []math3d.Mat4
+		colors     []core.Color
+		materials  []math3d.Vec4
+	}
+	batches := make([]wheatBatch, len(wheatVariants))
 	for fi := range m.Structures {
 		st := &m.Structures[fi]
 		if st.Kind != build.StructureFarm {
 			continue
 		}
 		for _, tf := range m.FarmWheat(st) {
+			vi := int(tf.Variant) % len(wheatVariants)
 			q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), tf.RotY)
-			transforms = append(transforms, math3d.TRS(
+			batches[vi].transforms = append(batches[vi].transforms, math3d.TRS(
 				math3d.Vec3{X: tf.Pos.X, Y: tf.Pos.Y, Z: tf.Pos.Z}, q,
 				math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}))
-			colors = append(colors, mesh.LinearInstanceColor(tf.Color))
-			materials = append(materials, math3d.Vec4{Y: 1})
+			batches[vi].colors = append(batches[vi].colors, mesh.LinearInstanceColor(tf.Color))
+			batches[vi].materials = append(batches[vi].materials, math3d.Vec4{X: 1, Y: 0.20})
 		}
 	}
-	if len(transforms) > 0 {
-		cp, err := uploadCustomProp(r.cx, dev, "valley.farm_wheat", assets.StalkMesh(), transforms, colors, materials)
+	for vi, batch := range batches {
+		if len(batch.transforms) == 0 {
+			continue
+		}
+		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.farm_wheat_%d", vi), wheatVariants[vi], batch.transforms, batch.colors, batch.materials)
 		if err != nil {
 			setErr(err)
 		} else {

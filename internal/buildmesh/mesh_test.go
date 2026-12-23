@@ -67,6 +67,10 @@ func TestStructureMeshesAreValidAndDeterministic(t *testing.T) {
 			poly := [][2]float32{{-4, -3}, {4, -3}, {5, 0}, {3.5, 3}, {-4, 3}, {-4.8, 0}}
 			return []*mesh.PropMesh{FenceMesh(poly, func(x, z float32) float32 { return 0.15*x - 0.1*z })}
 		},
+		"wheat-growing":  func() []*mesh.PropMesh { return WheatVariants(build.CropGrowing) },
+		"wheat-full":     func() []*mesh.PropMesh { return WheatVariants(build.CropFull) },
+		"wheat-harvest":  func() []*mesh.PropMesh { return WheatVariants(build.CropHarvest) },
+		"wheat-withered": func() []*mesh.PropMesh { return WheatVariants(build.CropWithered) },
 	}
 	for name, buildGroup := range groups {
 		first := buildGroup()
@@ -102,5 +106,32 @@ func TestStructureMeshesAreValidAndDeterministic(t *testing.T) {
 				t.Fatalf("%s[%d]: mesh packing is not deterministic", name, vi)
 			}
 		}
+	}
+}
+
+func TestWheatStagesHaveDistinctHeights(t *testing.T) {
+	maxY := func(stage build.CropStage) float32 {
+		top := float32(-10)
+		for _, m := range WheatVariants(stage) {
+			if len(m.Vertices) == 0 || len(m.Indices) == 0 {
+				t.Fatalf("%s: empty wheat mesh", stage)
+			}
+			for _, v := range m.Vertices {
+				if v.Color.W != 1 {
+					t.Fatalf("%s: wheat vertex tint weight = %v, want 1 (leaf lighting)", stage, v.Color.W)
+				}
+				if v.Pos.Y > top {
+					top = v.Pos.Y
+				}
+			}
+		}
+		return top
+	}
+	growing, full, harvest, withered := maxY(build.CropGrowing), maxY(build.CropFull), maxY(build.CropHarvest), maxY(build.CropWithered)
+	if !(full > growing && harvest > full && withered < harvest) {
+		t.Fatalf("unexpected wheat stage heights: growing=%.2f full=%.2f harvest=%.2f withered=%.2f", growing, full, harvest, withered)
+	}
+	if harvest < 1.2 {
+		t.Fatalf("harvest wheat too short to read above the fence: %.2f", harvest)
 	}
 }

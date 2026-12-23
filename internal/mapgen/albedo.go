@@ -17,7 +17,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	gp := m.newGroundStyle()
 	seed := p.Seed
 	shadowTint := gp.shadowTint
-	cFieldWheat, cFieldWheat2 := fieldWheatColors(p.Season)
+	look := farmLookForSeason(p.Season)
 	// All shipped albedo sizes are divisible by AlbedoTileGrid. If a future
 	// resolution is not, fall back to one whole-image tile so no pixels are
 	// skipped; the renderer will simply reject the oversized tile and do a
@@ -106,7 +106,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 					if !paintBaseTile(albedo, size, m, gp, px0, py0, px1, py1, m.aborted) {
 						return
 					}
-					paintFarmTile(albedo, size, m, fields, cFieldWheat, cFieldWheat2, seed, px0, py0, px1, py1)
+					paintFarmTile(albedo, size, m, fields, look, seed, px0, py0, px1, py1)
 					// Tuft contact shadows clipped to this tile.
 					for _, tIndex := range tuftByTile[ti] {
 						t := &m.Tufts[tIndex]
