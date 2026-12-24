@@ -67,11 +67,12 @@ func fenceWalk(poly [][2]float32, heightAt func(float32, float32) float32, detai
 	return nodes, midpoints
 }
 
-// FencePostPositions returns the post centres of a fence loop at the detailed
-// (LOD0) spacing: the posts a close camera shows. Ground-contact shadows use
-// them so every visible post has a foot darkening at its real position.
-func FencePostPositions(poly [][2]float32, heightAt func(float32, float32) float32) []math3d.Vec3 {
-	nodes, _ := fenceWalk(poly, heightAt, true)
+// FencePostPositions returns the post centres of a fence loop at the same
+// spacing the fence mesh uses for the requested LOD: detail=true is the close
+// LOD0 fence, false the coarse field/yard LOD1 fence. Ground-contact shadows
+// use them so every visible post has a foot darkening at its real position.
+func FencePostPositions(poly [][2]float32, heightAt func(float32, float32) float32, detail bool) []math3d.Vec3 {
+	nodes, _ := fenceWalk(poly, heightAt, detail)
 	return nodes
 }
 

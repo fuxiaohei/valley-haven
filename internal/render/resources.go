@@ -197,19 +197,22 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	// colours; it stays empty when the shade layer is toggled off so an
 	// ablation run shows exactly the 0.1.5 ground.
 	var shade []float32
-	if r.shadowLayers.Shade {
+	if r.ShadowLayers().Shade {
 		shade = buildShadeMap(m)
 	}
 	lists := make([]instList, r.layouts.total)
-	addScaled := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color [3]float32) {
+	addScaledColor := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color core.Color) {
 		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
 		tf := math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, scale)
 		lists[idx].transforms = append(lists[idx].transforms, tf)
-		lists[idx].colors = append(lists[idx].colors, mesh.LinearInstanceColor(color))
+		lists[idx].colors = append(lists[idx].colors, color)
 		// x: leafy crowns and shrubs; y: flexible meadow plants; z: stone
 		// (snow-capped in deep winter). Wood and stone must not inherit leaf
 		// highlights or wind from their tint.
 		lists[idx].material = append(lists[idx].material, r.layouts.naturalMaterial(idx))
+	}
+	addScaled := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color [3]float32) {
+		addScaledColor(idx, pos, rotY, scale, mesh.LinearInstanceColor(color))
 	}
 	add := func(idx int, pos geom.Vec3, rotY, scale float32, color [3]float32) {
 		addScaled(idx, pos, rotY, math3d.Vec3{X: scale, Y: scale, Z: scale}, color)
@@ -260,50 +263,69 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		}
 		// Ground cover under the canopy darkens with the shade layer so
 		// clumps never pop against the darkened forest floor.
-		add(slot, tf.Pos, tf.RotY, tf.Scale, shadeTuftColor(tf.Color, shadeAt(shade, tf.Pos.X, tf.Pos.Z)))
+		col := shadeTuftColor(tf.Color, shadeAt(shade, tf.Pos.X, tf.Pos.Z))
+		addScaledColor(slot, tf.Pos, tf.RotY, math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}, col)
 	}
 
 	// 0.1.6 dir layer instances: custom = (castHeight, footU, footV, strength),
-	// color.x = footprint corner radius / 3 m. Natural props are discs (corner
-	// radius = radius); huts are oriented rounded rectangles whose instance
-	// rotation carries hut.Right so the sweep reads the eave outline.
+	// color = (shape, corner/3, variant seed, 1). Shape 0 is the oriented
+	// rounded box for cottage roofs, 1 the small swept post disc, 2/3/4/5 the
+	// broadleaf canopy cluster, conifer tier stack, bush clusters and faceted
+	// rock footprint. Natural instances carry their own RotY and anisotropic
+	// crown scale so the shadow follows the visible body.
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
 	var shadowColors []core.Color
-	corner := func(r float32) core.Color {
-		b := uint32(clampF3201(r/3)*255 + 0.5)
-		return core.Color(b<<24 | 0xff)
-	}
-	addDisc := func(pos geom.Vec3, height, rad, strength float32) {
-		tf := math3d.TRS(
-			math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z},
-			math3d.QuatIdentity(),
-			math3d.Vec3{X: 1, Y: 1, Z: 1},
-		)
-		shadowTransforms = append(shadowTransforms, tf)
-		shadowCustom = append(shadowCustom, math3d.Vec4{X: height, Y: rad, Z: rad, W: strength})
-		shadowColors = append(shadowColors, corner(rad))
+	addShadow := func(pos geom.Vec3, rotY, castHeight, footU, footV, strength float32, shape, seed byte, corner float32) {
+		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
+		shadowTransforms = append(shadowTransforms, math3d.TRS(
+			math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, math3d.Vec3{X: 1, Y: 1, Z: 1}))
+		shadowCustom = append(shadowCustom, math3d.Vec4{X: castHeight, Y: footU, Z: footV, W: strength})
+		shadowColors = append(shadowColors, shadowStyleColor(shape, seed, corner))
 	}
 	for i := range m.Trees {
 		t := &m.Trees[i]
 		ts := treeInstanceScale(t)
-		// Follow the tree's own height/width jitter so the swept crown shadow
-		// belongs to the visible canopy.
+		// Follow the tree's own height/width jitter and variant so the shadow
+		// silhouette belongs to the visible canopy.
 		hs := ts.Y
-		ws := float32(math.Sqrt(float64((ts.X*ts.X + ts.Z*ts.Z) * 0.5)))
 		if t.Kind == mapgen.TreeConifer {
-			addDisc(t.Pos, 5.40*hs, 1.90*ws, 0.22)
+			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
+			addShadow(t.Pos, t.RotY, 5.40*hs, 1.90*ts.X, 1.90*ts.Z, 0.22, 3, byte(v), 0)
 		} else {
-			addDisc(t.Pos, 4.90*hs, 2.45*ws, 0.22)
+			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
+			addShadow(t.Pos, t.RotY, 4.90*hs, 2.45*ts.X, 2.45*ts.Z, 0.22, 2, byte(v), 0)
 		}
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
-		addDisc(b.Pos, 0.82*b.Scale, 0.98*b.Scale, 0.17)
+		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
+		addShadow(b.Pos, b.RotY, 0.82*b.Scale, 0.98*b.Scale, 0.98*b.Scale, 0.17, 4, byte(v), 0)
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
-		addDisc(rk.Pos, 0.55*rk.Scale, 0.96*rk.Scale, 0.24)
+		v := int(rk.Variant) % r.layouts.rockCount
+		if v < 0 {
+			v += r.layouts.rockCount
+		}
+		addShadow(rk.Pos, rk.RotY, 0.55*rk.Scale, 0.96*rk.Scale, 0.96*rk.Scale, 0.24, 5, byte(v), 0)
+	}
+	// Fence posts get their own thin directional shadow at the same spacing
+	// the yard/field fence mesh renders, so the posts cast along with the
+	// building and trees.
+	for i := range m.Structures {
+		st := &m.Structures[i]
+		if (st.Kind != build.StructureCottage && st.Kind != build.StructureFarm) || len(st.Poly) == 0 {
+			continue
+		}
+		poly := make([][2]float32, len(st.Poly))
+		for j, p := range st.Poly {
+			poly[j] = [2]float32{p.X, p.Z}
+		}
+		detail := st.Kind == build.StructureCottage
+		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail) {
+			addShadow(geom.Vec3{X: p.X, Y: p.Y, Z: p.Z}, 0, 0.78, 0.085, 0.085, 0.30, 1, 0, 0)
+		}
 	}
 	if len(shadowTransforms) > 0 {
 		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
@@ -558,24 +580,18 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
 	var shadowColors []core.Color
-	corner := func(r float32) core.Color {
-		b := uint32(clampF3201(r/3)*255 + 0.5)
-		return core.Color(b<<24 | 0xff)
-	}
 	for i := range m.Structures {
 		b := &m.Structures[i]
 		if b.Kind != build.StructureCottage {
 			continue
 		}
 		for _, h := range b.Huts {
-			pos := math3d.Vec3{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z}
-			// The instance rotation carries hut.Right so the swept footprint
-			// reads the hut's orientation on the ground.
-			yaw := float32(math.Atan2(float64(h.Right.Z), float64(h.Right.X)))
-			tf := math3d.TRS(pos, math3d.QuatFromAxisAngle(math3d.Vec3Up(), yaw), math3d.Vec3{X: 1, Y: 1, Z: 1})
-			shadowTransforms = append(shadowTransforms, tf)
+			// The instance matrix columns carry hut.Right (local X) and its
+			// perpendicular (local Z) so the swept footprint reads the hut's
+			// orientation on the ground.
+			shadowTransforms = append(shadowTransforms, hutShadowTransform(h))
 			shadowCustom = append(shadowCustom, math3d.Vec4{X: h.Width * 0.61, Y: h.Width * 0.56, Z: h.Depth * 0.56, W: 0.44})
-			shadowColors = append(shadowColors, corner(0.22))
+			shadowColors = append(shadowColors, shadowStyleColor(0, 0, 0.22))
 		}
 	}
 	var firstErr error
@@ -610,6 +626,34 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		setErr(err)
 	}
 	return firstErr
+}
+
+// shadowStyleColor packs a directional-shadow instance style into its color
+// attribute: R = shape kind, G = rounded-box corner radius / 3 m, B = variant
+// seed byte, A = 1. Shape 0 is the hut rounded box, 1 the disc/post sweep,
+// 2/3/4/5 the broadleaf/conifer/bush/rock silhouettes evaluated in the shader.
+func shadowStyleColor(shape, seed byte, corner float32) core.Color {
+	c := uint32(clampF3201(corner/3)*255 + 0.5)
+	return core.Color(uint32(shape)<<24 | c<<16 | uint32(seed)<<8 | 0xff)
+}
+
+// hutShadowTransform builds the instance matrix for a hut's directional
+// shadow: local X is hut.Right, local Z is the perpendicular (-Right.Z,
+// Right.X) matching buildmesh's cottage transform, and local Y stays up. The
+// shadow shader reads columns 0 and 2 as the footprint's U/V axes.
+func hutShadowTransform(h build.Cottage) math3d.Mat4 {
+	rx, rz := h.Right.X, h.Right.Z
+	if l := float32(math.Hypot(float64(rx), float64(rz))); l > 1e-6 {
+		rx, rz = rx/l, rz/l
+	} else {
+		rx, rz = 1, 0
+	}
+	return math3d.Mat4FromCols(
+		math3d.Vec4{X: rx, Y: 0, Z: rz, W: 0},
+		math3d.Vec4{X: 0, Y: 1, Z: 0, W: 0},
+		math3d.Vec4{X: -rz, Y: 0, Z: rx, W: 0},
+		math3d.Vec4{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z, W: 1},
+	)
 }
 
 // uploadBuildingLODBatches rebuilds only the cottage yard batches: structures

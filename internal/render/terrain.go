@@ -9,6 +9,48 @@ import (
 // buildTerrainMesh converts a generated map into the indexed triangle mesh used
 // for the terrain pass: one vertex per height-grid sample, smooth normals from
 // the heightfield gradient and map-space UVs for the painted albedo texture.
+// terrainSurfaceHeight evaluates the exact piecewise-linear surface the
+// terrain mesh renders at world x,z, using the same grid diagonal as
+// buildTerrainMesh. m.HeightAt is bilinear and disagrees with the visible
+// triangle surface on slopes; decals must use this to stay attached.
+func terrainSurfaceHeight(m *mapgen.Map, x, z float32) float32 {
+	const n = mapgen.GridResolution
+	const g = n + 1
+	fx := (x + mapgen.WorldHalf) / mapgen.WorldSize * n
+	fz := (z + mapgen.WorldHalf) / mapgen.WorldSize * n
+	if fx < 0 {
+		fx = 0
+	}
+	if fz < 0 {
+		fz = 0
+	}
+	if fx > n {
+		fx = n
+	}
+	if fz > n {
+		fz = n
+	}
+	ix, iz := int(fx), int(fz)
+	if ix >= n {
+		ix = n - 1
+	}
+	if iz >= n {
+		iz = n - 1
+	}
+	tx, tz := fx-float32(ix), fz-float32(iz)
+	i00 := iz*g + ix
+	i10 := i00 + 1
+	i01 := i00 + g
+	i11 := i01 + 1
+	h00, h10, h01, h11 := m.Heights[i00], m.Heights[i10], m.Heights[i01], m.Heights[i11]
+	if tx+tz <= 1 {
+		// Triangle i00-i01-i10.
+		return h00 + (h10-h00)*tx + (h01-h00)*tz
+	}
+	// Triangle i10-i01-i11.
+	return h11 + (h01-h11)*(1-tx) + (h10-h11)*(1-tz)
+}
+
 func buildTerrainMesh(m *mapgen.Map) render3d.Mesh {
 	n := mapgen.GridResolution
 	g := n + 1

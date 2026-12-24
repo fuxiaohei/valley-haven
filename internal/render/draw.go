@@ -53,10 +53,11 @@ func (r *Renderer) CancelTransition() {
 }
 
 func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup *gpu.BindGroup) {
+	layers := r.ShadowLayers()
 	// Terrain (opaque, writes depth).
 	if res.terrainMesh != nil && res.terrainMesh.Valid() && res.albedo.valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
 		shadeBG := res.shadeBG
-		if !r.shadowLayers.Shade || shadeBG == nil {
+		if !layers.Shade || shadeBG == nil {
 			shadeBG = r.shadeOffBG
 		}
 		pass.SetPipeline(r.terrainPipe)
@@ -77,17 +78,19 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 	// 0.1.6 contact layer: static terrain-conforming foot darkening, drawn
 	// under the moving projection so the two can be toggled per the shadow
 	// layer switch without rebuilding anything.
-	if r.shadowLayers.Contact && r.contactPipe != nil && r.contactPipe.Valid() &&
-		res.contactMesh != nil && res.contactMesh.Valid() {
+	if layers.Contact && r.contactPipe != nil && r.contactPipe.Valid() &&
+		res.contactMesh != nil && res.contactMesh.Valid() &&
+		res.heightBG != nil && res.heightBG.Valid() {
 		pass.SetPipeline(r.contactPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
+		pass.SetBindGroup(2, res.heightBG)
 		res.contactMesh.Draw(pass)
 	}
 	// Dynamic ground shadows (alpha-blended decals over terrain/water). Natural
 	// props and buildings have separate buffers so adding a cottage does not
 	// rebuild the forest's shadows.
-	if r.shadowLayers.Dir && r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil &&
+	if layers.Dir && r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil &&
 		res.heightBG != nil && res.heightBG.Valid() &&
 		((res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0) ||
 			(res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0)) {
@@ -105,6 +108,14 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			pass.SetVertexBuffer(1, res.buildingShadows.Buffer(), 0)
 			pass.DrawIndexedInstanced(r.shadowIndices, res.buildingShadowCount, 0, 0, 0)
 		}
+	}
+	// Apply the MAX-accumulated shadow/contact coverage over the ground and
+	// restore opaque alpha for the props pass.
+	if r.shadowApplyPipe != nil && r.shadowApplyPipe.Valid() {
+		pass.SetPipeline(r.shadowApplyPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.Draw(3, 0)
 	}
 	// Instanced props.
 	if r.propsPipe != nil && r.propsPipe.Valid() {
@@ -282,7 +293,9 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 			return err
 		}
 	}
-	clear := core.RGB(environment.LightingAt(tod, r.current.season).ClearColor)
+	// Scene alpha starts clear (0) and is used as the shadow/contact coverage
+	// mask until the apply pass restores opaque alpha.
+	clear := core.RGBA(environment.LightingAt(tod, r.current.season).ClearColor, 0)
 	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod)
 	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod)
 
@@ -440,7 +453,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 				ResolveTarget: rt.Resolve,
 				LoadOp:        gpu.LoadClear,
 				StoreOp:       gpu.StoreStore,
-				ClearColor:    core.RGB(light.ClearColor),
+				ClearColor:    core.RGBA(light.ClearColor, 0),
 			}},
 			DepthStencil: &gpu.DepthStencilAttachment{
 				Texture:       rt.Depth,
@@ -466,7 +479,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	if pass == nil {
 		return errors.New("valley: begin render pass failed")
 	}
-	pass.ClearColor(core.RGB(light.ClearColor))
+	pass.ClearColor(core.RGBA(light.ClearColor, 0))
 	pass.ClearDepth(1)
 	r.drawScene(pass, &r.current, r.sceneGroup)
 	pass.End()

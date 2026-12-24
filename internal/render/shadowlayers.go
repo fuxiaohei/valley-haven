@@ -98,5 +98,14 @@ func (r *Renderer) DegradeReason() string {
 	if r.shadowPipe == nil || !r.shadowPipe.Valid() {
 		return "no-shadow-pipeline"
 	}
+	if r.contactPipe == nil || !r.contactPipe.Valid() {
+		return "no-contact-pipeline"
+	}
+	if r.shadowApplyPipe == nil || !r.shadowApplyPipe.Valid() {
+		return "no-shadow-apply-pipeline"
+	}
+	if r.heightLayout == nil || r.shadeOffBG == nil {
+		return "no-shadow-resources"
+	}
 	return ""
 }

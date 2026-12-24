@@ -35,12 +35,13 @@ func TestHeightTextureRoundTripsTerrain(t *testing.T) {
 	if worst > 0.01 {
 		t.Fatalf("height roundtrip drifts %.3f m, want <= 0.01 m", worst)
 	}
-	// Bilinear sampling of the packed grid must track HeightAt on the same
-	// surface the terrain mesh renders.
+	// Triangulated sampling of the packed grid must track the exact visible
+	// terrain mesh surface (not the bilinear HeightAt helper) so shadow decals
+	// never sink under a triangle.
 	worstSample := float32(0)
 	for z := -115.0; z < 115; z += 7.25 {
 		for x := -115.0; x < 115; x += 7.25 {
-			want := m.HeightAt(float32(x), float32(z))
+			want := terrainSurfaceHeight(m, float32(x), float32(z))
 			got := samplePackedHeight(px, float32(x), float32(z))
 			if d := float32(math.Abs(float64(got - want))); d > worstSample {
 				worstSample = d
@@ -48,26 +49,36 @@ func TestHeightTextureRoundTripsTerrain(t *testing.T) {
 		}
 	}
 	if worstSample > 0.02 {
-		t.Fatalf("bilinear height sample drifts %.3f m from HeightAt, want <= 0.02 m", worstSample)
+		t.Fatalf("triangulated height sample drifts %.3f m from terrain surface, want <= 0.02 m", worstSample)
 	}
 }
 
-// samplePackedHeight mirrors the manual bilinear fetch of the shadow vertex
-// shader so the test covers the interpolation the GPU performs.
+// samplePackedHeight mirrors the manual triangulated fetch of the shadow and
+// contact fragment shaders so the test covers the interpolation the GPU uses.
 func samplePackedHeight(px []byte, x, z float32) float32 {
-	n := mapgen.GridResolution + 1
+	const n = mapgen.GridResolution
+	const g = n + 1
 	decode := func(ix, iz int) float32 {
-		i := (iz*n + ix) * 4
+		i := (iz*g + ix) * 4
 		v := float32(px[i])*256 + float32(px[i+1])
 		return v/65535*64 - 8
 	}
-	fx := (x + mapgen.WorldHalf) / mapgen.WorldSize * float32(mapgen.GridResolution)
-	fz := (z + mapgen.WorldHalf) / mapgen.WorldSize * float32(mapgen.GridResolution)
+	fx := (x + mapgen.WorldHalf) / mapgen.WorldSize * n
+	fz := (z + mapgen.WorldHalf) / mapgen.WorldSize * n
+	fx = max(0, min(float32(n), fx))
+	fz = max(0, min(float32(n), fz))
 	ix, iz := int(fx), int(fz)
+	if ix >= n {
+		ix = n - 1
+	}
+	if iz >= n {
+		iz = n - 1
+	}
 	tx, tz := fx-float32(ix), fz-float32(iz)
-	ix = max(0, min(mapgen.GridResolution-1, ix))
-	iz = max(0, min(mapgen.GridResolution-1, iz))
-	a := decode(ix, iz) + (decode(ix+1, iz)-decode(ix, iz))*tx
-	b := decode(ix, iz+1) + (decode(ix+1, iz+1)-decode(ix, iz+1))*tx
-	return a + (b-a)*tz
+	if tx+tz <= 1 {
+		h00, h10, h01 := decode(ix, iz), decode(ix+1, iz), decode(ix, iz+1)
+		return h00 + (h10-h00)*tx + (h01-h00)*tz
+	}
+	h11, h01, h10 := decode(ix+1, iz+1), decode(ix, iz+1), decode(ix+1, iz)
+	return h11 + (h01-h11)*(1-tx) + (h10-h11)*(1-tz)
 }

@@ -201,7 +201,9 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	let shade = textureSample(shade_tex, shade_samp, in.uv).r;
 	lit *= 1.0 - 0.26 * shade;
 	lit = sky_distance_fog(lit, in.world_pos);
-	return vec4<f32>(linear_to_srgb(lit), 1.0);
+	// Alpha 0 reserves the scene target's alpha channel as the shadow/contact
+	// coverage mask until the apply pass restores opaque alpha before props.
+	return vec4<f32>(linear_to_srgb(lit), 0.0);
 }
 `
 
@@ -301,7 +303,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 		let fresnel = pow(1.0 - clamp(v.y, 0.0, 1.0), 3.0);
 		ice = mix(ice, scene.sky.rgb, fresnel * 0.16);
 		ice = sky_distance_fog(ice, in.world_pos);
-		return vec4<f32>(linear_to_srgb(ice), 1.0);
+		return vec4<f32>(linear_to_srgb(ice), 0.0);
 	}
 
 	// Depth governs absorption, while distance to the bank gives the shallows
@@ -357,7 +359,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 
 	col *= envLight;
 	col = sky_distance_fog(col, in.world_pos);
-	return vec4<f32>(linear_to_srgb(col), 1.0);
+	return vec4<f32>(linear_to_srgb(col), 0.0);
 }
 `
 
@@ -569,26 +571,23 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 }
 `
 
-// shadowWGSL draws the moving directional ground projection of the 0.1.6 dir
-// layer as instanced quads. The instance translation is the caster base;
-// custom = (castHeight, radialSize, strength, majorLength). The ellipse
-// stretches along the active sun/moon direction. The static foot darkening is
-// the contact layer's job (contactWGSL), not this pass.
-const shadowWGSL = commonWGSL + `
+// heightSamplingWGSL decodes the packed 16-bit terrain height grid (257 x 257
+// texels over the 240 m world) as the same triangulated piecewise-linear
+// surface buildTerrainMesh renders. Bilinear sampling disagrees with the
+// diagonal-split terrain triangles on slopes; using the exact triangle rules
+// keeps shadow/contact depth attached to the visible ground.
+const heightSamplingWGSL = `
 @group(2) @binding(0) var height_tex: texture_2d<f32>;
 @group(2) @binding(1) var height_samp: sampler;
 
-// height_sample bilinearly samples the packed 16-bit terrain height grid (257
-// x 257 texels, one per mapgen height point over the 240 m world) so the
-// moving shadow decal bends onto the exact surface the terrain mesh renders.
 fn height_decode(t: vec4<f32>) -> f32 {
 	let v = floor(t.r * 255.0 + 0.5) * 256.0 + floor(t.g * 255.0 + 0.5);
 	return v / 65535.0 * 64.0 - 8.0;
 }
 
 fn height_sample(xz: vec2<f32>) -> f32 {
-	let f = (xz + vec2<f32>(120.0)) * (256.0 / 240.0);
-	let i = floor(f);
+	let f = clamp((xz + vec2<f32>(120.0)) * (256.0 / 240.0), vec2<f32>(0.0), vec2<f32>(256.0));
+	let i = min(floor(f), vec2<f32>(255.0));
 	let t = f - i;
 	let lo = vec2<f32>(0.5 / 257.0);
 	let hi = vec2<f32>(256.5 / 257.0);
@@ -600,18 +599,26 @@ fn height_sample(xz: vec2<f32>) -> f32 {
 	let h10 = height_decode(textureSampleLevel(height_tex, height_samp, u10, 0.0));
 	let h01 = height_decode(textureSampleLevel(height_tex, height_samp, u01, 0.0));
 	let h11 = height_decode(textureSampleLevel(height_tex, height_samp, u11, 0.0));
-	return mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
+	if (t.x + t.y <= 1.0) {
+		return h00 + (h10 - h00) * t.x + (h01 - h00) * t.y;
+	}
+	return h11 + (h01 - h11) * (1.0 - t.x) + (h10 - h11) * (1.0 - t.y);
 }
+`
 
-// shadowWGSL draws the 0.1.6 dir layer: the simplified silhouette projection
-// (plan L3-A). Each instance is a caster footprint - a disc for trees, shrubs
-// and rocks, an oriented rounded rectangle for cottage huts (the instance
-// rotation carries hut.Right) - swept along the anti-sun direction by the
-// caster height, projected onto the terrain through the height map. The
-// fragment evaluates the swept-footprint distance exactly, so the silhouette
-// reads the caster's outline and orientation without a shadow map. The static
-// foot darkening is the contact layer; the canopy darkening is the shade map.
-// custom = (castHeight, footU, footV, strength); color.x = corner radius / 3 m.
+// shadowWGSL draws the moving directional ground projection of the 0.1.6 dir
+// layer. Each instance is one caster: a swept rounded box for a cottage roof,
+// a swept disc for a post, a multi-lobe canopy for broadleaf/bush, a tapering
+// tier stack for conifers and an irregular faceted footprint for rocks. The
+// silhouette is evaluated per fragment on the ground plane and the fragment
+// overrides depth with the exact terrain height, so the cast shadow never
+// tears along the coarse patch grid and matches the caster's outline rather
+// than a generic capsule. All shadow/contact instances write coverage into
+// the destination alpha channel with MAX blending; a final fullscreen pass
+// applies the darkest single tint once, so overlapping shadows never create
+// darker misaligned patches.
+// custom = (castHeight, footU, footV, strength); color = (shape, corner/3, seed, 1).
+const shadowWGSL = commonWGSL + heightSamplingWGSL + `
 struct ShadowIn {
 	@location(0) corner: vec2<f32>,
 	@location(3) m0: vec4<f32>,
@@ -624,10 +631,11 @@ struct ShadowIn {
 
 struct ShadowOut {
 	@builtin(position) clip: vec4<f32>,
-	@location(0) world: vec4<f32>,     // xz, strength, corner radius
+	@location(0) world: vec4<f32>,     // xz, strength, box corner radius (m)
 	@location(1) base_half: vec4<f32>, // base xz, footU, footV
 	@location(2) sweep: vec4<f32>,     // shadow dir xz, sweep length
 	@location(3) frame: vec4<f32>,     // footprint U.xz, V.xz
+	@location(4) style: vec4<f32>,     // shape kind, variant seed, castHeight
 }
 
 @vertex
@@ -653,25 +661,144 @@ fn vs_main(in: ShadowIn) -> ShadowOut {
 	let across = in.corner.y * diag * 1.25;
 	let xz = base.xz + shadowDir * along + perp * across;
 	out.clip = camera.view_proj * vec4<f32>(xz.x, height_sample(xz) + 0.03, xz.y, 1.0);
-	out.world = vec4<f32>(xz.x, xz.y, in.custom.w, max(in.color.x, 0.02 / 3.0) * 3.0);
+	let cornerR = floor(in.color.y * 255.0 + 0.5) * (3.0 / 255.0);
+	out.world = vec4<f32>(xz.x, xz.y, in.custom.w, cornerR);
 	out.base_half = vec4<f32>(base.x, base.z, footU, footV);
 	out.sweep = vec4<f32>(shadowDir.x, shadowDir.y, sweepLen, 0.0);
-	out.frame = vec4<f32>(in.m0.x, in.m0.z, in.m1.x, in.m1.z);
+	// Footprint U/V axes are the local X and Z matrix columns on the ground.
+	out.frame = vec4<f32>(in.m0.x, in.m0.z, in.m2.x, in.m2.z);
+	out.style = vec4<f32>(floor(in.color.x * 255.0 + 0.5), floor(in.color.z * 255.0 + 0.5), in.custom.x, 0.0);
 	return out;
+}
+
+fn sd_circle(p: vec2<f32>, c: vec2<f32>, r: f32) -> f32 {
+	return length(p - c) - r;
+}
+
+fn sd_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+	let pa = p - a;
+	let ba = b - a;
+	let h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.00001), 0.0, 1.0);
+	return length(pa - ba * h);
+}
+
+// sd_lobe projects a sphere-like foliage clump along the sun as an ellipse:
+// the projection stretches along the shadow direction by sqrt(1+stretch^2)
+// while keeping its minor radius r, so low-sun crown shadows stay connected/
+// tapered with curved ends instead of straight-sided capsule bands.
+fn sd_lobe(p: vec2<f32>, c: vec2<f32>, r: f32, axis: vec2<f32>, stretch: f32) -> f32 {
+	let perp = vec2<f32>(-axis.y, axis.x);
+	let a = r * sqrt(1.0 + stretch * stretch);
+	let d = p - c;
+	let u = dot(d, axis);
+	let v = dot(d, perp);
+	let k0 = length(vec2<f32>(u / a, v / max(r, 0.0001)));
+	if (k0 < 0.0001) {
+		return -min(a, r);
+	}
+	let k1 = length(vec2<f32>(u / (a * a), v / (r * r)));
+	return k0 * (k0 - 1.0) / max(k1, 0.0001);
+}
+
+fn rock_dist(p: vec2<f32>, seed: f32) -> f32 {
+	var d = -10.0;
+	for (var i = 0; i < 5; i = i + 1) {
+		let fi = f32(i);
+		let a = seed * 1.31 + fi * 1.256637 + 0.17 * sin(seed * 5.3 + fi * 2.1);
+		let n = vec2<f32>(cos(a), sin(a));
+		let r = 0.84 + 0.13 * sin(seed * 9.1 + fi * 1.9 + 0.4);
+		d = max(d, dot(p, n) - r);
+	}
+	return d;
 }
 
 @fragment
 fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	let p = in.world.xy;
 	let rel = p - in.base_half.xy;
-	let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
-	let q = rel - in.sweep.xy * s;
-	let lu = dot(q, in.frame.xy);
-	let lv = dot(q, in.frame.zw);
-	let cornerR = max(in.world.w, 0.02);
-	let d = length(max(abs(vec2<f32>(lu, lv)) - in.base_half.zw + cornerR, vec2<f32>(0.0))) - cornerR;
-	let fall = 1.0 - smoothstep(-0.10, 0.22, d);
-	if fall <= 0.0 {
+	let foot = max(in.base_half.zw, vec2<f32>(0.05));
+	let ux = in.frame.xy;
+	let vx = in.frame.zw;
+	let shape = in.style.x;
+	let seed = in.style.y;
+	var d = 100.0;
+	if (shape < 0.5) {
+		// Cottage roof: oriented rounded rectangle swept along the sun.
+		let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
+		let q = rel - in.sweep.xy * s;
+		let lu = dot(q, ux);
+		let lv = dot(q, vx);
+		let cornerR = max(in.world.w, 0.02);
+		d = length(max(abs(vec2<f32>(lu, lv)) - foot + cornerR, vec2<f32>(0.0))) - cornerR;
+	} else if (shape < 1.5) {
+		// Fence post: narrow swept disc / thin upright shadow.
+		let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
+		let q = rel - in.sweep.xy * s;
+		d = length(vec2<f32>(dot(q, ux), dot(q, vx))) - foot.x;
+	} else if (shape < 5.5) {
+		let lp = vec2<f32>(dot(rel, ux) / foot.x, dot(rel, vx) / foot.y);
+		let sweepN = vec2<f32>(dot(in.sweep.xy, ux) / foot.x, dot(in.sweep.xy, vx) / foot.y) * in.sweep.z;
+		let stretch = in.sweep.z / max(in.style.z, 0.05);
+		let axisRaw = vec2<f32>(dot(in.sweep.xy, ux) / foot.x, dot(in.sweep.xy, vx) / foot.y);
+		let axis = axisRaw / max(length(axisRaw), 0.0001);
+		if (shape < 2.5) {
+			// Broadleaf: irregular crown clusters plus a narrow trunk line.
+			d = sd_lobe(lp, vec2<f32>(0.0), 0.68, axis, stretch * 0.72);
+			let phase = seed * 1.7 + 0.4;
+			for (var i = 0; i < 3; i = i + 1) {
+				let fi = f32(i);
+				let a = phase + fi * 2.094395;
+				let off = vec2<f32>(cos(a), sin(a)) * (0.34 + 0.04 * sin(seed * 3.0 + fi * 1.7));
+				let r = 0.55 + 0.05 * sin(seed * 4.1 + fi * 2.3);
+				let frac = 0.60 + 0.22 * fract(seed * 0.37 + fi * 0.31 + 0.12);
+				d = min(d, sd_lobe(lp, off + sweepN * frac, r, axis, stretch * 0.82));
+			}
+			let a2 = phase + 4.35;
+			let off2 = vec2<f32>(cos(a2), sin(a2)) * 0.30;
+			let r2 = 0.45 + 0.04 * sin(seed * 5.0);
+			d = min(d, sd_lobe(lp, off2 + sweepN * (0.40 + 0.10 * sin(seed * 2.0)), r2, axis, stretch * 0.70));
+			d = min(d, sd_segment(lp, vec2<f32>(0.0), sweepN * (0.55 + 0.12 * sin(seed * 1.3))) - 0.065);
+		} else if (shape < 3.5) {
+			// Conifer: tapering stack of tier ellipses (bottom wide -> tip narrow).
+			for (var i = 0; i < 5; i = i + 1) {
+				let fi = f32(i);
+				let t = fi / 4.0;
+				let frac = 0.32 + 0.60 * t;
+				let r = (0.96 - 0.74 * t) * (1.0 + 0.07 * sin(seed * 3.3 + fi * 1.5));
+				let ang = seed * 1.1 + fi * 1.6;
+				let off = vec2<f32>(cos(ang), sin(ang)) * (0.035 + 0.035 * t);
+				d = min(d, sd_lobe(lp, off + sweepN * frac, r, axis, stretch * 0.80));
+			}
+			d = min(d, sd_segment(lp, vec2<f32>(0.0), sweepN * 0.45) - 0.055);
+		} else if (shape < 4.5) {
+			// Bush: three crown lobes matching the three-spray shrub mesh.
+			let phase = seed * 2.1 + 0.3;
+			for (var i = 0; i < 3; i = i + 1) {
+				let fi = f32(i);
+				let a = phase + fi * 2.094395;
+				let off = vec2<f32>(cos(a), sin(a)) * (0.30 + 0.04 * sin(seed * 2.7 + fi * 1.3));
+				let r = 0.58 + 0.05 * sin(seed * 4.3 + fi * 2.1);
+				let frac = 0.48 + 0.14 * fract(seed * 0.29 + fi * 0.37 + 0.2);
+				d = min(d, sd_lobe(lp, off + sweepN * frac, r, axis, stretch * 0.70));
+			}
+			d = min(d, sd_lobe(lp, vec2<f32>(0.0), 0.50, axis, stretch * 0.55));
+		} else {
+			// Rock: irregular faceted polygon footprint swept by its low height.
+			let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
+			let q = rel - in.sweep.xy * s;
+			let ql = vec2<f32>(dot(q, ux) / foot.x, dot(q, vx) / foot.y);
+			d = rock_dist(ql, seed);
+		}
+	} else {
+		let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
+		let q = rel - in.sweep.xy * s;
+		d = length(vec2<f32>(dot(q, ux), dot(q, vx))) - foot.x;
+	}
+	var fall = 1.0 - smoothstep(-0.10, 0.22, d);
+	if (shape > 1.5 && shape < 5.5) {
+		fall = 1.0 - smoothstep(-0.07, 0.18, d);
+	}
+	if fall <= 0.001 {
 		discard;
 	}
 	let noise = value_noise2(p * 1.7 + vec2<f32>(3.1, 7.4));
@@ -681,7 +808,7 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	// controlled without going invisible.
 	let fade = smoothstep(0.10, 0.26, scene.sun_dir.w);
 	let amt = in.world.z * fall * (0.86 + 0.24 * noise) * fade;
-	let alpha = clamp(amt, 0.0, 0.46) * scene.extra.a;
+	let alpha = clamp(amt * 1.30, 0.0, 0.52) * scene.extra.a;
 	return vec4<f32>(scene.extra.rgb, alpha);
 }
 `
@@ -689,15 +816,16 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 // contactWGSL draws the static ground-contact layer: one small, terrain-
 // conforming darkening patch per caster foot (tree roots, wall bases, rocks,
 // shrubs, fence posts). Vertices are baked in world space on the exact terrain
-// surface the terrain mesh renders, so a patch neither floats on a slope nor
-// cuts into a hill; submerged vertices fade to zero strength at the waterline.
-// The fragment only does the soft radial falloff and grain — no sun direction
-// is involved here. Vertex packing: position = world position on the terrain,
-// normal.y = per-caster strength, uv = patch-local radial coordinate.
-const contactWGSL = commonWGSL + `
+// surface the terrain mesh renders, and the fragment overrides depth with the
+// exact surface height so a patch neither floats on a slope nor gets clipped
+// by a terrain triangle edge; submerged vertices fade to zero strength at the
+// waterline. Vertex packing: position = world position on the terrain,
+// normal.x = normalized corner radius (1 = disc, smaller = rounded rectangle),
+// normal.y = per-caster strength, uv = patch-local coordinate.
+const contactWGSL = commonWGSL + heightSamplingWGSL + `
 struct ContactIn {
 	@location(0) pos: vec3<f32>,
-	@location(1) strength: vec3<f32>,
+	@location(1) attr: vec3<f32>,
 	@location(2) local: vec2<f32>,
 }
 
@@ -705,7 +833,8 @@ struct ContactOut {
 	@builtin(position) clip: vec4<f32>,
 	@location(0) local: vec2<f32>,
 	@location(1) strength: f32,
-	@location(2) world_xz: vec2<f32>,
+	@location(2) corner: f32,
+	@location(3) world_xz: vec2<f32>,
 }
 
 @vertex
@@ -713,21 +842,51 @@ fn vs_main(in: ContactIn) -> ContactOut {
 	var out: ContactOut;
 	out.clip = camera.view_proj * vec4<f32>(in.pos, 1.0);
 	out.local = in.local;
-	out.strength = in.strength.y;
+	out.strength = in.attr.y;
+	out.corner = clamp(in.attr.x, 0.0, 1.0);
 	out.world_xz = in.pos.xz;
 	return out;
 }
 
 @fragment
 fn fs_main(in: ContactOut) -> @location(0) vec4<f32> {
-	let q = length(in.local);
-	let fall = 1.0 - smoothstep(0.30, 1.0, q);
+	// Signed distance to a rounded box that fills [-1,1]^2; corner=1 gives
+	// the disc used for trees, shrubs, rocks and posts, smaller corners give
+	// the oriented rounded wall foot of a cottage.
+	let a = abs(in.local);
+	let q = a - vec2<f32>(1.0 - in.corner);
+	let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - in.corner;
+	let fall = 1.0 - smoothstep(-0.70, 0.0, d);
 	if fall <= 0.0 || in.strength <= 0.0 {
 		discard;
 	}
 	let noise = value_noise2(in.world_xz * 2.6 + vec2<f32>(5.2, 1.7));
 	let alpha = clamp(in.strength * fall * (0.82 + 0.34 * noise) * 1.30, 0.0, 0.52) * scene.extra.a;
 	return vec4<f32>(scene.extra.rgb, alpha);
+}
+`
+
+// shadowApplyWGSL applies the accumulated shadow/contact coverage stored in
+// the scene alpha channel once, before props are drawn. Coverage was written
+// with MAX blending so overlapping casters never darken each other; here the
+// destination alpha is consumed as the blend factor and reset to opaque.
+const shadowApplyWGSL = commonWGSL + `
+struct ApplyOut {
+	@builtin(position) clip: vec4<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> ApplyOut {
+	var out: ApplyOut;
+	let x = select(-1.0, 3.0, vid == 1u);
+	let y = select(-1.0, 3.0, vid == 2u);
+	out.clip = vec4<f32>(x, y, 0.0, 1.0);
+	return out;
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+	return vec4<f32>(scene.extra.rgb, 1.0);
 }
 `
 

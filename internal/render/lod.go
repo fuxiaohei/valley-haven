@@ -58,10 +58,18 @@ func (b *propInstanceBatch) add(pos geom.Vec3, rotY, scale float32, color [3]flo
 }
 
 func (b *propInstanceBatch) addScaled(pos geom.Vec3, rotY float32, scale math3d.Vec3, color [3]float32, material math3d.Vec4) {
+	b.addScaledColor(pos, rotY, scale, mesh.LinearInstanceColor(color), material)
+}
+
+func (b *propInstanceBatch) addColor(pos geom.Vec3, rotY, scale float32, color core.Color, material math3d.Vec4) {
+	b.addScaledColor(pos, rotY, math3d.Vec3{X: scale, Y: scale, Z: scale}, color, material)
+}
+
+func (b *propInstanceBatch) addScaledColor(pos geom.Vec3, rotY float32, scale math3d.Vec3, color core.Color, material math3d.Vec4) {
 	q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
 	b.transforms = append(b.transforms, math3d.TRS(
 		math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, scale))
-	b.colors = append(b.colors, mesh.LinearInstanceColor(color))
+	b.colors = append(b.colors, color)
 	b.materials = append(b.materials, material)
 }
 
@@ -276,13 +284,13 @@ func fillNaturalLODLists(m *mapgen.Map, l propLayouts, lod naturalLODState, list
 			if near(lod.tufts, i) {
 				slot = l.lodGrass
 			}
-			lists[slot].add(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
+			lists[slot].addColor(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
 		case 1:
 			slot := l.flower
 			if near(lod.tufts, i) {
 				slot = l.lodFlower
 			}
-			lists[slot].add(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
+			lists[slot].addColor(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
 		}
 	}
 }

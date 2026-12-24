@@ -100,11 +100,12 @@ type Renderer struct {
 	heightSampler  *render3d.GPUSampler
 	heightLayout   *gpu.BindGroupLayout
 
-	terrainPipe *gpu.Pipeline
-	waterPipe   *gpu.Pipeline
-	shadowPipe  *gpu.Pipeline
-	contactPipe *gpu.Pipeline
-	propsPipe   *gpu.Pipeline
+	terrainPipe     *gpu.Pipeline
+	waterPipe       *gpu.Pipeline
+	shadowPipe      *gpu.Pipeline
+	contactPipe     *gpu.Pipeline
+	shadowApplyPipe *gpu.Pipeline
+	propsPipe       *gpu.Pipeline
 
 	// shadeOffBG is the 1x1 zero-coverage fallback bound for the terrain's
 	// canopy-shade group when the shade layer is toggled off: no shade means
@@ -206,6 +207,10 @@ func (r *Renderer) closeAll() {
 		_ = r.contactPipe.Close()
 		r.contactPipe = nil
 	}
+	if r.shadowApplyPipe != nil {
+		_ = r.shadowApplyPipe.Close()
+		r.shadowApplyPipe = nil
+	}
 	if r.shadeOffTex != nil {
 		_ = r.shadeOffTex.Close()
 		r.shadeOffTex = nil
@@ -247,6 +252,10 @@ func (r *Renderer) closeAll() {
 		_ = r.sampler.Close()
 		r.sampler = nil
 	}
+	if r.heightSampler != nil {
+		_ = r.heightSampler.Close()
+		r.heightSampler = nil
+	}
 	if r.camBuf != nil {
 		_ = r.camBuf.Close()
 		r.camBuf = nil
@@ -261,7 +270,9 @@ func (r *Renderer) closeAll() {
 	}
 	r.sceneGroup = nil
 	r.prevSceneGroup = nil
+	r.shadeOffBG = nil
 	r.sceneLayout = nil
+	r.heightLayout = nil
 	r.compositeLB = nil
 	r.texLayout = nil
 	r.uploadedRev = 0
@@ -500,7 +511,14 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return fmt.Errorf("shadow patch ib: %w", err)
 	}
 	r.shadowIndices = patchX * patchZ * 6
-	shadowTargets := []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}}
+	// Shadow/contact coverage accumulates in the target alpha channel with
+	// MAX blending; the overlay applies it once so overlapping casters never
+	// stack darker patches.
+	shadowBlend := &gpu.BlendState{
+		Color: gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendOne, Operation: gpu.BlendAdd},
+		Alpha: gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendOne, Operation: gpu.BlendMax},
+	}
+	shadowTargets := []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: shadowBlend, WriteMask: gpu.ColorWriteAlpha}}
 	shadowDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
 	r.shadowPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
 		Label:    "valley.shadows",
@@ -538,7 +556,7 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Label:         "valley.contact",
 		Vertex:        gpu.ShaderStage{Module: contactMod, EntryPoint: "vs_main"},
 		Fragment:      gpu.ShaderStage{Module: contactMod, EntryPoint: "fs_main"},
-		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.heightLayout},
 		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil:  shadowDepth,
@@ -548,6 +566,34 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	})
 	if err != nil {
 		return fmt.Errorf("contact pipeline: %w", err)
+	}
+
+	// Apply the accumulated MAX shadow/contact coverage once with the shadow
+	// tint, consuming destination alpha as the blend factor and resetting the
+	// target alpha to opaque before props draw. Applies to the terrain/water
+	// color already in the scene target; a zero mask leaves pixels untouched.
+	applyMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.shadow_apply", Source: render3d.CameraWGSL + shadowApplyWGSL})
+	if err != nil {
+		return fmt.Errorf("shadow apply shader: %w", err)
+	}
+	applyBlend := &gpu.BlendState{
+		Color: gpu.BlendComponent{SrcFactor: gpu.BlendDstAlpha, DstFactor: gpu.BlendOneMinusDstAlpha, Operation: gpu.BlendAdd},
+		Alpha: gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendZero, Operation: gpu.BlendAdd},
+	}
+	applyDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareAlways}
+	r.shadowApplyPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:        "valley.shadow_apply",
+		Vertex:       gpu.ShaderStage{Module: applyMod, EntryPoint: "vs_main"},
+		Fragment:     gpu.ShaderStage{Module: applyMod, EntryPoint: "fs_main"},
+		Layouts:      []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil: applyDepth,
+		Targets:      []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: applyBlend}},
+		SampleCount:  r.samples,
+		Retained:     true,
+	})
+	if err != nil {
+		return fmt.Errorf("shadow apply pipeline: %w", err)
 	}
 
 	// Crossfade composite: mixes the previous and current map color targets.

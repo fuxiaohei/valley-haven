@@ -3,7 +3,9 @@ package render
 import (
 	"math"
 
+	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/mesh"
 )
 
 // shadeRes is the resolution of the low-frequency canopy shade map. One texel
@@ -88,8 +90,10 @@ func shadeAt(g []float32, x, z float32) float32 {
 	if len(g) != shadeRes*shadeRes {
 		return 0
 	}
-	fx := (x + mapgen.WorldHalf) / mapgen.WorldSize * shadeRes
-	fz := (z + mapgen.WorldHalf) / mapgen.WorldSize * shadeRes
+	// Match GPU bilinear sampling: texture coordinate 0 is the outer edge of
+	// texel 0, so the first texel centre sits at 0.5/res, not 0.
+	fx := (x+mapgen.WorldHalf)/mapgen.WorldSize*shadeRes - 0.5
+	fz := (z+mapgen.WorldHalf)/mapgen.WorldSize*shadeRes - 0.5
 	if fx < 0 {
 		fx = 0
 	}
@@ -118,10 +122,17 @@ func shadeAt(g []float32, x, z float32) float32 {
 
 // shadeTuftColor darkens a ground-cover instance colour by the canopy shade at
 // its position, matching what the terrain shader does to the ground under it
-// so clumps never pop against a darkened forest floor.
-func shadeTuftColor(c [3]float32, coverage float32) [3]float32 {
+// so clumps never pop against a darkened forest floor. The multiply happens
+// in linear light (the unit the terrain shader and the instance attribute
+// both use), after converting the sRGB palette colour, so 26% shade is the
+// same 26% on grass and on the ground rather than a double-darkened instance.
+func shadeTuftColor(c [3]float32, coverage float32) core.Color {
+	lin := mesh.SRGBLinear(c)
 	k := 1 - shadeDarken*coverage
-	return [3]float32{c[0] * k, c[1] * k, c[2] * k}
+	r := uint32(clampF3201(lin.X*k)*255 + 0.5)
+	g := uint32(clampF3201(lin.Y*k)*255 + 0.5)
+	b := uint32(clampF3201(lin.Z*k)*255 + 0.5)
+	return core.Color(r<<24 | g<<16 | b<<8 | 0xff)
 }
 
 // shadeTexturePixels packs the coverage grid into RGBA8 texels for upload.

@@ -130,3 +130,68 @@ func TestShadeMapClearsAfterPlacement(t *testing.T) {
 		t.Fatal("placement cleared no tree whose canopy it owned outright")
 	}
 }
+
+// TestShadeTuftColorShadesLinearLight guards the L2 rule that grass instances
+// darken by the same 26% cap as the terrain shader (linear light), not by an
+// extra sRGB-encoded multiply.
+func TestShadeTuftColorShadesLinearLight(t *testing.T) {
+	c := [3]float32{0.86, 0.72, 0.38}
+	full := shadeTuftColor(c, 0)
+	shaded := shadeTuftColor(c, 1)
+	channel := func(col uint32, shift uint) float64 { return float64((col>>shift)&0xff) / 255 }
+	// core.Color packs sRGB8 order but the instance byte attribute carries
+	// linear light bytes: R in bits 24..31, G 16..23, B 8..15.
+	for _, shift := range []uint{24, 16, 8} {
+		b := channel(uint32(full), shift)
+		s := channel(uint32(shaded), shift)
+		if b <= 0 {
+			t.Fatal("unshaded channel is zero")
+		}
+		want := 1 - shadeDarken
+		if got := s / b; got < want-0.03 || got > want+0.03 {
+			t.Fatalf("shade channel %d ratio = %.3f, want %.3f (linear 26%% darken)", shift, got, want)
+		}
+	}
+}
+
+// TestShadeMapClearsAfterRoadPlacement checks the road path from the plan's
+// incremental regression list: placing a road clears natural props inside its
+// cells, and the rebuilt shade map drops the cleared crowns without adding
+// shade anywhere.
+func TestShadeMapClearsAfterRoadPlacement(t *testing.T) {
+	p := mapgen.DefaultParams()
+	p.Seed = 427
+	p.Season = mapgen.SeasonSpring
+	m := mapgen.Generate(p)
+	before := buildShadeMap(m)
+	for i := range m.Trees {
+		tr := m.Trees[i]
+		cell := build.BuildingCellAt(tr.Pos.X, tr.Pos.Z)
+		site, ok := build.NewStructureSite(build.StructureRoad, []build.GridCell{cell})
+		if !ok || !m.CanPlaceStructure(site) {
+			continue
+		}
+		b := shadeAt(before, tr.Pos.X, tr.Pos.Z)
+		if b <= 0.4 {
+			continue // interior of a dense stand: neighbours still shade it
+		}
+		treeCount := len(m.Trees)
+		if _, _, ok := m.PlaceStructure(site); !ok {
+			continue
+		}
+		if len(m.Trees) >= treeCount {
+			continue // tree sat on a cell edge and was not inside the road
+		}
+		after := buildShadeMap(m)
+		if a := shadeAt(after, tr.Pos.X, tr.Pos.Z); a >= b-0.05 {
+			t.Fatalf("road cleared tree at (%.1f,%.1f) left stale canopy: %v -> %v", tr.Pos.X, tr.Pos.Z, b, a)
+		}
+		for j := range after {
+			if after[j] > before[j] {
+				t.Fatalf("road placement added shade at cell %d: %v -> %v", j, before[j], after[j])
+			}
+		}
+		return
+	}
+	t.Fatal("fixture road placement did not clear a tree whose canopy it owned outright")
+}
