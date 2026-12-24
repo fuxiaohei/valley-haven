@@ -375,9 +375,6 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		rocks:  make([]bool, len(m.Rocks)),
 		tufts:  make([]bool, len(m.Tufts)),
 	}
-	if err := r.uploadContactShadows(dev, m, res); err != nil {
-		setErr(err)
-	}
 	if err := r.uploadShadeMap(dev, m, res, shade); err != nil {
 		setErr(err)
 	}
@@ -567,9 +564,6 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 		}
 	}
 	res.farmKey = m.StructureKey(build.StructureFarm)
-	if err := r.uploadContactShadows(dev, m, res); err != nil {
-		setErr(err)
-	}
 	return firstErr
 }
 
@@ -622,9 +616,6 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 	res.buildingLOD = make([]bool, len(m.Structures))
 	res.buildingLODReady = true
 	res.buildingKey = m.StructureKey(build.StructureCottage)
-	if err := r.uploadContactShadows(dev, m, res); err != nil {
-		setErr(err)
-	}
 	return firstErr
 }
 
@@ -794,6 +785,15 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 		}
 		farms = true
 	}
+	// The contact mesh spans natural props, buildings and farm posts. Rebuild
+	// it once after the per-layer updates instead of once per updated layer.
+	if rebuilt || buildings || farms {
+		if err := r.uploadContactShadows(dev, m, &r.current); err != nil {
+			r.lastErr = err
+			log.Printf("map contact update failed: rev=%d %v", rev, err)
+			return false
+		}
+	}
 	r.current.params = m.Params
 	r.current.season = m.Params.Season
 	r.current.waterY = m.WaterY
@@ -867,6 +867,9 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if err := r.uploadFarmResources(dev, m, res); err != nil {
 		setErr(err)
 	}
+	// One contact mesh rebuild for the finished map (natural props, cottages,
+	// farms and fence posts all feed it).
+	setErr(r.uploadContactShadows(dev, m, res))
 
 	r.uploadedRev = rev
 	r.uploadCount++

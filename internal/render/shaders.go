@@ -802,11 +802,13 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 		discard;
 	}
 	let noise = value_noise2(p * 1.7 + vec2<f32>(3.1, 7.4));
-	// Fade with the active direct light: full strength through the day, weak
-	// moon shadow at night. The extra.a shadow tint already eases dawn/dusk,
-	// and the vertex shader clamps the throw, so long low-sun shadows stay
-	// controlled without going invisible.
-	let fade = smoothstep(0.10, 0.26, scene.sun_dir.w);
+	// Fade with the active light: full strength through the day, weak moon
+	// shadow at night. Near the horizon the sweep is clamped (vertex shader)
+	// and the opacity eases with the sun's elevation, so dawn/dusk keep a
+	// readable direction without laying dark slabs across the whole yard.
+	let lowFade = smoothstep(0.06, 0.34, scene.sun_dir.y);
+	let lightFade = smoothstep(0.10, 0.26, scene.sun_dir.w);
+	let fade = lightFade * mix(0.30, 1.0, lowFade);
 	let amt = in.world.z * fall * (0.86 + 0.24 * noise) * fade;
 	let alpha = clamp(amt * 1.30, 0.0, 0.52) * scene.extra.a;
 	return vec4<f32>(scene.extra.rgb, alpha);
@@ -816,10 +818,9 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 // contactWGSL draws the static ground-contact layer: one small, terrain-
 // conforming darkening patch per caster foot (tree roots, wall bases, rocks,
 // shrubs, fence posts). Vertices are baked in world space on the exact terrain
-// surface the terrain mesh renders, and the fragment overrides depth with the
-// exact surface height so a patch neither floats on a slope nor gets clipped
-// by a terrain triangle edge; submerged vertices fade to zero strength at the
-// waterline. Vertex packing: position = world position on the terrain,
+// surface the terrain mesh renders (the same triangulated heights), lifted a
+// few centimetres so it follows slopes instead of floating or clipping, and
+// submerged vertices fade to zero strength at the waterline. Vertex packing: position = world position on the terrain,
 // normal.x = normalized corner radius (1 = disc, smaller = rounded rectangle),
 // normal.y = per-caster strength, uv = patch-local coordinate.
 const contactWGSL = commonWGSL + heightSamplingWGSL + `

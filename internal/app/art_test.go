@@ -1105,17 +1105,18 @@ func TestArtMotionRenders(t *testing.T) {
 	log.Printf("motion readback: %d rejected reads while settling %d frames", motionRejects, frame)
 }
 
-// TestShadowMotionRenders captures the 0.1.6 shadow stability evidence, one
-// continuous session per group (plan 运动与稳定性):
+// TestShadowMotionRenders captures the 0.1.6 shadow stability evidence in one
+// continuous session (plan 运动与稳定性). The build group runs first so the
+// later orbit actually circles the placed main cottage:
 //
-//  1. orbit: art-yard's main cottage at distance 56, yaw swept -25°..+25°
-//     around the scene yaw in 13 frames. Shadows must stay pinned to the
-//     world, never drift with the camera, smear or flicker.
-//  2. clock: art-forest's fixed camera, 08:00..18:00 in 30-minute steps (21
-//     frames). Shadow direction and length move smoothly with the clock.
-//  3. clear/build: art-yard before and after placing the big cottage over its
+//  1. clear/build: art-yard before and after placing the big cottage over its
 //     trees. A cleared tree loses its shadow, the hut gains one, and no stale
 //     shadow survives the incremental repaint.
+//  2. orbit: art-yard's main cottage at distance 56, yaw swept -25°..+25°
+//     around the scene yaw in 13 frames. Shadows must stay pinned to the
+//     world, never drift with the camera, smear or flicker.
+//  3. clock: art-forest's fixed camera, 08:00..18:00 in 30-minute steps (21
+//     frames). Shadow direction and length move smoothly with the clock.
 //
 // Set VALLEYHAVEN_MOTION_DIR=<dir> to write frames; the clock is paused and
 // the animation phase locked on every frame, and each frame logs the real
@@ -1165,34 +1166,20 @@ func TestShadowMotionRenders(t *testing.T) {
 		save(filepath.Join(dir, group, label+".png"), img)
 		sunAz, sunEl := artSunAzEl(a.timeOfDay)
 		layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
-		log.Printf("SHADOW group=%s frame=%s time=%.4f sun=(az=%.1f,el=%.1f) layers=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f)",
-			group, label, a.timeOfDay, sunAz, sunEl, layers, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch)
+		degrade := a.render.DegradeReason()
+		if degrade == "" {
+			degrade = "none"
+		}
+		log.Printf("SHADOW group=%s frame=%s time=%.4f sun=(az=%.1f,el=%.1f) layers=%s degrade=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f)",
+			group, label, a.timeOfDay, sunAz, sunEl, layers, degrade, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch)
 	}
 
-	// 1) Orbit the main cottage: the shadow must not follow the camera.
 	yard := artScenes["yard"]
-	a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
-	a.cam.Dist, a.cam.Pitch = 56, yard.pitch
 	baseYaw := yard.yaw
-	for i := 0; i < 13; i++ {
-		a.cam.Yaw = baseYaw - 25*math.Pi/180 + float32(i)*50*math.Pi/180/12
-		a.cam.Clamp()
-		capture("orbit", fmt.Sprintf("orbit-%02d", i))
-	}
 
-	// 2) Push the clock under a fixed camera: shadows turn and stretch with
-	// the sun, smoothly, without edge crawl.
-	forest := artScenes["forest"]
-	a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = forest.dist, forest.yaw, forest.pitch
-	for i := 0; i < 21; i++ {
-		a.timeOfDay = float32(8*60+i*30) / 1440
-		a.cam.Clamp()
-		capture("clock", fmt.Sprintf("clock-%02d-%02d%02d", i, 8+i/2, (i%2)*30))
-	}
-
-	// 3) Clear trees and build over them: shadows leave with their casters and
-	// appear with new ones, no residue from the incremental repaint.
+	// 1) Clear trees and build over them: shadows leave with their casters and
+	// appear with new ones, no residue from the incremental repaint. This also
+	// gives the orbit group below a real main cottage to circle.
 	a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
 	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 56, baseYaw, yard.pitch
 	a.timeOfDay = artTime
@@ -1223,5 +1210,25 @@ func TestShadowMotionRenders(t *testing.T) {
 		t.Fatal(villErr)
 	}
 	capture("clear", "03-village")
+
+	// 2) Orbit the placed main cottage: the shadow must not follow the camera.
+	a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
+	a.cam.Dist, a.cam.Pitch = 56, yard.pitch
+	for i := 0; i < 13; i++ {
+		a.cam.Yaw = baseYaw - 25*math.Pi/180 + float32(i)*50*math.Pi/180/12
+		a.cam.Clamp()
+		capture("orbit", fmt.Sprintf("orbit-%02d", i))
+	}
+
+	// 3) Push the clock under a fixed camera: shadows turn and stretch with
+	// the sun, smoothly, without edge crawl.
+	forest := artScenes["forest"]
+	a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
+	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = forest.dist, forest.yaw, forest.pitch
+	for i := 0; i < 21; i++ {
+		a.timeOfDay = float32(8*60+i*30) / 1440
+		a.cam.Clamp()
+		capture("clock", fmt.Sprintf("clock-%02d-%02d%02d", i, 8+i/2, (i%2)*30))
+	}
 	log.Printf("shadow motion: %d rejected reads across %d frames", rejects, frames)
 }
