@@ -170,41 +170,16 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 		let glint = smoothstep(0.90, 0.99, value_noise2(snowUV + vec2<f32>(2.7, 8.2))) * (1.0 - smoothstep(0.42, 1.65, length(fwidth(snowUV))));
 		base += vec3<f32>(0.035, 0.042, 0.05) * glint;
 	}
-	// The albedo alpha marks unpainted grass only. One organic field of
-	// world-space blade strokes adds close-up relief without the regular
-	// cross-hatch of two fixed-direction stripe layers. The stroke grid is
-	// stretched along a slowly wandering local angle, and derivatives fade it
-	// before it can shimmer or turn into specimen noise in the distance.
+	// The albedo alpha marks unpainted grass only. r02's GPU grass strokes
+	// rotated absolute world coordinates by a spatially wandering angle
+	// (ang = 0.38 + warp*1.35), which produced fingerprint/swirl patterns in
+	// the meadow. 0.1.5-A removes that directional layer completely; the warm
+	// albedo layer already paints subtle fixed blade grain, and only the
+	// low-frequency clump colour drift stays here so big lawns are not flat.
 	if (texel.a > 0.01) {
 		let grassMask = clamp(texel.a, 0.0, 1.0);
-		let warp = value_noise2(wp * 0.38 + vec2<f32>(3.1, 7.4)) - 0.5;
-		let ang = 0.38 + warp * 1.35;
-		let dir = vec2<f32>(cos(ang), sin(ang));
-		let across = dot(wp, vec2<f32>(-dir.y, dir.x));
-		let along = dot(wp, dir);
-		let bladeUV = vec2<f32>(across * 17.0 + warp * 3.4, along * 2.25 + warp * 1.6);
-		let bladeFade = 1.0 - smoothstep(0.72, 1.95, length(fwidth(bladeUV)));
-		let bladeNoise = value_noise2(bladeUV + vec2<f32>(2.1, 7.3));
-		let bladeStroke = smoothstep(0.50, 0.69, bladeNoise) - smoothstep(0.47, 0.67, 1.0 - bladeNoise);
-		// A sparse second orientation only breaks up selected tufts. It is
-		// masked by a low-frequency clump field so it never forms plaid.
-		let tuftMask = smoothstep(0.56, 0.80, value_noise2(wp * 0.46 + vec2<f32>(6.1, 1.7)));
-		let ang2 = ang + 1.25 + warp * 0.8;
-		let dir2 = vec2<f32>(cos(ang2), sin(ang2));
-		let across2 = dot(wp, vec2<f32>(-dir2.y, dir2.x));
-		let along2 = dot(wp, dir2);
-		let tuftUV = vec2<f32>(across2 * 13.5 + warp * 2.2, along2 * 1.9 + warp * 1.1);
-		let tuftFade = 1.0 - smoothstep(0.70, 1.85, length(fwidth(tuftUV)));
-		let tuftNoise = value_noise2(tuftUV + vec2<f32>(8.4, 3.6));
-		let tuftStroke = smoothstep(0.52, 0.72, tuftNoise) - smoothstep(0.50, 0.70, 1.0 - tuftNoise);
-		let bladeTone = bladeStroke * bladeFade * 0.72 + tuftStroke * tuftFade * 0.28 * tuftMask;
-		base *= 1.0 + grassMask * 0.086 * bladeTone;
-		// Low-frequency clump colour drift keeps big lawns from looking flat
-		// without adding salt-and-pepper noise.
 		let clump = value_noise2(wp * 0.62 + vec2<f32>(1.9, 4.7)) - 0.5;
 		base *= vec3<f32>(1.0 + grassMask * clump * 0.066, 1.0 + grassMask * clump * 0.042, 1.0 - grassMask * clump * 0.030);
-		let warmBlade = grassMask * bladeTone * 0.018;
-		base *= vec3<f32>(1.0 + warmBlade, 1.0 + warmBlade * 0.35, 1.0 - warmBlade * 0.7);
 	}
 	// World-height strata continue across steep slopes without stretching
 	// the top-down terrain texture into vertical streaks.
@@ -552,7 +527,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let hemi = mix(vec3<f32>(0.66, 0.72, 0.86), vec3<f32>(1.0, 1.0, 0.98), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
 		let leafLight = amb * hemi + key * ndl;
 		let sunAmt = smoothstep(-0.55,0.91,dot(n,leafSunDir));
-		let detail = 0.86 + patch*0.14 + dabs*0.15;
+		let detail = 0.88 + patch*0.12 + dabs*0.07;
 		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 		let rim = pow(1.0-clamp(dot(n,eye),0.0,1.0),3.0);
 		let rimGlow = 0.35 + 0.65 * clamp(key.g * 1.3, 0.0, 1.0);
@@ -574,7 +549,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 				leafBase = mix(leafBase, vec3<f32>(0.62, 0.72, 0.80), rime);
 			}
 		}
-		lit = leafBase * (leafLight * detail + vec3<f32>(0.24,0.16,0.06) * rim * sunAmt * rimGlow);
+		lit = leafBase * (leafLight * detail + vec3<f32>(0.17,0.115,0.045) * rim * sunAmt * rimGlow);
 	} else if (in.stone > 0.5 && season > 5.5) {
 		// Snow caps on boulders; trunks keep their bark color.
 		let snowNoise = value_noise2(in.local.xz * 3.1 + vec2<f32>(in.local.y * 2.3, 1.7));

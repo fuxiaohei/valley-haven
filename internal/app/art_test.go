@@ -50,6 +50,13 @@ var artScenes = map[string]artScene{
 	"bank":    {name: "art-bank", targetX: -4, targetZ: -14, dist: 78, yaw: -0.62, pitch: 1.12},
 }
 
+// artPresetScenes are fixed cameras for real terrain preset spot checks
+// (seed 512). They are separate from the five 0.1.4 art-* entries.
+var artPresetScenes = map[string]artScene{
+	"forest": {name: "preset-forest", targetX: -48, targetZ: 22, dist: 44, yaw: -0.62, pitch: 0.86},
+	"open":   {name: "preset-open", targetX: -4, targetZ: 8, dist: 64, yaw: -0.62, pitch: 0.92},
+}
+
 // Fixed ordered structure sites for the 0.1.4 village scenes. They are the
 // exact cells found on seed 427 spring during framing; the fixture never
 // searches for alternatives. A changed map that invalidates a site fails the
@@ -268,6 +275,39 @@ func resolveArtRequest(getenv func(string) string) (artScene, string, error) {
 	return scene, shotPath, nil
 }
 
+// artPlaceVillage applies the fixed ordered village sites through the real
+// incremental overlay path (never regenerating terrain) and verifies counts.
+func artPlaceVillage(t *testing.T, app *nsgotest.App, a *valleyApp) []build.Structure {
+	t.Helper()
+	var placed []build.Structure
+	var placeErr error
+	app.Post(func() {
+		for i, spec := range artVillageSpecs() {
+			site, ok := build.NewStructureSite(spec.kind, spec.cells)
+			if !ok {
+				placeErr = fmt.Errorf("art site %d invalid for kind %v", i, spec.kind)
+				return
+			}
+			if !a.placeStructureSite(site) {
+				placeErr = fmt.Errorf("art site %d rejected for kind %v (target=%+v)", i, spec.kind, site)
+				return
+			}
+			placed = append(placed, a.mapData.Structures[len(a.mapData.Structures)-1])
+		}
+	})
+	app.Advance(16 * time.Millisecond)
+	if placeErr != nil {
+		t.Fatal(placeErr)
+	}
+	cottages := structuresOf(a.mapData, build.StructureCottage)
+	farms := structuresOf(a.mapData, build.StructureFarm)
+	roads := structuresOf(a.mapData, build.StructureRoad)
+	if len(cottages) < 3 || len(farms) != 1 || len(roads) != 1 {
+		t.Fatalf("art village fixture incomplete: cottages=%d farms=%d roads=%d", len(cottages), len(farms), len(roads))
+	}
+	return placed
+}
+
 func TestArtRenders(t *testing.T) {
 	scene, shotPath, err := resolveArtRequest(os.Getenv)
 	if errors.Is(err, errArtNotRequested) {
@@ -292,31 +332,7 @@ func TestArtRenders(t *testing.T) {
 
 	var placed []build.Structure
 	if scene.withVillage {
-		var placeErr error
-		app.Post(func() {
-			for i, spec := range artVillageSpecs() {
-				site, ok := build.NewStructureSite(spec.kind, spec.cells)
-				if !ok {
-					placeErr = fmt.Errorf("art site %d invalid for kind %v", i, spec.kind)
-					return
-				}
-				if !a.placeStructureSite(site) {
-					placeErr = fmt.Errorf("art site %d rejected for kind %v (target=%+v)", i, spec.kind, site)
-					return
-				}
-				placed = append(placed, a.mapData.Structures[len(a.mapData.Structures)-1])
-			}
-		})
-		app.Advance(16 * time.Millisecond)
-		if placeErr != nil {
-			t.Fatal(placeErr)
-		}
-		cottages := structuresOf(a.mapData, build.StructureCottage)
-		farms := structuresOf(a.mapData, build.StructureFarm)
-		roads := structuresOf(a.mapData, build.StructureRoad)
-		if len(cottages) < 3 || len(farms) != 1 || len(roads) != 1 {
-			t.Fatalf("art village fixture incomplete: cottages=%d farms=%d roads=%d", len(cottages), len(farms), len(roads))
-		}
+		placed = artPlaceVillage(t, app, a)
 	}
 
 	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
@@ -562,8 +578,8 @@ func TestArtEnvLockClearsHostOverrides(t *testing.T) {
 }
 
 // TestArtPresetRenders captures a real in-game terrain preset (not just a
-// camera name) for the second-seed spot check. VALLEYHAVEN_ART_PRESET=forest
-// uses terrainPresets[3] levels at seed 512 and records its actual parameters.
+// camera name) for the second-seed spot check. VALLEYHAVEN_ART_PRESET=forest|open
+// uses terrainPresets levels at seed 512 and records its actual parameters.
 func TestArtPresetRenders(t *testing.T) {
 	preset := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART_PRESET"))
 	if preset == "" {
@@ -582,6 +598,10 @@ func TestArtPresetRenders(t *testing.T) {
 	shotPath := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SHOT"))
 	if shotPath == "" || filepath.Base(shotPath) != "preset-"+preset+".png" {
 		t.Fatalf("preset shot output must be preset-%s.png, got %q", preset, filepath.Base(shotPath))
+	}
+	scene, ok := artPresetScenes[preset]
+	if !ok {
+		t.Fatalf("no fixed camera for preset %q", preset)
 	}
 	artLockEnv(t, shotPath)
 	const presetSeed = 512
@@ -624,7 +644,6 @@ func TestArtPresetRenders(t *testing.T) {
 		math.Abs(float64(got.ForestDensity-want.ForestDensity)) > 1e-4 {
 		t.Fatalf("preset params mismatch: got %+v want %+v", got, want)
 	}
-	scene := artScenes["forest"]
 	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
 	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
 	a.cam.Clamp()
@@ -687,5 +706,160 @@ func TestArtTerrainLockRejectsOverrides(t *testing.T) {
 				t.Fatalf("art terrain lock accepted altered %s: %+v", tc.name, p)
 			}
 		})
+	}
+}
+
+// TestArtMotionRenders captures numbered frames in one continuous session for
+// the 0.1.5-D/r02 LOD evidence: art-forest normal zoom 160 -> 44 -> 160,
+// the fine bidirectional probe around tree #794 at its actual enter/exit
+// thresholds, then a slow pan across the art-village A region at dist 56.
+// Set VALLEYHAVEN_MOTION_DIR=<dir> to write frames; the fixed clock/animation
+// phase and camera route are shared by every frame.
+func TestArtMotionRenders(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("VALLEYHAVEN_MOTION_DIR"))
+	if dir == "" {
+		t.Skip("set VALLEYHAVEN_MOTION_DIR to render the continuous LOD motion frames")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	probeDir := filepath.Join(dir, "probe")
+	if err := os.MkdirAll(probeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artLockEnv(t, dir+"/motion.png")
+	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
+	if a.mapData == nil {
+		t.Fatal("motion scene has no generated map")
+	}
+	artCheckTerrain(t, a)
+	const probeIndex = 794
+	if len(a.mapData.Trees) <= probeIndex {
+		t.Fatalf("motion probe tree %d missing: trees=%d", probeIndex, len(a.mapData.Trees))
+	}
+	probeTree := a.mapData.Trees[probeIndex]
+	forest := artScenes["forest"]
+	a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
+	a.cam.Yaw, a.cam.Pitch = forest.yaw, forest.pitch
+	a.cam.Dist = 160
+	a.cam.Clamp()
+	app.Advance(120 * time.Millisecond)
+
+	// Exact projection mirrored from internal/render/lod.go selectNaturalLOD:
+	// physical frame height, eye-to-instance-centre distance and tree span.
+	// LOD thresholds are 260 px enter / 195 px exit for trees.
+	const (
+		artTreeEnterPx = float32(260)
+		artTreeExitPx  = float32(195)
+		artCamFOV      = float32(0.56)
+	)
+	probeNear := false
+	probeFlips := 0
+	frame := 0
+	savePNG := func(path string, img *image.RGBA) {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			t.Fatalf("encode %s: %v", path, err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capture := func(label string, cropProbe bool) {
+		frame++
+		// Let the camera/LOD change commit for several frames before taking
+		// the readback; a short 32 ms-only step can return the previous frame
+		// while the log already shows the new distance. Then lock animation
+		// phase for the captured frame.
+		app.Advance(120 * time.Millisecond)
+		a.elapsed = artFixedElapsed - 32*time.Millisecond
+		app.Advance(32 * time.Millisecond)
+		img, err := app.GPUReadPixels("id:valley-gpu")
+		if err != nil {
+			t.Fatalf("motion GPUReadPixels frame %d: %v", frame, err)
+		}
+		name := fmt.Sprintf("%03d-%s.png", frame, label)
+		savePNG(filepath.Join(dir, name), img)
+
+		physH := float32(img.Bounds().Dy())
+		cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
+		span := float32(8.5) * probeTree.Scale
+		if probeTree.Kind == mapgen.TreeConifer {
+			span = float32(10.5) * probeTree.Scale
+		}
+		center := math3d.Vec3{X: probeTree.Pos.X, Y: probeTree.Pos.Y + span*0.5, Z: probeTree.Pos.Z}
+		dx, dy, dz := center.X-cam.Pos.X, center.Y-cam.Pos.Y, center.Z-cam.Pos.Z
+		eyeDist := float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
+		if eyeDist < 1 {
+			eyeDist = 1
+		}
+		pxPerMeter := physH / (2 * float32(math.Tan(float64(artCamFOV)*0.5)))
+		probePx := span / eyeDist * pxPerMeter
+		was := probeNear
+		if probeNear {
+			probeNear = probePx >= artTreeExitPx
+		} else {
+			probeNear = probePx >= artTreeEnterPx
+		}
+		flip := "-"
+		if probeNear != was {
+			probeFlips++
+			if probeNear {
+				flip = "ENTER"
+			} else {
+				flip = "EXIT"
+			}
+		}
+		screen, _, visible := cam.WorldToScreen(center, a.viewW, a.viewH)
+		log.Printf("MOTION frame=%03d label=%s dist=%.2f target=(%.2f,%.2f) yaw=%.3f pitch=%.3f view_px=%dx%d", frame, label, a.cam.Dist, a.cam.TargetX, a.cam.TargetZ, a.cam.Yaw, a.cam.Pitch, img.Bounds().Dx(), img.Bounds().Dy())
+		if !strings.HasPrefix(label, "village-pan") {
+			log.Printf("PROBE frame=%03d tree=%d pos=(%.4f,%.4f,%.4f) scale=%.4f span=%.3f eye_dist=%.3f px=%.3f was=%v near=%v flip=%s screen=(%.1f,%.1f) visible=%v", frame, probeIndex, probeTree.Pos.X, probeTree.Pos.Y, probeTree.Pos.Z, probeTree.Scale, span, eyeDist, probePx, was, probeNear, flip, screen.X, screen.Y, visible)
+		}
+		if cropProbe && visible {
+			// Crop around the projected tree at physical pixel scale. The same
+			// frame's full PNG stays next to it for unclipped comparison.
+			sx := int(screen.X / a.viewW * float32(img.Bounds().Dx()))
+			sy := int(screen.Y / a.viewH * float32(img.Bounds().Dy()))
+			const half = 320
+			r := image.Rect(sx-half, sy-half, sx+half, sy+half).Intersect(img.Bounds())
+			if !r.Empty() {
+				sub, ok := img.SubImage(r).(*image.RGBA)
+				if ok {
+					savePNG(filepath.Join(probeDir, fmt.Sprintf("crop-%03d-d%.2f-near%v.png", frame, a.cam.Dist, probeNear)), sub)
+				}
+			}
+		}
+	}
+	log.Printf("TREE_PROBE index=%d pos=(%.4f,%.4f,%.4f) scale=%.4f kind=%v enter_px=%.0f exit_px=%.0f view_physical_h=1800", probeIndex, probeTree.Pos.X, probeTree.Pos.Y, probeTree.Pos.Z, probeTree.Scale, probeTree.Kind, artTreeEnterPx, artTreeExitPx)
+
+	// 1) Normal same-session push-in / pull-out.
+	zoom := []float32{160, 140, 120, 100, 85, 75, 68, 64, 60, 56, 52, 50, 48, 46, 44, 46, 48, 50, 52, 56, 60, 64, 68, 72, 76, 85, 100, 120, 140, 160}
+	for _, d := range zoom {
+		a.cam.Dist = d
+		a.cam.Clamp()
+		capture(fmt.Sprintf("forest-d%03.0f", d), false)
+	}
+	// 2) Fine bidirectional probe around Trees[794]; actual pixel thresholds
+	// are 260 px enter / 195 px exit. Each step saves full + tree crop.
+	for _, d := range []float32{75, 74.75, 74.5, 74.25, 74, 68, 102.75, 103, 103.25, 103.5, 103.75} {
+		a.cam.Dist = d
+		a.cam.Clamp()
+		capture(fmt.Sprintf("probe794-d%05.2f", d), true)
+	}
+	if probeFlips < 2 {
+		t.Fatalf("tree %d probe did not observe both enter and exit flips: flips=%d", probeIndex, probeFlips)
+	}
+	// 3) Operating-distance slow pan across the art-village A region.
+	artPlaceVillage(t, app, a)
+	village := artScenes["village"]
+	a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch = village.targetZ, village.dist, village.yaw, village.pitch
+	for i := 0; i < 12; i++ {
+		a.cam.TargetX = village.targetX - 4 + float32(i)*0.9
+		a.cam.Clamp()
+		capture(fmt.Sprintf("village-pan-%02d", i), false)
 	}
 }

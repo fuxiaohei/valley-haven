@@ -85,6 +85,104 @@ func clearingField(x, z float32, seed uint64) float32 {
 	return smoothstep(0.58, 0.84, fbm(x*0.048+4.7, z*0.048+8.3, seed^0x7a11, 2))
 }
 
+// coverSiftStrength is the final 0.1.5-B ordinary-grass sift strength applied to
+// open meadow/slope centers (1 = full target reduction). 0.50/0.70 are the
+// test tiers; the chosen tier is confirmed against fixed-region center counts.
+const coverSiftStrength = float32(0.62)
+
+// coverPriority is a stable per-center ordering in [0,1] drawn from an
+// independent position/seed hash. It consumes no placement RNG, so stronger
+// sifts always keep a subset of weaker sifts and no later grass, flower or
+// stalk center moves. Spatial patch cohesion comes from the continuous weight
+// in springGrassSiftWeight rather than per-center random drift.
+func coverPriority(x, z float32, seed uint64) float32 {
+	return layoutHash(seed, x, z, 0x51f7)
+}
+
+// coverSiftOut is the single threshold predicate used by placeGroundCover.
+// Because priority and regional weight are fixed before strength is applied,
+// a stronger strength always removes a superset of the weaker sift.
+func coverSiftOut(priority, weight, strength float32) bool {
+	return priority < strength*weight
+}
+
+// springGrassSiftWeight returns how strongly an ordinary grass center sits in
+// the target area for 0.1.5-B. Open lawns/slopes are thinned most; a continuous
+// low-frequency patch field concentrates removals into connected quiet lawns
+// instead of an evenly speckled thinning. Forest edge stays relatively rich,
+// dense forest only loses bright grass, flower meadows are protected
+// independently and bank margins/reeds are never included in this path.
+func springGrassSiftWeight(m *Map, x, z float32, seed uint64, forest, clearing, flowerPatch float32) float32 {
+	bank := m.SampleGrid(m.bankDistance, x, z)
+	if bank < 2.6 {
+		return 0
+	}
+	patch := smoothstep(0.28, 0.74, fbm(x*0.11+5.3, z*0.11+2.1, seed^0x91c3, 2))
+	weight := (0.92 + 0.18*clearing) * (0.25 + 1.55*patch)
+	edge := smoothstep(0.10, 0.28, forest) * (1 - smoothstep(0.40, 0.60, forest))
+	interior := smoothstep(0.52, 0.82, forest)
+	weight *= 1 - 0.55*edge
+	weight *= 1 - 0.15*interior
+	weight *= 1 - 0.50*flowerPatch
+	if bank < 4.0 {
+		weight *= smoothstep(2.6, 4.0, bank)
+	}
+	weight *= 1.18
+	if weight < 0 {
+		return 0
+	}
+	if weight > 2.1 {
+		return 2.1
+	}
+	return weight
+}
+
+// layoutHash is a small deterministic hash for flower-cluster sub-layouts.
+// It uses an independent stream from the main placement rng so changing a
+// flower cluster's shape never shifts later grass, flowers or stalks.
+func layoutHash(seed uint64, x, z float32, k uint64) float32 {
+	h := (seed ^ 0x6a09e667f3bcc909) ^ k*0x9e3779b97f4a7c15 ^
+		uint64(math.Float32bits(x))*0xc2b2ae3d27d4eb4f ^
+		uint64(math.Float32bits(z))*0x165667b19e3779f9
+	h ^= h >> 30
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 27
+	h *= 0x94d049bb133111eb
+	h ^= h >> 31
+	return float32(h>>40) / float32(1<<24)
+}
+
+// flowerClusterMember places one flower tuft in an asymmetric 2-3 lobe group
+// with varied size and edge dropouts. Some centers stay small/sparse, others
+// carry one fuller lobe; this breaks the regular colored-ball cluster while
+// keeping the same petal palette, center count and main RNG consumption.
+func flowerClusterMember(x, z, spread float32, seed uint64, i int) (px, pz, sizeMul, rotMul float32, keep bool) {
+	axis := layoutHash(seed, x, z, 0x101) * 2 * math.Pi
+	lobes := 2 + int(layoutHash(seed, x, z, 0x102)*2)
+	if lobes < 2 {
+		lobes = 2
+	}
+	ca, sa := float32(math.Cos(float64(axis))), float32(math.Sin(float64(axis)))
+	lobe := i % lobes
+	ii := uint64(i)
+	lobeT := (float32(lobe)-float32(lobes-1)*0.5)*0.78 + (layoutHash(seed, x, z, 0x200+ii)-0.5)*0.44
+	perp := (layoutHash(seed, x, z, 0x300+ii) - 0.5) * 0.72
+	localA := layoutHash(seed, x, z, 0x400+ii) * 2 * math.Pi
+	localR := 0.08 + 0.27*float32(math.Sqrt(float64(layoutHash(seed, x, z, 0x500+ii))))
+	t := lobeT
+	p := perp
+	// dx,dz are in spread units (about [-0.9, 0.9]).
+	dx := ca*t - sa*p + float32(math.Cos(float64(localA)))*localR
+	dz := sa*t + ca*p + float32(math.Sin(float64(localA)))*localR
+	px, pz = x+dx*spread, z+dz*spread
+	sizeMul = 0.62 + 0.56*layoutHash(seed, x, z, 0x600+ii)
+	rotMul = layoutHash(seed, x, z, 0x700+ii) * 2 * math.Pi
+	centerKeep := 0.42 + 0.27*layoutHash(seed, x, z, 0x110)
+	lobeKeep := 0.38 + 0.62*layoutHash(seed, x, z, 0x120+uint64(lobe))
+	keep = i == 0 || layoutHash(seed, x, z, 0x800+ii) < centerKeep*lobeKeep
+	return
+}
+
 // Broad swaths of longer grass, with small single-species drifts rather than
 // isolated multicolored dots. Test every offset, not just the cluster center.
 func (m *Map) placeGroundCover(p Params) {
@@ -151,8 +249,9 @@ func (m *Map) placeGroundCover(p Params) {
 			scale := 0.62 + drift*0.46 + patch*0.12
 			spread := 0.20 + drift*0.15
 			flowerChance := float32(0)
+			flowerPatch := float32(0)
 			if flowerBase > 0 || flowerDrift > 0 {
-				flowerPatch := smoothstep(0.54, 0.80, fbm(x*0.105+8.2, z*0.105+2.6, p.Seed^0xf1a, 2))
+				flowerPatch = smoothstep(0.54, 0.80, fbm(x*0.105+8.2, z*0.105+2.6, p.Seed^0xf1a, 2))
 				flowerChance = (flowerBase + flowerDrift*flowerPatch*flowerPatch) * (0.55 + 1.15*clearing) * (1 - 0.35*forest)
 				if r.chance(flowerChance) {
 					kind = 1
@@ -191,6 +290,7 @@ func (m *Map) placeGroundCover(p Params) {
 				scale = 0.92
 				spread = 0.14 + drift*0.10
 			}
+			centerStart := len(m.Tufts)
 			for i := 0; i < count; i++ {
 				a := r.rangeFloat(0, 2*math.Pi)
 				d := spread * float32(math.Sqrt(float64(i)+0.35)/float64(count))
@@ -199,7 +299,32 @@ func (m *Map) placeGroundCover(p Params) {
 				if y < m.WaterAt(px, pz)+0.04 || m.SampleGrid(m.Slope, px, pz) > 0.58 {
 					continue
 				}
-				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: scale * r.rangeFloat(0.64, 1.26), RotY: r.rangeFloat(0, 2*math.Pi), Kind: kind, Color: color})
+				// Consume the exact original member draws first so every later
+				// center keeps its r02 position, flower or stalk.
+				memberScale := r.rangeFloat(0.64, 1.26)
+				memberRot := r.rangeFloat(0, 2*math.Pi)
+				if kind == 1 {
+					// 0.1.5-C: flower clusters use an independent stable layout
+					// (asymmetric lobes, size variation, edge gaps).
+					fx, fz, sizeMul, rotMul, keep := flowerClusterMember(x, z, spread, p.Seed, i)
+					fy := m.HeightAt(fx, fz)
+					if !keep || fy < m.WaterAt(fx, fz)+0.04 || m.SampleGrid(m.Slope, fx, fz) > 0.58 {
+						continue
+					}
+					m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: fx, Y: fy, Z: fz}, Scale: scale * memberScale * sizeMul, RotY: memberRot + rotMul, Kind: kind, Color: color})
+					continue
+				}
+				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: scale * memberScale, RotY: memberRot, Kind: kind, Color: color})
+			}
+			// 0.1.5-B: after every member's RNG draws were consumed exactly as
+			// before, sift whole ordinary-grass centers only. Flowers/stalks
+			// and dressBanks reeds never enter this path; forest-edge and bank
+			// weights protect them, and skipped centers cannot shift later RNG.
+			if p.Season == SeasonSpring && kind == 0 {
+				weight := springGrassSiftWeight(m, x, z, p.Seed, forest, clearing, flowerPatch)
+				if coverSiftOut(coverPriority(x, z, p.Seed), weight, coverSiftStrength) {
+					m.Tufts = m.Tufts[:centerStart]
+				}
 			}
 		}
 	}

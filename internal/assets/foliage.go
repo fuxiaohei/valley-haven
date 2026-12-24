@@ -30,23 +30,25 @@ func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height,
 	if pine {
 		shoulder = 0.49
 	}
-	const teeth = 6
+	// Four broad, uneven lobes per sector replace the old six-tooth comb.
+	// The silhouette reads as larger foliage masses instead of a regular
+	// saw-tooth skirt while keeping the same triangle multiplier between LODs.
+	const teeth = 4
 	for i := 0; i < sectors; i++ {
 		a := phase + 2*math.Pi*float32(i)/float32(sectors)
 		dir := radial(a)
-		size := rng.Range(0.86, 1.13)
-		rise := rng.Range(-0.125, 0.125)
-		shade := rng.Range(0.91, 1.06)
+		size := rng.Range(0.84, 1.15)
+		rise := rng.Range(-0.15, 0.15)
+		shade := rng.Range(0.90, 1.07)
 		p := dir.Scale(shoulder * size * radius).Add(lean.Scale(0.55))
 		p.Y = height * (0.56 + rise*0.67)
 		vertex(p, dir.Scale(0.86).Add(up), shade*0.96)
 		for j := 0; j < teeth; j++ {
-			d := radial(a + (float32(j)-3)*2*math.Pi/float32(teeth*sectors))
-			// The small notches break up the silhouette without alpha cards.
-			tip := [...]float32{0, 0.84, 0.46, 1, 0.39, 0.75}[j] + rng.Range(-0.16, 0.16)
-			extent, drop := float32(0.145), float32(0.142)
+			d := radial(a + (float32(j)-1.5)*2*math.Pi/float32(teeth*sectors))
+			tip := [...]float32{0.06, 0.80, 0.34, 0.97}[j] + rng.Range(-0.22, 0.22)
+			extent, drop := float32(0.135), float32(0.132)
 			if pine {
-				extent, drop = 0.32, 0.36
+				extent, drop = 0.25, 0.31
 			}
 			q := d.Scale(radius * size * (1 + extent*(tip-0.55)))
 			q.Y = radius * (rise + drop*(0.47-tip))
@@ -83,17 +85,22 @@ func sprayCloud(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, he
 	const clusters = 4
 	phase := rng.Range(0, 2*math.Pi)
 	// One full-height core keeps the crown's top unchanged from LOD1.
-	spray(m, rng, center, radius*0.80, height, light*1.02, sectors, pine)
+	spray(m, rng, center, radius*0.88, height, light*1.02, sectors, pine)
+	// Satellites sit as distinct large side lobes around a slightly narrower
+	// core: uneven angular spacing, a clear vertical drop and enough overlap
+	// to read layer-on-layer without turning into four equal balls.
+	angles := [...]float32{0.22, 2.38, 4.42}
 	for i := 1; i < clusters; i++ {
-		angle := phase + 2*math.Pi*float32(i-1)/float32(clusters-1) + rng.Range(-0.44, 0.44)
-		offset := radius * rng.Range(0.34, 0.54)
-		subR := radius * rng.Range(0.44, 0.66)
-		subH := height * rng.Range(0.66, 0.92)
+		angle := phase + angles[i-1] + rng.Range(-0.30, 0.30) + float32(i-1)*0.11
+		// Keep every detail lobe inside the base umbrella envelope (offset +
+		// sub-radius <= ~0.90 radius): LOD0 reads as layered lobes without
+		// suddenly growing wider or dropping lower than the LOD1 silhouette.
+		offset := radius * rng.Range(0.26, 0.42)
+		subR := radius * rng.Range(0.40, 0.54)
+		subH := height * rng.Range(0.68, 0.92)
 		c := center.Add(radial(angle).Scale(offset))
-		c.Y -= radius * rng.Range(0.05, 0.18)
-		// Inner/satellite clumps sit a little darker so overlapping layers
-		// read as depth instead of one smooth blob.
-		spray(m, rng, c, subR, subH, light*(0.84+0.10*mesh.Hash(uint64(i)*97+uint64(math.Float32bits(center.X)*7%613))), sectors, pine)
+		c.Y -= radius * rng.Range(0.04, 0.14)
+		spray(m, rng, c, subR, subH, light*(0.82+0.12*mesh.Hash(uint64(i)*97+uint64(math.Float32bits(center.X)*7%613))), sectors, pine)
 	}
 }
 
@@ -129,15 +136,24 @@ func broadleafVariants(detail int) []*mesh.PropMesh {
 			branch.Y = h * rng.Range(0.46, 0.65)
 			mesh.AppendLimb(m, fork, branch, 0.13, 0.058, 5, wood)
 			br, bh, bl := w*rng.Range(0.54, 0.71), h*0.16, float32(0.82)
+			// Canopy detail uses a copy of the stream. The shared skeleton
+			// stream (next branch angle/height/radius, tier centre) therefore
+			// stays identical between LOD1 spray and LOD0 sprayCloud, even
+			// though the two canopy builders consume different draw counts.
+			canopyRng := rng
 			if detail > 1 {
-				sprayCloud(m, &rng, branch, br, bh, bl, 7, false)
+				sprayCloud(m, &canopyRng, branch, br, bh, bl, 7, false)
 			} else {
-				spray(m, &rng, branch, br, bh, bl, 7, false)
+				spray(m, &canopyRng, branch, br, bh, bl, 7, false)
 			}
 		}
 		for j := 0; j < spec.tiers; j++ {
 			t := float32(j) / float32(spec.tiers-1)
-			center := peak.Add(radial(float32(i+j) * 2.4).Scale(w * 0.16))
+			// Stagger the tiers sideways more on the lower crown so the big
+			// leaf masses overlap as separate layers instead of one symmetrical
+			// stack. The top tier stays close to the peak to keep a clear crown.
+			side := w * (0.11 + 0.10*t) * (1 - 0.35*t)
+			center := peak.Add(radial(float32(i)*1.7 + float32(j)*2.65 + 0.4).Scale(side))
 			center.Y = h*(0.63+0.265*t) + rng.Range(-0.062, 0.062)
 			radius, height := w*(1-0.41*t), h*(0.174-0.069*t)
 			if spec.tiers == 2 {
@@ -148,10 +164,11 @@ func broadleafVariants(detail int) []*mesh.PropMesh {
 			}
 			sectors := 12 - j*2
 			light := 0.82 + 0.24*t
+			canopyRng := rng
 			if detail > 1 {
-				sprayCloud(m, &rng, center, radius, height, light, sectors, false)
+				sprayCloud(m, &canopyRng, center, radius, height, light, sectors, false)
 			} else {
-				spray(m, &rng, center, radius, height, light, sectors, false)
+				spray(m, &canopyRng, center, radius, height, light, sectors, false)
 			}
 		}
 		out = append(out, m)
@@ -175,19 +192,25 @@ func coniferVariants(detail int) []*mesh.PropMesh {
 	} {
 		h := spec.height
 		m := &mesh.PropMesh{}
-		rng := mesh.Rand{State: uint64(9101 + i)}
 		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, mesh.HexLinear(0x7d6950))
 		for j := 0; j < spec.tiers; j++ {
 			t := float32(j) / float32(spec.tiers-1)
-			y := h * (0.36 + 0.455*t)
-			w := spec.width * (1 - 0.62*t)
+			tierHash := mesh.Hash(uint64(i*53+j*17+7) ^ 0x9e3779b9)
+			// Alternate each tier's width/droop slightly and lean the centre a
+			// touch so the stack reads as layered branches, not one uniform cone
+			// with identical radial saw-teeth.
+			y := h*(0.36+0.455*t) + h*0.022*(tierHash-0.5)
+			w := spec.width * (1 - 0.62*t) * (0.92 + 0.16*mesh.Hash(uint64(i*31+j*11+3)))
+			lean := radial(float32(j)*2.15 + float32(i)*1.37).Scale(w * 0.10 * (0.35 + 0.65*t))
 			sectors := 10 - j
-			light := 0.76 + 0.34*t
-			height := h * (0.24 - 0.055*t)
+			light := 0.76 + 0.34*t + 0.06*(tierHash-0.5)
+			height := h * (0.24 - 0.055*t) * (0.88 + 0.24*mesh.Hash(uint64(i*19+j*7+1)))
+			center := math3d.Vec3{X: lean.X, Y: y, Z: lean.Z}
+			canopyRng := mesh.Rand{State: uint64(9101+i*131) + uint64(j)*997}
 			if detail > 1 {
-				sprayCloud(m, &rng, math3d.Vec3{Y: y}, w, height, light, sectors, true)
+				sprayCloud(m, &canopyRng, center, w, height, light, sectors, true)
 			} else {
-				spray(m, &rng, math3d.Vec3{Y: y}, w, height, light, sectors, true)
+				spray(m, &canopyRng, center, w, height, light, sectors, true)
 			}
 		}
 		out = append(out, m)
@@ -210,17 +233,19 @@ func bushVariants(detail int) []*mesh.PropMesh {
 			p := radial(float32(j) * 2.1).Scale(0.32)
 			p.Y = 0.19
 			r, ht := rng.Range(0.42, 0.65), rng.Range(0.41, 0.75)
+			canopyRng := rng
 			if detail > 1 {
-				sprayCloud(m, &rng, p, r, ht, 0.83, 6, false)
+				sprayCloud(m, &canopyRng, p, r, ht, 0.83, 6, false)
 			} else {
-				spray(m, &rng, p, r, ht, 0.83, 6, false)
+				spray(m, &canopyRng, p, r, ht, 0.83, 6, false)
 			}
 		}
 		ht := 0.47 + float32(i)*0.24
+		canopyRng := rng
 		if detail > 1 {
-			sprayCloud(m, &rng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
+			sprayCloud(m, &canopyRng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
 		} else {
-			spray(m, &rng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
+			spray(m, &canopyRng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
 		}
 		out = append(out, m)
 	}
