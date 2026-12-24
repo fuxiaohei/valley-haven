@@ -36,6 +36,7 @@ func TestPerfRoute(t *testing.T) {
 	}
 	artLockEnv(t, os.TempDir()+"/valley-perf.png")
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH), nsgotest.Measure())
+	defer stopFrameTimes()
 	if a.mapData == nil {
 		t.Fatal("perf scene has no generated map")
 	}
@@ -79,7 +80,9 @@ func TestPerfRoute(t *testing.T) {
 	app.Advance(3 * time.Second) // warmup: let LOD buckets and the compositor settle
 
 	var intervals []time.Duration
-	waitPost("frame recorder reset", func() { _ = takeFrameTimes() }) // drop warmup samples
+	// Sampling is explicitly started only after warmup; normal gameplay never
+	// turns it on, and the deferred stop cleans up on failure.
+	waitPost("frame recorder start", func() { startFrameTimes() })
 	// Fixed 6 s route: slow dolly in and back out around the scene camera,
 	// the same path for every scene, layer set and round.
 	steps := 12
@@ -89,7 +92,7 @@ func TestPerfRoute(t *testing.T) {
 		a.cam.Clamp()
 		app.Advance(500 * time.Millisecond)
 	}
-	waitPost("frame recorder snapshot", func() { intervals = takeFrameTimes() })
+	waitPost("frame recorder stop", func() { intervals = stopFrameTimes() })
 
 	// CPU side: map generation and one full village placement.
 	var genMs []float64

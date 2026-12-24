@@ -21,23 +21,27 @@ import (
 // the previous set alive briefly lets season switches crossfade instead of
 // cutting abruptly.
 type mapResources struct {
-	terrainMesh *render3d.GPUMesh
-	waterMesh   *render3d.GPUMesh
-	albedo      albedoResource
-	waterMapTex *render3d.GPUTexture
-	waterBG     *gpu.BindGroup
-	instances   []*render3d.InstanceBuffer
-	instCounts  []uint32
-	custom      []*customProp // farm fences + wheat stalk batches
-	farmKey     uint64
-	shadows     *render3d.InstanceBuffer
-	shadowCount uint32
-	contactMesh *render3d.GPUMesh // 0.1.6 contact layer: baked foot darkening
-	shadeGrid   []float32         // 0.1.6 shade layer: canopy coverage, shadeRes²
-	shadeTex    *render3d.GPUTexture
-	shadeBG     *gpu.BindGroup
-	heightTex   *render3d.GPUTexture // packed 16-bit terrain heights, 257²
-	heightBG    *gpu.BindGroup
+	terrainMesh      *render3d.GPUMesh
+	waterMesh        *render3d.GPUMesh
+	albedo           albedoResource
+	waterMapTex      *render3d.GPUTexture
+	waterBG          *gpu.BindGroup
+	instances        []*render3d.InstanceBuffer
+	instCounts       []uint32
+	custom           []*customProp // farm fences + wheat stalk batches
+	farmKey          uint64
+	shadows          *render3d.InstanceBuffer
+	shadowCount      uint32
+	smallShadows     *render3d.InstanceBuffer
+	smallShadowCount uint32
+	postShadows      *render3d.InstanceBuffer
+	postShadowCount  uint32
+	contactMesh      *render3d.GPUMesh // 0.1.6 contact layer: baked foot darkening
+	shadeGrid        []float32         // 0.1.6 shade layer: canopy coverage, shadeRes²
+	shadeTex         *render3d.GPUTexture
+	shadeBG          *gpu.BindGroup
+	heightTex        *render3d.GPUTexture // packed 16-bit terrain heights, 257²
+	heightBG         *gpu.BindGroup
 	// Building overlays are isolated so adding a cottage can rebuild just
 	// these few buffers without touching terrain, textures, props or fences.
 	buildings           []*customProp
@@ -81,6 +85,12 @@ func (m *mapResources) close() {
 	}
 	if m.shadows != nil {
 		_ = m.shadows.Close()
+	}
+	if m.smallShadows != nil {
+		_ = m.smallShadows.Close()
+	}
+	if m.postShadows != nil {
+		_ = m.postShadows.Close()
 	}
 	if m.contactMesh != nil {
 		_ = m.contactMesh.Close()
@@ -173,6 +183,16 @@ func clearInstances(res *mapResources) {
 		res.shadows = nil
 	}
 	res.shadowCount = 0
+	if res.smallShadows != nil {
+		_ = res.smallShadows.Close()
+		res.smallShadows = nil
+	}
+	res.smallShadowCount = 0
+	if res.postShadows != nil {
+		_ = res.postShadows.Close()
+		res.postShadows = nil
+	}
+	res.postShadowCount = 0
 	res.lod = naturalLODState{}
 }
 
@@ -273,16 +293,12 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	// broadleaf canopy cluster, conifer tier stack, bush clusters and faceted
 	// rock footprint. Natural instances carry their own RotY and anisotropic
 	// crown scale so the shadow follows the visible body.
-	var shadowTransforms []math3d.Mat4
-	var shadowCustom []math3d.Vec4
-	var shadowColors []core.Color
-	addShadow := func(pos geom.Vec3, rotY, castHeight, footU, footV, strength float32, shape, seed byte, corner float32) {
-		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
-		shadowTransforms = append(shadowTransforms, math3d.TRS(
-			math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, math3d.Vec3{X: 1, Y: 1, Z: 1}))
-		shadowCustom = append(shadowCustom, math3d.Vec4{X: castHeight, Y: footU, Z: footV, W: strength})
-		shadowColors = append(shadowColors, shadowStyleColor(shape, seed, corner))
-	}
+	//
+	// Trees and small props live in separate instance buffers so the r02
+	// terrain-grid receiver can pick a small grid for bushes/rocks/posts and a
+	// larger one only for tree crowns. Cottage roofs and cottage fence posts
+	// share the building buffer so their LOD refresh stays local.
+	var treeShadows, smallShadows shadowInstanceBatch
 	for i := range m.Trees {
 		t := &m.Trees[i]
 		ts := treeInstanceScale(t)
@@ -291,16 +307,16 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		hs := ts.Y
 		if t.Kind == mapgen.TreeConifer {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
-			addShadow(t.Pos, t.RotY, 5.40*hs, 1.90*ts.X, 1.90*ts.Z, 0.22, 3, byte(v), 0)
+			treeShadows.addShadow(t.Pos, t.RotY, 5.40*hs, 1.90*ts.X, 1.90*ts.Z, 0.22, 3, byte(v), 0)
 		} else {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
-			addShadow(t.Pos, t.RotY, 4.90*hs, 2.45*ts.X, 2.45*ts.Z, 0.22, 2, byte(v), 0)
+			treeShadows.addShadow(t.Pos, t.RotY, 4.90*hs, 2.45*ts.X, 2.45*ts.Z, 0.22, 2, byte(v), 0)
 		}
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
 		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
-		addShadow(b.Pos, b.RotY, 0.82*b.Scale, 0.98*b.Scale, 0.98*b.Scale, 0.17, 4, byte(v), 0)
+		smallShadows.addShadow(b.Pos, b.RotY, 0.82*b.Scale, 0.98*b.Scale, 0.98*b.Scale, 0.17, 4, byte(v), 0)
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
@@ -308,42 +324,22 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		if v < 0 {
 			v += r.layouts.rockCount
 		}
-		addShadow(rk.Pos, rk.RotY, 0.55*rk.Scale, 0.96*rk.Scale, 0.96*rk.Scale, 0.24, 5, byte(v), 0)
+		smallShadows.addShadow(rk.Pos, rk.RotY, 0.55*rk.Scale, 0.96*rk.Scale, 0.96*rk.Scale, 0.24, 5, byte(v), 0)
 	}
-	// Fence posts get their own thin directional shadow at the same spacing
-	// the yard/field fence mesh renders, so the posts cast along with the
-	// building and trees.
-	for i := range m.Structures {
-		st := &m.Structures[i]
-		if (st.Kind != build.StructureCottage && st.Kind != build.StructureFarm) || len(st.Poly) == 0 {
-			continue
-		}
-		poly := make([][2]float32, len(st.Poly))
-		for j, p := range st.Poly {
-			poly[j] = [2]float32{p.X, p.Z}
-		}
-		detail := st.Kind == build.StructureCottage
-		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail) {
-			addShadow(geom.Vec3{X: p.X, Y: p.Y, Z: p.Z}, 0, 0.78, 0.085, 0.085, 0.30, 1, 0, 0)
-		}
+	// Fence posts (farm + cottage) live in their own batch because thin post
+	// shadows use a separate higher-resolution mask (see uploadPostShadows).
+	if buf, count, err := treeShadows.upload(r.cx, dev, "valley.shadows"); err != nil {
+		setErr(err)
+	} else if buf != nil {
+		res.shadows = buf
+		res.shadowCount = count
 	}
-	if len(shadowTransforms) > 0 {
-		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
-			Label:    "valley.shadows",
-			Capacity: len(shadowTransforms),
-			Retained: true,
-		})
-		if err != nil {
-			setErr(err)
-		} else if err := buf.Write(shadowTransforms, shadowColors, shadowCustom); err != nil {
-			setErr(err)
-			_ = buf.Close()
-		} else {
-			res.shadows = buf
-			res.shadowCount = uint32(len(shadowTransforms))
-		}
+	if buf, count, err := smallShadows.upload(r.cx, dev, "valley.small_shadows"); err != nil {
+		setErr(err)
+	} else if buf != nil {
+		res.smallShadows = buf
+		res.smallShadowCount = count
 	}
-
 	res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
 	res.instCounts = make([]uint32, r.layouts.total)
 	for i := range lists {
@@ -465,7 +461,7 @@ func (r *Renderer) uploadShadeMap(dev *gpu.Device, m *mapgen.Map, res *mapResour
 // never leaves a stale foot behind. Terrain, textures and prop instances are
 // untouched.
 func (r *Renderer) uploadContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
-	cm := buildContactMesh(m)
+	cm := buildContactMesh(m, res.buildingLOD)
 	if len(cm.Indices) == 0 {
 		if res.contactMesh != nil {
 			_ = res.contactMesh.Close()
@@ -571,9 +567,39 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 // places. Batch yards in world space and cast a shadow per roof, not per plot.
 func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
 	clearBuildingResources(res)
-	var shadowTransforms []math3d.Mat4
-	var shadowCustom []math3d.Vec4
-	var shadowColors []core.Color
+	var firstErr error
+	setErr := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if err := r.uploadBuildingShadows(dev, m, res, nil); err != nil {
+		setErr(err)
+	}
+	if err := r.uploadBuildingLODBatches(dev, m, res, nil); err != nil {
+		setErr(err)
+	}
+	res.buildingLOD = make([]bool, len(m.Structures))
+	res.buildingLODReady = true
+	res.buildingKey = m.StructureKey(build.StructureCottage)
+	return firstErr
+}
+
+// Fence post directional shadow constants. The fence post is ~0.11 m wide;
+// the directional silhouette uses that half-width with a narrow fade so rows
+// of posts stay individual thin shadows instead of wide flat bars (r01 R2).
+const (
+	fencePostShadowHeight   = float32(0.78)
+	fencePostShadowRadius   = float32(0.050)
+	fencePostShadowStrength = float32(0.26)
+)
+
+// buildBuildingShadowBatch collects cottage roof sweeps plus cottage fence
+// post shadows. near is the current building LOD state: detailed LOD0 yards
+// render posts every ~0.66 m, coarse LOD1 yards every ~1.24 m, so the post
+// shadows must follow the same spacing the fence mesh actually draws.
+func buildBuildingShadowBatch(m *mapgen.Map, near []bool) shadowInstanceBatch {
+	var batch shadowInstanceBatch
 	for i := range m.Structures {
 		b := &m.Structures[i]
 		if b.Kind != build.StructureCottage {
@@ -583,40 +609,73 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 			// The instance matrix columns carry hut.Right (local X) and its
 			// perpendicular (local Z) so the swept footprint reads the hut's
 			// orientation on the ground.
-			shadowTransforms = append(shadowTransforms, hutShadowTransform(h))
-			shadowCustom = append(shadowCustom, math3d.Vec4{X: h.Width * 0.61, Y: h.Width * 0.56, Z: h.Depth * 0.56, W: 0.44})
-			shadowColors = append(shadowColors, shadowStyleColor(0, 0, 0.22))
+			batch.addInstance(hutShadowTransform(h), h.Width*0.61, h.Width*0.56, h.Depth*0.56, 0.44, 0, 0, 0.22)
 		}
 	}
-	var firstErr error
-	setErr := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
+	return batch
+}
+
+// buildPostShadowBatch collects every fence post shadow (cottage yards follow
+// the building LOD spacing; farm fences are always coarse). They are drawn
+// into the high-resolution post mask so thin shadows stay crisp (r02 R2).
+func buildPostShadowBatch(m *mapgen.Map, near []bool) (shadowInstanceBatch, int) {
+	var batch shadowInstanceBatch
+	posts := 0
+	for i := range m.Structures {
+		b := &m.Structures[i]
+		if (b.Kind != build.StructureCottage && b.Kind != build.StructureFarm) || len(b.Poly) == 0 {
+			continue
+		}
+		poly := make([][2]float32, len(b.Poly))
+		for j, p := range b.Poly {
+			poly[j] = [2]float32{p.X, p.Z}
+		}
+		detail := b.Kind == build.StructureCottage && i < len(near) && near[i]
+		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail) {
+			batch.addShadow(geom.Vec3{X: p.X, Y: p.Y, Z: p.Z}, 0, fencePostShadowHeight, fencePostShadowRadius, fencePostShadowRadius, fencePostShadowStrength, 1, 0, 0)
+			posts++
 		}
 	}
-	if len(shadowTransforms) > 0 {
-		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
-			Label:    "valley.building_shadows",
-			Capacity: len(shadowTransforms),
-			Retained: true,
-		})
-		if err != nil {
-			setErr(err)
-		} else if err := buf.Write(shadowTransforms, shadowColors, shadowCustom); err != nil {
-			setErr(err)
-			_ = buf.Close()
-		} else {
-			res.buildingShadows = buf
-			res.buildingShadowCount = uint32(len(shadowTransforms))
-		}
+	return batch, posts
+}
+
+// uploadPostShadows replaces the fence post shadow instances. It is called
+// whenever structures, LOD or farm state changes.
+func (r *Renderer) uploadPostShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) (int, error) {
+	if res.postShadows != nil {
+		_ = res.postShadows.Close()
+		res.postShadows = nil
 	}
-	if err := r.uploadBuildingLODBatches(dev, m, res, nil); err != nil {
-		setErr(err)
+	res.postShadowCount = 0
+	batch, posts := buildPostShadowBatch(m, near)
+	buf, count, err := batch.upload(r.cx, dev, "valley.post_shadows")
+	if err != nil {
+		return 0, err
 	}
-	res.buildingLOD = make([]bool, len(m.Structures))
-	res.buildingLODReady = true
-	res.buildingKey = m.StructureKey(build.StructureCottage)
-	return firstErr
+	if buf != nil {
+		res.postShadows = buf
+		res.postShadowCount = count
+	}
+	return posts, nil
+}
+
+// uploadBuildingShadows replaces the cottage roof shadow instances.
+func (r *Renderer) uploadBuildingShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) error {
+	if res.buildingShadows != nil {
+		_ = res.buildingShadows.Close()
+		res.buildingShadows = nil
+	}
+	res.buildingShadowCount = 0
+	batch := buildBuildingShadowBatch(m, near)
+	buf, count, err := batch.upload(r.cx, dev, "valley.building_shadows")
+	if err != nil {
+		return err
+	}
+	if buf != nil {
+		res.buildingShadows = buf
+		res.buildingShadowCount = count
+	}
+	return nil
 }
 
 // shadowStyleColor packs a directional-shadow instance style into its color
@@ -647,9 +706,10 @@ func hutShadowTransform(h build.Cottage) math3d.Mat4 {
 	)
 }
 
-// uploadBuildingLODBatches rebuilds only the cottage yard batches: structures
-// selected in near use the detailed LOD0 mesh, all others keep LOD1. Shadows
-// and the natural prop instance buffers are untouched.
+// uploadBuildingLODBatches rebuilds only the cottage yard mesh batches:
+// structures selected in near use the detailed LOD0 mesh, all others keep
+// LOD1. The caller refreshes building shadows and foot contacts with the same
+// near set in updateBuildingLOD; natural prop instance buffers are untouched.
 func (r *Renderer) uploadBuildingLODBatches(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) error {
 	for _, c := range res.buildings {
 		c.close()
@@ -793,6 +853,11 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 			log.Printf("map contact update failed: rev=%d %v", rev, err)
 			return false
 		}
+		if _, err := r.uploadPostShadows(dev, m, &r.current, r.current.buildingLOD); err != nil {
+			r.lastErr = err
+			log.Printf("map post shadow update failed: rev=%d %v", rev, err)
+			return false
+		}
 	}
 	r.current.params = m.Params
 	r.current.season = m.Params.Season
@@ -867,9 +932,10 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if err := r.uploadFarmResources(dev, m, res); err != nil {
 		setErr(err)
 	}
-	// One contact mesh rebuild for the finished map (natural props, cottages,
-	// farms and fence posts all feed it).
 	setErr(r.uploadContactShadows(dev, m, res))
+	if _, err := r.uploadPostShadows(dev, m, res, res.buildingLOD); err != nil {
+		setErr(err)
+	}
 
 	r.uploadedRev = rev
 	r.uploadCount++

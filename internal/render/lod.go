@@ -401,12 +401,25 @@ func (r *Renderer) updateBuildingLOD(dev *gpu.Device, m *mapgen.Map, res *mapRes
 		return err
 	}
 	res.buildingLOD = next
+	// Fence post shadows and foot contacts follow the same LOD spacing as the
+	// yard mesh; otherwise a distant yard's coarse fence would still cast a
+	// dense row of LOD0 post shadows (r01 R2).
+	if err := r.uploadBuildingShadows(dev, m, res, next); err != nil {
+		return err
+	}
+	posts, err := r.uploadPostShadows(dev, m, res, next)
+	if err != nil {
+		return err
+	}
+	if err := r.uploadContactShadows(dev, m, res); err != nil {
+		return err
+	}
 	near := 0
 	for _, v := range next {
 		if v {
 			near++
 		}
 	}
-	log.Printf("building lod updated: lod0 yards=%d", near)
+	log.Printf("building lod updated: lod0 yards=%d fence_post_shadows=%d", near, posts)
 	return nil
 }

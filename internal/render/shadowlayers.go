@@ -9,8 +9,10 @@ import (
 // darkening (trees, walls, posts standing in the turf), canopy shade and the
 // moving directional projection stay independently switchable so art-review
 // columns can isolate one factor at a time. This is test tooling picked via
-// the VALLEYHAVEN_SHADOW_LAYERS environment variable; it is never a player
-// setting or a save field. The zero value draws nothing.
+// the test-only VALLEYHAVEN_SHADOW_LAYERS fixture; it is never a player
+// setting or a save field: production always draws AllShadowLayers; the
+// test fixtures read VALLEYHAVEN_SHADOW_LAYERS and call SetShadowLayers. The
+// zero value draws nothing.
 type ShadowLayers struct {
 	Contact bool
 	Shade   bool
@@ -95,8 +97,11 @@ func (r *Renderer) ShadowLayers() ShadowLayers {
 // capture cannot masquerade as a full-quality one; the first reason tracked is
 // a missing shadow pipeline (the 0.1.6 layers extend this as they land).
 func (r *Renderer) DegradeReason() string {
-	if r.shadowPipe == nil || !r.shadowPipe.Valid() {
+	if r.shadowMaskPipe == nil || !r.shadowMaskPipe.Valid() {
 		return "no-shadow-pipeline"
+	}
+	if r.shadowReceivePipe == nil || !r.shadowReceivePipe.Valid() {
+		return "no-shadow-receive-pipeline"
 	}
 	if r.contactPipe == nil || !r.contactPipe.Valid() {
 		return "no-contact-pipeline"
@@ -104,7 +109,7 @@ func (r *Renderer) DegradeReason() string {
 	if r.shadowApplyPipe == nil || !r.shadowApplyPipe.Valid() {
 		return "no-shadow-apply-pipeline"
 	}
-	if r.heightLayout == nil || r.shadeOffBG == nil {
+	if r.heightLayout == nil || r.shadeOffBG == nil || r.shadowMaskMapLayout == nil || r.shadowMaskSampleLayout == nil || r.shadowPatchVB == nil || r.shadowPatchIB == nil {
 		return "no-shadow-resources"
 	}
 	return ""

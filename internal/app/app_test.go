@@ -19,6 +19,7 @@ import (
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render"
 )
 
 var testIconPNG []byte
@@ -65,6 +66,7 @@ func startValley(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *valleyA
 	if a == nil {
 		t.Fatal("the app did not start")
 	}
+	applyShadowLayersForTest(t, a)
 	if app.Exists("id:first-launch-continue") {
 		app.Press("id:first-launch-continue")
 		app.Advance(16 * time.Millisecond)
@@ -77,6 +79,18 @@ func testSize(t *testing.T) nsgotest.Option {
 		return nsgotest.Size(1280, 720)
 	}
 	return nsgotest.Size(320, 200)
+}
+
+// applyShadowLayersForTest applies the art-review ablation layer selection
+// from VALLEYHAVEN_SHADOW_LAYERS inside test fixtures only. Production code
+// never reads this env var and defaults to all layers on (r01 R3 / L0).
+func applyShadowLayersForTest(t *testing.T, a *valleyApp) {
+	t.Helper()
+	layers, err := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+	if err != nil {
+		t.Fatalf("VALLEYHAVEN_SHADOW_LAYERS: %v", err)
+	}
+	a.render.SetShadowLayers(layers)
 }
 
 func keyStep(app *nsgotest.App, key string) {

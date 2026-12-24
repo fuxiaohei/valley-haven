@@ -23,7 +23,7 @@ const contactPatchCells = 4
 // submerged vertices fade to zero strength at the waterline instead of
 // crossing it. The mesh is pure map data: rebuilding it never moves props and
 // it is bit-identical for equal maps.
-func buildContactMesh(m *mapgen.Map) render3d.Mesh {
+func buildContactMesh(m *mapgen.Map, cottageNear []bool) render3d.Mesh {
 	var out render3d.Mesh
 	const lift = 0.045
 	// addPatch lays a local grid along the basis U (world xz) and its
@@ -109,9 +109,10 @@ func buildContactMesh(m *mapgen.Map) render3d.Mesh {
 		for j, p := range st.Poly {
 			poly[j] = [2]float32{p.X, p.Z}
 		}
-		// Yard fences render detailed only at LOD0; field fences always use
-		// the coarse spacing, so match the spacing each kind actually draws.
-		detail := st.Kind == build.StructureCottage
+		// Yard fences render detailed LOD0 only while the yard is near; field
+		// fences always use the coarse spacing, so match the spacing each kind
+		// actually draws at its current LOD.
+		detail := st.Kind == build.StructureCottage && i < len(cottageNear) && cottageNear[i]
 		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail) {
 			addDisc(p.X, p.Z, 0.22, 0.30)
 		}

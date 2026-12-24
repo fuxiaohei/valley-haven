@@ -17,8 +17,8 @@ func TestContactMeshSticksToTerrainAndWater(t *testing.T) {
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
 	m := mapgen.Generate(p)
-	a := buildContactMesh(m)
-	b := buildContactMesh(m)
+	a := buildContactMesh(m, nil)
+	b := buildContactMesh(m, nil)
 	if len(a.Indices) == 0 || len(a.Positions) != len(a.Normals) || len(a.Positions) != len(a.UVs) {
 		t.Fatalf("malformed contact mesh: %d verts, %d normals, %d uvs, %d indices",
 			len(a.Positions), len(a.Normals), len(a.UVs), len(a.Indices))
@@ -79,7 +79,7 @@ func TestContactMeshSkipsRoadPostsAndOrientsHuts(t *testing.T) {
 		Kind: build.StructureRoad,
 		Poly: []geom.Vec2{{X: 0, Z: 0}, {X: 3, Z: 0}, {X: 3, Z: 3}, {X: 0, Z: 3}},
 	}}
-	if mesh := buildContactMesh(m); len(mesh.Indices) != 0 || len(mesh.Positions) != 0 {
+	if mesh := buildContactMesh(m, nil); len(mesh.Indices) != 0 || len(mesh.Positions) != 0 {
 		t.Fatalf("road polygon produced %d contact vertices, want no fence-post feet", len(mesh.Positions))
 	}
 
@@ -93,7 +93,7 @@ func TestContactMeshSkipsRoadPostsAndOrientsHuts(t *testing.T) {
 			Depth: 2.36,
 		}},
 	}}
-	mesh := buildContactMesh(m)
+	mesh := buildContactMesh(m, nil)
 	if len(mesh.Positions) != (contactPatchCells+1)*(contactPatchCells+1) {
 		t.Fatalf("hut produced %d contact vertices, want one patch", len(mesh.Positions))
 	}

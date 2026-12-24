@@ -573,9 +573,10 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 
 // heightSamplingWGSL decodes the packed 16-bit terrain height grid (257 x 257
 // texels over the 240 m world) as the same triangulated piecewise-linear
-// surface buildTerrainMesh renders. Bilinear sampling disagrees with the
-// diagonal-split terrain triangles on slopes; using the exact triangle rules
-// keeps shadow/contact depth attached to the visible ground.
+// surface buildTerrainMesh renders. The r02 shadow receiver samples only at
+// terrain grid nodes (so its triangles coincide with the terrain triangles);
+// the triangle rule here keeps those node heights exact and is also used by
+// the contact/dir helpers that evaluate terrain surface heights.
 const heightSamplingWGSL = `
 @group(2) @binding(0) var height_tex: texture_2d<f32>;
 @group(2) @binding(1) var height_samp: sampler;
@@ -583,6 +584,14 @@ const heightSamplingWGSL = `
 fn height_decode(t: vec4<f32>) -> f32 {
 	let v = floor(t.r * 255.0 + 0.5) * 256.0 + floor(t.g * 255.0 + 0.5);
 	return v / 65535.0 * 64.0 - 8.0;
+}
+
+// height_node fetches one terrain grid node directly (single nearest texel,
+// no bilinear taps); the r02 shadow receiver maps its vertices onto nodes.
+fn height_node(node: vec2<f32>) -> f32 {
+	let n = clamp(node, vec2<f32>(0.0), vec2<f32>(256.0));
+	let uv = (n + vec2<f32>(0.5)) / 257.0;
+	return height_decode(textureSampleLevel(height_tex, height_samp, uv, 0.0));
 }
 
 fn height_sample(xz: vec2<f32>) -> f32 {
@@ -606,19 +615,17 @@ fn height_sample(xz: vec2<f32>) -> f32 {
 }
 `
 
-// shadowWGSL draws the moving directional ground projection of the 0.1.6 dir
-// layer. Each instance is one caster: a swept rounded box for a cottage roof,
-// a swept disc for a post, a multi-lobe canopy for broadleaf/bush, a tapering
-// tier stack for conifers and an irregular faceted footprint for rocks. The
-// silhouette is evaluated per fragment on the ground plane and the fragment
-// overrides depth with the exact terrain height, so the cast shadow never
-// tears along the coarse patch grid and matches the caster's outline rather
-// than a generic capsule. All shadow/contact instances write coverage into
-// the destination alpha channel with MAX blending; a final fullscreen pass
-// applies the darkest single tint once, so overlapping shadows never create
-// darker misaligned patches.
+// shadowMaskWGSL renders the moving directional shadow silhouettes into the
+// world-space orthographic coverage texture (r02 R1/R2). Each instance is one
+// caster: a swept rounded box for a cottage roof, a swept disc for a post, a
+// multi-lobe canopy for broadleaf/bush, a tapering tier stack for conifers and
+// an irregular faceted footprint for rocks. The receiver patch is still the
+// cheap 14x6 swept rectangle; the silhouette itself is evaluated per fragment
+// in world xz. Coverage is written with MAX blending so overlaps never stack.
 // custom = (castHeight, footU, footV, strength); color = (shape, corner/3, seed, 1).
-const shadowWGSL = commonWGSL + heightSamplingWGSL + `
+const shadowMaskWGSL = commonWGSL + `
+@group(2) @binding(0) var<uniform> shadow_map: vec4<f32>; // center.x, center.z, half extent, unused
+
 struct ShadowIn {
 	@location(0) corner: vec2<f32>,
 	@location(3) m0: vec4<f32>,
@@ -657,10 +664,16 @@ fn vs_main(in: ShadowIn) -> ShadowOut {
 	let footU = max(in.custom.y, 0.05);
 	let footV = max(in.custom.z, 0.05);
 	let diag = length(vec2<f32>(footU, footV));
-	let along = in.corner.x * (sweepLen * 0.5 + diag) + sweepLen * 0.5;
-	let across = in.corner.y * diag * 1.25;
+	// The swept footprint plus soft-edge room. The 14x6 patch only has to
+	// cover the silhouette; the orthographic mask removes terrain-depth
+	// sensitivity completely (the receiver is the terrain mesh itself).
+	let alongHalf = sweepLen * 0.5 + diag + 0.22;
+	let acrossHalf = diag * 1.25 + 0.22;
+	let along = in.corner.x * alongHalf + sweepLen * 0.5;
+	let across = in.corner.y * acrossHalf;
 	let xz = base.xz + shadowDir * along + perp * across;
-	out.clip = camera.view_proj * vec4<f32>(xz.x, height_sample(xz) + 0.03, xz.y, 1.0);
+	let d = xz - shadow_map.xy;
+	out.clip = vec4<f32>(d.x / shadow_map.z, d.y / shadow_map.z, 0.0, 1.0);
 	let cornerR = floor(in.color.y * 255.0 + 0.5) * (3.0 / 255.0);
 	out.world = vec4<f32>(xz.x, xz.y, in.custom.w, cornerR);
 	out.base_half = vec4<f32>(base.x, base.z, footU, footV);
@@ -797,6 +810,12 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	var fall = 1.0 - smoothstep(-0.10, 0.22, d);
 	if (shape > 1.5 && shape < 5.5) {
 		fall = 1.0 - smoothstep(-0.07, 0.18, d);
+	} else if (shape > 0.5 && shape < 1.5) {
+		// Fence post: a post is ~0.11 m wide. Match its own radius and a much
+		// tighter fade so a row of posts reads as individual thin shadows
+		// instead of wide flat-ended bars, and the fade finishes inside the
+		// padded receiver patch (r01 R2).
+		fall = 1.0 - smoothstep(-0.030, 0.055, d);
 	}
 	if fall <= 0.001 {
 		discard;
@@ -811,7 +830,60 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	let fade = lightFade * mix(0.30, 1.0, lowFade);
 	let amt = in.world.z * fall * (0.86 + 0.24 * noise) * fade;
 	let alpha = clamp(amt * 1.30, 0.0, 0.52) * scene.extra.a;
-	return vec4<f32>(scene.extra.rgb, alpha);
+	return vec4<f32>(alpha, alpha, alpha, alpha);
+}
+`
+
+// shadowReceiveWGSL draws the terrain mesh a second time as the directional
+// shadow coverage receiver. It has no depth offset and samples the world-space
+// shadow masks (large-caster mask + high-res post mask) at each visible terrain
+// fragment's exact world xz; because the
+// geometry is the terrain mesh itself, slope triangles match exactly and only
+// visible terrain samples receive coverage (water/hills already wrote depth).
+// It writes coverage into the scene alpha channel with the same MAX blend as
+// the contact layer; shadowApplyWGSL then tints every covered pixel once.
+const shadowReceiveWGSL = commonWGSL + `
+@group(2) @binding(0) var<uniform> shadow_map: vec4<f32>;
+@group(2) @binding(1) var shadow_tex: texture_2d<f32>;
+@group(2) @binding(2) var shadow_post_tex: texture_2d<f32>;
+@group(2) @binding(3) var shadow_samp: sampler;
+
+struct ReceiveIn {
+	@location(0) pos: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+}
+
+struct ReceiveOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) world_xz: vec2<f32>,
+}
+
+@vertex
+fn vs_main(in: ReceiveIn) -> ReceiveOut {
+	var out: ReceiveOut;
+	out.clip = camera.view_proj * vec4<f32>(in.pos, 1.0);
+	out.world_xz = in.pos.xz;
+	return out;
+}
+
+@fragment
+fn fs_main(in: ReceiveOut) -> @location(0) vec4<f32> {
+	let d = in.world_xz - shadow_map.xy;
+	let uv = vec2<f32>(d.x / (2.0 * shadow_map.z) + 0.5, 0.5 - d.y / (2.0 * shadow_map.z));
+	// Out-of-mask samples contribute no directional shadow. The bounds
+	// calculation covers the whole visible terrain plus padding; treating an
+	// unexpected out-of-range sample as zero prevents edge-value stretching if
+	// a future camera ever exceeds it (instead of clamping the border texel
+	// across the map).
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+		return vec4<f32>(scene.extra.rgb, 0.0);
+	}
+	// Large casters use the softer view-fitted mask; thin fence-post shadows
+	// come from a higher-resolution mask of the same world rectangle. Taking
+	// MAX here preserves the single-tint composition across overlaps.
+	let cov = max(textureSample(shadow_tex, shadow_samp, uv).r, textureSample(shadow_post_tex, shadow_samp, uv).r);
+	return vec4<f32>(scene.extra.rgb, cov);
 }
 `
 

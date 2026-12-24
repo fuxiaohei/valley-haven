@@ -91,6 +91,12 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 ## 进度记录
 
+- 2026-12-25：0.1.6 林下明暗与方向投影（按 `docs/plans/0.1.6.md` 完成，r01 返工 R1–R3、r02 返工 R4 后 r03 独立美术评审通过并收尾；版本同步至 `0.1.6`）：
+  - 三层阴影体系：L1 接触层（`contact.go`，`terrainSurfaceHeight` 三角面贴地补丁，树根/灌石/屋基/院栅 LOD0·田栅 LOD1 柱脚，水线淡出、道路无柱脚）；L2 树荫层（`shade.go`，256² 活树冠遮蔽图、重叠封顶 1.0×26%、地形与草簇线性光同规则、随实例重建）；L3-A 方向投影（世界空间正交覆盖图 + 地形网格等深度接收，主 768² R8 mask + 栏桩 2048² R8 mask，MAX 合成后单次着色；`shadowWGSL` 轮廓扫掠 SDF、`hut.Right` 朝向、柱影独立尺度/强度 0.050m/0.26；晨昏仰角衰减；B 仅完成 API 能力调研，不立项）。
+  - 评审返工：R1 弃用高细分地形网格补丁（性能超预算，记录撤回）改世界空间 mask + 地形接收；R2 收窄栏桩影、补丁留白、院栅 LOD 同步重建柱影与接触脚；R3 `perf_frame.go` 默认关闭、测试显式启停采样并加分禁用回归，`VALLEYHAVEN_SHADOW_LAYERS` 移入测试夹具、正式游戏默认全层；修复空栏桩场景（标题背景/森林）post mask 未清导致整片地面染深绿；R4 `shadowMaskBoundsFor` 改完整视锥∩世界盒∩高度区间凸多面体求交、空交集回退全图，越界 UV 归零，新增 77 相机逐地形顶点覆盖与空视锥回归。
+  - 取证工具：新增 `scripts/artevidence/`（配方化采集、内容缓存、校验/重试、对齐/确定性/测试/拼图/manifest/tar；`-motion-workers` 分组并发 motion，静态节合并池，align 跟随 workers，tests/digest/compose 并发，compose 内部并行；preset 校验/align 状态/NSGo 统计解析/`Runner` 耗时修复）；`go test ./scripts/artevidence -count=1` 全绿；r03 静态池 124.5s、motion 257.0s、align 86.8s、compose 27.1s。
+  - 测试与性能：全量 `go tool nsgo test ./...` **132 passed, 0 failed, 8 skipped**，`nsgo check`/`game check`/`game project check`/`artcompare`/`artevidence`/`git diff --check` 全绿；确定性五组摘要一致、`mapgen/build/environment` 零 diff；两遍对齐 27 帧仅亚像素噪声（max mean_abs 0.0277/255）；性能引用 r02 同机 24 轮：forest P50 8.303 vs 8.289ms（+0.17%）、P95 13.375 vs 13.968ms（−4.25%），village P50 8.205 vs 8.306ms（−1.22%）、P95 11.102 vs 12.974ms（−14.43%），预算通过。证据包保留 `.shots/art/0.1.6/{r03,review-r03,r03.tar.gz}`（git 忽略）；收尾后 0.1.7 以 `r03/after/` 为上一通过版基线。
+
 - 2026-12-24：0.1.5 林窗、树冠与自然材质（按 `docs/plans/0.1.5.md` 完成，r01 返工 R1/R2 后 r02 独立美术评审通过并收尾；版本同步至 `0.1.5`）：
   - 地纹 A：证实并消除 `terrainWGSL` GPU 方向草叶笔触（随位置变化的 `ang` 旋转绝对 `wp`）造成的漩涡/指纹纹路，直接移除该层与第二方向 tuft 笔触，保留 `clump` 低频色漂移、albedo 固定短草纹、`fine/micro`、沙岸与冬季分支；不改草丛数量。
   - 疏密 B：`placeGroundCover` 春季普通草簇用独立稳定哈希 `coverPriority` + 连续权重 `springGrassSiftWeight`（`coverSiftStrength=0.62`）整簇筛除（先按原顺序消费成员随机数再丢弃，避免随机序列漂移），花/穗不进入、`dressBanks` 芦苇保留；全图普通草中心 6774→3766（-44.4%），最终 Tufts 32477（草 27990/花 4095/穗 392）；草坪留白、林缘与岸线受保护。

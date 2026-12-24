@@ -1,0 +1,709 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+)
+
+func toRGBA(img image.Image) *image.RGBA {
+	if r, ok := img.(*image.RGBA); ok {
+		return r
+	}
+	b := img.Bounds()
+	dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	return dst
+}
+
+func loadPNG(path string) (*image.RGBA, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return toRGBA(img), nil
+}
+
+func encodePNG(path string, img image.Image) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := png.Encode(f, img); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func cropRect(w, h int, rect [4]float64) image.Rectangle {
+	x0 := int(math.Round(float64(w) * rect[0] / 100))
+	y0 := int(math.Round(float64(h) * rect[1] / 100))
+	x1 := int(math.Round(float64(w) * rect[2] / 100))
+	y1 := int(math.Round(float64(h) * rect[3] / 100))
+	if x0 < 0 {
+		x0 = 0
+	}
+	if y0 < 0 {
+		y0 = 0
+	}
+	if x1 > w {
+		x1 = w
+	}
+	if y1 > h {
+		y1 = h
+	}
+	if x1 <= x0 || y1 <= y0 {
+		return image.Rect(0, 0, 0, 0)
+	}
+	return image.Rect(x0, y0, x1, y1)
+}
+
+func cropAndSave(src, dst string, rect [4]float64) error {
+	img, err := loadPNG(src)
+	if err != nil {
+		return err
+	}
+	b := img.Bounds()
+	r := cropRect(b.Dx(), b.Dy(), rect)
+	if r.Empty() {
+		return fmt.Errorf("crop %s rect %v is empty for %dx%d", src, rect, b.Dx(), b.Dy())
+	}
+	out := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	draw.Draw(out, out.Bounds(), img, r.Min, draw.Src)
+	return encodePNG(dst, out)
+}
+
+type DiffMetrics struct {
+	Frames      int
+	TotalPixels int
+	MeanAbs     float64
+	MaxDiff     int
+	Changed     int
+	NonzeroPct  float64
+	Darker      int
+	Brighter    int
+	MeanLum     float64
+}
+
+func pixelDiffMetrics(pathA, pathB string) (DiffMetrics, error) {
+	a, err := loadPNG(pathA)
+	if err != nil {
+		return DiffMetrics{}, err
+	}
+	b, err := loadPNG(pathB)
+	if err != nil {
+		return DiffMetrics{}, err
+	}
+	if a.Bounds().Dx() != b.Bounds().Dx() || a.Bounds().Dy() != b.Bounds().Dy() {
+		return DiffMetrics{}, fmt.Errorf("size mismatch %v vs %v (%s / %s)", a.Bounds().Size(), b.Bounds().Size(), pathA, pathB)
+	}
+	w, h := a.Bounds().Dx(), a.Bounds().Dy()
+	var sumAbs int64
+	var maxDiff int
+	var changed, darker, brighter int
+	var lumDeltaOnChanged, changedLumCount float64
+	pixA, pixB := a.Pix, b.Pix
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := y*a.Stride + x*4
+			dr := int(pixA[i]) - int(pixB[i])
+			dg := int(pixA[i+1]) - int(pixB[i+1])
+			db := int(pixA[i+2]) - int(pixB[i+2])
+			ar, ag, ab := absInt(dr), absInt(dg), absInt(db)
+			sumAbs += int64(ar + ag + ab)
+			if ar > maxDiff {
+				maxDiff = ar
+			}
+			if ag > maxDiff {
+				maxDiff = ag
+			}
+			if ab > maxDiff {
+				maxDiff = ab
+			}
+			if dr != 0 || dg != 0 || db != 0 {
+				changed++
+				changedLumCount++
+				// luminance delta: positive means A (before) is darker than B? keep
+				// sign as B-A so darker means image B is darker than A.
+				la := 0.299*float64(pixA[i]) + 0.587*float64(pixA[i+1]) + 0.114*float64(pixA[i+2])
+				lb := 0.299*float64(pixB[i]) + 0.587*float64(pixB[i+1]) + 0.114*float64(pixB[i+2])
+				dl := lb - la
+				if dl < -2 {
+					darker++
+				} else if dl > 2 {
+					brighter++
+				}
+				lumDeltaOnChanged += dl
+			}
+		}
+	}
+	n := w * h
+	m := DiffMetrics{
+		Frames:      1,
+		TotalPixels: n,
+		MeanAbs:     float64(sumAbs) / float64(3*n),
+		MaxDiff:     maxDiff,
+		Changed:     changed,
+		NonzeroPct:  100 * float64(changed) / float64(n),
+		Darker:      darker,
+		Brighter:    brighter,
+	}
+	if changedLumCount > 0 {
+		m.MeanLum = lumDeltaOnChanged / changedLumCount
+	}
+	return m, nil
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func requireFiles(paths ...string) error {
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			return fmt.Errorf("compose input missing: %s", p)
+		}
+	}
+	return nil
+}
+
+func pathOut(outDir string, elems ...string) string {
+	return filepath.Join(append([]string{outDir}, elems...)...)
+}
+
+// parallelDo runs fn(i) for i in [0,n) with at most workers goroutines,
+// returning the first error in deterministic index order.
+func parallelDo(n, workers int, fn func(i int) error) error {
+	if n <= 0 {
+		return nil
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > n {
+		workers = n
+	}
+	ch := make(chan int, n)
+	for i := 0; i < n; i++ {
+		ch <- i
+	}
+	close(ch)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range ch {
+				errs[i] = fn(i)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func callArtCompare(ctx context.Context, bin, out string, width int, cols []string, rows []string) error {
+	args := []string{"-out", out, "-width", fmt.Sprint(width), "-cols", strings.Join(cols, ",")}
+	for _, r := range rows {
+		args = append(args, "-row", r)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("artcompare %s: %v: %s", filepath.Base(out), err, strings.TrimSpace(buf.String()))
+	}
+	return nil
+}
+
+func buildArtCompare(ctx context.Context, repo, cacheDir string) (string, error) {
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return "", err
+	}
+	bin := filepath.Join(cacheDir, "artcompare")
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./scripts/artcompare")
+	cmd.Dir = repo
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("build artcompare: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return bin, nil
+}
+
+func generateCrops(r *Recipe, outDir string) error {
+	cropDir := pathOut(outDir, "compare", "crops")
+	if err := os.MkdirAll(cropDir, 0o755); err != nil {
+		return err
+	}
+	type cropTask struct {
+		src, dst string
+		rect     [4]float64
+		name     string
+	}
+	var tasks []cropTask
+	for _, c := range r.ObsCrops {
+		for _, side := range []string{"before", "after"} {
+			src := pathOut(outDir, side, c.File)
+			dst := filepath.Join(cropDir, c.Name+"-"+side+".png")
+			tasks = append(tasks, cropTask{src: src, dst: dst, rect: c.Rect, name: c.Name})
+		}
+	}
+	for _, lc := range r.LayerCrops {
+		cs, ok := r.cropSpec(lc.Crop)
+		if !ok {
+			return fmt.Errorf("layer crop %s references unknown crop %s", lc.Name, lc.Crop)
+		}
+		scene, ok := r.scene(lc.Scene)
+		if !ok {
+			return fmt.Errorf("layer crop %s references unknown scene %s", lc.Name, lc.Scene)
+		}
+		srcs := []struct{ label, path string }{
+			{"before", pathOut(outDir, "before", scene.Name+".png")},
+		}
+		for _, lv := range r.LayerVariants {
+			srcs = append(srcs, struct{ label, path string }{lv.Label, pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png")})
+		}
+		for _, s := range srcs {
+			dst := filepath.Join(cropDir, lc.Name+"-"+s.label+".png")
+			tasks = append(tasks, cropTask{src: s.path, dst: dst, rect: cs.Rect, name: lc.Name})
+		}
+	}
+	return parallelDo(len(tasks), 4, func(i int) error {
+		t := tasks[i]
+		if err := cropAndSave(t.src, t.dst, t.rect); err != nil {
+			return fmt.Errorf("crop %s: %w", t.name, err)
+		}
+		return nil
+	})
+}
+
+func generateCompareSheets(ctx context.Context, r *Recipe, outDir, bin string) error {
+	compareDir := pathOut(outDir, "compare")
+	if err := os.MkdirAll(compareDir, 0o755); err != nil {
+		return err
+	}
+	type sheetTask struct {
+		out   string
+		width int
+		cols  []string
+		rows  []string
+	}
+	var tasks []sheetTask
+	// overview: all five scenes + two presets, before vs after at 10:05.
+	var rows []string
+	for _, s := range r.Scenes {
+		rows = append(rows, fmt.Sprintf("%s=%s|%s", s.Name,
+			pathOut(outDir, "before", s.Name+".png"), pathOut(outDir, "after", s.Name+".png")))
+	}
+	for _, p := range r.Presets {
+		rows = append(rows, fmt.Sprintf("preset-%s=%s|%s", p.Key,
+			pathOut(outDir, "before", "preset-"+p.Key+".png"), pathOut(outDir, "after", "preset-"+p.Key+".png")))
+	}
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "overview.png"), width: 480, cols: []string{"before-0.1.5", "after-candidate"}, rows: rows})
+
+	// overview-25: five scenes x five times candidate matrix.
+	timeCols := make([]string, 0, len(r.Times))
+	for _, t := range r.Times {
+		timeCols = append(timeCols, t.Label)
+	}
+	var timeRows []string
+	for _, s := range r.Scenes {
+		var paths []string
+		for _, t := range r.Times {
+			paths = append(paths, pathOut(outDir, "after", sceneTimeFileName(s.Name, t.Label)))
+		}
+		timeRows = append(timeRows, s.Name+"="+strings.Join(paths, "|"))
+	}
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "overview-25.png"), width: 240, cols: timeCols, rows: timeRows})
+
+	// shadow-time: yard and forest across five times, before vs after.
+	var stRows []string
+	for _, s := range r.Scenes {
+		for _, t := range r.Times {
+			name := sceneTimeFileName(s.Name, t.Label)
+			stRows = append(stRows, fmt.Sprintf("%s %s=%s|%s", s.Key, t.Label,
+				pathOut(outDir, "before", name), pathOut(outDir, "after", name)))
+		}
+	}
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-time.png"), width: 440, cols: []string{"before", "after"}, rows: stRows})
+
+	// shadow-layers: four scenes x (before, contact, contact+shade, all).
+	layerCols := []string{"before-0.1.5"}
+	for _, lv := range r.LayerVariants {
+		layerCols = append(layerCols, lv.Label)
+	}
+	var slRows []string
+	for _, sceneKey := range r.LayerScenes {
+		scene, _ := r.scene(sceneKey)
+		paths := []string{pathOut(outDir, "before", scene.Name+".png")}
+		for _, lv := range r.LayerVariants {
+			paths = append(paths, pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png"))
+		}
+		slRows = append(slRows, sceneKey+"="+strings.Join(paths, "|"))
+	}
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-layers.png"), width: 420, cols: layerCols, rows: slRows})
+
+	// shadow-layers-crops: four-column local evidence for the two layer crops.
+	layerCropLabels := []string{"before"}
+	for _, lv := range r.LayerVariants {
+		layerCropLabels = append(layerCropLabels, lv.Label)
+	}
+	var lcRows []string
+	for _, lc := range r.LayerCrops {
+		paths := []string{pathOut(outDir, "compare", "crops", lc.Name+"-before.png")}
+		for _, lv := range r.LayerVariants {
+			paths = append(paths, pathOut(outDir, "compare", "crops", lc.Name+"-"+lv.Label+".png"))
+		}
+		lcRows = append(lcRows, lc.Name+"="+strings.Join(paths, "|"))
+	}
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-layers-crops.png"), width: 420, cols: layerCropLabels, rows: lcRows})
+
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "bank-1730.png"), width: 640, cols: []string{"before", "after"},
+		rows: []string{"art-bank-1730=" + pathOut(outDir, "before", "art-bank-1730.png") + "|" + pathOut(outDir, "after", "art-bank-1730.png")}})
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shade-clearing.png"), width: 560, cols: []string{"01-before", "02-cottage", "03-village"},
+		rows: []string{"clear=" + strings.Join([]string{
+			pathOut(outDir, "motion-shadow", "clear", "01-before.png"),
+			pathOut(outDir, "motion-shadow", "clear", "02-cottage.png"),
+			pathOut(outDir, "motion-shadow", "clear", "03-village.png"),
+		}, "|")}})
+	var seasonScenes []string
+	for _, s := range r.SeasonScenes {
+		seasonScenes = append(seasonScenes, s)
+	}
+	var seasonCols []string
+	for _, sv := range r.SeasonVariants {
+		seasonCols = append(seasonCols, sv.Label)
+	}
+	var seasonRows []string
+	for _, sceneKey := range seasonScenes {
+		scene, _ := r.scene(sceneKey)
+		var paths []string
+		for _, sv := range r.SeasonVariants {
+			paths = append(paths, pathOut(outDir, "stages", "l3", "season", sv.Dir, scene.Name+".png"))
+		}
+		seasonRows = append(seasonRows, sceneKey+"="+strings.Join(paths, "|"))
+	}
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "season-spot.png"), width: 480, cols: seasonCols, rows: seasonRows})
+	// shadow-orbit: 13 frames in a single strip.
+	orbitCols := make([]string, 0, 13)
+	orbitPaths := make([]string, 0, 13)
+	for i := 0; i < 13; i++ {
+		orbitCols = append(orbitCols, fmt.Sprintf("%02d", i))
+		orbitPaths = append(orbitPaths, pathOut(outDir, "motion-shadow", "orbit", fmt.Sprintf("orbit-%02d.png", i)))
+	}
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-orbit.png"), width: 220, cols: orbitCols,
+		rows: []string{"orbit=" + strings.Join(orbitPaths, "|")}})
+	return parallelDo(len(tasks), 3, func(i int) error {
+		t := tasks[i]
+		return callArtCompare(ctx, bin, t.out, t.width, t.cols, t.rows)
+	})
+}
+
+func makeContactSheet(paths []string, out string, cols, thumbW int) error {
+	if len(paths) == 0 {
+		return fmt.Errorf("contact sheet %s has no frames", out)
+	}
+	if cols < 1 {
+		cols = 1
+	}
+	images := make([]*image.RGBA, 0, len(paths))
+	for _, p := range paths {
+		img, err := loadPNG(p)
+		if err != nil {
+			return err
+		}
+		images = append(images, img)
+	}
+	b0 := images[0].Bounds()
+	thumbH := int(math.Round(float64(b0.Dy()) * float64(thumbW) / float64(b0.Dx())))
+	if thumbH < 1 {
+		thumbH = 1
+	}
+	const gap = 8
+	rows := (len(images) + cols - 1) / cols
+	sheetW := cols*thumbW + (cols-1)*gap
+	sheetH := rows*thumbH + (rows-1)*gap
+	dst := image.NewRGBA(image.Rect(0, 0, sheetW, sheetH))
+	bg := color.RGBA{20, 26, 24, 255}
+	draw.Draw(dst, dst.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
+	for idx, img := range images {
+		col := idx % cols
+		row := idx / cols
+		dx := col * (thumbW + gap)
+		dy := row * (thumbH + gap)
+		scaleNearestRGBA(dst, image.Rect(dx, dy, dx+thumbW, dy+thumbH), img)
+	}
+	return encodePNG(out, dst)
+}
+
+func scaleNearestRGBA(dst *image.RGBA, rect image.Rectangle, img *image.RGBA) {
+	sb := img.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	dw, dh := rect.Dx(), rect.Dy()
+	if sw == 0 || sh == 0 {
+		return
+	}
+	for y := 0; y < dh; y++ {
+		sy := sb.Min.Y + y*sh/dh
+		for x := 0; x < dw; x++ {
+			sx := sb.Min.X + x*sw/dw
+			i := img.PixOffset(sx, sy)
+			dst.SetRGBA(rect.Min.X+x, rect.Min.Y+y, color.RGBA{img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]})
+		}
+	}
+}
+
+func generateMotionSheetsAndVideo(ctx context.Context, r *Recipe, outDir string, warnings *[]string) error {
+	motionDir := pathOut(outDir, "motion-shadow")
+	// Contact sheets.
+	clearPaths := []string{
+		filepath.Join(motionDir, "clear", "01-before.png"),
+		filepath.Join(motionDir, "clear", "02-cottage.png"),
+		filepath.Join(motionDir, "clear", "03-village.png"),
+	}
+	if err := makeContactSheet(clearPaths, filepath.Join(motionDir, "clear-contact-sheet.png"), 3, 520); err != nil {
+		return err
+	}
+	var orbitPaths []string
+	for i := 0; i < r.Motion.Groups["orbit"]; i++ {
+		orbitPaths = append(orbitPaths, filepath.Join(motionDir, "orbit", fmt.Sprintf("orbit-%02d.png", i)))
+	}
+	if err := makeContactSheet(orbitPaths, filepath.Join(motionDir, "orbit-contact-sheet.png"), 4, 420); err != nil {
+		return err
+	}
+	var clockPaths []string
+	for i := 0; i < r.Motion.Groups["clock"]; i++ {
+		clockPaths = append(clockPaths, filepath.Join(motionDir, "clock", fmt.Sprintf("clock-%02d-%02d%02d.png", i, 8+i/2, (i%2)*30)))
+	}
+	if err := makeContactSheet(clockPaths, filepath.Join(motionDir, "clock-contact-sheet.png"), 4, 480); err != nil {
+		return err
+	}
+	// mp4 is optional: missing ffmpeg only records a warning.
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		*warnings = append(*warnings, "ffmpeg not found; motion mp4 files were not generated (contact sheets and frames remain).")
+		return nil
+	}
+	encodeMP4 := func(name string, frames []string, outPath string) error {
+		listPath := filepath.Join(motionDir, name+"-frames.txt")
+		var b strings.Builder
+		for _, p := range frames {
+			abs, _ := filepath.Abs(p)
+			fmt.Fprintf(&b, "file '%s'\nduration 0.166667\n", strings.ReplaceAll(abs, "'", "'\\''"))
+		}
+		// concat demuxer needs the last file repeated for its duration.
+		if len(frames) > 0 {
+			abs, _ := filepath.Abs(frames[len(frames)-1])
+			fmt.Fprintf(&b, "file '%s'\n", strings.ReplaceAll(abs, "'", "'\\''"))
+		}
+		if err := os.WriteFile(listPath, []byte(b.String()), 0o644); err != nil {
+			return err
+		}
+		defer os.Remove(listPath)
+		args := []string{"-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath,
+			"-vf", "scale=1440:-2", "-pix_fmt", "yuv420p", outPath}
+		cmd := exec.CommandContext(ctx, ffmpeg, args...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			*warnings = append(*warnings, fmt.Sprintf("ffmpeg %s failed: %v: %s", name, err, strings.TrimSpace(string(out))))
+		}
+		return nil
+	}
+	if err := encodeMP4("orbit", orbitPaths, filepath.Join(motionDir, "orbit.mp4")); err != nil {
+		return err
+	}
+	if err := encodeMP4("clock", clockPaths, filepath.Join(motionDir, "clock.mp4")); err != nil {
+		return err
+	}
+	return nil
+}
+
+func writePixelMetrics(r *Recipe, outDir string) error {
+	logPath := pathOut(outDir, "logs", "pixel-metrics.log")
+	type metricTask struct {
+		header string
+		label  string
+		a, c   string
+	}
+	var tasks []metricTask
+	firstLayer := true
+	for _, sceneKey := range r.LayerScenes {
+		scene, _ := r.scene(sceneKey)
+		stagePaths := map[string]string{}
+		for _, lv := range r.LayerVariants {
+			stagePaths[lv.Label] = pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png")
+		}
+		hdr := ""
+		if firstLayer {
+			hdr = "--- candidate layer ablation (same code/phase) ---"
+			firstLayer = false
+		}
+		tasks = append(tasks,
+			metricTask{header: hdr, label: fmt.Sprintf("%s only-contact -> contact+shade", sceneKey), a: stagePaths["contact"], c: stagePaths["contact-shade"]},
+			metricTask{label: fmt.Sprintf("%s contact+shade -> all (+dir)", sceneKey), a: stagePaths["contact-shade"], c: stagePaths["all"]},
+			metricTask{label: fmt.Sprintf("%s before(0.1.5) -> all(candidate)", sceneKey), a: pathOut(outDir, "before", scene.Name+".png"), c: stagePaths["all"]},
+		)
+	}
+	firstTime := true
+	for _, s := range r.Scenes {
+		for _, t := range r.Times {
+			name := sceneTimeFileName(s.Name, t.Label)
+			hdr := ""
+			if firstTime {
+				hdr = "--- five-time matrix before->after (all layers) ---"
+				firstTime = false
+			}
+			tasks = append(tasks, metricTask{header: hdr, label: fmt.Sprintf("%s %s", s.Key, t.Label), a: pathOut(outDir, "before", name), c: pathOut(outDir, "after", name)})
+		}
+	}
+	firstPreset := true
+	for _, p := range r.Presets {
+		name := "preset-" + p.Key + ".png"
+		hdr := ""
+		if firstPreset {
+			hdr = "--- presets before->after ---"
+			firstPreset = false
+		}
+		tasks = append(tasks, metricTask{header: hdr, label: "preset-" + p.Key, a: pathOut(outDir, "before", name), c: pathOut(outDir, "after", name)})
+	}
+	lines := make([]string, len(tasks))
+	err := parallelDo(len(tasks), 4, func(i int) error {
+		t := tasks[i]
+		var lb strings.Builder
+		writeMetricPair(&lb, t.label, t.a, t.c)
+		lines[i] = lb.String()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	b.WriteString("Pixel metrics (physical PNG, RGB 0..255; mean_abs = mean absolute channel delta / 255)\n")
+	b.WriteString("NOTE: before/after and all stage shots share the same settled animation phase (elapsed=11.9900s) when the fixture reports it.\n")
+	for i, t := range tasks {
+		if t.header != "" {
+			b.WriteString(t.header)
+			b.WriteByte('\n')
+		}
+		b.WriteString(lines[i])
+	}
+	return os.WriteFile(logPath, []byte(b.String()), 0o644)
+}
+
+func writeMetricPair(b *strings.Builder, label, a, c string) {
+	m, err := pixelDiffMetrics(a, c)
+	if err != nil {
+		fmt.Fprintf(b, "%s: ERROR %v\n", label, err)
+		return
+	}
+	fmt.Fprintf(b, "%s: mean_abs=%.3f/255 changed_px=%d (%.2f%%) darker(>2)=%d brighter(>2)=%d mean_lum_delta_on_changed=%.2f\n",
+		label, m.MeanAbs, m.Changed, m.NonzeroPct, m.Darker, m.Brighter, m.MeanLum)
+}
+
+// validateComposeInputs checks every file referenced by composed sheets/crops
+// exists before generating outputs, so compose fails with a clear path list.
+func validateComposeInputs(r *Recipe, outDir string) error {
+	var need []string
+	for _, s := range r.Scenes {
+		for _, t := range r.Times {
+			name := sceneTimeFileName(s.Name, t.Label)
+			need = append(need, pathOut(outDir, "before", name), pathOut(outDir, "after", name))
+		}
+	}
+	for _, p := range r.Presets {
+		name := "preset-" + p.Key + ".png"
+		need = append(need, pathOut(outDir, "before", name), pathOut(outDir, "after", name))
+	}
+	for _, lv := range r.LayerVariants {
+		for _, sceneKey := range r.LayerScenes {
+			scene, _ := r.scene(sceneKey)
+			need = append(need, pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png"))
+		}
+	}
+	for _, sv := range r.SeasonVariants {
+		for _, sceneKey := range r.SeasonScenes {
+			scene, _ := r.scene(sceneKey)
+			need = append(need, pathOut(outDir, "stages", "l3", "season", sv.Dir, scene.Name+".png"))
+		}
+	}
+	for _, lc := range r.LayerCrops {
+		scene, _ := r.scene(lc.Scene)
+		need = append(need, pathOut(outDir, "before", scene.Name+".png"))
+		for _, lv := range r.LayerVariants {
+			need = append(need, pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png"))
+		}
+	}
+	motionDir := pathOut(outDir, "motion-shadow")
+	need = append(need, filepath.Join(motionDir, "clear", "01-before.png"), filepath.Join(motionDir, "clear", "02-cottage.png"), filepath.Join(motionDir, "clear", "03-village.png"))
+	for i := 0; i < r.Motion.Groups["orbit"]; i++ {
+		need = append(need, filepath.Join(motionDir, "orbit", fmt.Sprintf("orbit-%02d.png", i)))
+	}
+	for i := 0; i < r.Motion.Groups["clock"]; i++ {
+		need = append(need, filepath.Join(motionDir, "clock", fmt.Sprintf("clock-%02d-%02d%02d.png", i, 8+i/2, (i%2)*30)))
+	}
+	sort.Strings(need)
+	return requireFiles(need...)
+}
+
+func composeAll(ctx context.Context, r *Recipe, repoDir, outDir, cacheDir string) error {
+	if err := validateComposeInputs(r, outDir); err != nil {
+		return err
+	}
+	bin, err := buildArtCompare(ctx, repoDir, cacheDir)
+	if err != nil {
+		return err
+	}
+	if err := generateCrops(r, outDir); err != nil {
+		return err
+	}
+	if err := generateCompareSheets(ctx, r, outDir, bin); err != nil {
+		return err
+	}
+	var warnings []string
+	if err := generateMotionSheetsAndVideo(ctx, r, outDir, &warnings); err != nil {
+		return err
+	}
+	if err := writePixelMetrics(r, outDir); err != nil {
+		return err
+	}
+	warnPath := pathOut(outDir, "logs", "compose-warnings.log")
+	if len(warnings) > 0 {
+		_ = os.WriteFile(warnPath, []byte(strings.Join(warnings, "\n")+"\n"), 0o644)
+		for _, w := range warnings {
+			fmt.Fprintf(os.Stderr, "[warn] %s\n", w)
+		}
+	} else {
+		_ = os.Remove(warnPath)
+	}
+	return nil
+}

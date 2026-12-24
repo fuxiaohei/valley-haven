@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -52,7 +53,92 @@ func (r *Renderer) CancelTransition() {
 	}
 }
 
-func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup *gpu.BindGroup) {
+// writeShadowMaskMapping updates the world-space orthographic mask rectangle
+// for the current camera before any mask/receiver pass runs this frame.
+func (r *Renderer) writeShadowMaskMapping(dev *gpu.Device, cam *scene3d.Camera, w, h int) {
+	if dev == nil || r.shadowMaskBuf == nil {
+		return
+	}
+	m := shadowMaskBoundsFor(cam, float32(w), float32(h))
+	var data [16]byte
+	binary.LittleEndian.PutUint32(data[0:], math.Float32bits(m.CenterX))
+	binary.LittleEndian.PutUint32(data[4:], math.Float32bits(m.CenterZ))
+	binary.LittleEndian.PutUint32(data[8:], math.Float32bits(m.Half))
+	binary.LittleEndian.PutUint32(data[12:], 0)
+	dev.WriteBuffer(r.shadowMaskBuf, 0, data[:])
+}
+
+// renderShadowMask rasterises directional caster silhouettes into the
+// view-fitted world-space mask targets for slot 0/1. Large casters go into
+// the main mask; fence posts go into a higher-resolution mask so their thin
+// silhouettes stay crisp. Both passes have no depth attachment and blend
+// coverage with MAX, so overlaps keep the strongest single coverage.
+func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGroup *gpu.BindGroup, slot int) error {
+	if !r.ShadowLayers().Dir || r.shadowMaskPipe == nil || !r.shadowMaskPipe.Valid() ||
+		r.shadowPatchVB == nil || r.shadowPatchIB == nil || r.shadowMaskMapBG == nil ||
+		slot < 0 || slot >= len(r.shadowMaskTargets) || r.shadowMaskTargets[slot] == nil || r.shadowPostMaskTargets[slot] == nil {
+		return nil
+	}
+	if res == nil {
+		return nil
+	}
+	drawPass := func(label string, rt *gpu.RenderTarget, batches ...struct {
+		buf   *render3d.InstanceBuffer
+		count uint32
+	}) error {
+		pass := frame.BeginRenderPass(gpu.RenderPassDesc{
+			Label: label,
+			ColorAttachments: []gpu.ColorAttachment{{
+				Texture:    rt.Color,
+				LoadOp:     gpu.LoadClear,
+				StoreOp:    gpu.StoreStore,
+				ClearColor: core.RGBA(0, 0),
+			}},
+		})
+		if pass == nil {
+			return errors.New("valley: begin shadow mask pass failed")
+		}
+		pass.SetPipeline(r.shadowMaskPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		pass.SetBindGroup(2, r.shadowMaskMapBG)
+		pass.SetVertexBuffer(0, r.shadowPatchVB, 0)
+		pass.SetIndexBuffer(r.shadowPatchIB, gpu.IndexUint32, 0)
+		for _, b := range batches {
+			if b.buf == nil || !b.buf.Valid() || b.count == 0 {
+				continue
+			}
+			pass.SetVertexBuffer(1, b.buf.Buffer(), 0)
+			pass.DrawIndexedInstanced(r.shadowPatchIndices, b.count, 0, 0, 0)
+		}
+		pass.End()
+		return nil
+	}
+	type batchArg = struct {
+		buf   *render3d.InstanceBuffer
+		count uint32
+	}
+	// Always clear both masks while the dir layer is on: a scene without
+	// fence posts (e.g. the title-screen backdrop or forest camera) must not
+	// leave stale or uninitialised post-mask texels sampled as full coverage.
+	if err := drawPass("valley.shadow_mask",
+		r.shadowMaskTargets[slot],
+		batchArg{res.shadows, res.shadowCount},
+		batchArg{res.smallShadows, res.smallShadowCount},
+		batchArg{res.buildingShadows, res.buildingShadowCount},
+	); err != nil {
+		return err
+	}
+	if err := drawPass("valley.shadow_post_mask",
+		r.shadowPostMaskTargets[slot],
+		batchArg{res.postShadows, res.postShadowCount},
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup, maskBG *gpu.BindGroup, tod float32) {
 	layers := r.ShadowLayers()
 	// Terrain (opaque, writes depth).
 	if res.terrainMesh != nil && res.terrainMesh.Valid() && res.albedo.valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
@@ -87,27 +173,19 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(2, res.heightBG)
 		res.contactMesh.Draw(pass)
 	}
-	// Dynamic ground shadows (alpha-blended decals over terrain/water). Natural
-	// props and buildings have separate buffers so adding a cottage does not
-	// rebuild the forest's shadows.
-	if layers.Dir && r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil &&
-		res.heightBG != nil && res.heightBG.Valid() &&
-		((res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0) ||
-			(res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0)) {
-		pass.SetPipeline(r.shadowPipe)
+	// 0.1.6 r02 directional projection: the terrain mesh is drawn again as a
+	// depth-equal coverage receiver sampling the world-space shadow mask at
+	// each visible terrain fragment's exact world xz. Because the receiver IS
+	// the terrain geometry it cannot dip below a ridge between samples, and
+	// the depth test keeps coverage off water and behind-hill pixels. The mask
+	// pass (renderShadowMask) already MAX-blended overlapping casters.
+	if layers.Dir && r.shadowReceivePipe != nil && r.shadowReceivePipe.Valid() && maskBG != nil &&
+		res.terrainMesh != nil && res.terrainMesh.Valid() {
+		pass.SetPipeline(r.shadowReceivePipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
-		pass.SetBindGroup(2, res.heightBG)
-		pass.SetVertexBuffer(0, r.shadowMeshVB, 0)
-		pass.SetIndexBuffer(r.shadowMeshIB, gpu.IndexUint32, 0)
-		if res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0 {
-			pass.SetVertexBuffer(1, res.shadows.Buffer(), 0)
-			pass.DrawIndexedInstanced(r.shadowIndices, res.shadowCount, 0, 0, 0)
-		}
-		if res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0 {
-			pass.SetVertexBuffer(1, res.buildingShadows.Buffer(), 0)
-			pass.DrawIndexedInstanced(r.shadowIndices, res.buildingShadowCount, 0, 0, 0)
-		}
+		pass.SetBindGroup(2, maskBG)
+		res.terrainMesh.Draw(pass)
 	}
 	// Apply the MAX-accumulated shadow/contact coverage over the ground and
 	// restore opaque alpha for the props pass.
@@ -298,6 +376,12 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	clear := core.RGBA(environment.LightingAt(tod, r.current.season).ClearColor, 0)
 	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod)
 	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod)
+	if err := r.renderShadowMask(frame, &r.previous, r.prevSceneGroup, 0); err != nil {
+		return err
+	}
+	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 1); err != nil {
+		return err
+	}
 
 	oldPass := frame.BeginRenderPass(gpu.RenderPassDesc{
 		Label: "valley.transition.old",
@@ -319,7 +403,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	if oldPass == nil {
 		return errors.New("valley: begin old transition pass failed")
 	}
-	r.drawScene(oldPass, &r.previous, r.prevSceneGroup)
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.shadowMaskSampleBG[0], tod)
 	oldPass.End()
 
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
@@ -342,7 +426,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	if newPass == nil {
 		return errors.New("valley: begin new transition pass failed")
 	}
-	r.drawScene(newPass, &r.current, r.sceneGroup)
+	r.drawScene(newPass, &r.current, r.sceneGroup, r.shadowMaskSampleBG[1], tod)
 	newPass.End()
 
 	compAttachments := []gpu.ColorAttachment{{
@@ -430,6 +514,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	cam.SetViewport(float32(w), float32(h))
 	r.camBuf.WriteCamera(cam)
+	r.writeShadowMaskMapping(dev, cam, w, h)
 
 	if fade < 1 && r.hasPrevious {
 		if err := r.drawTransition(frame, w, h, elapsed, fade, tod); err == nil {
@@ -441,6 +526,9 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 
 	light := environment.LightingAt(tod, r.current.season)
 	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1, tod)
+	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 0); err != nil {
+		return err
+	}
 	if r.postAvailable() {
 		if err := r.ensurePostTarget(w, h); err != nil {
 			return err
@@ -466,7 +554,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		if pass == nil {
 			return errors.New("valley: begin render pass failed")
 		}
-		r.drawScene(pass, &r.current, r.sceneGroup)
+		r.drawScene(pass, &r.current, r.sceneGroup, r.shadowMaskSampleBG[0], tod)
 		pass.End()
 		if err := r.drawPostPass(frame); err != nil {
 			return err
@@ -481,7 +569,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	pass.ClearColor(core.RGBA(light.ClearColor, 0))
 	pass.ClearDepth(1)
-	r.drawScene(pass, &r.current, r.sceneGroup)
+	r.drawScene(pass, &r.current, r.sceneGroup, r.shadowMaskSampleBG[0], tod)
 	pass.End()
 	frame.Submit()
 	r.frames++

@@ -519,7 +519,7 @@ func TestArtRenders(t *testing.T) {
 		structDesc = b.String()
 	}
 	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+	layers := a.render.ShadowLayers()
 	degrade := a.render.DegradeReason()
 	if degrade == "" {
 		degrade = "none"
@@ -815,7 +815,7 @@ func TestArtPresetRenders(t *testing.T) {
 	}
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+	layers := a.render.ShadowLayers()
 	degrade := a.render.DegradeReason()
 	if degrade == "" {
 		degrade = "none"
@@ -1037,7 +1037,7 @@ func TestArtMotionRenders(t *testing.T) {
 		}
 		screen, _, visible := cam.WorldToScreen(center, a.viewW, a.viewH)
 		sunAz, sunEl := artSunAzEl(a.timeOfDay)
-		layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+		layers := a.render.ShadowLayers()
 		degrade := a.render.DegradeReason()
 		if degrade == "" {
 			degrade = "none"
@@ -1105,6 +1105,131 @@ func TestArtMotionRenders(t *testing.T) {
 	log.Printf("motion readback: %d rejected reads while settling %d frames", motionRejects, frame)
 }
 
+// TestShadowLODRenders captures r02 R2 LOD evidence: the same placed village
+// at a near camera (cottage yards LOD0, dense fence posts) and far away
+// (caught LOD1, coarse fence posts). The renderer log records the active
+// building LOD and the fence post shadow count so the frames can be checked
+// against what the yard mesh really draws.
+func TestShadowLODRenders(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("VALLEYHAVEN_LOD_DIR"))
+	if dir == "" {
+		t.Skip("set VALLEYHAVEN_LOD_DIR to render the building LOD shadow frames")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artLockEnv(t, filepath.Join(dir, "lod0.png"))
+	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
+	if a.mapData == nil {
+		t.Fatal("lod scene has no generated map")
+	}
+	artCheckTerrain(t, a)
+	artPlaceVillage(t, app, a)
+	scene := artScenes["village"]
+	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
+	a.cam.Yaw, a.cam.Pitch = scene.yaw, scene.pitch
+	save := func(name string, dist float32) {
+		a.cam.Dist = dist
+		a.cam.Clamp()
+		for i := 0; i < 20; i++ {
+			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			app.Advance(10 * time.Millisecond)
+		}
+		rejects := 0
+		img := artStableReadback(t, app, name, &rejects)
+		if err := artCheckFrameEdges(img); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		log.Printf("shadow lod shot: name=%s dist=%.2f pixels=%dx%d sun=(az=%.1f,el=%.1f) layers=%s degrade=%s rejects=%d",
+			name, dist, img.Bounds().Dx(), img.Bounds().Dy(), sunAz, sunEl, a.render.ShadowLayers(), degradeOrNone(a), rejects)
+	}
+	// LOD0: close enough that all three cottage yards use detailed fences.
+	save("lod0", scene.dist)
+	// LOD1: far enough that the yard fences fall back to the coarse post spacing.
+	save("lod1", 240)
+	// Mixed state: some yards near, some far; rotate yaw so the transition is
+	// actually exercised between the two above.
+	a.cam.Yaw = scene.yaw + 0.55
+	save("lod-mixed", 126)
+}
+
+// TestShadowYardClosingRenders captures the r02 R1 continuity check: the fixed
+// art-yard camera with the placed village, 16:20 through 16:40 in one-minute
+// steps (21 frames). The sun is low enough to throw long shadows across the
+// lower yard slope while still well above the dawn/dusk fade; r01 showed
+// moving geometric holes there. The scene is paused and the animation phase
+// re-locked on every frame; each frame logs its real clock, sun az/el, layers
+// and camera quintuple.
+func TestShadowYardClosingRenders(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("VALLEYHAVEN_YARD_DIR"))
+	if dir == "" {
+		t.Skip("set VALLEYHAVEN_YARD_DIR to render the 16:20-16:40 yard closing frames")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artLockEnvAt(t, filepath.Join(dir, "yard-1620.png"), "16:20")
+	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
+	if a.mapData == nil {
+		t.Fatal("yard closing scene has no generated map")
+	}
+	artCheckTerrain(t, a)
+	artPlaceVillage(t, app, a)
+	scene := artScenes["yard"]
+	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
+	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
+	a.cam.Clamp()
+	rejects := 0
+	for minute := 0; minute <= 20; minute++ {
+		clock := 16*60 + 20 + minute
+		a.timeOfDay = float32(clock) / 1440
+		for i := 0; i < 20; i++ {
+			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			app.Advance(10 * time.Millisecond)
+		}
+		label := fmt.Sprintf("yard-%02d%02d", clock/60, clock%60)
+		img := artStableReadback(t, app, label, &rejects)
+		if err := artCheckFrameEdges(img); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, label+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		log.Printf("YARDCLOSE frame=%s time=%.4f sun=(az=%.1f,el=%.1f) layers=%s degrade=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f) rejects=%d",
+			label, a.timeOfDay, sunAz, sunEl, a.render.ShadowLayers(), degradeOrNone(a),
+			a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, rejects)
+	}
+	log.Printf("yard closing: %d rejected reads across 21 frames", rejects)
+}
+
+func degradeOrNone(a *valleyApp) string {
+	if d := a.render.DegradeReason(); d != "" {
+		return d
+	}
+	return "none"
+}
+
 // TestShadowMotionRenders captures the 0.1.6 shadow stability evidence in one
 // continuous session (plan 运动与稳定性). The build group runs first so the
 // later orbit actually circles the placed main cottage:
@@ -1121,12 +1246,177 @@ func TestArtMotionRenders(t *testing.T) {
 // Set VALLEYHAVEN_MOTION_DIR=<dir> to write frames; the clock is paused and
 // the animation phase locked on every frame, and each frame logs the real
 // time of day, sun azimuth/elevation, layer set and camera quintuple.
+// TestShadowZoomRenders captures the r03 R4 recompose evidence: continuous
+// zoom frames across the two r02 discontinuity ranges, the maximum camera
+// distance, off-centre pans/pitches, and (via VALLEYHAVEN_ZOOM_MODE=aspect)
+// alternate window aspect ratios. Frames are captured from one session after
+// the fixed art-village placement; each frame logs its clock, sun, camera
+// quintuple, layer switch, degrade state and readback reject count.
+func TestShadowZoomRenders(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ZOOM_DIR"))
+	if dir == "" {
+		t.Skip("set VALLEYHAVEN_ZOOM_DIR to render the R4 zoom frames")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mode := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ZOOM_MODE"))
+	if mode == "" {
+		mode = "main"
+	}
+	prefix := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ZOOM_PREFIX"))
+	if prefix == "" {
+		prefix = "zoom"
+	}
+	winW, winH := artWindowW, artWindowH
+	sizeOpt := nsgotest.Size(artWindowW, artWindowH)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("VALLEYHAVEN_ZOOM_SIZE"))) {
+	case "":
+	case "4x3":
+		winW, winH = 1200, 900
+		sizeOpt = nsgotest.Size(1200, 900)
+	case "21x9":
+		winW, winH = 1680, 720
+		sizeOpt = nsgotest.Size(1680, 720)
+	case "square":
+		winW, winH = 1000, 1000
+		sizeOpt = nsgotest.Size(1000, 1000)
+	default:
+		t.Fatalf("VALLEYHAVEN_ZOOM_SIZE must be 4x3|21x9|square, got %q", os.Getenv("VALLEYHAVEN_ZOOM_SIZE"))
+	}
+	artLockEnv(t, filepath.Join(dir, prefix+"-setup.png"))
+	app, a := startValley(t, sizeOpt)
+	if a.mapData == nil {
+		t.Fatal("zoom scene has no generated map")
+	}
+	artCheckTerrain(t, a)
+	artPlaceVillage(t, app, a)
+	scene := artScenes["village"]
+	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
+	a.cam.Yaw, a.cam.Pitch = scene.yaw, scene.pitch
+	a.cam.Dist = 56
+	a.cam.Clamp()
+	a.timeOfDay = artTime
+	rejects := 0
+	var prev [][]byte
+	seenCams := map[[5]float32]bool{}
+	capture := func(label string, dist, tx, tz, yaw, pitch float32) {
+		a.cam.TargetX, a.cam.TargetZ = tx, tz
+		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = dist, yaw, pitch
+		a.cam.Clamp()
+		for i := 0; i < 20; i++ {
+			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			app.Advance(10 * time.Millisecond)
+		}
+		camState := [5]float32{a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch}
+		repeatCam := seenCams[camState]
+		var img *image.RGBA
+		start := time.Now()
+		for tries := 0; ; tries++ {
+			img = artCaptureOnce(t, app)
+			fresh := true
+			if !repeatCam {
+				for _, p := range prev {
+					if bytes.Equal(img.Pix, p) {
+						fresh = false
+						break
+					}
+				}
+			}
+			if fresh {
+				// Confirm stability with a short second read to avoid a
+				// mid-composite capture.
+				time.Sleep(40 * time.Millisecond)
+				img2 := artCaptureOnce(t, app)
+				if bytes.Equal(img.Pix, img2.Pix) {
+					break
+				}
+			}
+			rejects++
+			if time.Since(start) > 15*time.Second {
+				t.Fatalf("zoom capture %s never settled after %d tries", label, tries+1)
+			}
+			time.Sleep(80 * time.Millisecond)
+		}
+		if err := artCheckFrameEdges(img); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, label+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		prev = append(prev, img.Pix)
+		if len(prev) > 2 {
+			prev = prev[len(prev)-2:]
+		}
+		seenCams[camState] = true
+		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		log.Printf("ZOOM frame=%s mode=%s mode_size=%dx%d pixels=%dx%d dist=%.0f target=(%.1f,%.1f) yaw=%.2f pitch=%.2f sun=(az=%.1f,el=%.1f) layers=%s degrade=%s rejects=%d",
+			label, mode, winW, winH, img.Bounds().Dx(), img.Bounds().Dy(), a.cam.Dist, a.cam.TargetX, a.cam.TargetZ, a.cam.Yaw, a.cam.Pitch, sunAz, sunEl, a.render.ShadowLayers(), degradeOrNone(a), rejects)
+	}
+	baseTX, baseTZ, baseYaw, basePitch := scene.targetX, scene.targetZ, scene.yaw, scene.pitch
+	if mode == "aspect" {
+		for _, d := range []float32{265, 305, 330} {
+			capture(fmt.Sprintf("%s-d%.0f", prefix, d), d, baseTX, baseTZ, baseYaw, basePitch)
+		}
+		capture(prefix+"-pan-nw-d265", 265, baseTX-40, baseTZ-35, baseYaw, basePitch)
+		capture(prefix+"-pan-se-d305", 305, baseTX+35, baseTZ+28, baseYaw, basePitch)
+		log.Printf("zoom aspect: %d rejected reads across %d frames", rejects, 5)
+		return
+	}
+	// Forward/back continuous zoom through both r02 bad ranges.
+	for d := 260; d <= 270; d++ {
+		capture(fmt.Sprintf("out-d%d", d), float32(d), baseTX, baseTZ, baseYaw, basePitch)
+	}
+	for d := 269; d >= 260; d-- {
+		capture(fmt.Sprintf("in-d%d", d), float32(d), baseTX, baseTZ, baseYaw, basePitch)
+	}
+	for d := 300; d <= 310; d++ {
+		capture(fmt.Sprintf("out-d%d", d), float32(d), baseTX, baseTZ, baseYaw, basePitch)
+	}
+	for d := 309; d >= 300; d-- {
+		capture(fmt.Sprintf("in-d%d", d), float32(d), baseTX, baseTZ, baseYaw, basePitch)
+	}
+	capture("out-d330", 330, baseTX, baseTZ, baseYaw, basePitch)
+	// Pan / pitch spot checks at the transition distances.
+	capture("pan-nw-d265", 265, baseTX-40, baseTZ-35, baseYaw, basePitch)
+	capture("pan-se-d305", 305, baseTX+35, baseTZ+28, baseYaw, basePitch)
+	capture("pitch-low-d265", 265, baseTX, baseTZ, baseYaw, 0.42)
+	capture("pitch-high-d305", 305, baseTX, baseTZ, baseYaw, 1.12)
+	log.Printf("zoom main: %d rejected reads across %d frames", rejects, 47)
+}
+
 func TestShadowMotionRenders(t *testing.T) {
 	dir := strings.TrimSpace(os.Getenv("VALLEYHAVEN_MOTION_DIR"))
 	if dir == "" {
 		t.Skip("set VALLEYHAVEN_MOTION_DIR to render the shadow stability frames")
 	}
-	for _, sub := range []string{"orbit", "clock", "clear"} {
+	group := strings.TrimSpace(os.Getenv("VALLEYHAVEN_MOTION_GROUP"))
+	if group == "" {
+		group = "all"
+	}
+	allGroups := []string{"clear", "orbit", "clock"}
+	selected := allGroups
+	if group != "all" {
+		valid := false
+		for _, g := range allGroups {
+			if g == group {
+				valid = true
+			}
+		}
+		if !valid {
+			t.Fatalf("VALLEYHAVEN_MOTION_GROUP must be all|clear|orbit|clock, got %q", group)
+		}
+		selected = []string{group}
+	}
+	for _, sub := range selected {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1165,7 +1455,7 @@ func TestShadowMotionRenders(t *testing.T) {
 		}
 		save(filepath.Join(dir, group, label+".png"), img)
 		sunAz, sunEl := artSunAzEl(a.timeOfDay)
-		layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+		layers := a.render.ShadowLayers()
 		degrade := a.render.DegradeReason()
 		if degrade == "" {
 			degrade = "none"
@@ -1173,62 +1463,91 @@ func TestShadowMotionRenders(t *testing.T) {
 		log.Printf("SHADOW group=%s frame=%s time=%.4f sun=(az=%.1f,el=%.1f) layers=%s degrade=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f)",
 			group, label, a.timeOfDay, sunAz, sunEl, layers, degrade, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch)
 	}
+	placeBigCottage := func() {
+		site, ok := build.NewStructureSite(build.StructureCottage, artBrushCells(artBigCottageAnchors(), -10, 10))
+		if !ok {
+			t.Fatal("big cottage site is invalid")
+		}
+		placedOK := false
+		app.Post(func() { placedOK = a.placeStructureSite(site) })
+		app.Advance(16 * time.Millisecond)
+		if !placedOK {
+			t.Fatal("big cottage placement was rejected")
+		}
+	}
+	placeRestVillage := func() {
+		villErr := ""
+		app.Post(func() {
+			for _, spec := range artVillageSpecs()[1:] {
+				site, ok := build.NewStructureSite(spec.kind, spec.cells)
+				if !ok || !a.placeStructureSite(site) {
+					villErr = fmt.Sprintf("village site %v placement failed", spec.kind)
+					return
+				}
+			}
+		})
+		app.Advance(16 * time.Millisecond)
+		if villErr != "" {
+			t.Fatal(villErr)
+		}
+	}
+	placeWholeVillage := func() {
+		placeBigCottage()
+		placeRestVillage()
+	}
 
 	yard := artScenes["yard"]
 	baseYaw := yard.yaw
-
-	// 1) Clear trees and build over them: shadows leave with their casters and
-	// appear with new ones, no residue from the incremental repaint. This also
-	// gives the orbit group below a real main cottage to circle.
-	a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 56, baseYaw, yard.pitch
-	a.timeOfDay = artTime
-	capture("clear", "01-before")
-	site, ok := build.NewStructureSite(build.StructureCottage, artBrushCells(artBigCottageAnchors(), -10, 10))
-	if !ok {
-		t.Fatal("big cottage site is invalid")
+	runClear := func() {
+		// 1) Clear trees and build over them: shadows leave with their casters
+		// and appear with new ones, no residue from the incremental repaint.
+		a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
+		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 56, baseYaw, yard.pitch
+		a.timeOfDay = artTime
+		capture("clear", "01-before")
+		placeBigCottage()
+		capture("clear", "02-cottage")
+		placeRestVillage()
+		capture("clear", "03-village")
 	}
-	placedOK := false
-	app.Post(func() { placedOK = a.placeStructureSite(site) })
-	app.Advance(16 * time.Millisecond)
-	if !placedOK {
-		t.Fatal("big cottage placement was rejected")
-	}
-	capture("clear", "02-cottage")
-	villErr := ""
-	app.Post(func() {
-		for _, spec := range artVillageSpecs()[1:] {
-			site, ok := build.NewStructureSite(spec.kind, spec.cells)
-			if !ok || !a.placeStructureSite(site) {
-				villErr = fmt.Sprintf("village site %v placement failed", spec.kind)
-				return
-			}
+	runOrbit := func() {
+		// 2) Orbit the placed main cottage: the shadow must not follow the camera.
+		placeWholeVillage()
+		a.timeOfDay = artTime
+		a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
+		a.cam.Dist, a.cam.Pitch = 56, yard.pitch
+		for i := 0; i < 13; i++ {
+			a.cam.Yaw = baseYaw - 25*math.Pi/180 + float32(i)*50*math.Pi/180/12
+			a.cam.Clamp()
+			capture("orbit", fmt.Sprintf("orbit-%02d", i))
 		}
-	})
-	app.Advance(16 * time.Millisecond)
-	if villErr != "" {
-		t.Fatal(villErr)
 	}
-	capture("clear", "03-village")
-
-	// 2) Orbit the placed main cottage: the shadow must not follow the camera.
-	a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
-	a.cam.Dist, a.cam.Pitch = 56, yard.pitch
-	for i := 0; i < 13; i++ {
-		a.cam.Yaw = baseYaw - 25*math.Pi/180 + float32(i)*50*math.Pi/180/12
-		a.cam.Clamp()
-		capture("orbit", fmt.Sprintf("orbit-%02d", i))
+	runClock := func() {
+		// 3) Push the clock under a fixed camera: shadows turn and stretch with
+		// the sun, smoothly, without edge crawl.
+		placeWholeVillage()
+		forest := artScenes["forest"]
+		a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
+		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = forest.dist, forest.yaw, forest.pitch
+		for i := 0; i < 21; i++ {
+			a.timeOfDay = float32(8*60+i*30) / 1440
+			a.cam.Clamp()
+			capture("clock", fmt.Sprintf("clock-%02d-%02d%02d", i, 8+i/2, (i%2)*30))
+		}
 	}
-
-	// 3) Push the clock under a fixed camera: shadows turn and stretch with
-	// the sun, smoothly, without edge crawl.
-	forest := artScenes["forest"]
-	a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = forest.dist, forest.yaw, forest.pitch
-	for i := 0; i < 21; i++ {
-		a.timeOfDay = float32(8*60+i*30) / 1440
-		a.cam.Clamp()
-		capture("clock", fmt.Sprintf("clock-%02d-%02d%02d", i, 8+i/2, (i%2)*30))
+	switch group {
+	case "all":
+		// The build group runs first so the later orbit circles the placed
+		// main cottage in the same continuous session (historical layout).
+		runClear()
+		runOrbit()
+		runClock()
+	case "clear":
+		runClear()
+	case "orbit":
+		runOrbit()
+	case "clock":
+		runClock()
 	}
 	log.Printf("shadow motion: %d rejected reads across %d frames", rejects, frames)
 }

@@ -1,0 +1,337 @@
+diff --git a/internal/app/art_test.go b/internal/app/art_test.go
+index 49a7db3..d9840ac 100644
+--- a/internal/app/art_test.go
++++ b/internal/app/art_test.go
+@@ -10,6 +10,7 @@ import (
+ 	"math"
+ 	"os"
+ 	"path/filepath"
++	"strconv"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -17,6 +18,7 @@ import (
+ 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+ 	"github.com/nsgo-dev/nsgo/nsgotest"
+ 	"valleyhaven/internal/build"
++	"valleyhaven/internal/environment"
+ 	"valleyhaven/internal/mapgen"
+ )
+ 
+@@ -135,12 +137,19 @@ var artEnvCleared = []string{
+ // output path) and blanks every other host override for this test's lifetime.
+ func artLockEnv(t *testing.T, shotPath string) {
+ 	t.Helper()
++	clock := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART_TIME"))
++	if clock == "" {
++		clock = "10:05"
++	}
++	if _, err := environment.ParseTimeOfDay(clock); err != nil {
++		t.Fatalf("VALLEYHAVEN_ART_TIME %q: %v", clock, err)
++	}
+ 	for _, k := range artEnvCleared {
+ 		t.Setenv(k, "")
+ 	}
+ 	t.Setenv("VALLEYHAVEN_SEED", fmt.Sprint(artSeed))
+ 	t.Setenv("VALLEYHAVEN_SEASON", fmt.Sprint(artSeason))
+-	t.Setenv("VALLEYHAVEN_TIME", "10:05")
++	t.Setenv("VALLEYHAVEN_TIME", clock)
+ 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
+ 	t.Setenv("VALLEYHAVEN_SHOT", shotPath)
+ }
+@@ -270,8 +279,14 @@ func resolveArtRequest(getenv func(string) string) (artScene, string, error) {
+ 	if shotPath == "" {
+ 		return artScene{}, "", errors.New("VALLEYHAVEN_SHOT is required for TestArtRenders")
+ 	}
+-	if filepath.Base(shotPath) != scene.name+".png" {
+-		return artScene{}, "", fmt.Errorf("art shot output must be %s.png, got %s", scene.name, filepath.Base(shotPath))
++	base := strings.TrimSuffix(filepath.Base(shotPath), ".png")
++	if i := strings.LastIndex(base, "-"); i >= 0 && len(base[i+1:]) == 4 {
++		if _, ok := strconv.Atoi(base[i+1:]); ok == nil {
++			base = base[:i]
++		}
++	}
++	if base != scene.name {
++		return artScene{}, "", fmt.Errorf("art shot output must be %s.png or %s-HHMM.png, got %s", scene.name, scene.name, filepath.Base(shotPath))
+ 	}
+ 	return scene, shotPath, nil
+ }
+@@ -324,8 +339,16 @@ func TestArtRenders(t *testing.T) {
+ 		t.Fatal("art scene has no generated map")
+ 	}
+ 	terrain := artCheckTerrain(t, a)
+-	if math.Abs(float64(a.timeOfDay-artTime)) > 0.002 {
+-		t.Fatalf("art clock = %v, want ~10:05 (%v)", a.timeOfDay, artTime)
++	wantTime, wantLabel := float32(artTime), "10:05"
++	if clock := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART_TIME")); clock != "" {
++		tod, err := environment.ParseTimeOfDay(clock)
++		if err != nil {
++			t.Fatal(err)
++		}
++		wantTime, wantLabel = tod, clock
++	}
++	if math.Abs(float64(a.timeOfDay-wantTime)) > 0.002 {
++		t.Fatalf("art clock = %v, want ~%s (%v)", a.timeOfDay, wantLabel, wantTime)
+ 	}
+ 	if a.timePlayingDefault {
+ 		t.Fatal("art scenes must start paused")
+@@ -339,13 +362,13 @@ func TestArtRenders(t *testing.T) {
+ 	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
+ 	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
+ 	a.cam.Clamp()
+-	// Let the GPU pick up the placed structures and new albedo tiles first.
+-	app.Advance(120 * time.Millisecond)
+-	// Lock the wind/water animation phase to the same moment as other passes:
+-	// the final advance below adds 32 ms, landing the captured frame on
+-	// artFixedElapsed.
+-	a.elapsed = artFixedElapsed - 32*time.Millisecond
+-	app.Advance(32 * time.Millisecond)
++	// Match the 0.1.6 shared fixture settle on this device: re-lock the
++	// animation phase before each of 20 settle steps so before/after share
++	// the same wind/water phase.
++	for i := 0; i < 20; i++ {
++		a.elapsed = artFixedElapsed - 10*time.Millisecond
++		app.Advance(10 * time.Millisecond)
++	}
+ 
+ 	if scene.withVillage {
+ 		artCheckFraming(t, a, scene)
+@@ -648,9 +671,10 @@ func TestArtPresetRenders(t *testing.T) {
+ 	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
+ 	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
+ 	a.cam.Clamp()
+-	app.Advance(120 * time.Millisecond)
+-	a.elapsed = artFixedElapsed - 32*time.Millisecond
+-	app.Advance(32 * time.Millisecond)
++	for i := 0; i < 20; i++ {
++		a.elapsed = artFixedElapsed - 10*time.Millisecond
++		app.Advance(10 * time.Millisecond)
++	}
+ 	img, err := app.GPUReadPixels("id:valley-gpu")
+ 	if err != nil {
+ 		t.Fatalf("GPUReadPixels: %v", err)
+diff --git a/internal/app/perf_frame.go b/internal/app/perf_frame.go
+new file mode 100644
+index 0000000..a804b32
+--- /dev/null
++++ b/internal/app/perf_frame.go
+@@ -0,0 +1,73 @@
++package app
++
++import (
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++// Frame-interval recorder for the 0.1.6 perf route fixtures (TestPerfRoute).
++// It is disabled in normal gameplay: noteFrame only reads one atomic flag and
++// returns, so the production game never allocates interval history or calls
++// the clock per frame. Tests explicitly start sampling, snapshot it and stop
++// it (with deferred cleanup) so repeated runs never share samples.
++// Values are written from the render goroutine (noteFrame) and copied out
++// through Scope.Post / the test goroutine, guarded by mu.
++type perfFrameRecorder struct {
++	enabled atomic.Bool
++	mu      sync.Mutex
++	times   []time.Duration
++	last    time.Time
++}
++
++var perfFrames perfFrameRecorder
++
++// noteFrame records one real frame interval at the start of a GPU frame when
++// a test has explicitly enabled sampling.
++func noteFrame() {
++	if !perfFrames.enabled.Load() {
++		return
++	}
++	now := time.Now()
++	perfFrames.mu.Lock()
++	defer perfFrames.mu.Unlock()
++	if !perfFrames.enabled.Load() {
++		return
++	}
++	if !perfFrames.last.IsZero() {
++		perfFrames.times = append(perfFrames.times, now.Sub(perfFrames.last))
++	}
++	perfFrames.last = now
++}
++
++// startFrameTimes enables sampling with a clean slate. Safe to call again
++// between measurement phases (e.g. after warmup) without leaking old samples.
++func startFrameTimes() {
++	perfFrames.mu.Lock()
++	perfFrames.times = nil
++	perfFrames.last = time.Time{}
++	perfFrames.mu.Unlock()
++	perfFrames.enabled.Store(true)
++}
++
++// takeFrameTimes returns and clears the currently recorded intervals without
++// stopping the sampler; the next interval still continues from the last frame.
++func takeFrameTimes() []time.Duration {
++	perfFrames.mu.Lock()
++	defer perfFrames.mu.Unlock()
++	out := perfFrames.times
++	perfFrames.times = nil
++	return out
++}
++
++// stopFrameTimes disables sampling, clears the timestamp and returns the
++// remaining intervals. Callers defer it so failures cannot leave recording on.
++func stopFrameTimes() []time.Duration {
++	perfFrames.enabled.Store(false)
++	perfFrames.mu.Lock()
++	defer perfFrames.mu.Unlock()
++	out := perfFrames.times
++	perfFrames.times = nil
++	perfFrames.last = time.Time{}
++	return out
++}
+diff --git a/internal/app/perf_test.go b/internal/app/perf_test.go
+new file mode 100644
+index 0000000..e875a42
+--- /dev/null
++++ b/internal/app/perf_test.go
+@@ -0,0 +1,128 @@
++package app
++
++import (
++	"log"
++	"math"
++	"os"
++	"sort"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/nsgo-dev/nsgo/nsgotest"
++	"valleyhaven/internal/build"
++	"valleyhaven/internal/mapgen"
++)
++
++// TestPerfRoute samples real frame intervals along the fixed 0.1.6 perf route
++// (plan 性能): one independent process per round, three rounds per scene and
++// layer set, every round's log kept and no slow round dropped. The app runs on
++// the system clock (nsgotest.Measure) so the cadence measured is the display's
++// present rate, not the manual clock's.
++//
++//	VALLEYHAVEN_PERF_SCENE=forest|village   route scene (art-forest / art-village)
++//	VALLEYHAVEN_PERF_ROUND=<tag>            label echoed into the log
++func TestPerfRoute(t *testing.T) {
++	scene := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PERF_SCENE"))
++	if scene == "" {
++		t.Skip("set VALLEYHAVEN_PERF_SCENE=forest|village to sample the perf route")
++	}
++	if scene != "forest" && scene != "village" {
++		t.Fatalf("VALLEYHAVEN_PERF_SCENE must be forest or village, got %q", scene)
++	}
++	round := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PERF_ROUND"))
++	if round == "" {
++		round = "1"
++	}
++	artLockEnv(t, os.TempDir()+"/valley-perf.png")
++	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH), nsgotest.Measure())
++	defer stopFrameTimes()
++	if a.mapData == nil {
++		t.Fatal("perf scene has no generated map")
++	}
++	artCheckTerrain(t, a)
++	// Measure mode drains posts asynchronously as the app runs; nudge the
++	// engine with short advances until the posted work reports done.
++	waitPost := func(what string, work func()) {
++		done := make(chan struct{})
++		app.Post(func() { work(); close(done) })
++		deadline := time.Now().Add(10 * time.Second)
++		for {
++			select {
++			case <-done:
++				return
++			default:
++			}
++			if time.Now().After(deadline) {
++				t.Fatalf("%s did not complete", what)
++			}
++			app.Advance(20 * time.Millisecond)
++		}
++	}
++	if scene == "village" {
++		waitPost("village placement", func() {
++			for _, spec := range artVillageSpecs() {
++				site, ok := build.NewStructureSite(spec.kind, spec.cells)
++				if !ok {
++					continue
++				}
++				_ = a.placeStructureSite(site)
++			}
++		})
++		if n := len(structuresOf(a.mapData, build.StructureCottage)); n < 3 {
++			t.Fatalf("perf village fixture incomplete: cottages=%d", n)
++		}
++	}
++	target := artScenes[map[string]string{"forest": "forest", "village": "village"}[scene]]
++	a.cam.TargetX, a.cam.TargetZ = target.targetX, target.targetZ
++	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = target.dist, target.yaw, target.pitch
++	a.cam.Clamp()
++	app.Advance(3 * time.Second) // warmup: let LOD buckets and the compositor settle
++
++	var intervals []time.Duration
++	// Sampling is explicitly started only after warmup; normal gameplay never
++	// turns it on, and the deferred stop cleans up on failure.
++	waitPost("frame recorder start", func() { startFrameTimes() })
++	// Fixed 6 s route: slow dolly in and back out around the scene camera,
++	// the same path for every scene, layer set and round.
++	steps := 12
++	for i := 0; i < steps; i++ {
++		tPhase := float32(i) / float32(steps-1)
++		a.cam.Dist = target.dist * (1 - 0.22*float32(math.Sin(float64(tPhase*math.Pi))))
++		a.cam.Clamp()
++		app.Advance(500 * time.Millisecond)
++	}
++	waitPost("frame recorder stop", func() { intervals = stopFrameTimes() })
++
++	// CPU side: map generation and one full village placement.
++	var genMs []float64
++	for i := 0; i < 3; i++ {
++		start := time.Now()
++		_ = mapgen.Generate(a.mapData.Params)
++		genMs = append(genMs, float64(time.Since(start).Microseconds())/1000)
++	}
++	sort.Float64s(genMs)
++	layers, _ := parseLayersEnv()
++	if len(intervals) < 10 {
++		t.Fatalf("perf route collected only %d frame samples", len(intervals))
++	}
++	ms := make([]float64, len(intervals))
++	sum := 0.0
++	for i, d := range intervals {
++		ms[i] = float64(d.Microseconds()) / 1000
++		sum += ms[i]
++	}
++	sort.Float64s(ms)
++	p := func(q float64) float64 { return ms[min(len(ms)-1, int(q*float64(len(ms))))] }
++	log.Printf("PERF scene=%s round=%s layers=%s samples=%d mean=%.3fms p50=%.3fms p95=%.3fms max=%.3fms gen_median=%.2fms",
++		scene, round, layers, len(ms), sum/float64(len(ms)), p(0.50), p(0.95), ms[len(ms)-1], genMs[len(genMs)/2])
++}
++
++// parseLayersEnv reports the layer set for perf logs without failing the run.
++func parseLayersEnv() (string, error) {
++	v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
++	if v == "" {
++		return "all", nil
++	}
++	return v, nil
++}
+diff --git a/internal/app/view.go b/internal/app/view.go
+index cb65279..f3ea8cf 100644
+--- a/internal/app/view.go
++++ b/internal/app/view.go
+@@ -70,6 +70,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
+ 			a.gpuStatus.Set("")
+ 		},
+ 		OnFrame: func(frame *gpu.Frame) {
++			noteFrame()
+ 			w, h := frame.Size()
+ 			if w <= 0 || h <= 0 {
+ 				return
