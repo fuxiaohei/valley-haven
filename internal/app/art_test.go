@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -769,6 +770,46 @@ func TestArtMotionRenders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// motionReadback reads the GPU surface until the capture is stable across
+	// two reads 1.5 s apart and differs from the recent frames in prev. On a
+	// native target GPUReadPixels shows the window as WindowServer composites
+	// it: with a manual clock the readback can still show an earlier capture's
+	// frame (whole stretches of unchanged PNGs that way), and the wait only
+	// verifies the settled frame, never alters it. The routes step the camera
+	// before every capture, so a frame stuck on an earlier camera state is
+	// rejected and re-read until the composite catches up.
+	motionReadback := func(what string, prev [][]byte) *image.RGBA {
+		start := time.Now()
+		for tries := 1; ; tries++ {
+			time.Sleep(1500 * time.Millisecond)
+			img, err := app.GPUReadPixels("id:valley-gpu")
+			if err != nil {
+				t.Fatalf("motion GPUReadPixels %s: %v", what, err)
+			}
+			time.Sleep(1500 * time.Millisecond)
+			img2, err := app.GPUReadPixels("id:valley-gpu")
+			if err != nil {
+				t.Fatalf("motion GPUReadPixels %s: %v", what, err)
+			}
+			if bytes.Equal(img.Pix, img2.Pix) {
+				fresh := true
+				for _, p := range prev {
+					if bytes.Equal(img.Pix, p) {
+						fresh = false
+						break
+					}
+				}
+				if fresh {
+					return img
+				}
+			}
+			if time.Since(start) > 45*time.Second {
+				t.Fatalf("motion capture %s never settled on a fresh frame after %d tries (%v)", what, tries, time.Since(start).Round(time.Second))
+			}
+		}
+	}
+	var recents [][]byte // accepted frame pixels; the next capture must differ
+	var physH float32    // measured readback height; 2x machines report 1800, 1x machines 900
 	capture := func(label string, cropProbe bool) {
 		frame++
 		// Let the camera/LOD change commit for several frames before taking
@@ -778,14 +819,15 @@ func TestArtMotionRenders(t *testing.T) {
 		app.Advance(120 * time.Millisecond)
 		a.elapsed = artFixedElapsed - 32*time.Millisecond
 		app.Advance(32 * time.Millisecond)
-		img, err := app.GPUReadPixels("id:valley-gpu")
-		if err != nil {
-			t.Fatalf("motion GPUReadPixels frame %d: %v", frame, err)
+		img := motionReadback(fmt.Sprintf("frame %03d %s", frame, label), recents)
+		recents = append(recents, img.Pix)
+		if len(recents) > 2 {
+			recents = recents[len(recents)-2:]
 		}
 		name := fmt.Sprintf("%03d-%s.png", frame, label)
 		savePNG(filepath.Join(dir, name), img)
 
-		physH := float32(img.Bounds().Dy())
+		physH = float32(img.Bounds().Dy())
 		cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
 		span := float32(8.5) * probeTree.Scale
 		if probeTree.Kind == mapgen.TreeConifer {
@@ -834,8 +876,6 @@ func TestArtMotionRenders(t *testing.T) {
 			}
 		}
 	}
-	log.Printf("TREE_PROBE index=%d pos=(%.4f,%.4f,%.4f) scale=%.4f kind=%v enter_px=%.0f exit_px=%.0f view_physical_h=1800", probeIndex, probeTree.Pos.X, probeTree.Pos.Y, probeTree.Pos.Z, probeTree.Scale, probeTree.Kind, artTreeEnterPx, artTreeExitPx)
-
 	// 1) Normal same-session push-in / pull-out.
 	zoom := []float32{160, 140, 120, 100, 85, 75, 68, 64, 60, 56, 52, 50, 48, 46, 44, 46, 48, 50, 52, 56, 60, 64, 68, 72, 76, 85, 100, 120, 140, 160}
 	for _, d := range zoom {
@@ -844,8 +884,23 @@ func TestArtMotionRenders(t *testing.T) {
 		capture(fmt.Sprintf("forest-d%03.0f", d), false)
 	}
 	// 2) Fine bidirectional probe around Trees[794]; actual pixel thresholds
-	// are 260 px enter / 195 px exit. Each step saves full + tree crop.
-	for _, d := range []float32{75, 74.75, 74.5, 74.25, 74, 68, 102.75, 103, 103.25, 103.5, 103.75} {
+	// are 260 px enter / 195 px exit. Each step saves full + tree crop. The
+	// step distances depend on the physical frame height, because the LOD
+	// thresholds count physical pixels: the 2x review machine (1800 px) keeps
+	// the historical route, a 1x machine (900 px) walks the same 260/195 px
+	// crossings of its own frame at the distances below. Add a route for any
+	// other backing scale instead of reusing a mismatched one.
+	var probeRoute []float32
+	switch int(physH) {
+	case 1800:
+		probeRoute = []float32{75, 74.75, 74.5, 74.25, 74, 68, 102.75, 103, 103.25, 103.5, 103.75}
+	case 900:
+		probeRoute = []float32{30.5, 30.25, 30, 29.75, 29.5, 28.25, 45.25, 45.5, 45.75, 46, 46.25}
+	default:
+		t.Fatalf("no probe794 route for a %.0f px frame height; add one for this backing scale", physH)
+	}
+	log.Printf("TREE_PROBE index=%d pos=(%.4f,%.4f,%.4f) scale=%.4f kind=%v enter_px=%.0f exit_px=%.0f view_physical_h=%.0f route=%v", probeIndex, probeTree.Pos.X, probeTree.Pos.Y, probeTree.Pos.Z, probeTree.Scale, probeTree.Kind, artTreeEnterPx, artTreeExitPx, physH, probeRoute)
+	for _, d := range probeRoute {
 		a.cam.Dist = d
 		a.cam.Clamp()
 		capture(fmt.Sprintf("probe794-d%05.2f", d), true)

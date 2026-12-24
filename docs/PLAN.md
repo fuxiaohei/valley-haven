@@ -91,6 +91,14 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 ## 进度记录
 
+- 2026-12-24：0.1.5 林窗、树冠与自然材质（按 `docs/plans/0.1.5.md` 完成，r01 返工 R1/R2 后 r02 独立美术评审通过并收尾；版本同步至 `0.1.5`）：
+  - 地纹 A：证实并消除 `terrainWGSL` GPU 方向草叶笔触（随位置变化的 `ang` 旋转绝对 `wp`）造成的漩涡/指纹纹路，直接移除该层与第二方向 tuft 笔触，保留 `clump` 低频色漂移、albedo 固定短草纹、`fine/micro`、沙岸与冬季分支；不改草丛数量。
+  - 疏密 B：`placeGroundCover` 春季普通草簇用独立稳定哈希 `coverPriority` + 连续权重 `springGrassSiftWeight`（`coverSiftStrength=0.62`）整簇筛除（先按原顺序消费成员随机数再丢弃，避免随机序列漂移），花/穗不进入、`dressBanks` 芦苇保留；全图普通草中心 6774→3766（-44.4%），最终 Tufts 32477（草 27990/花 4095/穗 392）；草坪留白、林缘与岸线受保护。
+  - 花群与树冠 C：花束改独立 `layoutHash` 偏心叶瓣/方向/缺口/尺度（花束实例 9442→4095）；`spray` 齿边 6→4 宽窄裂片、`sprayCloud` 核心 + 不等距偏角下垂侧叶团，松树每层高/宽/亮/偏移由 tierHash 错开；叶片 dabs/rim 轻调可单独撤回。两档三角数 3.7–4.0×（`TestDetailedNaturalVariantsQuadrupleDetail` 保持）。
+  - LOD 切换修复（评审 R1）：`foliage.go` 用 `canopyRng` 值拷贝隔离骨架随机流与冠层绘制流，`sprayCloud` 侧叶团包络收紧（offset+subR≤~0.90R）；新增 `TestLODCanopyVariantsShareSkeletonAndEnvelope`（六阔叶+松+灌两档木构件逐点一致 + 冠包络/顶高/中心漂移约束）；评审探针实测 #794 进入/退出两侧切换均仅叶缘变化（before 为整块叶团搬移）。
+  - 运动取证夹具（评审 R2）：`TestArtMotionRenders` 增加 `motionReadback` 稳定读回协议（两次 1.5s 读回一致且与前两帧不同才收帧）、`TREE_PROBE` 实测像素/实例坐标/状态翻转日志、按物理帧高分档的探针路线（1800px=历史路线，900px=等效路线，其他报错）；53 帧连续运动 md5 全唯一 + 镜像帧分析验证内容与标注一致。
+  - 性能与回归：帧间隔采样本轮未复测（r01 M1 Pro 数据沿用：密林 15.482→9.332ms、村庄 16.063→10.718ms，三轮中位，收益主要来自草花实例减少）；确定性 digest（地形/树/灌木/岩石/穗）不变；`go tool nsgo test ./...` **106 passed, 0 failed, 3 skipped**，三项检查通过。证据包 `.shots/art/0.1.5/{r01,r02,review-r02}/`（git 忽略）；0.1.6 以 `r02/after/` 作为上一通过版基线。
+
 - 2026-12-24：0.1.4 春季基线与配色（按 `docs/plans/0.1.4.md` 完成，r02 独立美术评审通过并收尾；版本同步至 `0.1.4`）：
   - 固定美术评审取景：新增 `internal/app/art_test.go`，提供 `art-village / art-wide / art-yard / art-forest / art-bank` 五个 1440×900（2x PNG 2880×1800）固定入口，锁定 seed 427、春季、10:05 暂停、固定相机五元组、固定站点顺序（大棚院小屋/农田/东侧小屋/南侧小屋/30 格土路）与固定动画相位；`scripts/shots.sh` 新增 `art-*` 与 `art` 合集入口，保留原默认 1280×720 WebP 截图路径不变。新增纯 Go 拼图工具 `scripts/artcompare/`（等比最近邻缩放 + 画面外 5×7 点阵标签，支持 `-cols` / 多 `-row`，坏输入非零退出并附单测），用于生成总览与分步对照。
   - 调色 A（草地）：`internal/mapgen/ground.go` 春季草底色板 `cDry/cLight/cMid/cLush/cDeep` 调向 `#A9BC60/#A3B957` 系暖草底；`internal/mapgen/ecology.go` 春季普通草丛实例色收拢为 `#9fb856…`；`internal/assets/meadow.go` 基础与近景两档草簇顶点色 `green (0.88,0.94,0.71)→(0.84,0.90,0.70)`、`hi (1.36,1.20,0.95)→(1.18,1.12,0.88)`（根部 `lo` 保留，根部→尖端渐变保留）。不改随机调用、实例位置与数量。
@@ -110,7 +118,7 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
   - 版式以 1280×720 为基准按窗口等比缩放（上限 1.5×，正好对应 1920×1080 参考尺寸），小窗口只收缩不换行；`internal/ui/artwork.go` 新增 `ValleyCrest`、`PresetArt`（默认山谷/开阔谷地/高山/密林/湖泽）与 `RidgeMotif` 程序化插画，`internal/ui/glyphs.go` 新增方向/返回线性图标。
   - 新增 `TestNewGamePanelLayoutFollowsStartupReference` 检查 1280×720 下卡片居中、尺寸与纵向排布；同步更新 `README.md`、`AGENTS.md`；全集 **94 项**测试与检查通过。
 
-- 2026-12-23：0.1.3 底部工具栏优化（参考 `docs/refs/jm-2-toolbar.png`，按 `docs/plans/0.1.3.md` 实现；当时的存档计划由 0.1.3 顺延为 0.1.4，现见 [0.2.0](plans/0.2.0.md)；开局体验顺延为 0.2.1）：
+- 2026-12-23：0.1.3 底部工具栏优化（参考 `docs/refs/jm-2-toolbar.png`，按 `docs/plans/0.1.3.md` 实现；当时的存档计划由 0.1.3 顺延为 0.1.4，现见 [0.3.0](plans/0.3.0.md)（原 0.2.0，2026-12-24 顺延）；开局体验顺延为 0.3.1）：
   - 重做底部工具栏为深绿金边悬浮长条：金色「塑造山谷」主按钮、组合式「建造」按钮、随机山谷（R）、分隔线、重置视角（F）、隐藏界面（H）；金色高亮当前打开的建造入口或激活中的建造工具，窄窗口自动收起标签/键帽。
   - 新增建造选择弹层，锚定在「建造」按钮正上方（弹层中心与按钮中心对齐，底部尖角指向按钮）：标题栏房屋图标/「建造」/副标题/关闭按钮，三张卡片「建筑 / 农田 / 道路」复用 `place-building` / `place-farm` / `place-road` ID；宽度收紧到工具栏约 60–65%，激活卡片金色高亮 + 光晕，点击选择后激活对应工具并关闭弹层；Esc 先关弹层再取消工具，点击地图/打开面板/设置/随机种子收起弹层。
   - 新增 `internal/ui/artwork.go` 程序化 128 格矢量插画：工具栏折叠地图、绿色山谷、房屋、罗盘、眼睛；建造卡片采用对称周正构图重绘茅草屋、等距麦田、等距土路石板；弹层宽度收紧到工具栏的约 60–65%；放置提示条改为深绿金边样式并在弹层打开时隐藏。
