@@ -97,18 +97,32 @@ type Renderer struct {
 	prevSceneGroup *gpu.BindGroup
 	texLayout      *gpu.BindGroupLayout
 	sampler        *render3d.GPUSampler
+	heightSampler  *render3d.GPUSampler
+	heightLayout   *gpu.BindGroupLayout
 
-	terrainPipe   *gpu.Pipeline
-	waterPipe     *gpu.Pipeline
-	shadowPipe    *gpu.Pipeline
-	propsPipe     *gpu.Pipeline
-	compositePipe *gpu.Pipeline
-	compositeLB   *gpu.BindGroupLayout
-	compositeVB   *gpu.Buffer
-	postPipe      *gpu.Pipeline
-	shadowMeshVB  *gpu.Buffer
-	shadowMeshIB  *gpu.Buffer
-	shadowIndices uint32
+	terrainPipe *gpu.Pipeline
+	waterPipe   *gpu.Pipeline
+	shadowPipe  *gpu.Pipeline
+	contactPipe *gpu.Pipeline
+	propsPipe   *gpu.Pipeline
+
+	// shadeOffBG is the 1x1 zero-coverage fallback bound for the terrain's
+	// canopy-shade group when the shade layer is toggled off: no shade means
+	// black (0 coverage), anything else would darken the whole map.
+	shadeOffBG  *gpu.BindGroup
+	shadeOffTex *render3d.GPUTexture
+
+	// shadowLayers gates the 0.1.6 shadow layers (contact/shade/dir) for
+	// art-review ablations. Test tooling via VALLEYHAVEN_SHADOW_LAYERS only.
+	shadowLayers    ShadowLayers
+	shadowLayersSet bool
+	compositePipe   *gpu.Pipeline
+	compositeLB     *gpu.BindGroupLayout
+	compositeVB     *gpu.Buffer
+	postPipe        *gpu.Pipeline
+	shadowMeshVB    *gpu.Buffer
+	shadowMeshIB    *gpu.Buffer
+	shadowIndices   uint32
 
 	propMeshes []uploadedPropMesh
 	layouts    propLayouts
@@ -187,6 +201,14 @@ func (r *Renderer) closeAll() {
 	if r.shadowPipe != nil {
 		_ = r.shadowPipe.Close()
 		r.shadowPipe = nil
+	}
+	if r.contactPipe != nil {
+		_ = r.contactPipe.Close()
+		r.contactPipe = nil
+	}
+	if r.shadeOffTex != nil {
+		_ = r.shadeOffTex.Close()
+		r.shadeOffTex = nil
 	}
 	if r.shadowMeshVB != nil {
 		_ = r.shadowMeshVB.Close()
@@ -331,6 +353,39 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	if r.sampler, err = render3d.NewGPUSampler(cx, dev, samplerOpts); err != nil {
 		return fmt.Errorf("sampler: %w", err)
 	}
+	// The packed height map samples nearest with manual bilinear interpolation
+	// in the shadow vertex shader; filtering packed 16-bit values would corrupt
+	// them at texel boundaries. The shared texture layout only declares
+	// fragment visibility, so the vertex read needs its own layout.
+	heightOpts := render3d.SamplerNearestClamp()
+	heightOpts.Label = "valley.height_sampler"
+	heightOpts.Retained = true
+	if r.heightSampler, err = render3d.NewGPUSampler(cx, dev, heightOpts); err != nil {
+		return fmt.Errorf("height sampler: %w", err)
+	}
+	r.heightLayout, err = dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
+		Label: "valley.height_layout",
+		Entries: []gpu.BindGroupLayoutEntry{
+			{Binding: 0, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingTexture},
+			{Binding: 1, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingSampler},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("height layout: %w", err)
+	}
+
+	// 1x1 zero-coverage fallback for the terrain's canopy-shade group when the
+	// 0.1.6 shade layer is toggled off: black = no canopy, no shader branch.
+	offTex, err := render3d.UploadTexturePixels(cx, dev, render3d.PixelBuffer{
+		Width: 1, Height: 1, Format: gpu.FormatRGBA8Unorm, Pixels: []byte{0, 0, 0, 255},
+	}, render3d.TextureUpload{Label: "valley.shade_off", Retained: true})
+	if err != nil {
+		return fmt.Errorf("shade off texture: %w", err)
+	}
+	r.shadeOffTex = offTex
+	if r.shadeOffBG, err = render3d.BindTexture(cx, dev, r.texLayout, offTex, r.sampler); err != nil {
+		return fmt.Errorf("shade off bind group: %w", err)
+	}
 
 	// Compile the three WGSL programs.
 	terrainMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.terrain", Source: render3d.CameraWGSL + terrainWGSL})
@@ -357,7 +412,7 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Label:         "valley.terrain",
 		Vertex:        gpu.ShaderStage{Module: terrainMod, EntryPoint: "vs_main"},
 		Fragment:      gpu.ShaderStage{Module: terrainMod, EntryPoint: "fs_main"},
-		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.texLayout},
+		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.texLayout, r.texLayout},
 		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullBack},
 		DepthStencil:  depth,
@@ -402,41 +457,56 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return fmt.Errorf("props pipeline: %w", err)
 	}
 
-	// Dynamic ground shadows: a unit quad stretched along the sun/moon
-	// direction per caster instance.
-	quadVerts := make([]byte, 4*8)
-	for i, v := range [][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}} {
-		binary.LittleEndian.PutUint32(quadVerts[i*8:], math.Float32bits(v[0]))
-		binary.LittleEndian.PutUint32(quadVerts[i*8+4:], math.Float32bits(v[1]))
+	// 0.1.6 dir layer: a unit patch grid (corner coords -1..1) per caster
+	// instance; the vertex shader sweeps it along the sun direction and bends
+	// every vertex onto the terrain through the height map. The grid is finer
+	// along the sweep than across it: the throw is metres long while the
+	// footprint is not, and coarse cells would dip below rough ground.
+	const patchX, patchZ = 14, 6
+	gx, gz := patchX+1, patchZ+1
+	patchVerts := make([]byte, gx*gz*8)
+	for iz := 0; iz < gz; iz++ {
+		for ix := 0; ix < gx; ix++ {
+			i := iz*gx + ix
+			binary.LittleEndian.PutUint32(patchVerts[i*8:], math.Float32bits(float32(ix)/patchX*2-1))
+			binary.LittleEndian.PutUint32(patchVerts[i*8+4:], math.Float32bits(float32(iz)/patchZ*2-1))
+		}
 	}
-	quadIdx := make([]byte, 6*4)
-	for i, idx := range []uint32{0, 1, 2, 0, 2, 3} {
-		binary.LittleEndian.PutUint32(quadIdx[i*4:], idx)
+	patchIdx := make([]byte, patchX*patchZ*6*4)
+	n := 0
+	for iz := 0; iz < patchZ; iz++ {
+		for ix := 0; ix < patchX; ix++ {
+			i00 := uint32(iz*gx + ix)
+			for _, v := range [...]uint32{i00, i00 + uint32(gx), i00 + 1, i00 + 1, i00 + uint32(gx), i00 + uint32(gx) + 1} {
+				binary.LittleEndian.PutUint32(patchIdx[n*4:], v)
+				n++
+			}
+		}
 	}
 	if r.shadowMeshVB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
-		Label:    "valley.shadow_quad.vb",
-		Data:     quadVerts,
+		Label:    "valley.shadow_patch.vb",
+		Data:     patchVerts,
 		Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
 		Retained: true,
 	}); err != nil {
-		return fmt.Errorf("shadow quad vb: %w", err)
+		return fmt.Errorf("shadow patch vb: %w", err)
 	}
 	if r.shadowMeshIB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
-		Label:    "valley.shadow_quad.ib",
-		Data:     quadIdx,
+		Label:    "valley.shadow_patch.ib",
+		Data:     patchIdx,
 		Usage:    gpu.UsageIndex | gpu.UsageCopyDst,
 		Retained: true,
 	}); err != nil {
-		return fmt.Errorf("shadow quad ib: %w", err)
+		return fmt.Errorf("shadow patch ib: %w", err)
 	}
-	r.shadowIndices = 6
+	r.shadowIndices = patchX * patchZ * 6
 	shadowTargets := []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}}
 	shadowDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
 	r.shadowPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
 		Label:    "valley.shadows",
 		Vertex:   gpu.ShaderStage{Module: shadowMod, EntryPoint: "vs_main"},
 		Fragment: gpu.ShaderStage{Module: shadowMod, EntryPoint: "fs_main"},
-		Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.heightLayout},
 		VertexBuffers: []gpu.VertexBufferLayout{
 			{
 				Stride:   8,
@@ -455,6 +525,29 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	})
 	if err != nil {
 		return fmt.Errorf("shadow pipeline: %w", err)
+	}
+
+	// 0.1.6 contact layer: terrain-conforming foot darkening as one baked
+	// world-space mesh (position on the terrain, normal.y = strength,
+	// uv = patch-local radial coordinate). Alpha-blended like the shadows.
+	contactMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.contact", Source: render3d.CameraWGSL + contactWGSL})
+	if err != nil {
+		return fmt.Errorf("contact shader: %w", err)
+	}
+	r.contactPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         "valley.contact",
+		Vertex:        gpu.ShaderStage{Module: contactMod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: contactMod, EntryPoint: "fs_main"},
+		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil:  shadowDepth,
+		Targets:       shadowTargets,
+		SampleCount:   r.samples,
+		Retained:      true,
+	})
+	if err != nil {
+		return fmt.Errorf("contact pipeline: %w", err)
 	}
 
 	// Crossfade composite: mixes the previous and current map color targets.

@@ -123,6 +123,8 @@ fn stylized_light(base: vec3<f32>, normal: vec3<f32>, wrap: f32, hemi_lift: f32)
 const terrainWGSL = commonWGSL + `
 @group(2) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(2) @binding(1) var albedo_samp: sampler;
+@group(3) @binding(0) var shade_tex: texture_2d<f32>;
+@group(3) @binding(1) var shade_samp: sampler;
 
 struct TerrainIn {
 	@location(0) pos: vec3<f32>,
@@ -193,6 +195,11 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 		base *= 1.0 + cliff*(0.28*(split-0.5)+0.17*(grit-0.5)-0.26*seam);
 	}
 	var lit = stylized_light(base, in.normal, 0.22, 0.0);
+	// 0.1.6 canopy shade layer: low-frequency coverage built from the live
+	// tree crowns darkens the forest floor one step below the lawn. The map is
+	// clamped, so dense forest bottoms out instead of staining black.
+	let shade = textureSample(shade_tex, shade_samp, in.uv).r;
+	lit *= 1.0 - 0.26 * shade;
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
 }
@@ -562,34 +569,71 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 }
 `
 
-// shadowWGSL draws dynamic soft ground shadows as instanced quads. The
-// instance translation is the caster base; custom = (castHeight, radialSize,
-// strength, majorLength). The ellipse stretches along the active sun/moon
-// direction and fades to a contact blob around the base.
+// shadowWGSL draws the moving directional ground projection of the 0.1.6 dir
+// layer as instanced quads. The instance translation is the caster base;
+// custom = (castHeight, radialSize, strength, majorLength). The ellipse
+// stretches along the active sun/moon direction. The static foot darkening is
+// the contact layer's job (contactWGSL), not this pass.
 const shadowWGSL = commonWGSL + `
+@group(2) @binding(0) var height_tex: texture_2d<f32>;
+@group(2) @binding(1) var height_samp: sampler;
+
+// height_sample bilinearly samples the packed 16-bit terrain height grid (257
+// x 257 texels, one per mapgen height point over the 240 m world) so the
+// moving shadow decal bends onto the exact surface the terrain mesh renders.
+fn height_decode(t: vec4<f32>) -> f32 {
+	let v = floor(t.r * 255.0 + 0.5) * 256.0 + floor(t.g * 255.0 + 0.5);
+	return v / 65535.0 * 64.0 - 8.0;
+}
+
+fn height_sample(xz: vec2<f32>) -> f32 {
+	let f = (xz + vec2<f32>(120.0)) * (256.0 / 240.0);
+	let i = floor(f);
+	let t = f - i;
+	let lo = vec2<f32>(0.5 / 257.0);
+	let hi = vec2<f32>(256.5 / 257.0);
+	let u00 = clamp((i + vec2<f32>(0.5, 0.5)) / 257.0, lo, hi);
+	let u10 = clamp((i + vec2<f32>(1.5, 0.5)) / 257.0, lo, hi);
+	let u01 = clamp((i + vec2<f32>(0.5, 1.5)) / 257.0, lo, hi);
+	let u11 = clamp((i + vec2<f32>(1.5, 1.5)) / 257.0, lo, hi);
+	let h00 = height_decode(textureSampleLevel(height_tex, height_samp, u00, 0.0));
+	let h10 = height_decode(textureSampleLevel(height_tex, height_samp, u10, 0.0));
+	let h01 = height_decode(textureSampleLevel(height_tex, height_samp, u01, 0.0));
+	let h11 = height_decode(textureSampleLevel(height_tex, height_samp, u11, 0.0));
+	return mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
+}
+
+// shadowWGSL draws the 0.1.6 dir layer: the simplified silhouette projection
+// (plan L3-A). Each instance is a caster footprint - a disc for trees, shrubs
+// and rocks, an oriented rounded rectangle for cottage huts (the instance
+// rotation carries hut.Right) - swept along the anti-sun direction by the
+// caster height, projected onto the terrain through the height map. The
+// fragment evaluates the swept-footprint distance exactly, so the silhouette
+// reads the caster's outline and orientation without a shadow map. The static
+// foot darkening is the contact layer; the canopy darkening is the shade map.
+// custom = (castHeight, footU, footV, strength); color.x = corner radius / 3 m.
 struct ShadowIn {
 	@location(0) corner: vec2<f32>,
 	@location(3) m0: vec4<f32>,
 	@location(4) m1: vec4<f32>,
 	@location(5) m2: vec4<f32>,
 	@location(6) m3: vec4<f32>,
+	@location(7) color: vec4<f32>,
 	@location(8) custom: vec4<f32>,
 }
 
 struct ShadowOut {
 	@builtin(position) clip: vec4<f32>,
-	@location(0) local: vec2<f32>,
-	@location(1) params: vec4<f32>,
-	@location(2) world_xz: vec2<f32>,
+	@location(0) world: vec4<f32>,     // xz, strength, corner radius
+	@location(1) base_half: vec4<f32>, // base xz, footU, footV
+	@location(2) sweep: vec4<f32>,     // shadow dir xz, sweep length
+	@location(3) frame: vec4<f32>,     // footprint U.xz, V.xz
 }
 
 @vertex
 fn vs_main(in: ShadowIn) -> ShadowOut {
+	var out: ShadowOut;
 	let base = in.m3.xyz;
-	let height = in.custom.x;
-	let rad = max(in.custom.y, 0.05);
-	let strength = in.custom.z;
-	let major = max(in.custom.w, rad * 0.6);
 	let sun = normalize(scene.sun_dir.xyz);
 	let horiz = length(sun.xz);
 	var dir = vec2<f32>(1.0, 0.0);
@@ -598,47 +642,91 @@ fn vs_main(in: ShadowIn) -> ShadowOut {
 	}
 	let shadowDir = -dir;
 	let perp = vec2<f32>(-shadowDir.y, shadowDir.x);
+	// Low sun clamps the throw so dawn/dusk stay controlled; the fragment
+	// fades the strength with the active light at the same time.
 	let denom = max(sun.y, 0.24);
-	let offLen = height * horiz / denom;
-	let contactR = rad * 0.82;
-	let width = max(rad, contactR);
-	let sMin = -contactR;
-	let sMax = offLen + major;
-	let sMid = 0.5 * (sMin + sMax);
-	let sHalf = 0.5 * (sMax - sMin);
-	let s = sMid + in.corner.x * sHalf;
-	let t = in.corner.y * width;
-	let wxz = base.xz + shadowDir * s + perp * t;
-	// Small lift keeps the decal above the gently sloped terrain while the
-	// contact side stays close to the caster base.
-	let wy = base.y + 0.08 + 0.03 * clamp(offLen, 0.0, 8.0);
-	var out: ShadowOut;
-	out.clip = camera.view_proj * vec4<f32>(wxz.x, wy, wxz.y, 1.0);
-	out.local = vec2<f32>(s, t);
-	out.params = vec4<f32>(offLen, major, rad, strength);
-	out.world_xz = wxz;
+	let sweepLen = in.custom.x * horiz / denom;
+	let footU = max(in.custom.y, 0.05);
+	let footV = max(in.custom.z, 0.05);
+	let diag = length(vec2<f32>(footU, footV));
+	let along = in.corner.x * (sweepLen * 0.5 + diag) + sweepLen * 0.5;
+	let across = in.corner.y * diag * 1.25;
+	let xz = base.xz + shadowDir * along + perp * across;
+	out.clip = camera.view_proj * vec4<f32>(xz.x, height_sample(xz) + 0.03, xz.y, 1.0);
+	out.world = vec4<f32>(xz.x, xz.y, in.custom.w, max(in.color.x, 0.02 / 3.0) * 3.0);
+	out.base_half = vec4<f32>(base.x, base.z, footU, footV);
+	out.sweep = vec4<f32>(shadowDir.x, shadowDir.y, sweepLen, 0.0);
+	out.frame = vec4<f32>(in.m0.x, in.m0.z, in.m1.x, in.m1.z);
 	return out;
 }
 
 @fragment
 fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
-	let s = in.local.x;
-	let t = in.local.y;
-	let offLen = in.params.x;
-	let major = in.params.y;
-	let rad = in.params.z;
-	let strength = in.params.w;
-	let qCast = length(vec2<f32>((s - offLen) / max(major, 0.001), t / max(rad, 0.001)));
-	let castFall = 1.0 - smoothstep(0.22, 1.0, qCast);
-	let contactR = rad * 1.02;
-	let qBase = length(vec2<f32>(s / max(contactR, 0.001), t / max(contactR, 0.001)));
-	let baseFall = 1.0 - smoothstep(0.20, 1.0, qBase);
-	let noise = value_noise2(in.world_xz * 1.7 + vec2<f32>(3.1, 7.4));
-	// Contact darkening under the base is stronger and slightly wider than
-	// the foot of each prop so rocks, shrubs and trunks sit in the turf.
-	let castAmt = strength * castFall * (0.86 + 0.24 * noise) * 1.42;
-	let baseAmt = strength * baseFall * 1.32;
-	let alpha = clamp(clamp(castAmt + baseAmt, 0.0, 0.64) * scene.extra.a, 0.0, 0.68);
+	let p = in.world.xy;
+	let rel = p - in.base_half.xy;
+	let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
+	let q = rel - in.sweep.xy * s;
+	let lu = dot(q, in.frame.xy);
+	let lv = dot(q, in.frame.zw);
+	let cornerR = max(in.world.w, 0.02);
+	let d = length(max(abs(vec2<f32>(lu, lv)) - in.base_half.zw + cornerR, vec2<f32>(0.0))) - cornerR;
+	let fall = 1.0 - smoothstep(-0.10, 0.22, d);
+	if fall <= 0.0 {
+		discard;
+	}
+	let noise = value_noise2(p * 1.7 + vec2<f32>(3.1, 7.4));
+	// Fade with the active direct light: full strength through the day, weak
+	// moon shadow at night. The extra.a shadow tint already eases dawn/dusk,
+	// and the vertex shader clamps the throw, so long low-sun shadows stay
+	// controlled without going invisible.
+	let fade = smoothstep(0.10, 0.26, scene.sun_dir.w);
+	let amt = in.world.z * fall * (0.86 + 0.24 * noise) * fade;
+	let alpha = clamp(amt, 0.0, 0.46) * scene.extra.a;
+	return vec4<f32>(scene.extra.rgb, alpha);
+}
+`
+
+// contactWGSL draws the static ground-contact layer: one small, terrain-
+// conforming darkening patch per caster foot (tree roots, wall bases, rocks,
+// shrubs, fence posts). Vertices are baked in world space on the exact terrain
+// surface the terrain mesh renders, so a patch neither floats on a slope nor
+// cuts into a hill; submerged vertices fade to zero strength at the waterline.
+// The fragment only does the soft radial falloff and grain — no sun direction
+// is involved here. Vertex packing: position = world position on the terrain,
+// normal.y = per-caster strength, uv = patch-local radial coordinate.
+const contactWGSL = commonWGSL + `
+struct ContactIn {
+	@location(0) pos: vec3<f32>,
+	@location(1) strength: vec3<f32>,
+	@location(2) local: vec2<f32>,
+}
+
+struct ContactOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) local: vec2<f32>,
+	@location(1) strength: f32,
+	@location(2) world_xz: vec2<f32>,
+}
+
+@vertex
+fn vs_main(in: ContactIn) -> ContactOut {
+	var out: ContactOut;
+	out.clip = camera.view_proj * vec4<f32>(in.pos, 1.0);
+	out.local = in.local;
+	out.strength = in.strength.y;
+	out.world_xz = in.pos.xz;
+	return out;
+}
+
+@fragment
+fn fs_main(in: ContactOut) -> @location(0) vec4<f32> {
+	let q = length(in.local);
+	let fall = 1.0 - smoothstep(0.30, 1.0, q);
+	if fall <= 0.0 || in.strength <= 0.0 {
+		discard;
+	}
+	let noise = value_noise2(in.world_xz * 2.6 + vec2<f32>(5.2, 1.7));
+	let alpha = clamp(in.strength * fall * (0.82 + 0.34 * noise) * 1.30, 0.0, 0.52) * scene.extra.a;
 	return vec4<f32>(scene.extra.rgb, alpha);
 }
 `

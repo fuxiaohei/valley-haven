@@ -55,10 +55,15 @@ func (r *Renderer) CancelTransition() {
 func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup *gpu.BindGroup) {
 	// Terrain (opaque, writes depth).
 	if res.terrainMesh != nil && res.terrainMesh.Valid() && res.albedo.valid() && r.terrainPipe != nil && r.terrainPipe.Valid() {
+		shadeBG := res.shadeBG
+		if !r.shadowLayers.Shade || shadeBG == nil {
+			shadeBG = r.shadeOffBG
+		}
 		pass.SetPipeline(r.terrainPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetBindGroup(2, res.albedo.bg)
+		pass.SetBindGroup(3, shadeBG)
 		res.terrainMesh.Draw(pass)
 	}
 	// Water (opaque, depth-tested against the terrain).
@@ -69,15 +74,27 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(2, res.waterBG)
 		res.waterMesh.Draw(pass)
 	}
+	// 0.1.6 contact layer: static terrain-conforming foot darkening, drawn
+	// under the moving projection so the two can be toggled per the shadow
+	// layer switch without rebuilding anything.
+	if r.shadowLayers.Contact && r.contactPipe != nil && r.contactPipe.Valid() &&
+		res.contactMesh != nil && res.contactMesh.Valid() {
+		pass.SetPipeline(r.contactPipe)
+		pass.SetBindGroup(0, r.camBuf.BindGroup())
+		pass.SetBindGroup(1, sceneGroup)
+		res.contactMesh.Draw(pass)
+	}
 	// Dynamic ground shadows (alpha-blended decals over terrain/water). Natural
 	// props and buildings have separate buffers so adding a cottage does not
 	// rebuild the forest's shadows.
-	if r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil &&
+	if r.shadowLayers.Dir && r.shadowPipe != nil && r.shadowPipe.Valid() && r.shadowMeshVB != nil && r.shadowMeshIB != nil &&
+		res.heightBG != nil && res.heightBG.Valid() &&
 		((res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0) ||
 			(res.buildingShadows != nil && res.buildingShadows.Valid() && res.buildingShadowCount > 0)) {
 		pass.SetPipeline(r.shadowPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
+		pass.SetBindGroup(2, res.heightBG)
 		pass.SetVertexBuffer(0, r.shadowMeshVB, 0)
 		pass.SetIndexBuffer(r.shadowMeshIB, gpu.IndexUint32, 0)
 		if res.shadows != nil && res.shadows.Valid() && res.shadowCount > 0 {

@@ -70,6 +70,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 			a.gpuStatus.Set("")
 		},
 		OnFrame: func(frame *gpu.Frame) {
+			noteFrame()
 			w, h := frame.Size()
 			if w <= 0 || h <= 0 {
 				return

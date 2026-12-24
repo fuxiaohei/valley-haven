@@ -32,6 +32,12 @@ type mapResources struct {
 	farmKey     uint64
 	shadows     *render3d.InstanceBuffer
 	shadowCount uint32
+	contactMesh *render3d.GPUMesh // 0.1.6 contact layer: baked foot darkening
+	shadeGrid   []float32         // 0.1.6 shade layer: canopy coverage, shadeRes²
+	shadeTex    *render3d.GPUTexture
+	shadeBG     *gpu.BindGroup
+	heightTex   *render3d.GPUTexture // packed 16-bit terrain heights, 257²
+	heightBG    *gpu.BindGroup
 	// Building overlays are isolated so adding a cottage can rebuild just
 	// these few buffers without touching terrain, textures, props or fences.
 	buildings           []*customProp
@@ -75,6 +81,15 @@ func (m *mapResources) close() {
 	}
 	if m.shadows != nil {
 		_ = m.shadows.Close()
+	}
+	if m.contactMesh != nil {
+		_ = m.contactMesh.Close()
+	}
+	if m.shadeTex != nil {
+		_ = m.shadeTex.Close()
+	}
+	if m.heightTex != nil {
+		_ = m.heightTex.Close()
 	}
 	for _, c := range m.buildings {
 		c.close()
@@ -178,6 +193,13 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		colors     []core.Color
 		material   []math3d.Vec4
 	}
+	// The canopy shade map feeds the terrain shader and the ground-cover
+	// colours; it stays empty when the shade layer is toggled off so an
+	// ablation run shows exactly the 0.1.5 ground.
+	var shade []float32
+	if r.shadowLayers.Shade {
+		shade = buildShadeMap(m)
+	}
 	lists := make([]instList, r.layouts.total)
 	addScaled := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color [3]float32) {
 		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
@@ -236,47 +258,52 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		case 2:
 			slot = r.layouts.stalk
 		}
-		add(slot, tf.Pos, tf.RotY, tf.Scale, tf.Color)
+		// Ground cover under the canopy darkens with the shade layer so
+		// clumps never pop against the darkened forest floor.
+		add(slot, tf.Pos, tf.RotY, tf.Scale, shadeTuftColor(tf.Color, shadeAt(shade, tf.Pos.X, tf.Pos.Z)))
 	}
 
-	// Build the dynamic ground-shadow instances. custom = (castHeight,
-	// radialSize, strength, majorLength); the shader stretches each ellipse
-	// along the current sun/moon direction.
+	// 0.1.6 dir layer instances: custom = (castHeight, footU, footV, strength),
+	// color.x = footprint corner radius / 3 m. Natural props are discs (corner
+	// radius = radius); huts are oriented rounded rectangles whose instance
+	// rotation carries hut.Right so the sweep reads the eave outline.
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
-	addShadow := func(pos geom.Vec3, height, rad, strength, major float32) {
+	var shadowColors []core.Color
+	corner := func(r float32) core.Color {
+		b := uint32(clampF3201(r/3)*255 + 0.5)
+		return core.Color(b<<24 | 0xff)
+	}
+	addDisc := func(pos geom.Vec3, height, rad, strength float32) {
 		tf := math3d.TRS(
 			math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z},
 			math3d.QuatIdentity(),
 			math3d.Vec3{X: 1, Y: 1, Z: 1},
 		)
 		shadowTransforms = append(shadowTransforms, tf)
-		shadowCustom = append(shadowCustom, math3d.Vec4{X: height, Y: rad, Z: strength, W: major})
+		shadowCustom = append(shadowCustom, math3d.Vec4{X: height, Y: rad, Z: rad, W: strength})
+		shadowColors = append(shadowColors, corner(rad))
 	}
 	for i := range m.Trees {
 		t := &m.Trees[i]
 		ts := treeInstanceScale(t)
-		// Follow the tree's own height/width jitter so the soft cast shadow
-		// and the tight contact blob belong to the visible crown.
+		// Follow the tree's own height/width jitter so the swept crown shadow
+		// belongs to the visible canopy.
 		hs := ts.Y
 		ws := float32(math.Sqrt(float64((ts.X*ts.X + ts.Z*ts.Z) * 0.5)))
 		if t.Kind == mapgen.TreeConifer {
-			rad := float32(1.90) * ws
-			addShadow(t.Pos, 5.40*hs, rad, 0.22, rad+0.70*ws)
+			addDisc(t.Pos, 5.40*hs, 1.90*ws, 0.22)
 		} else {
-			rad := float32(2.45) * ws
-			addShadow(t.Pos, 4.90*hs, rad, 0.22, rad+0.90*ws)
+			addDisc(t.Pos, 4.90*hs, 2.45*ws, 0.22)
 		}
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
-		rad := float32(0.98) * b.Scale
-		addShadow(b.Pos, 0.82*b.Scale, rad, 0.17, rad*1.16)
+		addDisc(b.Pos, 0.82*b.Scale, 0.98*b.Scale, 0.17)
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
-		rad := float32(0.96) * rk.Scale
-		addShadow(rk.Pos, 0.55*rk.Scale, rad, 0.24, rad+0.28*rk.Scale)
+		addDisc(rk.Pos, 0.55*rk.Scale, 0.96*rk.Scale, 0.24)
 	}
 	if len(shadowTransforms) > 0 {
 		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
@@ -286,7 +313,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		})
 		if err != nil {
 			setErr(err)
-		} else if err := buf.Write(shadowTransforms, nil, shadowCustom); err != nil {
+		} else if err := buf.Write(shadowTransforms, shadowColors, shadowCustom); err != nil {
 			setErr(err)
 			_ = buf.Close()
 		} else {
@@ -326,8 +353,116 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		rocks:  make([]bool, len(m.Rocks)),
 		tufts:  make([]bool, len(m.Tufts)),
 	}
+	if err := r.uploadContactShadows(dev, m, res); err != nil {
+		setErr(err)
+	}
+	if err := r.uploadShadeMap(dev, m, res, shade); err != nil {
+		setErr(err)
+	}
 
 	return firstErr
+}
+
+// heightTexturePixels packs the map's height grid into RGBA8 texels: R:G hold
+// the 16-bit height over the [-8, 56] m range in millimetre steps. The
+// shadow vertex shader samples it nearest with manual bilinear interpolation.
+func heightTexturePixels(m *mapgen.Map) []byte {
+	n := mapgen.GridResolution + 1
+	px := make([]byte, n*n*4)
+	for i, h := range m.Heights {
+		v := uint32(clampF3201((h+8)/64)*65535 + 0.5)
+		px[i*4], px[i*4+1], px[i*4+3] = byte(v>>8), byte(v), 255
+	}
+	return px
+}
+
+// uploadHeightMap uploads the packed terrain height grid used by the 0.1.6
+// dir layer to bend moving shadows onto the ground. Heights only change with
+// the map geometry, so it rides the full map upload, never the incremental
+// prop or structure updates.
+func (r *Renderer) uploadHeightMap(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	n := mapgen.GridResolution + 1
+	tex, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
+		Width:  n,
+		Height: n,
+		Format: gpu.FormatRGBA8Unorm,
+		Pixels: heightTexturePixels(m),
+	}, render3d.TextureUpload{Label: "valley.heights", SRGB: false, Mipmaps: false, Retained: true})
+	if err != nil {
+		return fmt.Errorf("height texture: %w", err)
+	}
+	bg, err := render3d.BindTexture(r.cx, dev, r.heightLayout, tex, r.heightSampler)
+	if err != nil {
+		_ = tex.Close()
+		return fmt.Errorf("height bind group: %w", err)
+	}
+	if res.heightTex != nil {
+		_ = res.heightTex.Close()
+	}
+	res.heightTex, res.heightBG = tex, bg
+	return nil
+}
+
+// uploadShadeMap uploads the 0.1.6 canopy shade map for m and swaps it into
+// res. It rides the prop-instance rebuild: every tree change (yard clearing,
+// placement, forest density) rebuilds it, so no stale shade survives an edit.
+// A nil grid (shade layer off) leaves the terrain on the zero-coverage
+// fallback and keeps ground-cover colours untouched.
+func (r *Renderer) uploadShadeMap(dev *gpu.Device, m *mapgen.Map, res *mapResources, grid []float32) error {
+	if grid == nil {
+		if res.shadeTex != nil {
+			_ = res.shadeTex.Close()
+		}
+		res.shadeGrid, res.shadeTex, res.shadeBG = nil, nil, nil
+		return nil
+	}
+	tex, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
+		Width:  shadeRes,
+		Height: shadeRes,
+		Format: gpu.FormatRGBA8Unorm,
+		Pixels: shadeTexturePixels(grid),
+	}, render3d.TextureUpload{Label: "valley.shade", SRGB: false, Mipmaps: false, Retained: true})
+	if err != nil {
+		return fmt.Errorf("shade map texture: %w", err)
+	}
+	bg, err := render3d.BindTexture(r.cx, dev, r.texLayout, tex, r.sampler)
+	if err != nil {
+		_ = tex.Close()
+		return fmt.Errorf("shade map bind group: %w", err)
+	}
+	if res.shadeTex != nil {
+		_ = res.shadeTex.Close()
+	}
+	res.shadeGrid = grid
+	res.shadeTex = tex
+	res.shadeBG = bg
+	return nil
+}
+
+// uploadContactShadows rebuilds the baked 0.1.6 contact layer (terrain-
+// conforming foot darkening) from the current map. Natural props, buildings
+// and fences all feed it, so every path that rebuilds one of those batches
+// rebuilds it too: clearing a tree, placing a cottage or repainting a farm
+// never leaves a stale foot behind. Terrain, textures and prop instances are
+// untouched.
+func (r *Renderer) uploadContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	cm := buildContactMesh(m)
+	if len(cm.Indices) == 0 {
+		if res.contactMesh != nil {
+			_ = res.contactMesh.Close()
+			res.contactMesh = nil
+		}
+		return nil
+	}
+	gm, err := render3d.UploadMesh(r.cx, dev, cm, render3d.MeshUpload{Label: "valley.contact", Retained: true})
+	if err != nil {
+		return fmt.Errorf("contact mesh: %w", err)
+	}
+	if res.contactMesh != nil {
+		_ = res.contactMesh.Close()
+	}
+	res.contactMesh = gm
+	return nil
 }
 
 func clearFarmResources(res *mapResources) {
@@ -410,6 +545,9 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 		}
 	}
 	res.farmKey = m.StructureKey(build.StructureFarm)
+	if err := r.uploadContactShadows(dev, m, res); err != nil {
+		setErr(err)
+	}
 	return firstErr
 }
 
@@ -419,6 +557,11 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 	clearBuildingResources(res)
 	var shadowTransforms []math3d.Mat4
 	var shadowCustom []math3d.Vec4
+	var shadowColors []core.Color
+	corner := func(r float32) core.Color {
+		b := uint32(clampF3201(r/3)*255 + 0.5)
+		return core.Color(b<<24 | 0xff)
+	}
 	for i := range m.Structures {
 		b := &m.Structures[i]
 		if b.Kind != build.StructureCottage {
@@ -426,8 +569,13 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		}
 		for _, h := range b.Huts {
 			pos := math3d.Vec3{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z}
-			shadowTransforms = append(shadowTransforms, math3d.TRS(pos, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1}))
-			shadowCustom = append(shadowCustom, math3d.Vec4{X: h.Width * 0.61, Y: h.Depth * 0.81, Z: 0.44, W: h.Width * 0.56})
+			// The instance rotation carries hut.Right so the swept footprint
+			// reads the hut's orientation on the ground.
+			yaw := float32(math.Atan2(float64(h.Right.Z), float64(h.Right.X)))
+			tf := math3d.TRS(pos, math3d.QuatFromAxisAngle(math3d.Vec3Up(), yaw), math3d.Vec3{X: 1, Y: 1, Z: 1})
+			shadowTransforms = append(shadowTransforms, tf)
+			shadowCustom = append(shadowCustom, math3d.Vec4{X: h.Width * 0.61, Y: h.Width * 0.56, Z: h.Depth * 0.56, W: 0.44})
+			shadowColors = append(shadowColors, corner(0.22))
 		}
 	}
 	var firstErr error
@@ -444,7 +592,7 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 		})
 		if err != nil {
 			setErr(err)
-		} else if err := buf.Write(shadowTransforms, nil, shadowCustom); err != nil {
+		} else if err := buf.Write(shadowTransforms, shadowColors, shadowCustom); err != nil {
 			setErr(err)
 			_ = buf.Close()
 		} else {
@@ -458,6 +606,9 @@ func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *
 	res.buildingLOD = make([]bool, len(m.Structures))
 	res.buildingLODReady = true
 	res.buildingKey = m.StructureKey(build.StructureCottage)
+	if err := r.uploadContactShadows(dev, m, res); err != nil {
+		setErr(err)
+	}
 	return firstErr
 }
 
@@ -646,6 +797,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if terrain != nil {
 		res.terrainMesh = terrain
 	}
+	setErr(r.uploadHeightMap(dev, m, res))
 	// Lake and sloping stream share the same wet-cell mesh.
 	water, err := render3d.UploadMesh(r.cx, dev, waterPlaneMesh(m), render3d.MeshUpload{Label: "valley.water", Retained: true})
 	setErr(err)

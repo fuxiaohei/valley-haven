@@ -222,7 +222,7 @@ func naturalLODCounts(m *mapgen.Map, lod naturalLODState) (trees, bushes, rocks,
 	return
 }
 
-func fillNaturalLODLists(m *mapgen.Map, l propLayouts, lod naturalLODState, lists []propInstanceBatch) {
+func fillNaturalLODLists(m *mapgen.Map, l propLayouts, lod naturalLODState, lists []propInstanceBatch, shade []float32) {
 	leafMat := l.naturalMaterial(l.broadleafStart)
 	stoneMat := l.naturalMaterial(l.rockStart)
 	near := func(s []bool, i int) bool { return i < len(s) && s[i] }
@@ -269,19 +269,20 @@ func fillNaturalLODLists(m *mapgen.Map, l propLayouts, lod naturalLODState, list
 	grassMat := l.naturalMaterial(l.grass)
 	for i := range m.Tufts {
 		tf := &m.Tufts[i]
+		col := shadeTuftColor(tf.Color, shadeAt(shade, tf.Pos.X, tf.Pos.Z))
 		switch tf.Kind {
 		case 0:
 			slot := l.grass
 			if near(lod.tufts, i) {
 				slot = l.lodGrass
 			}
-			lists[slot].add(tf.Pos, tf.RotY, tf.Scale, tf.Color, grassMat)
+			lists[slot].add(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
 		case 1:
 			slot := l.flower
 			if near(lod.tufts, i) {
 				slot = l.lodFlower
 			}
-			lists[slot].add(tf.Pos, tf.RotY, tf.Scale, tf.Color, grassMat)
+			lists[slot].add(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
 		}
 	}
 }
@@ -316,7 +317,7 @@ func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapReso
 		return nil
 	}
 	lists := make([]propInstanceBatch, r.layouts.total)
-	fillNaturalLODLists(m, r.layouts, next, lists)
+	fillNaturalLODLists(m, r.layouts, next, lists, res.shadeGrid)
 	lookup := map[int]propInstanceBatch{}
 	for _, slot := range r.layouts.naturalSlots() {
 		lookup[slot] = lists[slot]

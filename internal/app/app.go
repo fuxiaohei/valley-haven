@@ -405,6 +405,17 @@ func newValleyApp(cfg Config) *valleyApp {
 			a.timePlayingDefault = false
 		}
 	}
+	// VALLEYHAVEN_SHADOW_LAYERS selects the 0.1.6 shadow layers
+	// (contact,shade,dir) for art-review ablations. Test tooling only: never
+	// read from settings or saves. Bad values fall back to all layers with a
+	// warning so a typo cannot silently produce a misleading comparison.
+	if layers, err := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS")); err != nil {
+		log.Printf("shadow layers: %v; drawing all layers", err)
+		a.render.SetShadowLayers(render.AllShadowLayers())
+	} else {
+		a.render.SetShadowLayers(layers)
+		log.Printf("shadow layers: %s", layers)
+	}
 	a.baseTimeOfDay = a.timeOfDay
 	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
 	// CLI seed overrides the base params; a direct --game without a seed gets

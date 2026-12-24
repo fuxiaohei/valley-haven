@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,9 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render"
 )
 
 // Fixed 0.1.4 art review framing. These scenes are deliberately small and
@@ -131,24 +134,63 @@ var artEnvCleared = []string{
 	"VALLEYHAVEN_RELIEF", "VALLEYHAVEN_LOADING_PREVIEW",
 }
 
-// artLockEnv pins the fixed 0.1.4 scene inputs (seed, season, clock, pause and
-// output path) and blanks every other host override for this test's lifetime.
+// artLockEnv pins the fixed scene inputs (seed, season, the 10:05 clock,
+// pause and output path) and blanks every other host override for this test's
+// lifetime.
 func artLockEnv(t *testing.T, shotPath string) {
 	t.Helper()
+	artLockEnvAt(t, shotPath, "10:05")
+}
+
+// artLockEnvAt pins the same inputs at another clock time for the 0.1.6
+// five-time shadow matrix. VALLEYHAVEN_SHADOW_LAYERS passes through (default
+// all layers) but is validated here so a mistyped layer list fails the run
+// before any capture, and the shot log records the selection.
+func artLockEnvAt(t *testing.T, shotPath, timeHHMM string) {
+	t.Helper()
+	if _, err := environment.ParseTimeOfDay(timeHHMM); err != nil {
+		t.Fatalf("art time %q: %v", timeHHMM, err)
+	}
+	if _, err := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS")); err != nil {
+		t.Fatalf("VALLEYHAVEN_SHADOW_LAYERS: %v", err)
+	}
+	// Season spot-checks (plan: 初秋/深冬抽查) pass through explicitly; the
+	// 0.1.4/0.1.5 art baseline stays spring unless the runner asks otherwise.
+	season := fmt.Sprint(artSeason)
+	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART_SEASON")); v != "" {
+		switch v {
+		case "1", "2", "3", "4", "5", "6":
+			season = v
+		default:
+			t.Fatalf("VALLEYHAVEN_ART_SEASON must be 1..6, got %q", v)
+		}
+	}
 	for _, k := range artEnvCleared {
 		t.Setenv(k, "")
 	}
 	t.Setenv("VALLEYHAVEN_SEED", fmt.Sprint(artSeed))
-	t.Setenv("VALLEYHAVEN_SEASON", fmt.Sprint(artSeason))
-	t.Setenv("VALLEYHAVEN_TIME", "10:05")
+	t.Setenv("VALLEYHAVEN_SEASON", season)
+	t.Setenv("VALLEYHAVEN_TIME", timeHHMM)
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
 	t.Setenv("VALLEYHAVEN_SHOT", shotPath)
 }
 
 // artTerrainError reports whether generated params deviate from the fixed
 // 0.1.4 art fixture (seed, season and the five terrain sliders).
+// artSeasonRequest returns the season a run renders: the art baseline's
+// spring, or the explicit VALLEYHAVEN_ART_SEASON spot-check override (plan:
+// 初秋/深冬抽查).
+func artSeasonRequest() int {
+	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART_SEASON")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 6 {
+			return n
+		}
+	}
+	return artSeason
+}
+
 func artTerrainError(p mapgen.Params) error {
-	if p.Seed != artSeed || p.Season != artSeason ||
+	if p.Seed != artSeed || p.Season != artSeasonRequest() ||
 		math.Abs(float64(p.ValleySize-1.0)) > 1e-4 ||
 		math.Abs(float64(p.MountainHeight-28.0)) > 1e-4 ||
 		math.Abs(float64(p.WaterLevel-0.5)) > 1e-4 ||
@@ -162,6 +204,43 @@ func artTerrainError(p mapgen.Params) error {
 
 // artCheckTerrain verifies the five generated terrain parameters actually used
 // by the map, independent of how the host environment was configured.
+// artCheckFrameEdges rejects window-capture shifts: a mis-composited readback
+// lands the frame a few pixels off and fills the emptied border with pure
+// black. The rendered world never produces pure black (the clear colour is
+// sky), so any solid black run along an edge is a corrupted capture.
+func artCheckFrameEdges(img *image.RGBA) error {
+	b := img.Bounds()
+	const band = 8
+	bad := 0
+	count := func(x, y int) {
+		r, g, bl, _ := img.At(x, y).RGBA()
+		if r == 0 && g == 0 && bl == 0 {
+			bad++
+		}
+	}
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Min.X+band; x++ {
+			count(x, y)
+		}
+		for x := b.Max.X - band; x < b.Max.X; x++ {
+			count(x, y)
+		}
+	}
+	for x := b.Min.X; x < b.Max.X; x++ {
+		for y := b.Min.Y; y < b.Min.Y+band; y++ {
+			count(x, y)
+		}
+		for y := b.Max.Y - band; y < b.Max.Y; y++ {
+			count(x, y)
+		}
+	}
+	border := 2 * band * (b.Dx() + b.Dy())
+	if bad*100 > border { // more than 1% of the border is pure black
+		return fmt.Errorf("art shot has a black capture border: %d/%d edge pixels pure black (shifted window capture?)", bad, border)
+	}
+	return nil
+}
+
 func artCheckTerrain(t *testing.T, a *valleyApp) mapgen.Params {
 	t.Helper()
 	p := a.mapData.Params
@@ -257,23 +336,66 @@ func artCheckSceneAnchors(t *testing.T, a *valleyApp, scene artScene) {
 var errArtNotRequested = fmt.Errorf("VALLEYHAVEN_ART is not set")
 
 // resolveArtRequest validates the fixed art scene + PNG output request.
-func resolveArtRequest(getenv func(string) string) (artScene, string, error) {
+// artRequest is a resolved art shot: the fixed scene camera plus the optional
+// -HHMM time-of-day suffix of the 0.1.6 five-time shadow matrix. Shots without
+// a suffix keep the historical 10:05 framing.
+type artRequest struct {
+	scene    artScene
+	shotPath string
+	timeHHMM string
+	tod      float32
+}
+
+// artMatrixTime parses the -HHMM suffix of a five-time matrix shot into its
+// HH:MM label and time of day through the production parser.
+func artMatrixTime(hhmm string) (string, float32, error) {
+	if len(hhmm) != 4 {
+		return "", 0, fmt.Errorf("time suffix %q: want HHMM", hhmm)
+	}
+	label := hhmm[:2] + ":" + hhmm[2:]
+	tod, err := environment.ParseTimeOfDay(label)
+	if err != nil {
+		return "", 0, err
+	}
+	return label, tod, nil
+}
+
+// artSunAzEl reports the active sun (or moon) azimuth in degrees clockwise
+// from +Z and elevation in degrees for the shot's clock, straight from the
+// production lighting model, so every evidence frame records the direction
+// its shadows were projected along.
+func artSunAzEl(tod float32) (az, el float32) {
+	d := environment.LightingAt(tod, artSeason).SunDir
+	el = float32(math.Asin(math.Max(-1, math.Min(1, float64(d[1]))))) * (180 / math.Pi)
+	az = float32(math.Atan2(float64(d[0]), float64(d[2]))) * (180 / math.Pi)
+	return az, el
+}
+
+func resolveArtRequest(getenv func(string) string) (artRequest, error) {
 	sceneKey := strings.TrimSpace(getenv("VALLEYHAVEN_ART"))
 	if sceneKey == "" {
-		return artScene{}, "", errArtNotRequested
+		return artRequest{}, errArtNotRequested
 	}
 	scene, ok := artScenes[sceneKey]
 	if !ok {
-		return artScene{}, "", fmt.Errorf("VALLEYHAVEN_ART must be one of village|wide|yard|forest|bank, got %q", sceneKey)
+		return artRequest{}, fmt.Errorf("VALLEYHAVEN_ART must be one of village|wide|yard|forest|bank, got %q", sceneKey)
 	}
 	shotPath := strings.TrimSpace(getenv("VALLEYHAVEN_SHOT"))
 	if shotPath == "" {
-		return artScene{}, "", errors.New("VALLEYHAVEN_SHOT is required for TestArtRenders")
+		return artRequest{}, errors.New("VALLEYHAVEN_SHOT is required for TestArtRenders")
 	}
-	if filepath.Base(shotPath) != scene.name+".png" {
-		return artScene{}, "", fmt.Errorf("art shot output must be %s.png, got %s", scene.name, filepath.Base(shotPath))
+	base := strings.TrimSuffix(filepath.Base(shotPath), ".png")
+	timeHHMM := "10:05"
+	tod := float32(artTime)
+	if i := strings.LastIndex(base, "-"); i >= 0 {
+		if label, t, err := artMatrixTime(base[i+1:]); err == nil {
+			base, timeHHMM, tod = base[:i], label, t
+		}
 	}
-	return scene, shotPath, nil
+	if base != scene.name {
+		return artRequest{}, fmt.Errorf("art shot output must be %s.png or %s-HHMM.png, got %s", scene.name, scene.name, filepath.Base(shotPath))
+	}
+	return artRequest{scene: scene, shotPath: shotPath, timeHHMM: timeHHMM, tod: tod}, nil
 }
 
 // artPlaceVillage applies the fixed ordered village sites through the real
@@ -310,22 +432,23 @@ func artPlaceVillage(t *testing.T, app *nsgotest.App, a *valleyApp) []build.Stru
 }
 
 func TestArtRenders(t *testing.T) {
-	scene, shotPath, err := resolveArtRequest(os.Getenv)
+	req, err := resolveArtRequest(os.Getenv)
 	if errors.Is(err, errArtNotRequested) {
 		t.Skip("set VALLEYHAVEN_ART (village|wide|yard|forest|bank) and VALLEYHAVEN_SHOT to render an art frame")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	artLockEnv(t, shotPath)
+	scene, shotPath := req.scene, req.shotPath
+	artLockEnvAt(t, shotPath, req.timeHHMM)
 
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
 	if a.mapData == nil {
 		t.Fatal("art scene has no generated map")
 	}
 	terrain := artCheckTerrain(t, a)
-	if math.Abs(float64(a.timeOfDay-artTime)) > 0.002 {
-		t.Fatalf("art clock = %v, want ~10:05 (%v)", a.timeOfDay, artTime)
+	if math.Abs(float64(a.timeOfDay-req.tod)) > 0.002 {
+		t.Fatalf("art clock = %v, want ~%s (%v)", a.timeOfDay, req.timeHHMM, req.tod)
 	}
 	if a.timePlayingDefault {
 		t.Fatal("art scenes must start paused")
@@ -339,14 +462,17 @@ func TestArtRenders(t *testing.T) {
 	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
 	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
 	a.cam.Clamp()
-	// Let the GPU pick up the placed structures and new albedo tiles first.
-	app.Advance(120 * time.Millisecond)
-	// Lock the wind/water animation phase to the same moment as other passes:
-	// the final advance below adds 32 ms, landing the captured frame on
-	// artFixedElapsed.
-	a.elapsed = artFixedElapsed - 32*time.Millisecond
-	app.Advance(32 * time.Millisecond)
-
+	// Commit the camera/LOD change across real display frames with the
+	// wind/water animation phase pinned: the clock is re-locked before every
+	// settle step so no presented frame drifts more than one step's real time
+	// off artFixedElapsed, whichever frame a compositor-backed readback
+	// exposes. Without the pin, two runs of the same shot pick different wave
+	// phases out of the settle window (the 0.1.6 L0 two-pass check caught up
+	// to 12% differing pixels in water-heavy frames that way).
+	for i := 0; i < 20; i++ {
+		a.elapsed = artFixedElapsed - 10*time.Millisecond
+		app.Advance(10 * time.Millisecond)
+	}
 	if scene.withVillage {
 		artCheckFraming(t, a, scene)
 	} else {
@@ -362,6 +488,9 @@ func TestArtRenders(t *testing.T) {
 	}
 	app.Find("id:hud-overlay")
 	if err := artCheckWorldPixels(img); err != nil {
+		t.Fatal(err)
+	}
+	if err := artCheckFrameEdges(img); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(shotPath), 0o755); err != nil {
@@ -389,8 +518,14 @@ func TestArtRenders(t *testing.T) {
 		}
 		structDesc = b.String()
 	}
-	log.Printf("art shot: name=%s seed=%d season=%d time=%.4f playing=%v terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) features=(trees=%d bushes=%d rocks=%d tufts=%d) window=%dx%d pixels=%dx%d cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs structures=[%s] shot=%s",
-		scene.name, terrain.Seed, terrain.Season, a.timeOfDay, a.timePlayingDefault,
+	sunAz, sunEl := artSunAzEl(a.timeOfDay)
+	layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+	degrade := a.render.DegradeReason()
+	if degrade == "" {
+		degrade = "none"
+	}
+	log.Printf("art shot: name=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) features=(trees=%d bushes=%d rocks=%d tufts=%d) window=%dx%d pixels=%dx%d cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs structures=[%s] shot=%s",
+		scene.name, terrain.Seed, terrain.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
 		terrain.ValleySize, terrain.MountainHeight, terrain.WaterLevel, terrain.ValleyRelief, terrain.ForestDensity,
 		len(a.mapData.Trees), len(a.mapData.Bushes), len(a.mapData.Rocks), len(a.mapData.Tufts),
 		artWindowW, artWindowH, w, h,
@@ -530,16 +665,18 @@ func TestArtRequestValidation(t *testing.T) {
 		{"missing shot", map[string]string{"VALLEYHAVEN_ART": "village"}, "VALLEYHAVEN_SHOT is required"},
 		{"wrong basename", map[string]string{"VALLEYHAVEN_ART": "village", "VALLEYHAVEN_SHOT": "/tmp/other.png"}, "must be art-village.png"},
 		{"wrong dir is fine", map[string]string{"VALLEYHAVEN_ART": "bank", "VALLEYHAVEN_SHOT": "/tmp/deep/art-bank.png"}, ""},
+		{"five-time suffix", map[string]string{"VALLEYHAVEN_ART": "forest", "VALLEYHAVEN_SHOT": "/tmp/art-forest-0620.png"}, ""},
+		{"bad time suffix", map[string]string{"VALLEYHAVEN_ART": "forest", "VALLEYHAVEN_SHOT": "/tmp/art-forest-2470.png"}, "must be art-forest.png"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			scene, shot, err := resolveArtRequest(env(tc.env))
+			req, err := resolveArtRequest(env(tc.env))
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
 				}
-				if scene.name == "" || shot == "" {
-					t.Fatalf("resolved empty request: %+v %q", scene, shot)
+				if req.scene.name == "" || req.shotPath == "" {
+					t.Fatalf("resolved empty request: %+v", req)
 				}
 				return
 			}
@@ -648,14 +785,18 @@ func TestArtPresetRenders(t *testing.T) {
 	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
 	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
 	a.cam.Clamp()
-	app.Advance(120 * time.Millisecond)
-	a.elapsed = artFixedElapsed - 32*time.Millisecond
-	app.Advance(32 * time.Millisecond)
+	for i := 0; i < 20; i++ {
+		a.elapsed = artFixedElapsed - 10*time.Millisecond
+		app.Advance(10 * time.Millisecond)
+	}
 	img, err := app.GPUReadPixels("id:valley-gpu")
 	if err != nil {
 		t.Fatalf("GPUReadPixels: %v", err)
 	}
 	if err := artCheckWorldPixels(img); err != nil {
+		t.Fatal(err)
+	}
+	if err := artCheckFrameEdges(img); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(shotPath), 0o755); err != nil {
@@ -673,8 +814,14 @@ func TestArtPresetRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	log.Printf("art preset shot: preset=%s seed=%d season=%d time=%.4f playing=%v terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) window=%dx%d pixels=%dx%d trees=%d shot=%s",
-		preset, got.Seed, got.Season, a.timeOfDay, a.timePlayingDefault,
+	sunAz, sunEl := artSunAzEl(a.timeOfDay)
+	layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+	degrade := a.render.DegradeReason()
+	if degrade == "" {
+		degrade = "none"
+	}
+	log.Printf("art preset shot: preset=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) window=%dx%d pixels=%dx%d trees=%d shot=%s",
+		preset, got.Seed, got.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
 		got.ValleySize, got.MountainHeight, got.WaterLevel, got.ValleyRelief, got.ForestDensity,
 		artWindowW, artWindowH, w, h, len(a.mapData.Trees), shotPath)
 }
@@ -716,6 +863,62 @@ func TestArtTerrainLockRejectsOverrides(t *testing.T) {
 // thresholds, then a slow pan across the art-village A region at dist 56.
 // Set VALLEYHAVEN_MOTION_DIR=<dir> to write frames; the fixed clock/animation
 // phase and camera route are shared by every frame.
+// artCaptureOnce takes a single compositor-backed GPU readback. It can lag the
+// app's last present; evidence captures go through artStableReadback and use
+// these only as reference frames.
+func artCaptureOnce(t *testing.T, app *nsgotest.App) *image.RGBA {
+	t.Helper()
+	img, err := app.GPUReadPixels("id:valley-gpu")
+	if err != nil {
+		t.Fatalf("GPUReadPixels: %v", err)
+	}
+	return img
+}
+
+// artStableReadback reads the compositor-backed GPU capture until the frame is
+// stable across two reads 1.5 s apart and differs from every frame in prev.
+// On a native target GPUReadPixels shows the window as WindowServer composites
+// it: with a manual clock the readback can still show an earlier capture's
+// frame (whole stretches of unchanged PNGs that way), and the wait only
+// verifies the settled frame, never alters it. Every art route steps the
+// camera (or the clock) before each capture, so a frame stuck on an earlier
+// state is rejected and re-read until the composite catches up. Rejects are
+// counted and logged so evidence runs can be audited.
+func artStableReadback(t *testing.T, app *nsgotest.App, what string, rejects *int, prev ...[]byte) *image.RGBA {
+	t.Helper()
+	start := time.Now()
+	for tries := 1; ; tries++ {
+		time.Sleep(1500 * time.Millisecond)
+		img := artCaptureOnce(t, app)
+		time.Sleep(1500 * time.Millisecond)
+		img2 := artCaptureOnce(t, app)
+		if !bytes.Equal(img.Pix, img2.Pix) {
+			if rejects != nil {
+				*rejects = *rejects + 1
+				log.Printf("motion capture %s: try %d rejected (composite still in flux)", what, tries)
+			}
+		} else {
+			fresh := true
+			for _, p := range prev {
+				if bytes.Equal(img.Pix, p) {
+					fresh = false
+					break
+				}
+			}
+			if fresh {
+				return img
+			}
+			if rejects != nil {
+				*rejects = *rejects + 1
+				log.Printf("motion capture %s: try %d rejected (readback stuck on an earlier frame)", what, tries)
+			}
+		}
+		if time.Since(start) > 45*time.Second {
+			t.Fatalf("motion capture %s never settled on a fresh frame after %d tries (%v)", what, tries, time.Since(start).Round(time.Second))
+		}
+	}
+}
+
 func TestArtMotionRenders(t *testing.T) {
 	dir := strings.TrimSpace(os.Getenv("VALLEYHAVEN_MOTION_DIR"))
 	if dir == "" {
@@ -778,47 +981,23 @@ func TestArtMotionRenders(t *testing.T) {
 	// verifies the settled frame, never alters it. The routes step the camera
 	// before every capture, so a frame stuck on an earlier camera state is
 	// rejected and re-read until the composite catches up.
+	// motionRejects counts readbacks the settle protocol threw away; every
+	// rejection logs its reason so evidence runs can be audited (0.1.5 r02
+	// review asked for countable rejection lines).
+	motionRejects := 0
 	motionReadback := func(what string, prev [][]byte) *image.RGBA {
-		start := time.Now()
-		for tries := 1; ; tries++ {
-			time.Sleep(1500 * time.Millisecond)
-			img, err := app.GPUReadPixels("id:valley-gpu")
-			if err != nil {
-				t.Fatalf("motion GPUReadPixels %s: %v", what, err)
-			}
-			time.Sleep(1500 * time.Millisecond)
-			img2, err := app.GPUReadPixels("id:valley-gpu")
-			if err != nil {
-				t.Fatalf("motion GPUReadPixels %s: %v", what, err)
-			}
-			if bytes.Equal(img.Pix, img2.Pix) {
-				fresh := true
-				for _, p := range prev {
-					if bytes.Equal(img.Pix, p) {
-						fresh = false
-						break
-					}
-				}
-				if fresh {
-					return img
-				}
-			}
-			if time.Since(start) > 45*time.Second {
-				t.Fatalf("motion capture %s never settled on a fresh frame after %d tries (%v)", what, tries, time.Since(start).Round(time.Second))
-			}
-		}
+		return artStableReadback(t, app, what, &motionRejects, prev...)
 	}
 	var recents [][]byte // accepted frame pixels; the next capture must differ
 	var physH float32    // measured readback height; 2x machines report 1800, 1x machines 900
 	capture := func(label string, cropProbe bool) {
 		frame++
-		// Let the camera/LOD change commit for several frames before taking
-		// the readback; a short 32 ms-only step can return the previous frame
-		// while the log already shows the new distance. Then lock animation
-		// phase for the captured frame.
-		app.Advance(120 * time.Millisecond)
-		a.elapsed = artFixedElapsed - 32*time.Millisecond
-		app.Advance(32 * time.Millisecond)
+		// Commit the camera/LOD change with the animation phase pinned (see the
+		// shot settle in TestArtRenders) before taking the readback.
+		for i := 0; i < 20; i++ {
+			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			app.Advance(10 * time.Millisecond)
+		}
 		img := motionReadback(fmt.Sprintf("frame %03d %s", frame, label), recents)
 		recents = append(recents, img.Pix)
 		if len(recents) > 2 {
@@ -857,7 +1036,13 @@ func TestArtMotionRenders(t *testing.T) {
 			}
 		}
 		screen, _, visible := cam.WorldToScreen(center, a.viewW, a.viewH)
-		log.Printf("MOTION frame=%03d label=%s dist=%.2f target=(%.2f,%.2f) yaw=%.3f pitch=%.3f view_px=%dx%d", frame, label, a.cam.Dist, a.cam.TargetX, a.cam.TargetZ, a.cam.Yaw, a.cam.Pitch, img.Bounds().Dx(), img.Bounds().Dy())
+		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+		degrade := a.render.DegradeReason()
+		if degrade == "" {
+			degrade = "none"
+		}
+		log.Printf("MOTION frame=%03d label=%s dist=%.2f target=(%.2f,%.2f) yaw=%.3f pitch=%.3f view_px=%dx%d sun=(az=%.1f,el=%.1f) layers=%s degrade=%s", frame, label, a.cam.Dist, a.cam.TargetX, a.cam.TargetZ, a.cam.Yaw, a.cam.Pitch, img.Bounds().Dx(), img.Bounds().Dy(), sunAz, sunEl, layers, degrade)
 		if !strings.HasPrefix(label, "village-pan") {
 			log.Printf("PROBE frame=%03d tree=%d pos=(%.4f,%.4f,%.4f) scale=%.4f span=%.3f eye_dist=%.3f px=%.3f was=%v near=%v flip=%s screen=(%.1f,%.1f) visible=%v", frame, probeIndex, probeTree.Pos.X, probeTree.Pos.Y, probeTree.Pos.Z, probeTree.Scale, span, eyeDist, probePx, was, probeNear, flip, screen.X, screen.Y, visible)
 		}
@@ -917,4 +1102,126 @@ func TestArtMotionRenders(t *testing.T) {
 		a.cam.Clamp()
 		capture(fmt.Sprintf("village-pan-%02d", i), false)
 	}
+	log.Printf("motion readback: %d rejected reads while settling %d frames", motionRejects, frame)
+}
+
+// TestShadowMotionRenders captures the 0.1.6 shadow stability evidence, one
+// continuous session per group (plan 运动与稳定性):
+//
+//  1. orbit: art-yard's main cottage at distance 56, yaw swept -25°..+25°
+//     around the scene yaw in 13 frames. Shadows must stay pinned to the
+//     world, never drift with the camera, smear or flicker.
+//  2. clock: art-forest's fixed camera, 08:00..18:00 in 30-minute steps (21
+//     frames). Shadow direction and length move smoothly with the clock.
+//  3. clear/build: art-yard before and after placing the big cottage over its
+//     trees. A cleared tree loses its shadow, the hut gains one, and no stale
+//     shadow survives the incremental repaint.
+//
+// Set VALLEYHAVEN_MOTION_DIR=<dir> to write frames; the clock is paused and
+// the animation phase locked on every frame, and each frame logs the real
+// time of day, sun azimuth/elevation, layer set and camera quintuple.
+func TestShadowMotionRenders(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("VALLEYHAVEN_MOTION_DIR"))
+	if dir == "" {
+		t.Skip("set VALLEYHAVEN_MOTION_DIR to render the shadow stability frames")
+	}
+	for _, sub := range []string{"orbit", "clock", "clear"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	artLockEnv(t, dir+"/shadow.png")
+	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
+	if a.mapData == nil {
+		t.Fatal("shadow motion scene has no generated map")
+	}
+	artCheckTerrain(t, a)
+	rejects, frames := 0, 0
+	var recents [][]byte
+	save := func(path string, img *image.RGBA) {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			t.Fatalf("encode %s: %v", path, err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capture := func(group, label string) {
+		frames++
+		for i := 0; i < 20; i++ {
+			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			app.Advance(10 * time.Millisecond)
+		}
+		img := artStableReadback(t, app, group+"/"+label, &rejects, recents...)
+		recents = append(recents, img.Pix)
+		if len(recents) > 2 {
+			recents = recents[len(recents)-2:]
+		}
+		save(filepath.Join(dir, group, label+".png"), img)
+		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		layers, _ := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
+		log.Printf("SHADOW group=%s frame=%s time=%.4f sun=(az=%.1f,el=%.1f) layers=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f)",
+			group, label, a.timeOfDay, sunAz, sunEl, layers, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch)
+	}
+
+	// 1) Orbit the main cottage: the shadow must not follow the camera.
+	yard := artScenes["yard"]
+	a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
+	a.cam.Dist, a.cam.Pitch = 56, yard.pitch
+	baseYaw := yard.yaw
+	for i := 0; i < 13; i++ {
+		a.cam.Yaw = baseYaw - 25*math.Pi/180 + float32(i)*50*math.Pi/180/12
+		a.cam.Clamp()
+		capture("orbit", fmt.Sprintf("orbit-%02d", i))
+	}
+
+	// 2) Push the clock under a fixed camera: shadows turn and stretch with
+	// the sun, smoothly, without edge crawl.
+	forest := artScenes["forest"]
+	a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
+	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = forest.dist, forest.yaw, forest.pitch
+	for i := 0; i < 21; i++ {
+		a.timeOfDay = float32(8*60+i*30) / 1440
+		a.cam.Clamp()
+		capture("clock", fmt.Sprintf("clock-%02d-%02d%02d", i, 8+i/2, (i%2)*30))
+	}
+
+	// 3) Clear trees and build over them: shadows leave with their casters and
+	// appear with new ones, no residue from the incremental repaint.
+	a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
+	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 56, baseYaw, yard.pitch
+	a.timeOfDay = artTime
+	capture("clear", "01-before")
+	site, ok := build.NewStructureSite(build.StructureCottage, artBrushCells(artBigCottageAnchors(), -10, 10))
+	if !ok {
+		t.Fatal("big cottage site is invalid")
+	}
+	placedOK := false
+	app.Post(func() { placedOK = a.placeStructureSite(site) })
+	app.Advance(16 * time.Millisecond)
+	if !placedOK {
+		t.Fatal("big cottage placement was rejected")
+	}
+	capture("clear", "02-cottage")
+	villErr := ""
+	app.Post(func() {
+		for _, spec := range artVillageSpecs()[1:] {
+			site, ok := build.NewStructureSite(spec.kind, spec.cells)
+			if !ok || !a.placeStructureSite(site) {
+				villErr = fmt.Sprintf("village site %v placement failed", spec.kind)
+				return
+			}
+		}
+	})
+	app.Advance(16 * time.Millisecond)
+	if villErr != "" {
+		t.Fatal(villErr)
+	}
+	capture("clear", "03-village")
+	log.Printf("shadow motion: %d rejected reads across %d frames", rejects, frames)
 }

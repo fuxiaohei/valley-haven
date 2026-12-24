@@ -25,11 +25,13 @@ func FenceMeshDetailed(poly [][2]float32, heightAt func(float32, float32) float3
 	return b.m
 }
 
-func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float32) float32, huts []build.Cottage) {
+// fenceWalk samples the closed fence polygon by arc length into n post nodes
+// and n rail midpoints, so posts are evenly spaced rather than sitting on each
+// spline sample. detail selects the closer LOD0 post spacing.
+func fenceWalk(poly [][2]float32, heightAt func(float32, float32) float32, detail bool) (nodes, midpoints []math3d.Vec3) {
 	if len(poly) < 3 || heightAt == nil {
-		return
+		return nil, nil
 	}
-	// Walk by arc length rather than putting a post on each spline sample.
 	dist := make([]float32, len(poly)+1)
 	for i, a := range poly {
 		c := poly[(i+1)%len(poly)]
@@ -37,15 +39,15 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 	}
 	total := dist[len(poly)]
 	if total < 0.5 {
-		return
+		return nil, nil
 	}
 	spacing := float32(1.24)
-	if b.detail {
+	if detail {
 		spacing = 0.66
 	}
 	n := max(6, int(math.Round(float64(total/spacing))))
-	nodes := make([]math3d.Vec3, n)
-	midpoints := make([]math3d.Vec3, n)
+	nodes = make([]math3d.Vec3, n)
+	midpoints = make([]math3d.Vec3, n)
 	edge := 0
 	for i := range 2 * n {
 		s := total * float32(i) / float32(2*n)
@@ -61,6 +63,26 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 		} else {
 			midpoints[i/2] = p
 		}
+	}
+	return nodes, midpoints
+}
+
+// FencePostPositions returns the post centres of a fence loop at the detailed
+// (LOD0) spacing: the posts a close camera shows. Ground-contact shadows use
+// them so every visible post has a foot darkening at its real position.
+func FencePostPositions(poly [][2]float32, heightAt func(float32, float32) float32) []math3d.Vec3 {
+	nodes, _ := fenceWalk(poly, heightAt, true)
+	return nodes
+}
+
+func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float32) float32, huts []build.Cottage) {
+	if len(poly) < 3 || heightAt == nil {
+		return
+	}
+	nodes, midpoints := fenceWalk(poly, heightAt, b.detail)
+	n := len(nodes)
+	if n == 0 {
+		return
 	}
 	gate := -1
 	if len(huts) > 0 {
