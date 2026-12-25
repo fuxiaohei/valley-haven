@@ -631,7 +631,11 @@ func buildPostShadowBatch(m *mapgen.Map, near []bool) (shadowInstanceBatch, int)
 			poly[j] = [2]float32{p.X, p.Z}
 		}
 		detail := b.Kind == build.StructureCottage && i < len(near) && near[i]
-		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail) {
+		var gate build.YardGateInfo
+		if b.Kind == build.StructureCottage {
+			gate = build.YardGate(b)
+		}
+		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail, gate) {
 			batch.addShadow(geom.Vec3{X: p.X, Y: p.Y, Z: p.Z}, 0, fencePostShadowHeight, fencePostShadowRadius, fencePostShadowRadius, fencePostShadowStrength, 1, 0, 0)
 			posts++
 		}

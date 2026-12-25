@@ -9,19 +9,21 @@ import (
 )
 
 type ValidateSpec struct {
-	Kind          string
-	Width         int
-	Height        int
-	ExpectScene   string
-	ExpectPreset  string
-	ExpectLayers  string
-	ExpectSeason  string
-	ExpectDegrade bool
-	ExpectElapsed bool
-	RequireLayers bool
-	MotionDir     string
-	MotionFrames  int
-	MotionGroups  map[string]int
+	Kind             string
+	Width            int
+	Height           int
+	ExpectScene      string
+	ExpectPreset     string
+	ExpectLayers     string
+	ExpectSeason     string
+	ExpectDegrade    bool
+	ExpectElapsed    bool
+	RequireLayers    bool
+	MotionDir        string
+	MotionFrames     int
+	MotionGroups     map[string]int
+	MotionSummary    string
+	MotionLinePrefix string
 }
 
 type Job struct {
@@ -200,6 +202,59 @@ func cleanPathElems(elem []string) []string {
 	return out
 }
 
+// buildExtraSceneJobs renders the newer fixed fixture scenes through
+// TestArt017Scenes for before (baseline + fixture patch) and after (candidate).
+func buildExtraSceneJobs(r *Recipe, candDir, baseDir, outDir string) []Job {
+	if len(r.ExtraScenes) == 0 {
+		return nil
+	}
+	var jobs []Job
+	for _, side := range []string{"base", "candidate"} {
+		wd := candDir
+		prefix := "after"
+		if side == "base" {
+			wd = baseDir
+			prefix = "before"
+		}
+		for _, ex := range r.ExtraScenes {
+			if side == "base" && ex.CandidateOnly {
+				continue
+			}
+			shotRel := filepathJoin(prefix, ex.Name+".png")
+			env := map[string]string{
+				"VALLEYHAVEN_ART017": ex.Key,
+				"VALLEYHAVEN_SHOT":   filepathJoin(outDir, shotRel),
+			}
+			if ex.NoHud {
+				env["VALLEYHAVEN_ART017_NO_HUD"] = "1"
+			}
+			jobs = append(jobs, Job{
+				ID:          fmt.Sprintf("%s-extra-%s", prefix, ex.Key),
+				Section:     "scenes",
+				Side:        side,
+				Workdir:     wd,
+				TestName:    "TestArt017Scenes",
+				Env:         env,
+				Outputs:     []string{shotRel},
+				LogRel:      filepathJoin("logs", prefix+"-"+ex.Name+".log"),
+				Cacheable:   true,
+				Timeout:     12 * time.Minute,
+				TestTimeout: "10m",
+				Retries:     3,
+				Validate: ValidateSpec{
+					Kind:          "art017",
+					Width:         r.ExpectedWidth,
+					Height:        r.ExpectedHeight,
+					ExpectScene:   ex.Name,
+					ExpectLayers:  "contact,shade,dir",
+					ExpectDegrade: true,
+				},
+			})
+		}
+	}
+	return jobs
+}
+
 // buildSceneJobs returns before (base worktree) and after (candidate) static
 // shots: five scenes x five times plus the two terrain presets.
 func buildSceneJobs(r *Recipe, candDir, baseDir, outDir string) []Job {
@@ -218,6 +273,7 @@ func buildSceneJobs(r *Recipe, candDir, baseDir, outDir string) []Job {
 			jobs = append(jobs, baseStaticJob(r, "", side, wd, "", "1005", outDir, "", 0, p.Key))
 		}
 	}
+	jobs = append(jobs, buildExtraSceneJobs(r, candDir, baseDir, outDir)...)
 	for i := range jobs {
 		jobs[i].Section = "scenes"
 	}
@@ -312,28 +368,24 @@ func buildSeasonJobs(r *Recipe, candDir, outDir string) []Job {
 }
 
 func motionExpectedFiles(groups map[string]int) []string {
+	return motionExpectedFilesFor(legacyMotionFiles(groups))
+}
+
+func motionExpectedFilesFor(files map[string][]string) []string {
 	var out []string
-	if n := groups["clear"]; n > 0 {
-		names := []string{"01-before.png", "02-cottage.png", "03-village.png"}
-		for i := 0; i < n && i < len(names); i++ {
-			out = append(out, filepathJoin("motion-shadow", "clear", names[i]))
-		}
-	}
-	for i := 0; i < groups["orbit"]; i++ {
-		out = append(out, filepathJoin("motion-shadow", "orbit", fmt.Sprintf("orbit-%02d.png", i)))
-	}
-	for i := 0; i < groups["clock"]; i++ {
-		out = append(out, filepathJoin("motion-shadow", "clock", fmt.Sprintf("clock-%02d-%02d%02d.png", i, 8+i/2, (i%2)*30)))
+	for _, group := range motionGroupOrderFor(files) {
+		out = append(out, motionGroupOutputsFor(files, group)...)
 	}
 	return out
 }
 
 func buildMotionJob(r *Recipe, candDir, outDir string) Job {
-	groups := r.Motion.Groups
-	if len(groups) == 0 {
-		groups = map[string]int{"clear": 3, "orbit": 13, "clock": 21}
+	files := motionFilesFor(r)
+	groups := map[string]int{}
+	for g, fs := range files {
+		groups[g] = len(fs)
 	}
-	outputs := motionExpectedFiles(groups)
+	outputs := motionExpectedFilesFor(files)
 	// Validate every motion frame plus the log through the outputs list.
 	return Job{
 		ID:       "motion-shadow",
@@ -342,7 +394,8 @@ func buildMotionJob(r *Recipe, candDir, outDir string) Job {
 		Workdir:  candDir,
 		TestName: r.Motion.Test,
 		Env: map[string]string{
-			"VALLEYHAVEN_MOTION_DIR": filepathJoin(outDir, "motion-shadow"),
+			r.Motion.dirEnv():           filepathJoin(outDir, "motion-shadow"),
+			"VALLEYHAVEN_ART017_NO_HUD": "1",
 		},
 		Outputs:     outputs,
 		LogRel:      "logs/motion-shadow.log",
@@ -352,12 +405,15 @@ func buildMotionJob(r *Recipe, candDir, outDir string) Job {
 		Retries:     1,
 		Exclusive:   true,
 		Validate: ValidateSpec{
-			Kind:  "motion",
-			Width: r.ExpectedWidth, Height: r.ExpectedHeight,
-			MotionDir:     filepathJoin(outDir, "motion-shadow"),
-			MotionFrames:  r.Motion.Frames,
-			MotionGroups:  groups,
-			ExpectDegrade: true,
+			Kind:             "motion",
+			Width:            r.ExpectedWidth,
+			Height:           r.ExpectedHeight,
+			MotionDir:        filepathJoin(outDir, "motion-shadow"),
+			MotionFrames:     r.Motion.Frames,
+			MotionGroups:     groups,
+			ExpectDegrade:    true,
+			MotionSummary:    r.Motion.summaryPrefix(),
+			MotionLinePrefix: r.Motion.linePrefix(),
 		},
 	}
 }
@@ -423,6 +479,41 @@ func alignmentJobs(r *Recipe, candDir, tmpOut string) []Job {
 				ExpectDegrade: true,
 				ExpectElapsed: true,
 				RequireLayers: true,
+			},
+		})
+	}
+	for _, ex := range r.ExtraScenes {
+		if ex.CandidateOnly {
+			continue
+		}
+		shotRel := filepathJoin("pass-b", ex.Name+".png")
+		env := map[string]string{
+			"VALLEYHAVEN_ART017": ex.Key,
+			"VALLEYHAVEN_SHOT":   filepathJoin(tmpOut, shotRel),
+		}
+		if ex.NoHud {
+			env["VALLEYHAVEN_ART017_NO_HUD"] = "1"
+		}
+		jobs = append(jobs, Job{
+			ID:          "align-extra-" + ex.Key,
+			Section:     "align",
+			Side:        "candidate",
+			Workdir:     candDir,
+			TestName:    "TestArt017Scenes",
+			Env:         env,
+			Outputs:     []string{shotRel},
+			LogRel:      filepathJoin("logs", fmt.Sprintf("align-extra-%s.log", ex.Key)),
+			Cacheable:   false,
+			Timeout:     12 * time.Minute,
+			TestTimeout: "10m",
+			Retries:     2,
+			Validate: ValidateSpec{
+				Kind:          "art017",
+				Width:         r.ExpectedWidth,
+				Height:        r.ExpectedHeight,
+				ExpectScene:   ex.Name,
+				ExpectLayers:  "contact,shade,dir",
+				ExpectDegrade: true,
 			},
 		})
 	}

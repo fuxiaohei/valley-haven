@@ -48,7 +48,9 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	m.AlbedoReusedTiles = reused
 
 	fields := farmFields(m, size)
+	yards := yardFields(m, size)
 	roads := roadCellSet(m)
+	seams := activeGateSeams(m, roads)
 
 	// Tuft shadow indices bucketed by the tiles they can touch.
 	tuftByTile := make([][]int, tileCount)
@@ -106,6 +108,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 					if !paintBaseTile(albedo, size, m, gp, px0, py0, px1, py1, m.aborted) {
 						return
 					}
+					paintYardTile(albedo, size, m, yards, px0, py0, px1, py1)
 					paintFarmTile(albedo, size, m, fields, look, seed, px0, py0, px1, py1)
 					// Tuft contact shadows clipped to this tile.
 					for _, tIndex := range tuftByTile[ti] {
@@ -113,7 +116,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 						radius := float32(0.24) * t.Scale
 						paintSoftShadow(albedo, size, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, shadowTint, px0, py0, px1, py1)
 					}
-					paintRoadTile(albedo, size, roads, px0, py0, px1, py1)
+					paintRoadTile(albedo, size, roads, seams, px0, py0, px1, py1)
 				}
 
 				if onTile != nil {

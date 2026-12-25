@@ -37,7 +37,7 @@ func appendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32,
 	for i, p := range st.Poly {
 		poly[i] = [2]float32{p.X, p.Z}
 	}
-	b.fence(poly, heightAt, st.Huts)
+	b.fence(poly, heightAt, st)
 	// Untinted yard geometry uses alpha for materials and roof coordinates.
 	// Keep explicit stone/rope markings from the detailed fence.
 	for i := range mesh.Vertices {

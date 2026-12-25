@@ -113,7 +113,11 @@ func buildContactMesh(m *mapgen.Map, cottageNear []bool) render3d.Mesh {
 		// fences always use the coarse spacing, so match the spacing each kind
 		// actually draws at its current LOD.
 		detail := st.Kind == build.StructureCottage && i < len(cottageNear) && cottageNear[i]
-		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail) {
+		var gate build.YardGateInfo
+		if st.Kind == build.StructureCottage {
+			gate = build.YardGate(st)
+		}
+		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail, gate) {
 			addDisc(p.X, p.Z, 0.22, 0.30)
 		}
 	}

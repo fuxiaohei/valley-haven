@@ -28,6 +28,135 @@ func roadCellSet(m *Map) map[build.GridCell]struct{} {
 	return cells
 }
 
+// gateSeam is one yard gate that currently sits against existing road cells.
+// Wear is painted only inside those existing cells (never adding a road cell)
+// and is aligned with the gate opening.
+type gateSeam struct {
+	center  Vec2
+	outward Vec2
+	tangent Vec2
+	width   float32
+	cells   []build.GridCell
+	cellSet map[build.GridCell]struct{}
+}
+
+// activeGateSeams finds cottage gates that are tightly adjacent to existing
+// road cells. Roads far from every gate or gates without a road leave the
+// ground untouched.
+func activeGateSeams(m *Map, roads map[build.GridCell]struct{}) []gateSeam {
+	if m == nil || len(roads) == 0 {
+		return nil
+	}
+	const half = build.BuildingModule / 2
+	var out []gateSeam
+	for si := range m.Structures {
+		st := &m.Structures[si]
+		if st.Kind != build.StructureCottage || len(st.Huts) == 0 {
+			continue
+		}
+		gate := build.YardGate(st)
+		if !gate.Valid || gate.Width <= 0.2 {
+			continue
+		}
+		outward := Vec2{X: -gate.Inward.X, Z: -gate.Inward.Z}
+		l := float32(math.Hypot(float64(outward.X), float64(outward.Z)))
+		if l < 1e-4 {
+			continue
+		}
+		outward = Vec2{X: outward.X / l, Z: outward.Z / l}
+		tangent := Vec2{X: gate.EndB.X - gate.EndA.X, Z: gate.EndB.Z - gate.EndA.Z}
+		tl := float32(math.Hypot(float64(tangent.X), float64(tangent.Z)))
+		if tl < 1e-4 {
+			tangent = Vec2{X: -gate.Inward.Z, Z: gate.Inward.X}
+		} else {
+			tangent = Vec2{X: tangent.X / tl, Z: tangent.Z / tl}
+		}
+		var touching []build.GridCell
+		for c := range roads {
+			cx := (float32(c.X) + 0.5) * build.BuildingModule
+			cz := (float32(c.Z) + 0.5) * build.BuildingModule
+			dx := max(float32(math.Abs(float64(gate.Center.X-cx)))-half, 0)
+			dz := max(float32(math.Abs(float64(gate.Center.Z-cz)))-half, 0)
+			dist := float32(math.Hypot(float64(dx), float64(dz)))
+			if dist > 0.62 {
+				continue
+			}
+			// The road must be on the outward side so a road merely running
+			// alongside the fence never fakes a gate seam.
+			if (cx-gate.Center.X)*outward.X+(cz-gate.Center.Z)*outward.Z < -0.10 {
+				continue
+			}
+			touching = append(touching, c)
+		}
+		if len(touching) == 0 {
+			continue
+		}
+		set := make(map[build.GridCell]struct{}, len(touching))
+		for _, c := range touching {
+			set[c] = struct{}{}
+		}
+		out = append(out, gateSeam{
+			center: gate.Center, outward: outward, tangent: tangent,
+			width: gate.Width, cells: touching, cellSet: set,
+		})
+	}
+	return out
+}
+
+// GateSeamInfo is the read-only summary of one active gate seam used by
+// evidence logs and regression tests. Cells lists only existing road cells
+// that were already present and tightly touch the gate; seam painting never
+// adds cells.
+type GateSeamInfo struct {
+	Center  Vec2
+	Outward Vec2
+	Width   float32
+	Cells   []build.GridCell
+}
+
+// ActiveGateSeams reports the gate seams active on the current map. It is
+// derived from the same rule as painting (roads already present + gate
+// adjacency), so tests can assert that no seam exists without a touching road.
+func ActiveGateSeams(m *Map) []GateSeamInfo {
+	seams := activeGateSeams(m, roadCellSet(m))
+	if len(seams) == 0 {
+		return nil
+	}
+	out := make([]GateSeamInfo, 0, len(seams))
+	for _, s := range seams {
+		out = append(out, GateSeamInfo{Center: s.center, Outward: s.outward, Width: s.width, Cells: append([]build.GridCell(nil), s.cells...)})
+	}
+	return out
+}
+
+func (s *gateSeam) containsCell(x, z float32) bool {
+	const half = build.BuildingModule / 2
+	for c := range s.cellSet {
+		cx := (float32(c.X) + 0.5) * build.BuildingModule
+		cz := (float32(c.Z) + 0.5) * build.BuildingModule
+		if float32(math.Abs(float64(x-cx))) <= half && float32(math.Abs(float64(z-cz))) <= half {
+			return true
+		}
+	}
+	return false
+}
+
+// seamWear returns 0..1 worn coverage for x,z inside one gate opening patch.
+func (s *gateSeam) seamWear(x, z float32) float32 {
+	dx, dz := x-s.center.X, z-s.center.Z
+	u := dx*s.outward.X + dz*s.outward.Z
+	v := dx*s.tangent.X + dz*s.tangent.Z
+	if u < -0.22 || u > 1.55 || float32(math.Abs(float64(v))) > s.width*0.75+0.30 {
+		return 0
+	}
+	nMid := valueNoise(x*5.3+2.2, z*5.3+7.6, roadSeed^0xDD)
+	nFine := valueNoise(x*13.0+4.1, z*13.0+1.8, roadSeed^0xEE)
+	halfW := s.width*0.42 + 0.10*nMid
+	lat := 1 - smoothstep(halfW*0.62, halfW+0.14*nFine, float32(math.Abs(float64(v)))+0.04*(nMid-0.5))
+	long := smoothstep(-0.22, 0.02+0.10*nMid, u) * (1 - smoothstep(0.95+0.18*nFine, 1.50, u))
+	return clamp01(lat * long * (0.72 + 0.28*nMid))
+}
+
 // roadCoverage returns the dirt-path coverage (0..1) and signed distance to the
 // road body at world point x,z. The road is a wobbly ribbon through the 1×1
 // cells with a ragged, bristly edge and noise-driven worn gaps.
@@ -133,8 +262,8 @@ func roadDirtColor(x, z, d float32) rgb {
 // paintRoadTile overlays all dirt roads onto albedo in [px0,px1) × [py0,py1).
 // Only pixels near road cells are evaluated; the union map prevents overlaps
 // from double-painting.
-func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, px0, py0, px1, py1 int) {
-	if len(cells) == 0 || px0 >= px1 || py0 >= py1 {
+func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, seams []gateSeam, px0, py0, px1, py1 int) {
+	if (len(cells) == 0 && len(seams) == 0) || px0 >= px1 || py0 >= py1 {
 		return
 	}
 	const reach = float32(1.6)
@@ -179,17 +308,49 @@ func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, p
 			}
 			x := ((float32(px)+0.5)/float32(size)*2 - 1) * WorldHalf
 			cov, d := roadCoverage(x, z, cells)
-			if cov <= 0.008 {
+			var seamMask float32
+			var seamCell bool
+			for si := range seams {
+				if w := seams[si].seamWear(x, z); w > seamMask {
+					seamMask = w
+				}
+				if seamMask > 0 && !seamCell && seams[si].containsCell(x, z) {
+					seamCell = true
+				}
+			}
+			if cov <= 0.008 && (seamMask <= 0.008 || !seamCell) {
 				continue
 			}
-			dirt := roadDirtColor(x, z, d)
 			i := (py*size + px) * 4
 			old := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}
-			out := mixRGB(old, dirt, cov*0.98)
+			out := old
+			if cov > 0.008 {
+				dirt := roadDirtColor(x, z, d)
+				out = mixRGB(old, dirt, cov*0.98)
+			}
+			if seamMask > 0.008 && seamCell {
+				wear := rgb{0.800, 0.705, 0.520}
+				if cov > 0.008 {
+					out = mixRGB(out, wear, seamMask*0.42)
+				} else {
+					// Inside an existing touching road cell, bridge the tiny
+					// gap to the gate with a restrained worn threshold rather
+					// than a new solid road stroke.
+					out = mixRGB(old, wear, seamMask*0.58)
+				}
+			}
 			albedo[i+0] = colorByte(out.r)
 			albedo[i+1] = colorByte(out.g)
 			albedo[i+2] = colorByte(out.b)
-			albedo[i+3] = clampByte(lerp(float32(albedo[i+3]), 0, cov*0.90))
+			alphaAmount := cov * 0.90
+			if seamMask > 0.008 && seamCell {
+				if cov > 0.008 {
+					alphaAmount = max(alphaAmount, seamMask*0.78)
+				} else {
+					alphaAmount = seamMask * 0.70
+				}
+			}
+			albedo[i+3] = clampByte(lerp(float32(albedo[i+3]), 0, clamp01(alphaAmount)))
 		}
 	}
 }

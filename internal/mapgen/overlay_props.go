@@ -38,10 +38,14 @@ func filterOutsideAreas[T any](items []T, pos func(T) Vec3, yards []*build.Struc
 	return out, true
 }
 
-// keepYardTuft decides which non-flower weeds survive inside a yard. It keeps
-// roughly half of the grass clumps and tall stalks using a stable position hash
-// (about the same in every season), while removing flowers entirely.
-func keepYardTuft(t Tuft) bool {
+// keepYardTuft decides which non-flower weeds survive inside a yard under the
+// confirmed 0.1.7 rule C. It first keeps roughly half via a stable position
+// hash (about the same in every season) and removes flowers entirely, then
+// zones the survivors: no tall stalks in the door/path corridor or away from
+// the fence, no grass clumps on the worn short path, and only sparse tall
+// grass close to the fence. Total yard weeds never exceed the old half rule;
+// surviving props keep their original order, coordinates and colours.
+func keepYardTuft(t Tuft, plan *yardPlan) bool {
 	if t.Kind == 1 {
 		return false
 	}
@@ -51,17 +55,60 @@ func keepYardTuft(t Tuft) bool {
 	h ^= h >> 29
 	h *= 0xbf58476d1ce4e5b9
 	h ^= h >> 32
-	return h&1 == 0
+	if h&1 != 0 {
+		return false
+	}
+	if plan == nil {
+		return true
+	}
+	edgeDist := build.PolygonEdgeDistance(t.Pos.X, t.Pos.Z, plan.st.Poly)
+	nearDoor := false
+	for _, hg := range plan.huts {
+		lx, lz := hg.local(t.Pos.X, t.Pos.Z)
+		dx := lx - hg.wallCX
+		dz := lz - (hg.wallHZ + 0.45)
+		if dx*dx+dz*dz < 1.55*1.55 {
+			nearDoor = true
+			break
+		}
+	}
+	pathDist := float32(1e9)
+	if plan.pathOK {
+		pathDist = yardPathDistance(t.Pos.X, t.Pos.Z, plan.path)
+	}
+	onPath := plan.pathOK && pathDist < 0.48 && edgeDist > 0.25
+	if t.Kind == 2 {
+		if nearDoor || (plan.pathOK && pathDist < 1.20) || edgeDist > 0.80 {
+			return false
+		}
+	} else if t.Kind == 0 && onPath {
+		return false
+	}
+	return true
 }
 
 func filterYardWeeds(items []Tuft, yards []*build.Structure) ([]Tuft, bool) {
 	if len(items) == 0 || len(yards) == 0 {
 		return items, false
 	}
+	plans := make([]*yardPlan, len(yards))
+	for i, st := range yards {
+		plans[i] = newYardPlan(st)
+	}
 	out := items[:0]
 	changed := false
 	for _, t := range items {
-		if pointInAnyArea(t.Pos.X, t.Pos.Z, yards) && !keepYardTuft(t) {
+		drop := false
+		for i, st := range yards {
+			if len(st.Poly) < 3 || !build.PointInPoly(t.Pos.X, t.Pos.Z, st.Poly) {
+				continue
+			}
+			if !keepYardTuft(t, plans[i]) {
+				drop = true
+			}
+			break
+		}
+		if drop {
 			changed = true
 			continue
 		}
@@ -77,9 +124,11 @@ func filterYardWeeds(items []Tuft, yards []*build.Structure) ([]Tuft, bool) {
 }
 
 // removeYardProps clears trees, bushes, rocks and flowers inside the fenced
-// cottage yards, and thins the remaining non-flower weeds to about half. Every
-// surviving prop keeps its original order, coordinates and colours; the weeds
-// that stay are still baked as normal ground-level tufts and shadows.
+// cottage yards and applies the confirmed rule C zoning to non-flower weeds
+// (about half or fewer survive; no tall stalks by doors/path/away from the
+// fence, no grass on the path). Every surviving prop keeps its original order,
+// coordinates and colours; the weeds that stay are still baked as normal
+// ground-level tufts and shadows.
 func (m *Map) removeYardProps(yards []*build.Structure) bool {
 	if len(yards) == 0 {
 		return false

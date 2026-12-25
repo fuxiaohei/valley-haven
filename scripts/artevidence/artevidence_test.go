@@ -371,3 +371,60 @@ func TestParseSectionsAndForce(t *testing.T) {
 		t.Fatalf("unknown force section accepted")
 	}
 }
+
+func TestRecipeLoad017AndExtraJobs(t *testing.T) {
+	r, patch, err := loadRecipe("0.1.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Version != "0.1.7" || r.BaseRef != "22d7d18" {
+		t.Fatalf("unexpected 0.1.7 recipe identity: %+v", r)
+	}
+	if len(r.ExtraScenes) != 21 || len(patch) == 0 || !strings.Contains(string(patch), "art_017_test.go") {
+		t.Fatalf("0.1.7 recipe extra scenes/patch missing: scenes=%d patch=%d", len(r.ExtraScenes), len(patch))
+	}
+	out := "/tmp/out"
+	scenes := buildSceneJobs(r, "/cand", "/base", out)
+	if len(scenes) != 94 {
+		t.Fatalf("0.1.7 scene jobs = %d, want 94", len(scenes))
+	}
+	before, after := 0, 0
+	for _, j := range scenes {
+		if _, ok := j.Env["VALLEYHAVEN_ART017"]; ok {
+			if j.TestName != "TestArt017Scenes" {
+				t.Fatalf("extra scene %s has test %s", j.ID, j.TestName)
+			}
+		}
+		if strings.HasPrefix(j.Outputs[0], "before/") {
+			before++
+		}
+		if strings.HasPrefix(j.Outputs[0], "after/") {
+			after++
+		}
+	}
+	if before != 46 || after != 48 {
+		t.Fatalf("0.1.7 before/after = %d/%d, want 46/48", before, after)
+	}
+	align := alignmentJobs(r, "/cand", "/tmp/tmp-pass")
+	if len(align) != 46 {
+		t.Fatalf("0.1.7 align jobs = %d, want 46", len(align))
+	}
+	groups := buildMotionGroupJobs(r, "/cand", out, false)
+	if len(groups) != 4 {
+		t.Fatalf("0.1.7 motion groups = %d, want 4", len(groups))
+	}
+}
+
+func TestCheckPNGAcceptsBackingScaleHalfSize(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "half.png")
+	if err := makeTestPNG(path, 1440, 900, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPNG(path, 2880, 1800); err != nil {
+		t.Fatalf("1x backing-scale PNG rejected for 2x recipe dimensions: %v", err)
+	}
+	if err := checkPNG(path, 2800, 1800); err == nil {
+		t.Fatal("unrelated size accepted as half-scale match")
+	}
+}

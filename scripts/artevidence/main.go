@@ -49,7 +49,7 @@ func runCLI(args []string, stderr io.Writer) error {
 	fs.StringVar(&opt.force, "force", "", "comma-separated sections to force-rerun, or all")
 	fs.BoolVar(&opt.forceOverwrite, "force-overwrite", false, "allow reusing a non-empty output directory without a prior run-summary.json")
 	fs.BoolVar(&opt.cacheMotion, "cache-motion", false, "explicitly cache motion frames (default off)")
-	fs.IntVar(&opt.motionWorkers, "motion-workers", 2, "parallel motion group processes (1-3; groups are clear/orbit/clock)")
+	fs.IntVar(&opt.motionWorkers, "motion-workers", 1, "parallel motion group processes (default 1: GUI readback groups must not overlap windows)")
 	// Allow the common "-force" (boolean-style) spelling to mean force all
 	// sections while keeping "-force scenes,layers" supported.
 	var normArgs []string
@@ -331,9 +331,9 @@ func runCLI(args []string, stderr io.Writer) error {
 						} else {
 							switch gname {
 							case "tests":
-								gerr = runTestsSection(ctx, repo, out)
+								gerr = runTestsSection(ctx, repo, out, r)
 							case "digest":
-								gerr = runDigestSection(ctx, repo, baseDir, out, r.BaseRef)
+								gerr = runDigestSection(ctx, repo, baseDir, out, r.BaseRef, r.DigestAllowDiff)
 							case "compose":
 								gerr = composeAll(ctx, r, repo, out, cacheDir)
 							}
@@ -425,7 +425,7 @@ func runCLI(args []string, stderr io.Writer) error {
 			secInfo.CacheHits, secInfo.CacheMisses, rejects, totalFrames, secErr = runMotionSection(ctx, r, repo, out, opt.motionWorkers, cache, cacheOn && opt.cacheMotion, force, platformFP, candFP)
 			lock.Release()
 			if secErr == nil {
-				fmt.Fprintf(os.Stderr, "[motion] groups=%d workers=%d frames=%d rejects=%d\n", len(motionGroupOrder(r.Motion.Groups)), opt.motionWorkers, totalFrames, rejects)
+				fmt.Fprintf(os.Stderr, "[motion] groups=%d workers=%d frames=%d rejects=%d\n", len(motionGroupOrderFor(motionFilesFor(r))), opt.motionWorkers, totalFrames, rejects)
 			}
 			if secErr != nil {
 				secInfo.Status = "failed"
@@ -471,7 +471,7 @@ func runCLI(args []string, stderr io.Writer) error {
 				secInfo.Status = "skipped"
 				break
 			}
-			secErr = runTestsSection(ctx, repo, out)
+			secErr = runTestsSection(ctx, repo, out, r)
 			if secErr != nil {
 				secInfo.Status = "failed"
 			}
@@ -481,7 +481,7 @@ func runCLI(args []string, stderr io.Writer) error {
 				secInfo.Status = "skipped"
 				break
 			}
-			secErr = runDigestSection(ctx, repo, baseDir, out, r.BaseRef)
+			secErr = runDigestSection(ctx, repo, baseDir, out, r.BaseRef, r.DigestAllowDiff)
 			if secErr != nil {
 				secInfo.Status = "failed"
 			}
@@ -504,8 +504,10 @@ func runCLI(args []string, stderr io.Writer) error {
 			}
 		case "tar":
 			hasFailed := false
-			for _, si := range summary.Sections {
-				if si.Status == "failed" {
+			for name, si := range summary.Sections {
+				// Ignore tar's own previous failure so a retry can recover
+				// after the earlier failed sections have been rerun.
+				if name != "tar" && si.Status == "failed" {
 					hasFailed = true
 					break
 				}
@@ -568,6 +570,13 @@ func runCLI(args []string, stderr io.Writer) error {
 	}
 	summary.TotalSec = time.Since(runStart).Seconds()
 	saveSummary()
+	// If tar archived a manifest written before tar's own status was recorded,
+	// refresh both so the archived manifest does not show tar as "not run".
+	if summary.Sections["manifest"].Status == "ok" && summary.Sections["tar"].Status == "ok" {
+		if err := writeManifest(r, out, info, summary); err == nil {
+			_, _ = writeTarSection(out)
+		}
+	}
 	if len(failed) > 0 {
 		return fmt.Errorf("failed sections: %s", strings.Join(failed, ", "))
 	}
@@ -759,10 +768,20 @@ func digestComplete(path string) bool {
 
 func composeComplete(r *Recipe, outDir string) bool {
 	need := []string{
-		"compare/overview.png", "compare/overview-25.png", "compare/shadow-time.png",
-		"compare/shadow-layers.png", "compare/shadow-layers-crops.png", "compare/bank-1730.png",
-		"compare/season-spot.png", "compare/shade-clearing.png", "compare/shadow-orbit.png",
+		"compare/overview.png", "compare/overview-25.png",
 		"logs/pixel-metrics.log",
+	}
+	if len(r.Times) > 1 && len(r.Scenes) > 0 {
+		need = append(need, "compare/shadow-time.png")
+	}
+	if len(r.LayerVariants) > 0 && len(r.LayerScenes) > 0 {
+		need = append(need, "compare/shadow-layers.png")
+		if len(r.LayerCrops) > 0 {
+			need = append(need, "compare/shadow-layers-crops.png")
+		}
+	}
+	if len(r.SeasonVariants) > 0 && len(r.SeasonScenes) > 0 {
+		need = append(need, "compare/season-spot.png")
 	}
 	for _, rel := range need {
 		if !exists(pathOut(outDir, filepath.FromSlash(rel))) {
@@ -770,8 +789,8 @@ func composeComplete(r *Recipe, outDir string) bool {
 		}
 	}
 	motionDir := pathOut(outDir, "motion-shadow")
-	for _, rel := range []string{"clear-contact-sheet.png", "orbit-contact-sheet.png", "clock-contact-sheet.png"} {
-		if !exists(filepath.Join(motionDir, rel)) {
+	for _, group := range motionGroupOrderFor(motionFilesFor(r)) {
+		if !exists(filepath.Join(motionDir, group+"-contact-sheet.png")) {
 			return false
 		}
 	}

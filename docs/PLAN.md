@@ -91,6 +91,13 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 ## 进度记录
 
+- 2026-12-25：0.1.7 院落、农田与土路（按 `docs/plans/0.1.7.md` 完成；第 1 次确认选择方案 C，r02 R1–R3 返工后 r03 独立美术评审通过并收尾；版本同步至 `0.1.7`）：
+  - 计划外提交说明：候选 HEAD `24f320a`（`feat: 标题启动增加静态背景兜底并在首帧渲染后淡入实时山谷`）不属于 0.1.7 计划范围，是此前已落入主线的独立改动；本版未修改其内容，按历史保留并在索引与本记录明确列出，不静默并入 0.1.7。0.1.8 以 0.1.7 收尾提交为基线。
+  - 院门与院落 C：新增共享 `internal/build/yardgate.go`（`YardGate`/`YardGateInfo` 与 `YardGateWidth=1.10`，统一 LOD0/LOD1 栅栏门端点、门柱与接触/柱影、路径终点方向 `gate.Inward` 与门口接缝）；`internal/mapgen/overlay_yard.go` 在院内绘制低对比磨损地色、墙基土圈、门前踩踏与房门到院门内侧的淡磨损短径，`YardGatePath` 与 `build.YardGate` 同源；`overlay_props.go` 按 C 分区疏草（非花杂草总量 ≤ 旧约一半，门/短径/远离栅栏无高草穗，靠栅栏留零星草），院外自然物顺序/坐标/颜色不变；全量与增量共用 `base → yard/farm → tuft shadows → roads/gate seams` 绘制顺序并逐字节一致。新增 `TestMainVillage38CellMultiHutYardPathOK` 等回归。
+  - 道路接缝与农田：`overlay_road.go` 仅在已有道路格紧贴院门时于这些已有格内叠加对齐门槛磨损（`ActiveGateSeams` 与绘制同源，不新增道路格/闭环/并行小径）；`overlay_farm.go` 春季暖湿棕土、垄沟与成行嫩苗，`farmRowBasis(st.Seed)` 统一地面垄沟与麦簇行向，六季田色与密度校准；地块/院落/门位/短径/接缝纳入 `computeAlbedoTileSigs`。
+  - 评审返工 R1–R3（r02→r03）：R1 主院短径改用共享门法线并统一夹具/提案；R2 新增 `road-seam` 未贴门/仅贴栅栏/贴门已有道路格三场景与门位/两档门柱/接缝日志；R3 运动组改为真实 750ms 季节过渡、HUD 外世界区域变化断言与真实两读稳定拒收（`motion-shadow.log` 记录 17 次拒收/23 帧，不再硬编码 0），`gate` 组拆为两个同会话连续序列；运动帧采用 GPU surface 无 HUD 直读以规避宿主并发窗口遮挡，已作为限制记录。另将 `TestArt017OrderConsistency` 的 Albedo 比较改为真实断言。r03 性能 road 落子 P95 +0.13%（r02 的 65.05ms 未复现）。
+  - 证据与收尾：证据包 `.shots/art/0.1.7/r03/` 与 `r03.tar.gz`（git 忽略；before 46 / after 48、21 个额外固定场景、4 组 23 帧运动、两遍对齐 46 帧 0 警告、五组确定性摘要一致）；Generate 中位 +1.74%、Cottage +12.18%、Farm −1.28%、Road +0.37%，帧路线 p50/p95 均在预算内；全量 `go tool nsgo test ./...` **143 passed, 0 failed, 13 skipped**，`nsgo check`/`game check`/`game project check`/`artcompare`/`artevidence`/`git diff --check` 全绿；`game.yaml`/`nsgo.yaml` 升至 `0.1.7`，文档与索引已同步。
+
 - 2026-12-25：0.1.6 林下明暗与方向投影（按 `docs/plans/0.1.6.md` 完成，r01 返工 R1–R3、r02 返工 R4 后 r03 独立美术评审通过并收尾；版本同步至 `0.1.6`）：
   - 三层阴影体系：L1 接触层（`contact.go`，`terrainSurfaceHeight` 三角面贴地补丁，树根/灌石/屋基/院栅 LOD0·田栅 LOD1 柱脚，水线淡出、道路无柱脚）；L2 树荫层（`shade.go`，256² 活树冠遮蔽图、重叠封顶 1.0×26%、地形与草簇线性光同规则、随实例重建）；L3-A 方向投影（世界空间正交覆盖图 + 地形网格等深度接收，主 768² R8 mask + 栏桩 2048² R8 mask，MAX 合成后单次着色；`shadowWGSL` 轮廓扫掠 SDF、`hut.Right` 朝向、柱影独立尺度/强度 0.050m/0.26；晨昏仰角衰减；B 仅完成 API 能力调研，不立项）。
   - 评审返工：R1 弃用高细分地形网格补丁（性能超预算，记录撤回）改世界空间 mask + 地形接收；R2 收窄栏桩影、补丁留白、院栅 LOD 同步重建柱影与接触脚；R3 `perf_frame.go` 默认关闭、测试显式启停采样并加分禁用回归，`VALLEYHAVEN_SHADOW_LAYERS` 移入测试夹具、正式游戏默认全层；修复空栏桩场景（标题背景/森林）post mask 未清导致整片地面染深绿；R4 `shadowMaskBoundsFor` 改完整视锥∩世界盒∩高度区间凸多面体求交、空交集回退全图，越界 UV 归零，新增 77 相机逐地形顶点覆盖与空视锥回归。

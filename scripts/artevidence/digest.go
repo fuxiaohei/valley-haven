@@ -204,7 +204,7 @@ func execCombined(args []string) (string, error) {
 	return string(b), err
 }
 
-func runDigestSection(ctx context.Context, repo, baseDir, outDir, baseRef string) error {
+func runDigestSection(ctx context.Context, repo, baseDir, outDir, baseRef string, allowDiff bool) error {
 	baseRes, err := runDigestProgram(ctx, baseDir)
 	if err != nil {
 		return fmt.Errorf("baseline digest: %w", err)
@@ -240,7 +240,7 @@ func runDigestSection(ctx context.Context, repo, baseDir, outDir, baseRef string
 	if !same {
 		return fmt.Errorf("determinism digest groups differ between baseline and candidate")
 	}
-	if len(diffLines) > 0 {
+	if len(diffLines) > 0 && !allowDiff {
 		return fmt.Errorf("deterministic packages differ: %s", strings.Join(diffLines, ", "))
 	}
 	return nil

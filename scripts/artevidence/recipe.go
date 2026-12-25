@@ -12,27 +12,48 @@ import (
 var assets embed.FS
 
 type Recipe struct {
-	Version        string          `json:"version"`
-	Output         string          `json:"output"`
-	BaseRef        string          `json:"base_ref"`
-	BasePatch      string          `json:"base_patch"`
-	ExpectedWidth  int             `json:"expected_width"`
-	ExpectedHeight int             `json:"expected_height"`
-	Scenes         []SceneSpec     `json:"scenes"`
-	Presets        []PresetSpec    `json:"presets"`
-	Times          []TimeSpec      `json:"times"`
-	LayerVariants  []LayerVariant  `json:"layer_variants"`
-	LayerScenes    []string        `json:"layer_scenes"`
-	SeasonVariants []SeasonVariant `json:"season_variants"`
-	SeasonScenes   []string        `json:"season_scenes"`
-	PerfScenes     []string        `json:"perf_scenes"`
-	PerfRounds     int             `json:"perf_rounds"`
-	PerfConfigs    []PerfConfig    `json:"perf_configs"`
-	Motion         MotionSpec      `json:"motion"`
-	ObsCrops       []CropSpec      `json:"observation_crops"`
-	LayerCrops     []LayerCropSpec `json:"layer_crops"`
-	Notes          []string        `json:"notes"`
-	Untested       []string        `json:"untested"`
+	Version         string            `json:"version"`
+	Output          string            `json:"output"`
+	BaseRef         string            `json:"base_ref"`
+	BasePatch       string            `json:"base_patch"`
+	ExpectedWidth   int               `json:"expected_width"`
+	ExpectedHeight  int               `json:"expected_height"`
+	Scenes          []SceneSpec       `json:"scenes"`
+	Presets         []PresetSpec      `json:"presets"`
+	Times           []TimeSpec        `json:"times"`
+	LayerVariants   []LayerVariant    `json:"layer_variants"`
+	LayerScenes     []string          `json:"layer_scenes"`
+	SeasonVariants  []SeasonVariant   `json:"season_variants"`
+	SeasonScenes    []string          `json:"season_scenes"`
+	PerfScenes      []string          `json:"perf_scenes"`
+	PerfRounds      int               `json:"perf_rounds"`
+	PerfConfigs     []PerfConfig      `json:"perf_configs"`
+	Motion          MotionSpec        `json:"motion"`
+	ObsCrops        []CropSpec        `json:"observation_crops"`
+	LayerCrops      []LayerCropSpec   `json:"layer_crops"`
+	Notes           []string          `json:"notes"`
+	Untested        []string          `json:"untested"`
+	Sections        []string          `json:"sections"`
+	ExtraScenes     []ExtraScene      `json:"extra_scenes"`
+	DigestAllowDiff bool              `json:"digest_allow_diff"`
+	ExtraPerf       []ExtraPerf       `json:"extra_perf"`
+	MetricsTest     string            `json:"metrics_test"`
+	MetricsEnv      map[string]string `json:"metrics_env"`
+}
+
+type ExtraPerf struct {
+	Name string `json:"name"`
+	Side string `json:"side"`
+	Test string `json:"test"`
+}
+
+// ExtraScene is an additional fixed screenshot fixture (for newer plans)
+// rendered through a named test env key into before/after under its own name.
+type ExtraScene struct {
+	Key           string `json:"key"`
+	Name          string `json:"name"`
+	CandidateOnly bool   `json:"candidate_only"`
+	NoHud         bool   `json:"no_hud"`
 }
 
 type SceneSpec struct {
@@ -72,9 +93,42 @@ type PerfConfig struct {
 }
 
 type MotionSpec struct {
-	Test   string         `json:"test"`
-	Frames int            `json:"frames"`
-	Groups map[string]int `json:"groups"`
+	Test       string              `json:"test"`
+	Frames     int                 `json:"frames"`
+	Groups     map[string]int      `json:"groups"`
+	GroupFiles map[string][]string `json:"group_files"`
+	GroupEnv   string              `json:"group_env"`
+	DirEnv     string              `json:"dir_env"`
+	Summary    string              `json:"summary"`
+	LinePrefix string              `json:"line_prefix"`
+}
+
+func (m MotionSpec) groupEnv() string {
+	if m.GroupEnv != "" {
+		return m.GroupEnv
+	}
+	return "VALLEYHAVEN_MOTION_GROUP"
+}
+
+func (m MotionSpec) dirEnv() string {
+	if m.DirEnv != "" {
+		return m.DirEnv
+	}
+	return "VALLEYHAVEN_MOTION_DIR"
+}
+
+func (m MotionSpec) summaryPrefix() string {
+	if m.Summary != "" {
+		return m.Summary
+	}
+	return "shadow motion:"
+}
+
+func (m MotionSpec) linePrefix() string {
+	if m.LinePrefix != "" {
+		return m.LinePrefix
+	}
+	return "SHADOW group="
 }
 
 type CropSpec struct {
@@ -153,6 +207,9 @@ func (r *Recipe) cropSpec(name string) (CropSpec, bool) {
 }
 
 func (r *Recipe) allSections() []string {
+	if len(r.Sections) > 0 {
+		return r.Sections
+	}
 	return []string{"scenes", "layers", "season", "motion", "perf", "align", "tests", "digest", "compose", "manifest", "tar"}
 }
 

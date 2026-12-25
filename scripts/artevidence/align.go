@@ -14,7 +14,7 @@ func parseArtLogState(log string) map[string]string {
 	out := map[string]string{}
 	var line string
 	for _, l := range strings.Split(log, "\n") {
-		if strings.Contains(l, "art shot:") || strings.Contains(l, "art preset shot:") {
+		if strings.Contains(l, "art shot:") || strings.Contains(l, "art preset shot:") || strings.Contains(l, "art017 shot:") {
 			line = l
 			break
 		}
@@ -91,6 +91,15 @@ func runAlignSection(ctx context.Context, r *Recipe, repoDir, outDir string, wor
 	for _, p := range r.Presets {
 		name := "preset-" + p.Key + ".png"
 		if err := compareAlignPair(r, outDir, tmpOut, "logs/align/align-preset-"+p.Key+".log", "", name, name, &b, &identical, &minor, &warnings, &maxMean, &maxPct, &failures); err != nil {
+			failures = append(failures, err.Error())
+		}
+	}
+	for _, ex := range r.ExtraScenes {
+		if ex.CandidateOnly {
+			continue
+		}
+		name := ex.Name + ".png"
+		if err := compareAlignPair(r, outDir, tmpOut, "logs/align/align-extra-"+ex.Key+".log", ex.Name, name, name, &b, &identical, &minor, &warnings, &maxMean, &maxPct, &failures); err != nil {
 			failures = append(failures, err.Error())
 		}
 	}

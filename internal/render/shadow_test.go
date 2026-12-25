@@ -98,6 +98,7 @@ func TestFencePostShadowAndContactFollowBuildingLOD(t *testing.T) {
 		Poly: []geom.Vec2{{X: poly[0][0], Z: poly[0][1]}, {X: poly[1][0], Z: poly[1][1]}, {X: poly[2][0], Z: poly[2][1]}, {X: poly[3][0], Z: poly[3][1]}},
 		Huts: []build.Cottage{{Pos: geom.Vec3{X: cx, Y: 0, Z: cz}, Right: geom.Vec2{X: 1}, Width: 4, Depth: 2.4}},
 	}}
+	gate := build.YardGate(&m.Structures[0])
 	near := []bool{true}
 	far := []bool{false}
 	// Roof shadows stay one instance per hut; post shadows live in their own
@@ -108,8 +109,8 @@ func TestFencePostShadowAndContactFollowBuildingLOD(t *testing.T) {
 	}
 	b0, post0 := buildPostShadowBatch(m, near)
 	b1, post1 := buildPostShadowBatch(m, far)
-	want0 := len(buildmesh.FencePostPositions(poly, m.HeightAt, true))
-	want1 := len(buildmesh.FencePostPositions(poly, m.HeightAt, false))
+	want0 := len(buildmesh.FencePostPositions(poly, m.HeightAt, true, gate))
+	want1 := len(buildmesh.FencePostPositions(poly, m.HeightAt, false, gate))
 	if post0 != want0 || post1 != want1 || len(b0.transforms) != want0 || len(b1.transforms) != want1 {
 		t.Fatalf("shadow posts LOD0/LOD1 = %d/%d, want %d/%d", post0, post1, want0, want1)
 	}
@@ -117,7 +118,7 @@ func TestFencePostShadowAndContactFollowBuildingLOD(t *testing.T) {
 		t.Fatalf("LOD0 shadow posts %d should exceed LOD1 %d", post0, post1)
 	}
 	// Post shadow instances must sit at the fence mesh's visible post centres.
-	for i, p := range buildmesh.FencePostPositions(poly, m.HeightAt, true) {
+	for i, p := range buildmesh.FencePostPositions(poly, m.HeightAt, true, gate) {
 		if got := b0.transforms[i][12]; absF32(got-p.X) > 1e-3 {
 			t.Fatalf("LOD0 post %d X = %.3f, want %.3f", i, got, p.X)
 		}

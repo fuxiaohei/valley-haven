@@ -148,6 +148,59 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 		}
 	}
 
+	// Yard overlays (ground tone, wall collars, door trample, short path and
+	// the shared gate position). The same margin as structureAlbedoTiles also
+	// covers the gate seam spilling into an adjacent road cell.
+	for si := range m.Structures {
+		st := &m.Structures[si]
+		if st.Kind != build.StructureCottage || len(st.Poly) < 3 {
+			continue
+		}
+		minX, minZ, maxX, maxZ := build.PolyBounds(st.Poly)
+		yh := uint64(0x6a4e31f9c2b8d071)
+		yh = keyMix(yh, st.Seed)
+		yh = keyFloat(yh, st.Pos.X)
+		yh = keyFloat(yh, st.Pos.Y)
+		yh = keyFloat(yh, st.Pos.Z)
+		yh = build.HashBoundaryOptions(yh, st.Boundary)
+		yh = keyMix(yh, uint64(len(st.Poly)))
+		for _, pt := range st.Poly {
+			yh = keyFloat(yh, pt.X)
+			yh = keyFloat(yh, pt.Z)
+		}
+		yh = keyMix(yh, uint64(len(st.Huts)))
+		for _, hut := range st.Huts {
+			yh = keyFloat(yh, hut.Pos.X)
+			yh = keyFloat(yh, hut.Pos.Y)
+			yh = keyFloat(yh, hut.Pos.Z)
+			yh = keyFloat(yh, hut.Right.X)
+			yh = keyFloat(yh, hut.Right.Z)
+			yh = keyFloat(yh, hut.Width)
+			yh = keyFloat(yh, hut.Depth)
+			yh = keyMix(yh, hut.Seed)
+		}
+		if gate := build.YardGate(st); gate.Valid {
+			yh = keyFloat(yh, gate.Center.X)
+			yh = keyFloat(yh, gate.Center.Z)
+			yh = keyFloat(yh, gate.EndA.X)
+			yh = keyFloat(yh, gate.EndA.Z)
+			yh = keyFloat(yh, gate.EndB.X)
+			yh = keyFloat(yh, gate.EndB.Z)
+			yh = keyFloat(yh, gate.Inward.X)
+			yh = keyFloat(yh, gate.Inward.Z)
+			yh = keyFloat(yh, gate.Width)
+		} else {
+			yh = keyMix(yh, 0x9e3779b9)
+		}
+		const margin = float32(3.0)
+		tx0, tx1, ty0, ty1 := hashTileRange(minX-margin, maxX+margin, minZ-margin, maxZ+margin)
+		for ty := ty0; ty <= ty1; ty++ {
+			for tx := tx0; tx <= tx1; tx++ {
+				m.AlbedoTileSigs[ty*grid+tx] = keyMix(m.AlbedoTileSigs[ty*grid+tx], yh)
+			}
+		}
+	}
+
 	// Player-painted dirt roads. Each road stroke hashes into the tiles its
 	// cells (plus bristle/shadow margin) can touch.
 	for si := range m.Structures {

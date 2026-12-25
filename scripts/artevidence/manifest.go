@@ -61,7 +61,17 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 	fmt.Fprintf(&b, "- 平台：%s\n", strings.ReplaceAll(info.PlatformFP, "\n", " / "))
 	fmt.Fprintf(&b, "- 仓库：`%s`\n", info.RepoPath)
 	fmt.Fprintf(&b, "- 输出目录：`%s`\n", outDir)
-	fmt.Fprintf(&b, "- 打包说明：`%s.tar.gz` 默认排除 `motion-shadow/{clear,orbit,clock}/*.png` 37 张全帧（视频、contact sheet 与逐帧日志仍保留），其余证据自包含。\n\n", filepath.Base(outDir))
+	hasLegacyMotion := false
+	for _, g := range []string{"clear", "orbit", "clock"} {
+		if len(motionFilesFor(r)[g]) > 0 {
+			hasLegacyMotion = true
+		}
+	}
+	if hasLegacyMotion {
+		fmt.Fprintf(&b, "- 打包说明：`%s.tar.gz` 默认排除 `motion-shadow/{clear,orbit,clock}/*.png` 大体积全帧（视频、contact sheet 与逐帧日志仍保留），其余证据自包含。\n\n", filepath.Base(outDir))
+	} else {
+		fmt.Fprintf(&b, "- 打包说明：`%s.tar.gz` 包含本轮全部运动帧、contact sheet、视频、日志与对比图。\n\n", filepath.Base(outDir))
+	}
 
 	b.WriteString("## 代码标识与基线\n\n")
 	fmt.Fprintf(&b, "- 候选：`HEAD=%s`；候选工作树指纹（HEAD + `git diff HEAD -- internal go.mod go.sum` + internal 下未跟踪文件内容）`%s`\n", info.Head, info.CandidateFP)
@@ -86,16 +96,34 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 		times = append(times, t.HHMM)
 	}
 	fmt.Fprintf(&b, "- 五时刻矩阵：%s；1005 用标准名，其余 `art-<scene>-HHMM.png`。\n", strings.Join(times, " / "))
-	var layers []string
-	for _, lv := range r.LayerVariants {
-		layers = append(layers, fmt.Sprintf("`%s`（%s）", lv.Dir, lv.Layers))
+	if len(r.LayerVariants) > 0 {
+		var layers []string
+		for _, lv := range r.LayerVariants {
+			layers = append(layers, fmt.Sprintf("`%s`（%s）", lv.Dir, lv.Layers))
+		}
+		fmt.Fprintf(&b, "- 图层消融：%s × 场景 %s。\n", strings.Join(layers, " / "), strings.Join(r.LayerScenes, "/"))
 	}
-	fmt.Fprintf(&b, "- 图层消融：%s × 场景 %s。\n", strings.Join(layers, " / "), strings.Join(r.LayerScenes, "/"))
-	var seasons []string
-	for _, sv := range r.SeasonVariants {
-		seasons = append(seasons, fmt.Sprintf("season=%d(%s)", sv.Season, sv.Dir))
+	if len(r.SeasonVariants) > 0 {
+		var seasons []string
+		for _, sv := range r.SeasonVariants {
+			seasons = append(seasons, fmt.Sprintf("season=%d(%s)", sv.Season, sv.Dir))
+		}
+		fmt.Fprintf(&b, "- 季节抽查：%s × %s。\n", strings.Join(seasons, " / "), strings.Join(r.SeasonScenes, "/"))
 	}
-	fmt.Fprintf(&b, "- 季节抽查：%s × %s。\n", strings.Join(seasons, " / "), strings.Join(r.SeasonScenes, "/"))
+	if len(r.ExtraScenes) > 0 {
+		var names []string
+		for _, ex := range r.ExtraScenes {
+			tag := ex.Name
+			if ex.CandidateOnly {
+				tag += "(candidate-only)"
+			}
+			if ex.NoHud {
+				tag += "(no-hud)"
+			}
+			names = append(names, tag)
+		}
+		fmt.Fprintf(&b, "- 额外固定场景：%s。\n", strings.Join(names, "、"))
+	}
 	fmt.Fprintf(&b, "- 运动：`%s`，%d 帧，分组 %v。\n", r.Motion.Test, r.Motion.Frames, r.Motion.Groups)
 	fmt.Fprintf(&b, "- 性能：%d 配置 × %d 场景 × %d 轮独立进程串行（%d 轮）。\n\n", len(r.PerfConfigs), len(r.PerfScenes), r.PerfRounds, len(r.PerfConfigs)*len(r.PerfScenes)*r.PerfRounds)
 
@@ -108,16 +136,56 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 		return strings.HasSuffix(p, ".png") && !strings.Contains(p, "contact-sheet")
 	})
 	compareN := countFiles(pathOut(outDir, "compare"), "*.png")
-	fmt.Fprintf(&b, "- `before/`: %d 张；`after/`: %d 张（期望各 %d）%s\n", beforeN, afterN, len(r.Scenes)*len(r.Times)+len(r.Presets), missingMark(beforeN == len(r.Scenes)*len(r.Times)+len(r.Presets) && afterN == len(r.Scenes)*len(r.Times)+len(r.Presets)))
+	extraBefore, extraAfter := 0, 0
+	for _, ex := range r.ExtraScenes {
+		if ex.CandidateOnly {
+			extraAfter++
+		} else {
+			extraBefore++
+			extraAfter++
+		}
+	}
+	wantBefore := len(r.Scenes)*len(r.Times) + len(r.Presets) + extraBefore
+	wantAfter := len(r.Scenes)*len(r.Times) + len(r.Presets) + extraAfter
+	fmt.Fprintf(&b, "- `before/`: %d 张；`after/`: %d 张（期望 %d / %d）%s\n", beforeN, afterN, wantBefore, wantAfter, missingMark(beforeN == wantBefore && afterN == wantAfter))
 	fmt.Fprintf(&b, "- `stages/layers/`: %d 张（期望 %d）%s\n", layerN, len(r.LayerVariants)*len(r.LayerScenes), missingMark(layerN == len(r.LayerVariants)*len(r.LayerScenes)))
 	fmt.Fprintf(&b, "- `stages/l3/season/`: %d 张（期望 %d）%s\n", seasonN, len(r.SeasonVariants)*len(r.SeasonScenes), missingMark(seasonN == len(r.SeasonVariants)*len(r.SeasonScenes)))
-	fmt.Fprintf(&b, "- 运动帧：`motion-shadow/` %d 帧（期望 %d）%s；contact sheet/mp4：%s\n", motionN, r.Motion.Frames, missingMark(motionN == r.Motion.Frames), listPresent(outDir, []string{"motion-shadow/clear-contact-sheet.png", "motion-shadow/orbit-contact-sheet.png", "motion-shadow/clock-contact-sheet.png", "motion-shadow/orbit.mp4", "motion-shadow/clock.mp4"}))
+	var motionPresent []string
+	for _, group := range motionGroupOrderFor(motionFilesFor(r)) {
+		motionPresent = append(motionPresent, "motion-shadow/"+group+"-contact-sheet.png", "motion-shadow/"+group+".mp4")
+	}
+	fmt.Fprintf(&b, "- 运动帧：`motion-shadow/` %d 帧（期望 %d）%s；contact sheet/mp4：%s\n", motionN, r.Motion.Frames, missingMark(motionN == r.Motion.Frames), listPresent(outDir, motionPresent))
 	cropN := countFiles(pathOut(outDir, "compare", "crops"), "*.png")
-	fmt.Fprintf(&b, "- 拼图：`compare/` %d 张 PNG；局部 crop：%d 张%s\n", compareN, cropN, presentPaths(outDir, []string{
-		"compare/overview.png", "compare/overview-25.png", "compare/shadow-time.png", "compare/shadow-layers.png",
-		"compare/shadow-layers-crops.png", "compare/bank-1730.png", "compare/season-spot.png", "compare/shade-clearing.png", "compare/shadow-orbit.png",
-	}))
-	for _, name := range []string{"full-tests.log", "checks.log", "determinism-digest.log", "two-pass-align.log", "motion-shadow.log", "pixel-metrics.log", "perf-summary.json", "run-summary.json"} {
+	sheets := []string{"compare/overview.png", "compare/overview-25.png", "compare/shadow-time.png"}
+	if len(r.LayerVariants) > 0 {
+		sheets = append(sheets, "compare/shadow-layers.png", "compare/shadow-layers-crops.png")
+	}
+	if len(r.SeasonVariants) > 0 {
+		sheets = append(sheets, "compare/season-spot.png")
+	}
+	for _, ex := range r.ExtraScenes {
+		if ex.Key == "farm-spring" {
+			sheets = append(sheets, "compare/farm-seasons.png", "compare/farm-spring.png")
+		}
+		if ex.Key == "gate-road-first" {
+			sheets = append(sheets, "compare/gate.png", "compare/road-seam.png")
+		}
+		if ex.Key == "yard-narrow" {
+			sheets = append(sheets, "compare/yard-fallback.png", "compare/tiles.png")
+		}
+		if ex.Key == "no-hud-yard" {
+			sheets = append(sheets, "compare/no-hud.png")
+		}
+	}
+	if r.Version == "0.1.7" {
+		sheets = append(sheets, "compare/yard-proposal.png", "compare/yard-proposal-crops.png")
+	}
+	fmt.Fprintf(&b, "- 拼图：`compare/` %d 张 PNG；局部 crop：%d 张%s\n", compareN, cropN, presentPaths(outDir, sheets))
+	logNames := []string{"full-tests.log", "checks.log", "determinism-digest.log", "two-pass-align.log", "motion-shadow.log", "pixel-metrics.log", "perf-summary.json", "perf-extra-summary.json", "run-summary.json"}
+	if r.MetricsTest != "" {
+		logNames = append(logNames, "art017-metrics.log")
+	}
+	for _, name := range logNames {
 		state := "存在"
 		if !exists(pathOut(outDir, "logs", name)) {
 			state = "未生成"
@@ -146,6 +214,7 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 	b.WriteString("\n")
 
 	writePerfManifest(&b, outDir)
+	writePerfExtraManifest(&b, outDir)
 	writeAlignManifest(&b, outDir)
 	writeDigestManifest(&b, outDir)
 	writeTestsManifest(&b, outDir)
@@ -272,6 +341,46 @@ func writePerfManifest(b *strings.Builder, outDir string) {
 		for _, f := range files {
 			fmt.Fprintf(b, "- %s\n", f)
 		}
+	}
+	b.WriteString("\n")
+}
+
+func writePerfExtraManifest(b *strings.Builder, outDir string) {
+	b.WriteString("## 0.1.7 性能（全量生成与落子增量，来自 logs/perf-extra-summary.json）\n\n")
+	p := pathOut(outDir, "logs", "perf-extra-summary.json")
+	if !exists(p) {
+		b.WriteString("- 未运行/未生成。\n\n")
+		return
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		fmt.Fprintf(b, "- 读取失败：%v\n\n", err)
+		return
+	}
+	var s ExtraPerfSummary
+	if err := json.Unmarshal(data, &s); err != nil {
+		fmt.Fprintf(b, "- 解析失败：%v\n\n", err)
+		return
+	}
+	fmt.Fprintf(b, "- 口径：%s\n", s.Method)
+	fmt.Fprintf(b, "- 预算结论：%v\n\n", s.Budget["conclusion"])
+	b.WriteString("| 配置 | 轮数 | generate 中位/P95 ms | cottage 中位/P95 ms (tiles) | farm 中位/P95 ms (tiles) | road 中位/P95 ms (tiles) | road-single 中位/P95 ms (tiles) |\n| --- | ---: | --- | --- | --- | --- | --- |\n")
+	for _, name := range []string{"base", "candidate"} {
+		m := s.Metrics[name]
+		if m == nil {
+			continue
+		}
+		fmt.Fprintf(b, "| %s | %v | %.2f / %.2f | %.2f / %.2f (%v) | %.2f / %.2f (%v) | %.2f / %.2f (%v) | %.2f / %.2f (%v) |\n",
+			name, m["rounds"],
+			m["generate_median_ms"], m["generate_p95_ms"],
+			m["place_cottage_median_ms"], m["place_cottage_p95_ms"], m["place_cottage_tiles"],
+			m["place_farm_median_ms"], m["place_farm_p95_ms"], m["place_farm_tiles"],
+			m["place_road_median_ms"], m["place_road_p95_ms"], m["place_road_tiles"],
+			m["place_road_single_median_ms"], m["place_road_single_p95_ms"], m["place_road_single_tiles"])
+	}
+	if d, ok := s.VsBase["candidate"]; ok {
+		fmt.Fprintf(b, "\n- 相对基线：generate 中位 %+.2f%%；cottage %+.2f%%；farm %+.2f%%；road %+.2f%%；road-single %+.2f%%\n",
+			d["generate_median_ms_delta_pct"], d["place_cottage_median_ms_delta_pct"], d["place_farm_median_ms_delta_pct"], d["place_road_median_ms_delta_pct"], d["place_road_single_median_ms_delta_pct"])
 	}
 	b.WriteString("\n")
 }

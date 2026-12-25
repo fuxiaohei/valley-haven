@@ -250,7 +250,7 @@ func runPerfSection(ctx context.Context, r *Recipe, repoDir, baseDir, outDir str
 			summary.AllVsBase[key]["p50_delta_pct"] = delta("p50_ms")
 			summary.AllVsBase[key]["p95_delta_pct"] = delta("p95_ms")
 			summary.AllVsBase[key]["mean_delta_pct"] = delta("mean_ms")
-			if cfg.Name == "all" {
+			if cfg.Name == "all" || cfg.Name == "candidate" {
 				if delta("p50_ms") > 10 || delta("p95_ms") > 15 {
 					passed = false
 				}
@@ -269,6 +269,9 @@ func runPerfSection(ctx context.Context, r *Recipe, repoDir, baseDir, outDir str
 	if len(failed) > 0 {
 		return fmt.Errorf("perf failed: %s", strings.Join(failed, "; "))
 	}
+	if err := runExtraPerf(ctx, r, repoDir, baseDir, outDir, platformFP); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -283,6 +286,168 @@ func mapFloat(m map[string]any) map[string]float64 {
 		}
 	}
 	return out
+}
+
+type ExtraPerfSummary struct {
+	Environment string                        `json:"environment"`
+	Method      string                        `json:"method"`
+	Metrics     map[string]map[string]any     `json:"metrics"`
+	VsBase      map[string]map[string]float64 `json:"vs_base"`
+	Budget      map[string]any                `json:"budget"`
+}
+
+var perf017Re = regexp.MustCompile(`PERF017\s+(.*)$`)
+var kvRe = regexp.MustCompile(`([a-z0-9_]+)=([^\s]+)`)
+
+func parsePerf017(log string) (map[string]string, bool) {
+	line := ""
+	for _, l := range strings.Split(log, "\n") {
+		if strings.Contains(l, "PERF017 ") {
+			line = l
+		}
+	}
+	if line == "" {
+		return nil, false
+	}
+	m := perf017Re.FindStringSubmatch(line)
+	if m == nil {
+		return nil, false
+	}
+	out := map[string]string{}
+	for _, kv := range kvRe.FindAllStringSubmatch(m[1], -1) {
+		out[kv[1]] = kv[2]
+	}
+	return out, true
+}
+
+func runExtraPerf(ctx context.Context, r *Recipe, repoDir, baseDir, outDir, platformFP string) error {
+	if len(r.ExtraPerf) == 0 {
+		return nil
+	}
+	sum := ExtraPerfSummary{
+		Environment: platformFP,
+		Method:      "TestArt017Perf, independent process per round, 3 rounds; median/P95 of 5 Generate runs and 3 placement runs; no slow round dropped",
+		Metrics:     map[string]map[string]any{},
+		VsBase:      map[string]map[string]float64{},
+		Budget:      map[string]any{},
+	}
+	raw := map[string][]map[string]string{}
+	for _, cfg := range r.ExtraPerf {
+		wd := repoDir
+		if cfg.Side == "base" {
+			wd = baseDir
+		}
+		var rows []map[string]string
+		for round := 1; round <= r.PerfRounds; round++ {
+			env := map[string]string{
+				"VALLEYHAVEN_ART017_PERF":       "1",
+				"VALLEYHAVEN_ART017_PERF_ROUND": fmt.Sprint(round),
+			}
+			var parsed map[string]string
+			var lastErr error
+			for attempt := 1; attempt <= 3 && parsed == nil; attempt++ {
+				logName := fmt.Sprintf("perf-extra-%s-r%d-a%d.log", cfg.Name, round, attempt)
+				logPath := pathOut(outDir, "logs", logName)
+				exit, _, runErr := runCommandWithTimeout(ctx, wd, nsgoTestCommand(cfg.Test, "3m"), env, logPath, 4*time.Minute)
+				b, _ := os.ReadFile(logPath)
+				if p, ok := parsePerf017(string(b)); ok {
+					parsed = p
+					if exit != 0 || runErr != nil {
+						lastErr = fmt.Errorf("%s round %d exit=%d err=%v", cfg.Name, round, exit, runErr)
+					}
+					break
+				}
+				lastErr = fmt.Errorf("%s round %d no PERF017 line (exit=%d err=%v)", cfg.Name, round, exit, runErr)
+			}
+			if parsed == nil {
+				return lastErr
+			}
+			if lastErr != nil {
+				return lastErr
+			}
+			rows = append(rows, parsed)
+		}
+		raw[cfg.Name] = rows
+	}
+	metrics := []string{
+		"generate_median_ms", "generate_p95_ms",
+		"place_cottage_median_ms", "place_cottage_p95_ms",
+		"place_farm_median_ms", "place_farm_p95_ms",
+		"place_road_median_ms", "place_road_p95_ms",
+		"place_road_single_median_ms", "place_road_single_p95_ms",
+	}
+	for name, rows := range raw {
+		entry := map[string]any{"rounds": len(rows)}
+		for _, key := range metrics {
+			var vals []float64
+			for _, row := range rows {
+				if v, err := strconv.ParseFloat(row[key], 64); err == nil {
+					vals = append(vals, v)
+				}
+			}
+			if len(vals) > 0 {
+				sort.Float64s(vals)
+				entry[key] = round2(vals[len(vals)/2])
+			}
+		}
+		for _, key := range []string{"place_cottage_tiles", "place_farm_tiles", "place_road_tiles", "place_road_single_tiles"} {
+			if len(rows) > 0 {
+				if v, err := strconv.Atoi(rows[len(rows)-1][key]); err == nil {
+					entry[key] = v
+				}
+			}
+		}
+		sum.Metrics[name] = entry
+	}
+	if base, ok := sum.Metrics["base"]; ok {
+		if cand, ok2 := sum.Metrics["candidate"]; ok2 {
+			sum.VsBase["candidate"] = map[string]float64{}
+			for _, key := range metrics {
+				bf, okb := base[key].(float64)
+				cf, okc := cand[key].(float64)
+				if okb && okc && bf != 0 {
+					sum.VsBase["candidate"][key+"_delta_pct"] = round2((cf - bf) / bf * 100)
+				}
+			}
+			passed := true
+			check := func(key string, limit float64) float64 {
+				d := sum.VsBase["candidate"][key]
+				if d > limit {
+					passed = false
+				}
+				return d
+			}
+			conclusion := "pass"
+			if !passed {
+				conclusion = "fail: exceed budget"
+			}
+			cg := check("generate_median_ms_delta_pct", 10)
+			cc := check("place_cottage_median_ms_delta_pct", 15)
+			cf := check("place_farm_median_ms_delta_pct", 15)
+			cr := check("place_road_median_ms_delta_pct", 15)
+			if !passed {
+				conclusion = "fail: exceed budget"
+			}
+			sum.Budget = map[string]any{
+				"generate_median_delta_pct": cg,
+				"place_cottage_delta_pct":   cc,
+				"place_farm_delta_pct":      cf,
+				"place_road_delta_pct":      cr,
+				"budget_generate_pct":       10,
+				"budget_placement_pct":      15,
+				"conclusion":                conclusion,
+			}
+		}
+	}
+	b, _ := json.MarshalIndent(sum, "", "  ")
+	b = append(b, '\n')
+	if err := os.WriteFile(pathOut(outDir, "logs", "perf-extra-summary.json"), b, 0o644); err != nil {
+		return err
+	}
+	if s, ok := sum.Budget["conclusion"].(string); ok && strings.HasPrefix(s, "fail") {
+		return fmt.Errorf("extra perf budget failed: %s", s)
+	}
+	return nil
 }
 
 func writePerfSummary(outDir string, s *PerfSummary) error {

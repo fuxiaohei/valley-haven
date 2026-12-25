@@ -26,7 +26,15 @@ func checkPNG(path string, wantW, wantH int) error {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if wantW > 0 && (w != wantW || h != wantH) {
-		return fmt.Errorf("png size %dx%d, want %dx%d", w, h, wantW, wantH)
+		// Recipes are authored against the 2x review machine (2880x1800 for a
+		// 1440x900 logical window). 1x displays (1440x900) keep the exact same
+		// framing at half the pixel count; accept that backing-scale equivalent
+		// so evidence can be collected on either machine without mixing caches
+		// (platform fingerprint still includes the display).
+		halfOK := wantW%2 == 0 && wantH%2 == 0 && w == wantW/2 && h == wantH/2
+		if !halfOK {
+			return fmt.Errorf("png size %dx%d, want %dx%d (or %dx%d on 1x display)", w, h, wantW, wantH, wantW/2, wantH/2)
+		}
 	}
 	if w < 1200 || h < 700 {
 		return fmt.Errorf("png too small: %dx%d", w, h)
@@ -179,25 +187,51 @@ func validateJobOutputs(spec ValidateSpec, outDir string, outputs []string, logR
 		if spec.ExpectDegrade && !degradeIsNoneInLine(line) {
 			return fmt.Errorf("log degrade is not none: %s", line)
 		}
-	case "motion":
-		if !strings.Contains(log, "shadow motion:") || !strings.Contains(log, "across "+fmt.Sprint(spec.MotionFrames)+" frames") {
-			return fmt.Errorf("motion log missing rejected-reads summary across %d frames", spec.MotionFrames)
+	case "art017":
+		needle := "art017 shot: name=" + spec.ExpectScene
+		line := ""
+		for _, l := range strings.Split(log, "\n") {
+			if strings.Contains(l, needle) {
+				line = l
+				break
+			}
 		}
-		if !logContainsLineWith(log, "shadow motion:") {
+		if line == "" {
+			return fmt.Errorf("log missing %q", needle)
+		}
+		if spec.ExpectLayers != "" && !strings.Contains(line, "layers="+spec.ExpectLayers) {
+			return fmt.Errorf("log layers mismatch, want layers=%s: %s", spec.ExpectLayers, line)
+		}
+		if spec.ExpectDegrade && !degradeIsNoneInLine(line) {
+			return fmt.Errorf("log degrade is not none: %s", line)
+		}
+	case "motion":
+		summary := spec.MotionSummary
+		if summary == "" {
+			summary = "shadow motion:"
+		}
+		if !strings.Contains(log, summary) || !strings.Contains(log, "across "+fmt.Sprint(spec.MotionFrames)+" frames") {
+			return fmt.Errorf("motion log missing rejected-reads summary %q across %d frames", summary, spec.MotionFrames)
+		}
+		if !logContainsLineWith(log, summary) {
 			return fmt.Errorf("motion log summary line missing")
+		}
+		linePrefix := spec.MotionLinePrefix
+		if linePrefix == "" {
+			linePrefix = "SHADOW group="
 		}
 		shadowLines := 0
 		for _, l := range strings.Split(log, "\n") {
-			if !strings.Contains(l, "SHADOW group=") {
+			if !strings.Contains(l, linePrefix) {
 				continue
 			}
 			shadowLines++
 			if !degradeIsNoneInLine(l) {
-				return fmt.Errorf("SHADOW line with degrade != none: %s", l)
+				return fmt.Errorf("motion line with degrade != none: %s", l)
 			}
 		}
 		if shadowLines < spec.MotionFrames {
-			return fmt.Errorf("motion log has %d SHADOW lines, want %d", shadowLines, spec.MotionFrames)
+			return fmt.Errorf("motion log has %d motion lines, want %d", shadowLines, spec.MotionFrames)
 		}
 	}
 	for _, rel := range outputs {

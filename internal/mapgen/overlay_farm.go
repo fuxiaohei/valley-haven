@@ -32,8 +32,31 @@ func (m *Map) WheatStage() build.CropStage {
 type tileField struct {
 	center   Vec2
 	poly     []Vec2
+	seed     uint64
+	rowX     float32
+	rowZ     float32
 	px0, px1 int
 	pz0, pz1 int
+}
+
+// farmRowBasis returns the shared in-row unit direction for a farm, derived
+// only from the structure seed. Field furrows and wheat clump rows both use
+// this direction so ground rows and crop rows never cross.
+func farmRowBasis(seed uint64) (float32, float32) {
+	h := seed ^ 0x9e3779b97f4a7c15
+	h ^= h >> 29
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 32
+	switch h & 3 {
+	case 0:
+		return 1, 0
+	case 1:
+		return 0, 1
+	case 2:
+		return 0.70710678, 0.70710678
+	default:
+		return 0.70710678, -0.70710678
+	}
 }
 
 // farmLook is the painted ground look underneath a farm's 3D crop layer.
@@ -65,24 +88,27 @@ func farmLookForSeason(season int) farmLook {
 	}
 	switch look.stage {
 	case build.CropGrowing:
-		look.baseA = rgb{0.24, 0.39, 0.15}
-		look.baseB = rgb{0.43, 0.59, 0.25}
-		look.shade = rgb{0.15, 0.27, 0.12}
-		look.highlight = rgb{0.62, 0.76, 0.38}
-		look.edgeSoil = rgb{0.39, 0.43, 0.23}
-		look.edgeGreen = rgb{0.44, 0.57, 0.26}
-		look.laneWeight = 0.22
-		look.furrowWeight = 0.42
-		look.spotMix = 0.30
+		// Spring: warm, damp tilled soil with visible furrows and newly
+		// sprouting seedlings — never a dark green lawn. The soil is cooler
+		// and more regular than the dirt road palette.
+		look.baseA = rgb{0.32, 0.25, 0.165}
+		look.baseB = rgb{0.54, 0.43, 0.285}
+		look.shade = rgb{0.21, 0.16, 0.105}
+		look.highlight = rgb{0.66, 0.56, 0.39}
+		look.edgeSoil = rgb{0.40, 0.33, 0.22}
+		look.edgeGreen = rgb{0.42, 0.45, 0.26}
+		look.laneWeight = 0.26
+		look.furrowWeight = 0.54
+		look.spotMix = 0.26
 	case build.CropFull:
-		look.baseA = rgb{0.33, 0.44, 0.17}
-		look.baseB = rgb{0.56, 0.58, 0.25}
-		look.shade = rgb{0.21, 0.31, 0.13}
-		look.highlight = rgb{0.75, 0.73, 0.36}
-		look.edgeSoil = rgb{0.45, 0.45, 0.24}
-		look.edgeGreen = rgb{0.48, 0.58, 0.27}
-		look.laneWeight = 0.18
-		look.furrowWeight = 0.36
+		look.baseA = rgb{0.30, 0.30, 0.16}
+		look.baseB = rgb{0.49, 0.48, 0.24}
+		look.shade = rgb{0.19, 0.21, 0.12}
+		look.highlight = rgb{0.69, 0.65, 0.35}
+		look.edgeSoil = rgb{0.43, 0.39, 0.24}
+		look.edgeGreen = rgb{0.45, 0.54, 0.26}
+		look.laneWeight = 0.20
+		look.furrowWeight = 0.42
 	case build.CropHarvest:
 		look.laneFreq = 3.4
 		look.laneWeight = 0.14
@@ -114,7 +140,7 @@ func farmLookForSeason(season int) farmLook {
 		look.highlight = rgb{0.96, 0.98, 1.0}
 		look.edgeSoil = rgb{0.72, 0.78, 0.84}
 		look.edgeGreen = rgb{0.78, 0.83, 0.88}
-		look.furrowWeight = 0.18
+		look.furrowWeight = 0.26
 		look.spotMix = 0.16
 	}
 	return look
@@ -129,9 +155,13 @@ func farmFields(m *Map, size int) []tileField {
 			continue
 		}
 		minX, minZ, maxX, maxZ := build.PolyBounds(st.Poly)
+		rowX, rowZ := farmRowBasis(st.Seed)
 		tf := tileField{
 			center: Vec2{X: st.Pos.X, Z: st.Pos.Z},
 			poly:   st.Poly,
+			seed:   st.Seed,
+			rowX:   rowX,
+			rowZ:   rowZ,
 		}
 		tf.px0 = int((minX+WorldHalf)/WorldSize*float32(size)) - 1
 		tf.px1 = int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
@@ -183,10 +213,13 @@ func paintFarmTile(albedo []byte, size int, m *Map, fields []tileField, look far
 				nFine := valueNoise(x*3.7+3.4, z*3.7+9.1, seed^0x5c3)
 				nSpot := valueNoise(x*7.8+6.5, z*7.8+2.2, seed^0x6d4)
 
+				along := lx*fd.rowX + lz*fd.rowZ
+				across := -lx*fd.rowZ + lz*fd.rowX
+				_ = along
 				fc := mixRGB(look.baseA, look.baseB, clamp01(0.50*nMid+0.36*nWide+0.14*nFine))
-				lane := 0.5 + 0.5*float32(math.Sin(float64((lx*0.72+lz*0.24)*look.laneFreq+nWide*2.1)))
+				lane := 0.5 + 0.5*float32(math.Sin(float64(across*look.laneFreq*0.78+nWide*2.1)))
 				fc = mixRGB(fc, mixRGB(look.shade, look.highlight, nFine), (lane-0.5)*look.laneWeight+0.5*look.laneWeight)
-				furrow := float32(math.Abs(math.Sin(float64((lx*1.1+lz*0.35)*5.2 + (nMid-0.5)*0.9))))
+				furrow := float32(math.Abs(math.Sin(float64(across*6.0 + (nMid-0.5)*0.9))))
 				if furrow < 0.22+0.09*nFine {
 					fc = mixRGB(fc, look.shade, look.furrowWeight*(1-furrow/0.31))
 				}
@@ -311,10 +344,36 @@ func (m *Map) FarmWheat(st *build.Structure) []WheatInstance {
 	var out []WheatInstance
 	r := newRNG(st.Seed ^ 0x57841c ^ uint64(WheatStageForSeason(m.Params.Season))*0x9e37)
 	minX, minZ, maxX, maxZ := build.PolyBounds(st.Poly)
-	for gz := minZ - 0.10; gz <= maxZ+0.10; gz += cfg.step {
-		for gx := minX - 0.10; gx <= maxX+0.10; gx += cfg.step {
-			x := gx + r.rangeFloat(0.08, 0.92)*cfg.step
-			z := gz + r.rangeFloat(0.08, 0.92)*cfg.step
+	rowX, rowZ := farmRowBasis(st.Seed)
+	acrossX, acrossZ := -rowZ, rowX
+	// Project the bounding box onto the row basis so the rotated grid still
+	// covers the whole farm.
+	minAlong, maxAlong := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	minAcross, maxAcross := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	for _, cx := range [...]float32{minX, maxX} {
+		for _, cz := range [...]float32{minZ, maxZ} {
+			a := cx*rowX + cz*rowZ
+			c := cx*acrossX + cz*acrossZ
+			if a < minAlong {
+				minAlong = a
+			}
+			if a > maxAlong {
+				maxAlong = a
+			}
+			if c < minAcross {
+				minAcross = c
+			}
+			if c > maxAcross {
+				maxAcross = c
+			}
+		}
+	}
+	for ga := minAlong - 0.10; ga <= maxAlong+0.10; ga += cfg.step {
+		for gc := minAcross - 0.10; gc <= maxAcross+0.10; gc += cfg.step {
+			a := ga + r.rangeFloat(0.08, 0.92)*cfg.step
+			c := gc + r.rangeFloat(0.08, 0.92)*cfg.step
+			x := a*rowX + c*acrossX
+			z := a*rowZ + c*acrossZ
 			dist := build.PolygonEdgeDistance(x, z, st.Poly)
 			if !build.PointInPoly(x, z, st.Poly) || dist < cfg.edgeMargin {
 				continue

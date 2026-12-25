@@ -10,18 +10,39 @@ import (
 	"time"
 )
 
-var motionSummaryRe = regexp.MustCompile(`shadow motion:\s+(\d+) rejected reads across (\d+) frames`)
+var motionSummaryRe = regexp.MustCompile(`(\d+) rejected reads across (\d+) frames`)
+
+func legacyMotionFiles(groups map[string]int) map[string][]string {
+	out := map[string][]string{}
+	if n := groups["clear"]; n > 0 {
+		names := []string{"01-before.png", "02-cottage.png", "03-village.png"}
+		for i := 0; i < n && i < len(names); i++ {
+			out["clear"] = append(out["clear"], names[i])
+		}
+	}
+	for i := 0; i < groups["orbit"]; i++ {
+		out["orbit"] = append(out["orbit"], fmt.Sprintf("orbit-%02d.png", i))
+	}
+	for i := 0; i < groups["clock"]; i++ {
+		out["clock"] = append(out["clock"], fmt.Sprintf("clock-%02d-%02d%02d.png", i, 8+i/2, (i%2)*30))
+	}
+	return out
+}
 
 func motionGroupOrder(groups map[string]int) []string {
+	return motionGroupOrderFor(legacyMotionFiles(groups))
+}
+
+func motionGroupOrderFor(files map[string][]string) []string {
 	order := []string{}
 	for _, g := range []string{"clear", "orbit", "clock"} {
-		if groups[g] > 0 {
+		if len(files[g]) > 0 {
 			order = append(order, g)
 		}
 	}
 	var extra []string
-	for g := range groups {
-		if g != "clear" && g != "orbit" && g != "clock" && groups[g] > 0 {
+	for g, fs := range files {
+		if g != "clear" && g != "orbit" && g != "clock" && len(fs) > 0 {
 			extra = append(extra, g)
 		}
 	}
@@ -29,48 +50,42 @@ func motionGroupOrder(groups map[string]int) []string {
 	return append(order, extra...)
 }
 
-func motionGroupOutputs(group string, n int) []string {
-	switch group {
-	case "clear":
-		names := []string{"01-before.png", "02-cottage.png", "03-village.png"}
-		out := make([]string, 0, minInt(n, len(names)))
-		for i := 0; i < n && i < len(names); i++ {
-			out = append(out, filepathJoin("motion-shadow", "clear", names[i]))
-		}
-		return out
-	case "orbit":
-		out := make([]string, 0, n)
-		for i := 0; i < n; i++ {
-			out = append(out, filepathJoin("motion-shadow", "orbit", fmt.Sprintf("orbit-%02d.png", i)))
-		}
-		return out
-	case "clock":
-		out := make([]string, 0, n)
-		for i := 0; i < n; i++ {
-			out = append(out, filepathJoin("motion-shadow", "clock", fmt.Sprintf("clock-%02d-%02d%02d.png", i, 8+i/2, (i%2)*30)))
-		}
-		return out
-	default:
-		return nil
+func motionFilesFor(r *Recipe) map[string][]string {
+	if len(r.Motion.GroupFiles) > 0 {
+		return r.Motion.GroupFiles
 	}
-}
-
-// buildMotionGroupJobs splits the historical single-session motion fixture by
-// independent group so the runner can execute clear/orbit/clock in parallel
-// processes. Each group re-places the same deterministic village state before
-// capturing, so frames stay comparable with the single-session layout.
-func buildMotionGroupJobs(r *Recipe, candDir, outDir string, cacheable bool) []Job {
 	groups := r.Motion.Groups
 	if len(groups) == 0 {
 		groups = map[string]int{"clear": 3, "orbit": 13, "clock": 21}
 	}
+	return legacyMotionFiles(groups)
+}
+
+func motionGroupOutputs(group string, n int) []string {
+	return motionGroupOutputsFor(map[string][]string{group: make([]string, n)}, group)
+}
+
+func motionGroupOutputsFor(files map[string][]string, group string) []string {
+	fs := files[group]
+	out := make([]string, 0, len(fs))
+	for _, name := range fs {
+		out = append(out, filepathJoin("motion-shadow", group, name))
+	}
+	return out
+}
+
+// buildMotionGroupJobs splits the motion fixture by independent group so the
+// runner can execute groups in parallel processes. Each group re-places the
+// same deterministic state before capturing.
+func buildMotionGroupJobs(r *Recipe, candDir, outDir string, cacheable bool) []Job {
+	files := motionFilesFor(r)
 	var jobs []Job
-	for _, group := range motionGroupOrder(groups) {
-		n := groups[group]
-		outputs := motionGroupOutputs(group, n)
+	for _, group := range motionGroupOrderFor(files) {
+		outputs := motionGroupOutputsFor(files, group)
 		if len(outputs) == 0 {
 			continue
 		}
+		n := len(files[group])
 		jobs = append(jobs, Job{
 			ID:       "motion-shadow-" + group,
 			Section:  "motion",
@@ -78,8 +93,9 @@ func buildMotionGroupJobs(r *Recipe, candDir, outDir string, cacheable bool) []J
 			Workdir:  candDir,
 			TestName: r.Motion.Test,
 			Env: map[string]string{
-				"VALLEYHAVEN_MOTION_DIR":   filepathJoin(outDir, "motion-shadow"),
-				"VALLEYHAVEN_MOTION_GROUP": group,
+				r.Motion.dirEnv():           filepathJoin(outDir, "motion-shadow"),
+				r.Motion.groupEnv():         group,
+				"VALLEYHAVEN_ART017_NO_HUD": "1",
 			},
 			Outputs:     outputs,
 			LogRel:      filepathJoin("logs", "motion-group-"+group+".log"),
@@ -88,13 +104,15 @@ func buildMotionGroupJobs(r *Recipe, candDir, outDir string, cacheable bool) []J
 			TestTimeout: "20m",
 			Retries:     1,
 			Validate: ValidateSpec{
-				Kind:          "motion",
-				Width:         r.ExpectedWidth,
-				Height:        r.ExpectedHeight,
-				MotionDir:     filepathJoin(outDir, "motion-shadow"),
-				MotionFrames:  n,
-				MotionGroups:  map[string]int{group: n},
-				ExpectDegrade: true,
+				Kind:             "motion",
+				Width:            r.ExpectedWidth,
+				Height:           r.ExpectedHeight,
+				MotionDir:        filepathJoin(outDir, "motion-shadow"),
+				MotionFrames:     n,
+				MotionGroups:     map[string]int{group: n},
+				ExpectDegrade:    true,
+				MotionSummary:    r.Motion.summaryPrefix(),
+				MotionLinePrefix: r.Motion.linePrefix(),
 			},
 		})
 	}
@@ -102,12 +120,9 @@ func buildMotionGroupJobs(r *Recipe, candDir, outDir string, cacheable bool) []J
 }
 
 func combineMotionLogs(r *Recipe, outDir string) (totalRejects, totalFrames int, err error) {
-	groups := r.Motion.Groups
-	if len(groups) == 0 {
-		groups = map[string]int{"clear": 3, "orbit": 13, "clock": 21}
-	}
+	files := motionFilesFor(r)
 	var b strings.Builder
-	for _, group := range motionGroupOrder(groups) {
+	for _, group := range motionGroupOrderFor(files) {
 		logPath := pathOut(outDir, "logs", "motion-group-"+group+".log")
 		data, rerr := os.ReadFile(logPath)
 		if rerr != nil {
@@ -125,7 +140,7 @@ func combineMotionLogs(r *Recipe, outDir string) (totalRejects, totalFrames int,
 			totalFrames += fr
 		}
 	}
-	fmt.Fprintf(&b, "shadow motion: %d rejected reads across %d frames\n", totalRejects, totalFrames)
+	fmt.Fprintf(&b, "%s %d rejected reads across %d frames\n", r.Motion.summaryPrefix(), totalRejects, totalFrames)
 	if err := os.WriteFile(pathOut(outDir, "logs", "motion-shadow.log"), []byte(b.String()), 0o644); err != nil {
 		return 0, 0, err
 	}

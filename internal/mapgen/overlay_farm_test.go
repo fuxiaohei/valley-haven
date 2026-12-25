@@ -98,3 +98,63 @@ func TestWheatStagesFollowSeasons(t *testing.T) {
 		}
 	}
 }
+
+func TestSpringFarmSoilIsBrownAndRowsFollowBasis(t *testing.T) {
+	base := GeneratePreview(DefaultParams())
+	site := findFarmSite(t, base)
+	p := DefaultParams()
+	p.Sites = (&build.Sites{}).WithStructure(site)
+	p.Season = SeasonSpring
+	m := GeneratePreview(p)
+	farms := findStructures(m, build.StructureFarm)
+	if len(farms) != 1 {
+		t.Fatal("farm missing")
+	}
+	farm := farms[0]
+	minX, minZ, maxX, maxZ := build.PolyBounds(farm.Poly)
+	var sr, sg, sb, n float32
+	for gz := 0; gz < 12; gz++ {
+		z := minZ + (maxZ-minZ)*(float32(gz)+0.5)/12
+		for gx := 0; gx < 12; gx++ {
+			x := minX + (maxX-minX)*(float32(gx)+0.5)/12
+			if !build.PointInPoly(x, z, farm.Poly) || build.PolygonEdgeDistance(x, z, farm.Poly) < 0.7 {
+				continue
+			}
+			px := int((x + WorldHalf) / WorldSize * float32(m.AlbedoResolution()))
+			pz := int((z + WorldHalf) / WorldSize * float32(m.AlbedoResolution()))
+			px = min(max(px, 0), m.AlbedoResolution()-1)
+			pz = min(max(pz, 0), m.AlbedoResolution()-1)
+			i := (pz*m.AlbedoResolution() + px) * 4
+			sr += float32(m.Albedo[i])
+			sg += float32(m.Albedo[i+1])
+			sb += float32(m.Albedo[i+2])
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("no interior farm samples")
+	}
+	// Spring tilled soil is warm brown: red > green > blue on average, unlike
+	// the old dark-green lawn.
+	if !(sr/n > sg/n && sg/n > sb/n) {
+		t.Fatalf("spring farm mean RGB = (%.1f,%.1f,%.1f), want brown soil R>G>B", sr/n, sg/n, sb/n)
+	}
+	rx, rz := farmRowBasis(farm.Seed)
+	if againX, againZ := farmRowBasis(farm.Seed); againX != rx || againZ != rz {
+		t.Fatal("farm row basis is not deterministic")
+	}
+	if mathAbs(rx*rx+rz*rz-1) > 1e-4 {
+		t.Fatalf("farm row basis not unit: (%v,%v)", rx, rz)
+	}
+	// Wheat instances stay inside the polygon on the rotated grid.
+	if wheat := m.FarmWheat(farm); len(wheat) < 12 {
+		t.Fatalf("spring wheat count = %d", len(wheat))
+	}
+}
+
+func mathAbs(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

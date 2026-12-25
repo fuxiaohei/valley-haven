@@ -319,6 +319,12 @@ func generateCompareSheets(ctx context.Context, r *Recipe, outDir, bin string) e
 		rows  []string
 	}
 	var tasks []sheetTask
+	baseLabel := "before-" + r.Version
+	if r.Version == "0.1.6" {
+		baseLabel = "before-0.1.5"
+	} else if r.Version == "0.1.7" {
+		baseLabel = "before-0.1.6"
+	}
 	// overview: all five scenes + two presets, before vs after at 10:05.
 	var rows []string
 	for _, s := range r.Scenes {
@@ -329,7 +335,7 @@ func generateCompareSheets(ctx context.Context, r *Recipe, outDir, bin string) e
 		rows = append(rows, fmt.Sprintf("preset-%s=%s|%s", p.Key,
 			pathOut(outDir, "before", "preset-"+p.Key+".png"), pathOut(outDir, "after", "preset-"+p.Key+".png")))
 	}
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "overview.png"), width: 480, cols: []string{"before-0.1.5", "after-candidate"}, rows: rows})
+	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "overview.png"), width: 480, cols: []string{baseLabel, "after-candidate"}, rows: rows})
 
 	// overview-25: five scenes x five times candidate matrix.
 	timeCols := make([]string, 0, len(r.Times))
@@ -346,87 +352,177 @@ func generateCompareSheets(ctx context.Context, r *Recipe, outDir, bin string) e
 	}
 	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "overview-25.png"), width: 240, cols: timeCols, rows: timeRows})
 
-	// shadow-time: yard and forest across five times, before vs after.
-	var stRows []string
-	for _, s := range r.Scenes {
-		for _, t := range r.Times {
-			name := sceneTimeFileName(s.Name, t.Label)
-			stRows = append(stRows, fmt.Sprintf("%s %s=%s|%s", s.Key, t.Label,
-				pathOut(outDir, "before", name), pathOut(outDir, "after", name)))
+	// shadow-time: public scenes across five times, before vs after.
+	if len(r.Scenes) > 0 && len(r.Times) > 1 {
+		var stRows []string
+		for _, s := range r.Scenes {
+			for _, t := range r.Times {
+				name := sceneTimeFileName(s.Name, t.Label)
+				stRows = append(stRows, fmt.Sprintf("%s %s=%s|%s", s.Key, t.Label,
+					pathOut(outDir, "before", name), pathOut(outDir, "after", name)))
+			}
 		}
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-time.png"), width: 440, cols: []string{"before", "after"}, rows: stRows})
 	}
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-time.png"), width: 440, cols: []string{"before", "after"}, rows: stRows})
 
-	// shadow-layers: four scenes x (before, contact, contact+shade, all).
-	layerCols := []string{"before-0.1.5"}
-	for _, lv := range r.LayerVariants {
-		layerCols = append(layerCols, lv.Label)
-	}
-	var slRows []string
-	for _, sceneKey := range r.LayerScenes {
-		scene, _ := r.scene(sceneKey)
-		paths := []string{pathOut(outDir, "before", scene.Name+".png")}
+	// Layer ablation sheets only exist when the recipe defines the 0.1.6
+	// shadow-layer matrix; newer versions without that matrix skip them.
+	if len(r.LayerVariants) > 0 && len(r.LayerScenes) > 0 {
+		layerCols := []string{"before"}
 		for _, lv := range r.LayerVariants {
-			paths = append(paths, pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png"))
+			layerCols = append(layerCols, lv.Label)
 		}
-		slRows = append(slRows, sceneKey+"="+strings.Join(paths, "|"))
-	}
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-layers.png"), width: 420, cols: layerCols, rows: slRows})
-
-	// shadow-layers-crops: four-column local evidence for the two layer crops.
-	layerCropLabels := []string{"before"}
-	for _, lv := range r.LayerVariants {
-		layerCropLabels = append(layerCropLabels, lv.Label)
-	}
-	var lcRows []string
-	for _, lc := range r.LayerCrops {
-		paths := []string{pathOut(outDir, "compare", "crops", lc.Name+"-before.png")}
-		for _, lv := range r.LayerVariants {
-			paths = append(paths, pathOut(outDir, "compare", "crops", lc.Name+"-"+lv.Label+".png"))
+		var slRows []string
+		for _, sceneKey := range r.LayerScenes {
+			scene, _ := r.scene(sceneKey)
+			paths := []string{pathOut(outDir, "before", scene.Name+".png")}
+			for _, lv := range r.LayerVariants {
+				paths = append(paths, pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png"))
+			}
+			slRows = append(slRows, sceneKey+"="+strings.Join(paths, "|"))
 		}
-		lcRows = append(lcRows, lc.Name+"="+strings.Join(paths, "|"))
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-layers.png"), width: 420, cols: layerCols, rows: slRows})
+		if len(r.LayerCrops) > 0 {
+			layerCropLabels := []string{"before"}
+			for _, lv := range r.LayerVariants {
+				layerCropLabels = append(layerCropLabels, lv.Label)
+			}
+			var lcRows []string
+			for _, lc := range r.LayerCrops {
+				paths := []string{pathOut(outDir, "compare", "crops", lc.Name+"-before.png")}
+				for _, lv := range r.LayerVariants {
+					paths = append(paths, pathOut(outDir, "compare", "crops", lc.Name+"-"+lv.Label+".png"))
+				}
+				lcRows = append(lcRows, lc.Name+"="+strings.Join(paths, "|"))
+			}
+			tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-layers-crops.png"), width: 420, cols: layerCropLabels, rows: lcRows})
+		}
 	}
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-layers-crops.png"), width: 420, cols: layerCropLabels, rows: lcRows})
 
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "bank-1730.png"), width: 640, cols: []string{"before", "after"},
-		rows: []string{"art-bank-1730=" + pathOut(outDir, "before", "art-bank-1730.png") + "|" + pathOut(outDir, "after", "art-bank-1730.png")}})
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shade-clearing.png"), width: 560, cols: []string{"01-before", "02-cottage", "03-village"},
-		rows: []string{"clear=" + strings.Join([]string{
-			pathOut(outDir, "motion-shadow", "clear", "01-before.png"),
-			pathOut(outDir, "motion-shadow", "clear", "02-cottage.png"),
-			pathOut(outDir, "motion-shadow", "clear", "03-village.png"),
-		}, "|")}})
-	var seasonScenes []string
-	for _, s := range r.SeasonScenes {
-		seasonScenes = append(seasonScenes, s)
+	if hasFile(pathOut(outDir, "before", "art-bank-1730.png")) && hasFile(pathOut(outDir, "after", "art-bank-1730.png")) {
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "bank-1730.png"), width: 640, cols: []string{"before", "after"},
+			rows: []string{"art-bank-1730=" + pathOut(outDir, "before", "art-bank-1730.png") + "|" + pathOut(outDir, "after", "art-bank-1730.png")}})
 	}
-	var seasonCols []string
-	for _, sv := range r.SeasonVariants {
-		seasonCols = append(seasonCols, sv.Label)
+	if hasFile(pathOut(outDir, "motion-shadow", "clear", "01-before.png")) {
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shade-clearing.png"), width: 560, cols: []string{"01-before", "02-cottage", "03-village"},
+			rows: []string{"clear=" + strings.Join([]string{
+				pathOut(outDir, "motion-shadow", "clear", "01-before.png"),
+				pathOut(outDir, "motion-shadow", "clear", "02-cottage.png"),
+				pathOut(outDir, "motion-shadow", "clear", "03-village.png"),
+			}, "|")}})
 	}
-	var seasonRows []string
-	for _, sceneKey := range seasonScenes {
-		scene, _ := r.scene(sceneKey)
-		var paths []string
+	if len(r.SeasonVariants) > 0 && len(r.SeasonScenes) > 0 {
+		var seasonCols []string
 		for _, sv := range r.SeasonVariants {
-			paths = append(paths, pathOut(outDir, "stages", "l3", "season", sv.Dir, scene.Name+".png"))
+			seasonCols = append(seasonCols, sv.Label)
 		}
-		seasonRows = append(seasonRows, sceneKey+"="+strings.Join(paths, "|"))
+		var seasonRows []string
+		for _, sceneKey := range r.SeasonScenes {
+			scene, _ := r.scene(sceneKey)
+			var paths []string
+			for _, sv := range r.SeasonVariants {
+				paths = append(paths, pathOut(outDir, "stages", "l3", "season", sv.Dir, scene.Name+".png"))
+			}
+			seasonRows = append(seasonRows, sceneKey+"="+strings.Join(paths, "|"))
+		}
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "season-spot.png"), width: 480, cols: seasonCols, rows: seasonRows})
 	}
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "season-spot.png"), width: 480, cols: seasonCols, rows: seasonRows})
-	// shadow-orbit: 13 frames in a single strip.
-	orbitCols := make([]string, 0, 13)
-	orbitPaths := make([]string, 0, 13)
-	for i := 0; i < 13; i++ {
-		orbitCols = append(orbitCols, fmt.Sprintf("%02d", i))
-		orbitPaths = append(orbitPaths, pathOut(outDir, "motion-shadow", "orbit", fmt.Sprintf("orbit-%02d.png", i)))
+	if hasFile(pathOut(outDir, "motion-shadow", "orbit", "orbit-00.png")) {
+		orbitCols := make([]string, 0, 13)
+		orbitPaths := make([]string, 0, 13)
+		for i := 0; i < 13; i++ {
+			orbitCols = append(orbitCols, fmt.Sprintf("%02d", i))
+			orbitPaths = append(orbitPaths, pathOut(outDir, "motion-shadow", "orbit", fmt.Sprintf("orbit-%02d.png", i)))
+		}
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-orbit.png"), width: 220, cols: orbitCols,
+			rows: []string{"orbit=" + strings.Join(orbitPaths, "|")}})
 	}
-	tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "shadow-orbit.png"), width: 220, cols: orbitCols,
-		rows: []string{"orbit=" + strings.Join(orbitPaths, "|")}})
+
+	// 0.1.7-specific review sheets (generated when the recipe provides the
+	// corresponding extra fixtures).
+	for _, ex := range r.ExtraScenes {
+		if ex.CandidateOnly {
+			continue
+		}
+	}
+	if hasFile(pathOut(outDir, "after", "art-farm-spring.png")) {
+		seasons := []string{"spring", "summer", "early-autumn", "late-autumn", "early-winter", "deep-winter"}
+		cols := []string{"before", "after"}
+		var farmRows []string
+		for _, s := range seasons {
+			name := "art-farm-" + s + ".png"
+			if hasFile(pathOut(outDir, "before", name)) && hasFile(pathOut(outDir, "after", name)) {
+				farmRows = append(farmRows, s+"="+pathOut(outDir, "before", name)+"|"+pathOut(outDir, "after", name))
+			}
+		}
+		if len(farmRows) > 0 {
+			tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "farm-seasons.png"), width: 260, cols: cols, rows: farmRows})
+		}
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "farm-spring.png"), width: 520, cols: cols,
+			rows: []string{"farm-spring=" + pathOut(outDir, "before", "art-farm-spring.png") + "|" + pathOut(outDir, "after", "art-farm-spring.png")}})
+	}
+	if hasFile(pathOut(outDir, "after", "art-gate-road-first.png")) {
+		cols := []string{"before", "after"}
+		var rows []string
+		for _, item := range []struct{ file, label string }{
+			{"none", "none"},
+			{"road-first", "road-first (rotates door)"},
+			{"house-first", "house-first (no rotation)"},
+		} {
+			name := "art-gate-" + item.file + ".png"
+			if hasFile(pathOut(outDir, "before", name)) && hasFile(pathOut(outDir, "after", name)) {
+				rows = append(rows, item.label+"="+pathOut(outDir, "before", name)+"|"+pathOut(outDir, "after", name))
+			}
+		}
+		if len(rows) > 0 {
+			tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "gate.png"), width: 480, cols: cols, rows: rows})
+		}
+	}
+	if hasFile(pathOut(outDir, "after", "art-road-seam-none.png")) && hasFile(pathOut(outDir, "after", "art-road-seam-fence.png")) && hasFile(pathOut(outDir, "after", "art-road-seam-gate.png")) {
+		cols := []string{"not-touching", "fence-only", "gate-seam(existing cells)"}
+		row := "after=" + strings.Join([]string{
+			pathOut(outDir, "after", "art-road-seam-none.png"),
+			pathOut(outDir, "after", "art-road-seam-fence.png"),
+			pathOut(outDir, "after", "art-road-seam-gate.png"),
+		}, "|")
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "road-seam.png"), width: 440, cols: cols, rows: []string{row}})
+	}
+	if hasFile(pathOut(outDir, "after", "art-yard-narrow.png")) {
+		cols := []string{"before", "after"}
+		var rows []string
+		for _, k := range []string{"narrow", "concave", "multi", "cross-tile"} {
+			name := "art-yard-" + k + ".png"
+			if hasFile(pathOut(outDir, "before", name)) && hasFile(pathOut(outDir, "after", name)) {
+				rows = append(rows, k+"="+pathOut(outDir, "before", name)+"|"+pathOut(outDir, "after", name))
+			}
+		}
+		if len(rows) > 0 {
+			tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "yard-fallback.png"), width: 420, cols: cols, rows: rows})
+		}
+		if hasFile(pathOut(outDir, "after", "art-yard-cross-tile.png")) {
+			tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "tiles.png"), width: 520, cols: cols,
+				rows: []string{"cross-tile=" + pathOut(outDir, "before", "art-yard-cross-tile.png") + "|" + pathOut(outDir, "after", "art-yard-cross-tile.png")}})
+		}
+	}
+	if hasFile(pathOut(outDir, "after", "art-no-hud-yard.png")) {
+		cols := []string{"hud", "no-hud"}
+		rows := []string{
+			"yard=" + pathOut(outDir, "after", "art-yard.png") + "|" + pathOut(outDir, "after", "art-no-hud-yard.png"),
+		}
+		if hasFile(pathOut(outDir, "after", "art-no-hud-village.png")) {
+			rows = append(rows, "village="+pathOut(outDir, "after", "art-village.png")+"|"+pathOut(outDir, "after", "art-no-hud-village.png"))
+		}
+		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "no-hud.png"), width: 520, cols: cols, rows: rows})
+	}
 	return parallelDo(len(tasks), 3, func(i int) error {
 		t := tasks[i]
 		return callArtCompare(ctx, bin, t.out, t.width, t.cols, t.rows)
 	})
+}
+
+func hasFile(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func makeContactSheet(paths []string, out string, cols, thumbW int) error {
@@ -485,43 +581,40 @@ func scaleNearestRGBA(dst *image.RGBA, rect image.Rectangle, img *image.RGBA) {
 
 func generateMotionSheetsAndVideo(ctx context.Context, r *Recipe, outDir string, warnings *[]string) error {
 	motionDir := pathOut(outDir, "motion-shadow")
-	// Contact sheets.
-	clearPaths := []string{
-		filepath.Join(motionDir, "clear", "01-before.png"),
-		filepath.Join(motionDir, "clear", "02-cottage.png"),
-		filepath.Join(motionDir, "clear", "03-village.png"),
+	files := motionFilesFor(r)
+	order := motionGroupOrderFor(files)
+	if len(order) == 0 {
+		return nil
 	}
-	if err := makeContactSheet(clearPaths, filepath.Join(motionDir, "clear-contact-sheet.png"), 3, 520); err != nil {
-		return err
+	groupPaths := map[string][]string{}
+	for _, group := range order {
+		var paths []string
+		for _, name := range files[group] {
+			paths = append(paths, filepath.Join(motionDir, group, name))
+		}
+		if len(paths) == 0 {
+			continue
+		}
+		groupPaths[group] = paths
+		if err := makeContactSheet(paths, filepath.Join(motionDir, group+"-contact-sheet.png"), 4, 420); err != nil {
+			return err
+		}
 	}
-	var orbitPaths []string
-	for i := 0; i < r.Motion.Groups["orbit"]; i++ {
-		orbitPaths = append(orbitPaths, filepath.Join(motionDir, "orbit", fmt.Sprintf("orbit-%02d.png", i)))
-	}
-	if err := makeContactSheet(orbitPaths, filepath.Join(motionDir, "orbit-contact-sheet.png"), 4, 420); err != nil {
-		return err
-	}
-	var clockPaths []string
-	for i := 0; i < r.Motion.Groups["clock"]; i++ {
-		clockPaths = append(clockPaths, filepath.Join(motionDir, "clock", fmt.Sprintf("clock-%02d-%02d%02d.png", i, 8+i/2, (i%2)*30)))
-	}
-	if err := makeContactSheet(clockPaths, filepath.Join(motionDir, "clock-contact-sheet.png"), 4, 480); err != nil {
-		return err
-	}
-	// mp4 is optional: missing ffmpeg only records a warning.
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		*warnings = append(*warnings, "ffmpeg not found; motion mp4 files were not generated (contact sheets and frames remain).")
 		return nil
 	}
 	encodeMP4 := func(name string, frames []string, outPath string) error {
+		if len(frames) < 2 {
+			return nil
+		}
 		listPath := filepath.Join(motionDir, name+"-frames.txt")
 		var b strings.Builder
 		for _, p := range frames {
 			abs, _ := filepath.Abs(p)
 			fmt.Fprintf(&b, "file '%s'\nduration 0.166667\n", strings.ReplaceAll(abs, "'", "'\\''"))
 		}
-		// concat demuxer needs the last file repeated for its duration.
 		if len(frames) > 0 {
 			abs, _ := filepath.Abs(frames[len(frames)-1])
 			fmt.Fprintf(&b, "file '%s'\n", strings.ReplaceAll(abs, "'", "'\\''"))
@@ -539,11 +632,14 @@ func generateMotionSheetsAndVideo(ctx context.Context, r *Recipe, outDir string,
 		}
 		return nil
 	}
-	if err := encodeMP4("orbit", orbitPaths, filepath.Join(motionDir, "orbit.mp4")); err != nil {
-		return err
-	}
-	if err := encodeMP4("clock", clockPaths, filepath.Join(motionDir, "clock.mp4")); err != nil {
-		return err
+	for _, group := range order {
+		paths := groupPaths[group]
+		if len(paths) == 0 {
+			continue
+		}
+		if err := encodeMP4(group, paths, filepath.Join(motionDir, group+".mp4")); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -584,6 +680,21 @@ func writePixelMetrics(r *Recipe, outDir string) error {
 				firstTime = false
 			}
 			tasks = append(tasks, metricTask{header: hdr, label: fmt.Sprintf("%s %s", s.Key, t.Label), a: pathOut(outDir, "before", name), c: pathOut(outDir, "after", name)})
+		}
+	}
+	firstExtra := true
+	for _, ex := range r.ExtraScenes {
+		if ex.CandidateOnly {
+			continue
+		}
+		hdr := ""
+		if firstExtra {
+			hdr = "--- 0.1.7 extra scenes before->after ---"
+			firstExtra = false
+		}
+		name := ex.Name + ".png"
+		if hasFile(pathOut(outDir, "before", name)) && hasFile(pathOut(outDir, "after", name)) {
+			tasks = append(tasks, metricTask{header: hdr, label: ex.Name, a: pathOut(outDir, "before", name), c: pathOut(outDir, "after", name)})
 		}
 	}
 	firstPreset := true
@@ -663,13 +774,18 @@ func validateComposeInputs(r *Recipe, outDir string) error {
 			need = append(need, pathOut(outDir, "stages", "layers", lv.Dir, scene.Name+".png"))
 		}
 	}
-	motionDir := pathOut(outDir, "motion-shadow")
-	need = append(need, filepath.Join(motionDir, "clear", "01-before.png"), filepath.Join(motionDir, "clear", "02-cottage.png"), filepath.Join(motionDir, "clear", "03-village.png"))
-	for i := 0; i < r.Motion.Groups["orbit"]; i++ {
-		need = append(need, filepath.Join(motionDir, "orbit", fmt.Sprintf("orbit-%02d.png", i)))
+	for _, ex := range r.ExtraScenes {
+		name := ex.Name + ".png"
+		if !ex.CandidateOnly {
+			need = append(need, pathOut(outDir, "before", name))
+		}
+		need = append(need, pathOut(outDir, "after", name))
 	}
-	for i := 0; i < r.Motion.Groups["clock"]; i++ {
-		need = append(need, filepath.Join(motionDir, "clock", fmt.Sprintf("clock-%02d-%02d%02d.png", i, 8+i/2, (i%2)*30)))
+	motionDir := pathOut(outDir, "motion-shadow")
+	for _, group := range motionGroupOrderFor(motionFilesFor(r)) {
+		for _, name := range motionFilesFor(r)[group] {
+			need = append(need, filepath.Join(motionDir, group, name))
+		}
 	}
 	sort.Strings(need)
 	return requireFiles(need...)

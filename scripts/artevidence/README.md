@@ -2,11 +2,16 @@
 
 `scripts/artevidence` 把 Valleyhaven 美术评审的证据采集固定成一条可续跑、带内容缓存、可审计的命令。它只编排现有测试夹具与拼图工具，不修改游戏运行时、渲染内容或既有轮次目录。
 
+当前内置配方：`0.1.6`（阴影三层矩阵，基线 `5cfd250`）与 `0.1.7`（院落地色/疏草 C/统一院门/农田六季，基线 `22d7d18`）。0.1.7 运动组默认 `-motion-workers 1` 串行执行，并用 `VALLEYHAVEN_ART017_NO_HUD=1` 的 GPU surface 直读加两读稳定校验，避免并行窗口或 WindowServer 遮挡导致世界画面滞后。分辨率按物理像素兼容：配方尺寸按 2x 机器（2880x1800）声明，1x 显示器（1440x900，同一 1440x900 逻辑窗口）产生的一半尺寸 PNG 同样被接受；平台指纹仍包含显示信息，不同 PixelRatio 不共享缓存。
+
 ## 快速开始
 
 ```bash
 # 全量（默认 recipe 0.1.6，默认输出 .shots/art/0.1.6-2/r01）
 go run ./scripts/artevidence -recipe 0.1.6 -workers 3 -sections all
+
+# 0.1.7 评审素材（基线 22d7d18 + 0.1.7 夹具补丁；输出 .shots/art/0.1.7/r02）
+go run ./scripts/artevidence -recipe 0.1.7 -out .shots/art/0.1.7/r02 -workers 3 -sections all
 
 # 明确指定输出与节
 go run ./scripts/artevidence \
@@ -87,6 +92,8 @@ go run ./scripts/artevidence -recipe 0.1.6 -out .shots/art/0.1.6-2/r01 -force
 - 任意节失败：退出非零、保留已完成产物与日志、继续写 manifest 记录失败、**不生成 tar**；修复后可续跑。
 
 ## 配方
+
+`recipes/0.1.7.json` 固定 `base_ref=22d7d18`、`base_patch=patches/0.1.7-baseline-fixture.patch`：复用公共 5 场景×5 时刻+2 预设，追加 16 个固定场景（六季田、院门三态、窄/凹/多屋/跨瓦片院、增量/全量/读档顺序）+ 2 张隐藏界面辅助图；不含 0.1.6 阴影逐层消融/季节抽查，改为 4 组运动（gate/zoom/seasons/clearance，23 帧，自定义 `group_files`/env/summary；seasons 记录真实 750ms 过渡/世界区域变化，gate 含同一会话连续操作帧）与 `extra_perf`（`TestArt017Perf`：全量 Generate + cottage/farm/road/road-single 落子中位数/P95/脏瓦片）；`digest_allow_diff=true` 允许 0.1.7 对 `build`/`mapgen` 的预期改动，只要求放置前五组地形/植物摘要一致。
 
 `recipes/0.1.6.json` 固定 `base_ref=5cfd250`、场景/预设机位、五时刻、图层与季节变体、perf 配置、运动帧分组、观测 crop 百分比、版本 notes/untested。新版本通常只需新增一份配方与补丁：
 

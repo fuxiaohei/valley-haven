@@ -13,6 +13,7 @@ import (
 type TestSummary struct {
 	FullTestsExit int            `json:"full_tests_exit"`
 	ChecksExit    map[string]int `json:"checks_exit"`
+	MetricsExit   int            `json:"metrics_exit,omitempty"`
 	Failed        bool           `json:"failed"`
 }
 
@@ -52,7 +53,7 @@ func parseGoTestStats(log string) (passed, failed, skipped int) {
 
 var checksHeaderRe = regexp.MustCompile(`^== (.*) ==$`)
 
-func runTestsSection(ctx context.Context, repo, outDir string) error {
+func runTestsSection(ctx context.Context, repo, outDir string, r *Recipe) error {
 	logsDir := pathOut(outDir, "logs")
 	if err := os.MkdirAll(logsDir, 0o755); err != nil {
 		return err
@@ -67,6 +68,19 @@ func runTestsSection(ctx context.Context, repo, outDir string) error {
 	if exit != 0 {
 		sum.Failed = true
 	}
+	if r != nil && strings.TrimSpace(r.MetricsTest) != "" {
+		env := map[string]string{"VALLEYHAVEN_ART017_METRICS": "1"}
+		for k, v := range r.MetricsEnv {
+			env[k] = v
+		}
+		mexit, merr := runSimpleCommand(ctx, repo, pathOut(outDir, "logs", "art017-metrics.log"), false, env, 20*time.Minute, []string{
+			"go", "tool", "nsgo", "test", "-target", "macos", "-v", "-timeout", "10m", "-run", "^" + r.MetricsTest + "$", "./internal/app",
+		})
+		sum.MetricsExit = mexit
+		if merr != nil || mexit != 0 {
+			sum.Failed = true
+		}
+	}
 	checksLog := pathOut(outDir, "logs", "checks.log")
 	_ = os.Remove(checksLog)
 	checks := [][]string{
@@ -74,6 +88,7 @@ func runTestsSection(ctx context.Context, repo, outDir string) error {
 		{"go", "tool", "game", "check"},
 		{"go", "tool", "game", "project", "check"},
 		{"go", "test", "./scripts/artcompare"},
+		{"go", "test", "./scripts/artevidence"},
 		{"git", "diff", "--check"},
 	}
 	for _, cmd := range checks {
