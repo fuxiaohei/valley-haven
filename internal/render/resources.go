@@ -217,8 +217,13 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	// colours; it stays empty when the shade layer is toggled off so an
 	// ablation run shows exactly the 0.1.5 ground.
 	var shade []float32
-	if r.ShadowLayers().Shade {
+	if strength := effectiveSdanTuning(r.sdan, r.sdanSet).ShadeStrength; r.ShadowLayers().Shade && strength > 0 {
 		shade = buildShadeMap(m)
+		if strength < 1 {
+			for i := range shade {
+				shade[i] *= strength
+			}
+		}
 	}
 	lists := make([]instList, r.layouts.total)
 	addScaledColor := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color core.Color) {

@@ -46,14 +46,16 @@ func (m *Map) newGroundStyle() *groundStyle {
 		snowLine:    snowLine,
 		snowRimMin:  snowRimMin,
 		slopeCut:    slopeCut,
-		cDry:        rgb{0.745, 0.765, 0.420},
-		cLight:      rgb{0.652, 0.735, 0.365},
-		cMid:        rgb{0.555, 0.678, 0.322},
-		cLush:       rgb{0.432, 0.612, 0.298},
-		cDeep:       rgb{0.342, 0.526, 0.262},
-		cSand:       rgb{0.851, 0.796, 0.588},
-		cWetSand:    rgb{0.741, 0.686, 0.502},
-		cUnder:      rgb{0.204, 0.384, 0.353},
+		// 0.1.9-2 B palette: neutral-cool meadow greens replace the bright
+		// yellow-lime base; autumn/summer keep a warmer lean on the same scale.
+		cDry:        rgb{0.610, 0.660, 0.390},
+		cLight:      rgb{0.570, 0.630, 0.360},
+		cMid:        rgb{0.490, 0.590, 0.330},
+		cLush:       rgb{0.390, 0.540, 0.310},
+		cDeep:       rgb{0.290, 0.470, 0.270},
+		cSand:       rgb{0.820, 0.760, 0.560},
+		cWetSand:    rgb{0.640, 0.590, 0.430},
+		cUnder:      rgb{0.190, 0.360, 0.330},
 		cRockLight:  rgb{0.824, 0.788, 0.714},
 		cRockMid:    rgb{0.647, 0.616, 0.553},
 		cRockDark:   rgb{0.435, 0.416, 0.373},
@@ -63,18 +65,18 @@ func (m *Map) newGroundStyle() *groundStyle {
 	}
 	switch p.Season {
 	case SeasonSpring:
-		// 0.1.4 A: quiet warm grass base (#A9BC60 / #A3B957) instead of
-		// bright yellow-lime so the village roofs and fields lead the frame.
-		g.cDry = rgb{0.663, 0.737, 0.376}
-		g.cLight = rgb{0.639, 0.725, 0.341}
-		g.cMid = rgb{0.549, 0.671, 0.325}
-		g.cLush = rgb{0.408, 0.608, 0.306}
-		g.cDeep = rgb{0.302, 0.506, 0.267}
+		// 0.1.9-2 B: neutral-cool grass base (#8BA25B / #849C57) lowers
+		// saturation and yellow cast while keeping a warm edge on sunlit lawn.
+		g.cDry = rgb{0.545, 0.635, 0.357}
+		g.cLight = rgb{0.518, 0.612, 0.341}
+		g.cMid = rgb{0.455, 0.561, 0.314}
+		g.cLush = rgb{0.365, 0.522, 0.290}
+		g.cDeep = rgb{0.275, 0.439, 0.255}
 	case SeasonLate:
-		g.cLight = rgb{0.720, 0.706, 0.372}
-		g.cMid = rgb{0.612, 0.648, 0.322}
+		g.cLight = rgb{0.660, 0.640, 0.360}
+		g.cMid = rgb{0.550, 0.570, 0.310}
 	case SeasonSummer:
-		g.cMid = rgb{0.520, 0.702, 0.310}
+		g.cMid = rgb{0.460, 0.610, 0.300}
 	case SeasonEarlyWinter:
 		g.cDry = rgb{0.760, 0.752, 0.700}
 		g.cLight = rgb{0.704, 0.728, 0.682}

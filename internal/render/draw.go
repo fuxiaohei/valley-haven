@@ -16,7 +16,7 @@ import (
 	"valleyhaven/internal/mesh"
 )
 
-func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod float32) {
+func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod, fogStart float32) {
 	var data [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
 		binary.LittleEndian.PutUint32(data[off+0:], math.Float32bits(x))
@@ -25,14 +25,19 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 		binary.LittleEndian.PutUint32(data[off+12:], math.Float32bits(w))
 	}
 	light := environment.LightingAt(tod, res.season)
-	put4(0, light.SunDir[0], light.SunDir[1], light.SunDir[2], light.SunIntensity) // sun_dir.w = direct light intensity
-	put4(16, light.SunColor[0], light.SunColor[1], light.SunColor[2], 0)           // linear direct light color
+	tune := effectiveSdanTuning(r.sdan, r.sdanSet)
+	sunIntensity := light.SunIntensity * tune.SunScale
+	ambient := [3]float32{light.Ambient[0] * tune.AmbientScale, light.Ambient[1] * tune.AmbientScale, light.Ambient[2] * tune.AmbientScale}
+	put4(0, light.SunDir[0], light.SunDir[1], light.SunDir[2], sunIntensity) // sun_dir.w = direct light intensity
+	put4(16, light.SunColor[0], light.SunColor[1], light.SunColor[2], 0)     // linear direct light color
 	// ambient.rgb holds the already-combined linear ambient vector; alpha = 1.
-	put4(32, light.Ambient[0], light.Ambient[1], light.Ambient[2], 1.0)
+	put4(32, ambient[0], ambient[1], ambient[2], 1.0)
 	sky := mesh.SRGBLinear(light.Sky)
 	put4(48, sky.X, sky.Y, sky.Z, light.FogRate) // sky/fog color (linear) + fog rate
 	put4(64, elapsed, res.waterY, res.riverX, res.riverZ)
-	put4(80, fade, float32(res.season), 0, 0) // crossfade progress + season for shader details
+	// fade.z carries the camera-target fog start so the focal ground stays
+	// clear while far ridges dissolve into cool haze.
+	put4(80, fade, float32(res.season), fogStart, 0)
 	put4(96, light.ShadowTint[0], light.ShadowTint[1], light.ShadowTint[2], light.ShadowOpacity)
 	dev.WriteBuffer(buf, 0, data[:])
 }
@@ -389,8 +394,10 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	// Scene alpha starts clear (0) and is used as the shadow/contact coverage
 	// mask until the apply pass restores opaque alpha.
 	clear := core.RGBA(environment.LightingAt(tod, r.current.season).ClearColor, 0)
-	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod)
-	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod)
+	// The fog start comes from the current camera focus and is reused for both
+	// sides of the season crossfade.
+	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod, r.fogStart)
+	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod, r.fogStart)
 	if err := r.renderShadowMask(frame, &r.previous, r.prevSceneGroup, 0); err != nil {
 		return err
 	}
@@ -539,6 +546,18 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		log.Printf("building lod update failed: rev=%d %v", rev, err)
 	}
 	cam.SetViewport(float32(w), float32(h))
+	// Eye-to-target distance + a clear zone: focal ground stays haze-free,
+	// distant ridges and map edges fade into cool fog. The orbit target sits at
+	// y≈1.5m; intersect the forward ray with that horizontal plane.
+	fwd := cam.Forward()
+	distToTarget := float32(60)
+	if fwd.Y < -0.05 {
+		d := (1.5 - cam.Pos.Y) / fwd.Y
+		if d > 0 {
+			distToTarget = d
+		}
+	}
+	r.fogStart = distToTarget + 22
 	r.camBuf.WriteCamera(cam)
 	r.writeShadowMaskMapping(dev, cam, w, h)
 
@@ -551,7 +570,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 
 	light := environment.LightingAt(tod, r.current.season)
-	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1, tod)
+	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1, tod, r.fogStart)
 	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 0); err != nil {
 		return err
 	}

@@ -159,7 +159,7 @@ func selectNaturalLOD(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev natura
 		t := &m.Trees[i]
 		span := float32(8.5) * t.Scale
 		if t.Kind == mapgen.TreeConifer {
-			span = float32(10.5) * t.Scale
+			span = float32(13.0) * t.Scale
 		}
 		px := projectedPixels(cam.Pos, t.Pos.X, t.Pos.Y+span*0.5, t.Pos.Z, span, pxPerMeter)
 		was := hadPrev(prev.trees, len(m.Trees)) && prev.trees[i]

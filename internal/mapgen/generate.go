@@ -782,14 +782,14 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
-				bushPalette := []uint32{0x77a934, 0x6d9f31, 0x98b93c, 0x82b540, 0x589637}
+				bushPalette := []uint32{0x5a803d, 0x527738, 0x6d9046, 0x648a42, 0x486d38}
 				switch p.Season {
 				case SeasonSpring:
 					// 0.1.4 r02: sunlit meadow/edge shrubs settle at a warm
 					// mid green between the old bright palette and the too-dark
 					// r01 understory; only dense forest interiors shade darker
 					// below (reusing the existing interior factor).
-					bushPalette = []uint32{0x699636, 0x608732, 0x7f9a3e, 0x678e38, 0x5c8739}
+					bushPalette = []uint32{0x557a3d, 0x4e7037, 0x648743, 0x577e3b, 0x476936}
 				case SeasonEarlyWinter:
 					bushPalette = []uint32{0x8a8763, 0x7c7a5a, 0x998a60, 0xa17c56, 0x6e7257}
 				case SeasonDeepWinter:

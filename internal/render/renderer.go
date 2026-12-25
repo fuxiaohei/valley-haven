@@ -86,6 +86,8 @@ func (c *customProp) close() {
 type Renderer struct {
 	cx  *core.Scope
 	dev *gpu.Device
+	// fogStart is camera distance to target + ~22m, written into scene.fade.z.
+	fogStart float32
 
 	width, height int
 	frames        int
@@ -127,6 +129,9 @@ type Renderer struct {
 	// Test/art-fixture switch only. Zero value keeps the single production
 	// grade enabled; production code never turns it off or exposes an option.
 	postGradeDisabled bool
+	// 0.1.9-2 render-time style switches (zero value = production defaults).
+	sdan    SdanTuning
+	sdanSet bool
 	// 0.1.6 r02 directional shadow receiver: caster silhouettes rasterise into
 	// a view-fitted world-space orthographic coverage texture, sampled by a
 	// second terrain-mesh pass that writes the scene alpha mask.

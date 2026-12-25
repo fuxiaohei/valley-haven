@@ -113,7 +113,7 @@ func (m *Map) dressUplands() {
 		if y < m.WaterAt(x, z)-0.05 {
 			return
 		}
-		m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: x, Y: y, Z: z}, Scale: scale, RotY: r.float() * 2 * math.Pi, Variant: uint8(variant), Color: pickColor(&r, 0xb1ada2, 0x9a998c, 0xc6bca5, 0x97988f)})
+		m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: x, Y: y, Z: z}, Scale: scale, RotY: r.float() * 2 * math.Pi, Variant: uint8(variant), Color: pickColor(&r, 0xa3a299, 0x8e9088, 0xb4ae9d, 0x8c8f88)})
 	}
 	// A broken outcrop behind the spring and smaller flanking boulders.
 	stream := m.River

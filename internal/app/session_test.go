@@ -21,6 +21,7 @@ func startValleyWithArgs(t *testing.T, args []string, opts ...nsgotest.Option) (
 		t.Fatal("the app did not start")
 	}
 	applyShadowLayersForTest(t, a)
+	applySdanTuningForTest(t, a)
 	if app.Exists("id:first-launch-continue") {
 		app.Press("id:first-launch-continue")
 		app.Advance(16 * time.Millisecond)

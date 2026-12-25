@@ -1,7 +1,7 @@
 version: 2
 name: Valleyhaven
 id: dev.valleyhaven.app
-appVersion: 0.1.9
+appVersion: 0.1.10
 origin:
   kind: template
   source: github.com/nsgo-dev/nsgo-game/template

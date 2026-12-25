@@ -14,11 +14,11 @@ func foliageColor(r *rng, season int, grove float32) [3]float32 {
 		// chartreuse tips keep the spring identity.
 		switch {
 		case x < 0.71:
-			return pickColor(r, 0x879d3d, 0x93a94a, 0x7b9238, 0x9fb055, 0x8ba344, 0x8aa24a)
+			return pickColor(r, 0x5b7d3b, 0x668b42, 0x527438, 0x6f9448, 0x5d8240, 0x688d45)
 		case x < 0.82:
 			return pickColor(r, 0xf6d6de, 0xf2c2d0, 0xf8dde2, 0xedb3c4, 0xf5e4d6)
 		default:
-			return pickColor(r, 0xafba58, 0xbac464, 0xa6b150, 0xc4cc6e)
+			return pickColor(r, 0x97a95e, 0xa3b36a, 0x8d9f57, 0xaabd74)
 		}
 	}
 	switch season {
@@ -50,11 +50,11 @@ func foliageColor(r *rng, season int, grove float32) [3]float32 {
 	}
 	switch {
 	case x < green:
-		return pickColor(r, 0x719f37, 0x91b83c, 0x84ac39, 0x619940, 0x9eb642, 0x76ae49, 0x669c34)
+		return pickColor(r, 0x4f7a38, 0x5c8840, 0x497336, 0x648e45, 0x547f3c, 0x6a9148, 0x4b773a)
 	case x < gold:
-		return pickColor(r, 0xf5c04b, 0xecac3e, 0xdba235, 0xdcbc3f, 0xf3ca53)
+		return pickColor(r, 0xe2a83b, 0xd48c32, 0xc9762e, 0xdcb04c, 0xcf7f36)
 	default:
-		return pickColor(r, 0xe98643, 0xe99a49, 0xda703d, 0xe88a3b, 0xce6331)
+		return pickColor(r, 0xd9783f, 0xce6a36, 0xc26032, 0xd97e46, 0xb85a2e)
 	}
 }
 
@@ -63,13 +63,13 @@ func pickConiferColor(r *rng, season int) [3]float32 {
 	case SeasonSpring:
 		// 0.1.4 B: spruce green stays distinct from broadleaf olive while
 		// dropping the bright teal highlights (#497B48 family).
-		return pickColor(r, 0x497b48, 0x537f50, 0x5a8755, 0x437347, 0x608b5a)
+		return pickColor(r, 0x2f5846, 0x355f4c, 0x284d3f, 0x2d5c4c, 0x31624f)
 	case SeasonEarlyWinter:
 		return pickColor(r, 0x547663, 0x4b6d5a, 0x5f7f6b, 0x456753, 0x5a7c67)
 	case SeasonDeepWinter:
 		return pickColor(r, 0x396558, 0x335e52, 0x416e62, 0x2e564b, 0x3c6a5c)
 	}
-	return pickColor(r, 0x49905c, 0x529966, 0x539e70, 0x3f835a, 0x67ab72)
+	return pickColor(r, 0x2c5a48, 0x32624f, 0x356a55, 0x27503f, 0x3d745e)
 }
 
 func pickColor(r *rng, colors ...uint32) [3]float32 {
@@ -187,12 +187,12 @@ func flowerClusterMember(x, z, spread float32, seed uint64, i int) (px, pz, size
 // isolated multicolored dots. Test every offset, not just the cluster center.
 func (m *Map) placeGroundCover(p Params) {
 	r := newRNG(p.Seed ^ 0x5ed9)
-	grassPalette := []uint32{0x8cb93e, 0xa6c849, 0x77aa36, 0xadc04c, 0x90b743}
+	grassPalette := []uint32{0x7f9b4d, 0x89a558, 0x738e45, 0x91aa5d, 0x819d50}
 	// Flowers grow as colour-region drifts: low-frequency hue noise picks one
 	// palette group so neighbouring clusters share a family instead of
 	// sprinkling every colour together.
 	flowerGroups := [][]uint32{
-		{0xfff9db, 0xfff8ee, 0xffee9e},
+		{0xf2ead2, 0xefe6cc, 0xeedda0},
 		{0xfbd04b, 0xff8867, 0xffb36b},
 		{0x9f9afa, 0x8cb6fc, 0xb8c8ff},
 	}
@@ -203,9 +203,9 @@ func (m *Map) placeGroundCover(p Params) {
 	case SeasonSpring:
 		// 0.1.4 A: muted spring grass instances blend into the warm base coat
 		// instead of forming bright lime dots over the meadow.
-		grassPalette = []uint32{0x9fb856, 0xa9c05e, 0x94ae4f, 0xb0c168, 0x9dba5a}
+		grassPalette = []uint32{0x849e52, 0x8ea958, 0x7b974d, 0x92ab5c, 0x869f54}
 		flowerGroups = [][]uint32{
-			{0xfff7f2, 0xfff1b8, 0xffe6c8},
+			{0xf2ead2, 0xeedd9e, 0xeadcc0},
 			{0xffd7e4, 0xf7a8c4, 0xf3b6c6},
 			{0xfbd04b, 0xff9f8a, 0xffc266},
 			{0xd9c4ff, 0xb8d4ff, 0xc9bdf2},
@@ -334,10 +334,10 @@ func (m *Map) placeGroundCover(p Params) {
 // high-altitude rock budget. Partly submerged groups break the waterline.
 func (m *Map) dressBanks() {
 	r := newRNG(m.Params.Seed ^ 0x7127)
-	reeds := []uint32{0x7daa40, 0x699944, 0xa1b943}
+	reeds := []uint32{0x6f8f45, 0x5f8240, 0x8ca35a}
 	switch m.Params.Season {
 	case SeasonSpring:
-		reeds = []uint32{0x8cc44d, 0x7ab348, 0xb0d85c}
+		reeds = []uint32{0x78994a, 0x6d8e46, 0x93ad62}
 	case SeasonEarlyWinter:
 		reeds = []uint32{0xb5a980, 0xa59973, 0xc3b78d}
 	case SeasonDeepWinter:
@@ -367,7 +367,7 @@ func (m *Map) dressBanks() {
 				if high {
 					s *= 1.4
 				}
-				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0x8e948c, 0x7e8781, 0x989a8d, 0x868d84)})
+				m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: s, RotY: angle, Variant: uint8(r.intn(4)), Color: pickColor(&r, 0x898e86, 0x7a827c, 0x93968b, 0x80857e)})
 			} else {
 				m.Tufts = append(m.Tufts, Tuft{Pos: Vec3{X: px, Y: y, Z: pz}, Scale: r.rangeFloat(1.15, 2.3), RotY: angle, Color: pickColor(&r, reeds...)})
 			}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"image"
 	"image/png"
 	"math"
 	"os"
@@ -67,6 +68,7 @@ func startValley(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *valleyA
 		t.Fatal("the app did not start")
 	}
 	applyShadowLayersForTest(t, a)
+	applySdanTuningForTest(t, a)
 	if app.Exists("id:first-launch-continue") {
 		app.Press("id:first-launch-continue")
 		app.Advance(16 * time.Millisecond)
@@ -210,6 +212,71 @@ func TestValleyRenders(t *testing.T) {
 	if distinct < 24 {
 		t.Fatalf("rendered frame looks flat: only %d distinct sampled pixels", distinct)
 	}
+	if os.Getenv("VALLEYHAVEN_TITLE") == "" {
+		coverage, worldDistinct := valleyWorldCoverage(*img)
+		if coverage < 0.35 || worldDistinct < 24 {
+			t.Fatalf("pure world area looks blank: coverage=%.2f distinct=%d (HUD-only capture?)", coverage, worldDistinct)
+		}
+	}
+}
+
+// valleyWorldCoverage samples the pure world area between the top bar and the
+// bottom dock and reports how much of it differs from the dominant background
+// colour plus the number of distinct colours. A HUD-only blank frame has very
+// low coverage even though the full image contains many HUD colours.
+func valleyWorldCoverage(img image.RGBA) (coverage float64, distinct int) {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	x0, x1 := b.Min.X+w*5/100, b.Min.X+w*95/100
+	y0, y1 := b.Min.Y+h*13/100, b.Min.Y+h*82/100
+	if x1 <= x0 || y1 <= y0 {
+		return 0, 0
+	}
+	// Dominant background is the most frequent coarse colour bucket.
+	counts := map[[3]byte]int{}
+	type sample struct{ r, g, bl byte }
+	var samples []sample
+	stepX := maxIntArt((x1-x0)/120, 1)
+	stepY := maxIntArt((y1-y0)/90, 1)
+	for y := y0; y < y1; y += stepY {
+		for x := x0; x < x1; x += stepX {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			s := sample{byte(r >> 8), byte(g >> 8), byte(bl >> 8)}
+			samples = append(samples, s)
+			counts[[3]byte{s.r, s.g, s.bl}]++
+		}
+	}
+	if len(samples) == 0 {
+		return 0, 0
+	}
+	var bg [3]byte
+	best := 0
+	for k, n := range counts {
+		if n > best {
+			best, bg = n, k
+		}
+	}
+	far := 0
+	coarse := map[[3]byte]struct{}{}
+	for _, s := range samples {
+		dr := int(s.r) - int(bg[0])
+		dg := int(s.g) - int(bg[1])
+		db := int(s.bl) - int(bg[2])
+		if dr < 0 {
+			dr = -dr
+		}
+		if dg < 0 {
+			dg = -dg
+		}
+		if db < 0 {
+			db = -db
+		}
+		if dr+dg+db > 24 {
+			far++
+		}
+		coarse[[3]byte{s.r >> 4, s.g >> 4, s.bl >> 4}] = struct{}{}
+	}
+	return float64(far) / float64(len(samples)), len(coarse)
 }
 
 func TestRandomSeedRegeneratesMap(t *testing.T) {
@@ -852,6 +919,7 @@ func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	farm := farms[len(farms)-1]
 	fx0, fz0, fx1, fz1 := cellsBounds(farm.Cells)
 	fcx, fcz := (fx0+fx1)*0.5, (fz0+fz1)*0.5
+	a.cam.Yaw = -0.62
 	if os.Getenv("VALLEYHAVEN_DEMO_CAM") == "building" {
 		a.cam.TargetX, a.cam.TargetZ = bcx, bcz
 		a.cam.Dist = 22
@@ -864,6 +932,7 @@ func placeDemoSites(t *testing.T, app *nsgotest.App, a *valleyApp) {
 		a.cam.TargetX, a.cam.TargetZ = (bcx+fcx)*0.5, (bcz+fcz)*0.5
 		sep := float32(math.Hypot(float64(bcx-fcx), float64(bcz-fcz)))
 		a.cam.Dist = min32F(76, 32+sep*0.85)
+		a.cam.Pitch = 0.78
 	}
 	a.cam.Clamp()
 	app.Advance(80 * time.Millisecond)

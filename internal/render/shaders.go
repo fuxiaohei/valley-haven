@@ -100,18 +100,33 @@ fn value_noise2(p: vec2<f32>) -> f32 {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+fn sky_fog_color() -> vec3<f32> {
+	// The sky uniform is already linear; convert the cool grey-green haze
+	// reference from sRGB so both sides mix in the same space.
+	return mix(scene.sky.rgb, srgb_to_linear(vec3<f32>(0.62, 0.72, 0.72)), 0.35);
+}
+
 fn sky_distance_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
 	let to_eye = camera.eye.xyz - world_pos * camera.eye.w;
 	let dist = length(to_eye);
-	let fog = clamp((dist - 130.0) * scene.sky.a, 0.0, 0.25);
-	return mix(lit, scene.sky.rgb, fog);
+	// scene.fade.z is the camera-target distance + ~22m set by the renderer, so
+	// the focal ground stays clear while distant ridges fade into haze. Keep a
+	// safe minimum for direct shader tests that leave the field at zero.
+	let fog_start = max(scene.fade.z, 1.5);
+	let d = max(dist - fog_start, 0.0);
+	let fog = clamp(1.0 - exp(-d * scene.sky.a * 5.5), 0.0, 0.48);
+	// WorldHalf = 120m in mapgen; the last 14m of the square map dissolve into
+	// the same cool haze so low camera pitches never expose a hard sand-table edge.
+	let edge = min(120.0 - abs(world_pos.x), 120.0 - abs(world_pos.z));
+	let edge_fog = (1.0 - smoothstep(0.0, 14.0, edge)) * 0.55;
+	return mix(lit, sky_fog_color(), max(fog, edge_fog));
 }
 
 fn stylized_light(base: vec3<f32>, normal: vec3<f32>, wrap: f32, hemi_lift: f32) -> vec3<f32> {
 	let n = normalize(normal);
 	let l = normalize(scene.sun_dir.xyz);
 	let ndl = clamp((dot(n, l) + wrap) / (1.0 + wrap), 0.0, 1.0);
-	let hemi = mix(vec3<f32>(0.56, 0.61, 0.72), vec3<f32>(0.90, 0.92, 0.88), clamp(n.y * 0.5 + 0.5 + hemi_lift, 0.0, 1.0));
+	let hemi = mix(vec3<f32>(0.52, 0.58, 0.70), vec3<f32>(0.90, 0.92, 0.88), clamp(n.y * 0.5 + 0.5 + hemi_lift, 0.0, 1.0));
 	let ambient = scene.ambient.rgb * scene.ambient.a * hemi;
 	let sun = scene.sun_color.rgb * scene.sun_dir.w * ndl;
 	return base * (ambient + sun);
@@ -125,7 +140,6 @@ const terrainWGSL = commonWGSL + `
 @group(2) @binding(1) var albedo_samp: sampler;
 @group(3) @binding(0) var shade_tex: texture_2d<f32>;
 @group(3) @binding(1) var shade_samp: sampler;
-
 struct TerrainIn {
 	@location(0) pos: vec3<f32>,
 	@location(1) normal: vec3<f32>,
@@ -154,11 +168,11 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	let texel = textureSample(albedo_tex, albedo_samp, in.uv);
 	let painted = texel.rgb;
 	let wp = in.world_pos.xz;
-	let fine = value_noise2(wp * 1.45) * 0.058 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.055;
+	let fine = value_noise2(wp * 1.45) * 0.040 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.048;
 	// Keep the fine world-space micro mottling restrained so close zoom does
 	// not turn it into a sandpaper grain over the painted albedo.
 	let microFade = 1.0 - smoothstep(0.65, 2.1, length(fwidth(wp * 3.7)));
-	let micro = value_noise2(wp * 3.7 + vec2<f32>(1.3, 9.2)) * 0.022 * microFade;
+	let micro = value_noise2(wp * 3.7 + vec2<f32>(1.3, 9.2)) * 0.012 * microFade;
 	var base = painted * (0.94 + fine + micro);
 	// Slight warm/cool drift with macro noise so open ground is never flat.
 	let drift = value_noise2(wp * 0.16 + vec2<f32>(2.4, 5.1)) - 0.5;
@@ -181,7 +195,7 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	if (texel.a > 0.01) {
 		let grassMask = clamp(texel.a, 0.0, 1.0);
 		let clump = value_noise2(wp * 0.62 + vec2<f32>(1.9, 4.7)) - 0.5;
-		base *= vec3<f32>(1.0 + grassMask * clump * 0.066, 1.0 + grassMask * clump * 0.042, 1.0 - grassMask * clump * 0.030);
+		base *= vec3<f32>(1.0 + grassMask * clump * 0.060, 1.0 + grassMask * clump * 0.040, 1.0 - grassMask * clump * 0.030);
 	}
 	// World-height strata continue across steep slopes without stretching
 	// the top-down terrain texture into vertical streaks.
@@ -194,7 +208,10 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 		let grit = value_noise2(rockUV*vec2<f32>(5.1,7.2));
 		base *= 1.0 + cliff*(0.28*(split-0.5)+0.17*(grit-0.5)-0.26*seam);
 	}
-	var lit = stylized_light(base, in.normal, 0.22, 0.0);
+	// 0.1.9-2 keeps the stylized 0.1.6 2D shadows: a restrained terrain wrap
+	// keeps slopes gentle while canopy shade and the directional mask carry
+	// the forest-floor contrast.
+	var lit = stylized_light(base, in.normal, 0.10, 0.0);
 	// 0.1.6 canopy shade layer: low-frequency coverage built from the live
 	// tree crowns darkens the forest floor one step below the lawn. The map is
 	// clamped, so dense forest bottoms out instead of staining black.
@@ -312,9 +329,9 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let water = clamp(0.5 * depth + 0.5 * (1.0 - shore) + 0.055 * (surface-0.5), 0.0, 1.0);
 	// 0.1.4 B: emerald-green shallows and a greyer lake blue narrow the
 	// luminance jump against bank grass while preserving depth and ripples.
-	let pool = mix(vec3<f32>(0.035,0.205,0.285), vec3<f32>(0.030,0.160,0.285), maps.b);
-	var col = mix(vec3<f32>(0.018,0.360,0.215), pool, smoothstep(0.12,0.93,water));
-	col = mix(col, vec3<f32>(0.34,0.58,0.40), (1.0-smoothstep(0.0,0.135,water))*0.40);
+	let pool = mix(vec3<f32>(0.028,0.13,0.135), vec3<f32>(0.020,0.095,0.115), maps.b);
+	var col = mix(vec3<f32>(0.045,0.17,0.115), pool, smoothstep(0.12,0.93,water));
+	col = mix(col, vec3<f32>(0.16,0.30,0.20), (1.0-smoothstep(0.0,0.135,water))*0.22);
 
 	// Short wind-aligned ripples. Break the glints into dashes with a second,
 	// slower wave instead of a single broad specular spot over the lake.
@@ -326,11 +343,11 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let fresnel = pow(1.0-clamp(v.y,0.0,1.0),3.0);
 	let glint = smoothstep(0.86,0.97,0.72*wave+0.28*chop) * (1.0 - 0.55*smoothstep(4.2, 4.9, season));
 	col *= 0.88 + 0.14*surface + 0.11*wave;
-	col = mix(col,scene.sky.rgb,fresnel*(0.32+0.24*chop));
-	col += vec3<f32>(0.76,0.96,1.0) * (0.34*glint + 0.018*smoothstep(0.70,0.94,wave));
+	col = mix(col, mix(scene.sky.rgb, vec3<f32>(0.10,0.20,0.19), 0.45), fresnel*(0.22+0.16*chop));
+	col += vec3<f32>(0.76,0.96,1.0) * (0.20*glint + 0.010*smoothstep(0.70,0.94,wave));
 	let wash = abs(depth - 0.047 - 0.038*surface - 0.015*sin(2.0*t+4.0*surface));
 	let foam = (1.0 - smoothstep(0.001,0.021,wash))*smoothstep(0.32,0.76,chop)*shore;
-	col = mix(col, vec3<f32>(0.83,0.98,0.91), foam*0.36);
+	col = mix(col, vec3<f32>(0.83,0.98,0.91), foam*0.30);
 
 	// The actual mesh slope controls whitewater. Use falling elevation in
 	// the phase as well as plan distance so streaks travel over the lips.
@@ -438,7 +455,7 @@ fn vs_main(in: PropIn) -> PropOut {
 fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let n = normalize(in.normal);
 	let season = scene.fade.y;
-	var lit = stylized_light(in.color, n, 0.22, 0.03);
+	var lit = stylized_light(in.color, n, 0.12, 0.03);
 	let yardMat = in.straw_u;
 	if (in.yard > 0.5) {
 		let p = in.world_pos;
@@ -523,13 +540,15 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let strata = value_noise2(vec2<f32>(sp.x * 2.6 + sp.z * 1.4, sp.y * 9.5 + broad * 2.5));
 		let seam = smoothstep(0.45, 0.51, strata) * (1.0 - smoothstep(0.51, 0.59, strata));
 		let grit = value_noise2(sp.xz * 27.0 + vec2<f32>(sp.y * 21.0, 4.1));
-		lit *= 0.84 + 0.26 * (broad - 0.5) + 0.24 * (mid - 0.5) + 0.14 * (fine - 0.5) + 0.10 * (grit - 0.5);
+		lit *= 0.72 + 0.34 * broad + 0.30 * (mid - 0.5) + 0.14 * (fine - 0.5) + 0.08 * (grit - 0.5);
 		lit *= 1.0 - 0.20 * seam;
 		lit *= mix(vec3<f32>(0.90, 0.97, 1.08), vec3<f32>(1.08, 1.02, 0.91), smoothstep(0.32, 0.78, broad));
+		// Sink the foot of each boulder into the turf with a soft lower AO.
+		lit *= mix(0.78, 1.0, smoothstep(-0.5, 0.35, sp.y));
 		let mossNoise = value_noise2(sp.xz * 3.1 + vec2<f32>(sp.y * 4.3, 8.2));
-		let moss = smoothstep(0.48, 0.76, mossNoise + 0.16 * n.y) * smoothstep(0.85, -0.35, sp.y) * 0.48;
+		let moss = smoothstep(0.46, 0.74, mossNoise + 0.16 * n.y) * smoothstep(0.85, -0.35, sp.y) * 0.60;
 		let mossLight = (scene.ambient.rgb * scene.ambient.a + scene.sun_color.rgb * scene.sun_dir.w * 0.55);
-		lit = mix(lit, vec3<f32>(0.17, 0.28, 0.10) * mossLight, moss);
+		lit = mix(lit, vec3<f32>(0.11, 0.21, 0.09) * mossLight, moss);
 	}
 	if (in.leaf > 0.5) {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use
@@ -539,13 +558,14 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let dots = value_noise2((in.local.xz + vec2<f32>(-0.64,0.72)*in.local.y)*6.2 + vec2<f32>(patch,0.0));
 		let dabs = smoothstep(0.52,0.74,patch*0.45+dots*0.55);
 		let leafSunDir = normalize(scene.sun_dir.xyz);
-		let ndl = clamp((dot(n, leafSunDir) + 0.24) / 1.24, 0.0, 1.0);
+		let leafWrap = 0.14;
+		let ndl = clamp((dot(n, leafSunDir) + leafWrap) / (1.0 + leafWrap), 0.0, 1.0);
 		let amb = scene.ambient.rgb * scene.ambient.a;
 		let key = scene.sun_color.rgb * scene.sun_dir.w;
-		let hemi = mix(vec3<f32>(0.66, 0.72, 0.86), vec3<f32>(1.0, 1.0, 0.98), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+		let hemi = mix(vec3<f32>(0.42, 0.50, 0.66), vec3<f32>(1.0, 1.0, 0.98), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
 		let leafLight = amb * hemi + key * ndl;
 		let sunAmt = smoothstep(-0.55,0.91,dot(n,leafSunDir));
-		let detail = 0.88 + patch*0.12 + dabs*0.07;
+		let detail = 0.86 + patch*0.12 + dabs*0.07;
 		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 		let rim = pow(1.0-clamp(dot(n,eye),0.0,1.0),3.0);
 		let rimGlow = 0.35 + 0.65 * clamp(key.g * 1.3, 0.0, 1.0);
@@ -572,7 +592,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		// Snow caps on boulders; trunks keep their bark color.
 		let snowNoise = value_noise2(in.local.xz * 3.1 + vec2<f32>(in.local.y * 2.3, 1.7));
 		let cap = smoothstep(0.42, 0.88, n.y + 0.22 * (snowNoise - 0.5)) * 0.88;
-		let snowLit = stylized_light(vec3<f32>(0.70, 0.79, 0.89), n, 0.22, 0.03);
+		let snowLit = stylized_light(vec3<f32>(0.70, 0.79, 0.89), n, 0.12, 0.03);
 		lit = mix(lit, snowLit, cap);
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
@@ -1056,16 +1076,16 @@ fn vs_main(in: PostIn) -> PostOut {
 fn fs_main(in: PostOut) -> @location(0) vec4<f32> {
 	let col = textureSample(scene_tex, scene_samp, in.uv).rgb;
 	let lum = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-	var c = mix(vec3<f32>(lum), col, 0.95);
+	var c = mix(vec3<f32>(lum), col, 0.96);
 	// Cooler shadows, warmer highlights.
 	let shadowW = 1.0 - smoothstep(0.0, 0.58, lum);
 	let highW = smoothstep(0.52, 1.0, lum);
-	c += vec3<f32>(-0.010, 0.003, 0.016) * shadowW;
-	c += vec3<f32>(0.022, 0.012, -0.014) * highW;
+	c += vec3<f32>(-0.012, 0.004, 0.020) * shadowW;
+	c += vec3<f32>(0.026, 0.013, -0.015) * highW;
 	// Gentle contrast curve and a soft corner vignette.
-	c = (c - 0.46) * 1.045 + 0.46;
+	c = (c - 0.44) * 1.09 + 0.44;
 	let d = (in.uv - vec2<f32>(0.5)) * vec2<f32>(1.0, 0.82);
-	let vig = 1.0 - 0.085 * smoothstep(0.28, 0.78, length(d));
+	let vig = 1.0 - 0.12 * smoothstep(0.28, 0.78, length(d));
 	c *= vig;
 	return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

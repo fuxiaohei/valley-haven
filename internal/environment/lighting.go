@@ -49,53 +49,52 @@ func lightingBase(season int) seasonLighting {
 	case mapgen.SeasonEarlyWinter:
 		return seasonLighting{
 			sunColor:         [3]float32{1.0, 0.95, 0.87},
-			sunIntensity:     0.64,
-			ambient:          [3]float32{0.86, 0.93, 1.0},
-			ambientIntensity: 0.46,
-			sky:              [3]float32{0.76, 0.82, 0.87},
+			sunIntensity:     0.82,
+			ambient:          [3]float32{0.80, 0.90, 1.0},
+			ambientIntensity: 0.31,
+			sky:              [3]float32{0.74, 0.81, 0.87},
 			fogRate:          0.0010,
-			shadowTint:       [3]float32{0.227, 0.282, 0.329},
+			shadowTint:       [3]float32{0.18, 0.24, 0.29},
 			moonIntensity:    0.17,
 			nightIntensity:   0.20,
 		}
 	case mapgen.SeasonDeepWinter:
 		return seasonLighting{
 			sunColor:         [3]float32{0.98, 0.97, 0.96},
-			sunIntensity:     0.70,
+			sunIntensity:     0.90,
 			ambient:          [3]float32{0.78, 0.88, 1.0},
-			ambientIntensity: 0.52,
-			sky:              [3]float32{0.80, 0.87, 0.94},
+			ambientIntensity: 0.34,
+			sky:              [3]float32{0.78, 0.86, 0.94},
 			fogRate:          0.00115,
-			shadowTint:       [3]float32{0.361, 0.478, 0.667},
+			shadowTint:       [3]float32{0.25, 0.35, 0.50},
 			moonIntensity:    0.20,
 			nightIntensity:   0.23,
 		}
 	case mapgen.SeasonSummer:
-		// Deeper, richer summer light: a slightly stronger warm-day sun and a
-		// cleaner blue-green ambient keep the meadow saturated without going
-		// dark or neon.
+		// 0.1.9-2: lower cool sky ambient against a warm key lets the valley
+		// read with a real dark/light span instead of flattening every leaf.
 		return seasonLighting{
 			sunColor:         [3]float32{1.0, 0.95, 0.80},
-			sunIntensity:     0.78,
-			ambient:          [3]float32{0.94, 0.98, 0.93},
-			ambientIntensity: 0.49,
-			sky:              [3]float32{0.74, 0.86, 0.90},
+			sunIntensity:     1.00,
+			ambient:          [3]float32{0.82, 0.94, 1.0},
+			ambientIntensity: 0.31,
+			sky:              [3]float32{0.72, 0.85, 0.90},
 			fogRate:          0.00078,
-			shadowTint:       [3]float32{0.180, 0.292, 0.196},
+			shadowTint:       [3]float32{0.14, 0.24, 0.20},
 			moonIntensity:    0.18,
 			nightIntensity:   0.20,
 		}
 	case mapgen.SeasonEarly:
-		// Golden harvest light: warm sun, pale cream ambient and a mild warm
-		// shadow tint separate the wheat fields from the darker woodland.
+		// Golden harvest light: warm key against cool sky fill keeps the wheat
+		// fields bright while woodland interiors fall into deep green shade.
 		return seasonLighting{
 			sunColor:         [3]float32{1.0, 0.91, 0.75},
-			sunIntensity:     0.76,
-			ambient:          [3]float32{1.0, 0.95, 0.88},
-			ambientIntensity: 0.48,
-			sky:              [3]float32{0.82, 0.86, 0.86},
+			sunIntensity:     0.97,
+			ambient:          [3]float32{0.84, 0.92, 1.0},
+			ambientIntensity: 0.30,
+			sky:              [3]float32{0.80, 0.85, 0.86},
 			fogRate:          0.00084,
-			shadowTint:       [3]float32{0.214, 0.284, 0.196},
+			shadowTint:       [3]float32{0.17, 0.24, 0.19},
 			moonIntensity:    0.17,
 			nightIntensity:   0.20,
 		}
@@ -104,24 +103,24 @@ func lightingBase(season int) seasonLighting {
 		// copper foliage should not overpower wooden roofs or the lane.
 		return seasonLighting{
 			sunColor:         [3]float32{0.98, 0.86, 0.72},
-			sunIntensity:     0.68,
-			ambient:          [3]float32{0.92, 0.94, 1.0},
-			ambientIntensity: 0.45,
-			sky:              [3]float32{0.76, 0.82, 0.88},
+			sunIntensity:     0.87,
+			ambient:          [3]float32{0.76, 0.88, 1.0},
+			ambientIntensity: 0.29,
+			sky:              [3]float32{0.74, 0.81, 0.88},
 			fogRate:          0.00092,
-			shadowTint:       [3]float32{0.212, 0.278, 0.306},
+			shadowTint:       [3]float32{0.16, 0.23, 0.28},
 			moonIntensity:    0.17,
 			nightIntensity:   0.21,
 		}
-	default: // SeasonSpring and unknown/legacy seasons keep the 0.1.4 base.
+	default: // SeasonSpring and unknown/legacy seasons use the 0.1.9-2 base.
 		return seasonLighting{
 			sunColor:         [3]float32{1.0, 0.94, 0.82},
-			sunIntensity:     0.74,
-			ambient:          [3]float32{1.0, 0.97, 0.93},
-			ambientIntensity: 0.47,
-			sky:              [3]float32{0.78, 0.87, 0.86},
+			sunIntensity:     0.95,
+			ambient:          [3]float32{0.78, 0.90, 1.0},
+			ambientIntensity: 0.30,
+			sky:              [3]float32{0.76, 0.86, 0.86},
 			fogRate:          0.00082,
-			shadowTint:       [3]float32{0.204, 0.306, 0.188},
+			shadowTint:       [3]float32{0.16, 0.25, 0.22},
 			moonIntensity:    0.17,
 			nightIntensity:   0.19,
 		}
@@ -242,7 +241,7 @@ func LightingAt(tod float32, season int) DayLighting {
 	if morning {
 		ambientTint = morningAmbient
 	}
-	twilightAmbient := scale3(mix3(base.ambient, ambientTint, 0.55), base.ambientIntensity*0.82)
+	twilightAmbient := scale3(mix3(base.ambient, ambientTint, 0.55), base.ambientIntensity*1.0)
 	nightAmbient := scale3([3]float32{0.30, 0.42, 0.78}, base.nightIntensity)
 	ambient := add3(add3(scale3(dayAmbient, dayW), scale3(twilightAmbient, twilightW)), scale3(nightAmbient, nightW))
 
@@ -269,8 +268,8 @@ func LightingAt(tod float32, season int) DayLighting {
 		directVis = moonVis * 0.62
 	}
 	shadowOpacity := 0.30 + 0.80*directVis
-	if shadowOpacity > 1.10 {
-		shadowOpacity = 1.10
+	if shadowOpacity > 0.90 {
+		shadowOpacity = 0.90
 	}
 	_ = lowSunW
 
