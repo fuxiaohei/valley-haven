@@ -298,6 +298,24 @@ func generateCrops(r *Recipe, outDir string) error {
 			tasks = append(tasks, cropTask{src: s.path, dst: dst, rect: cs.Rect, name: lc.Name})
 		}
 	}
+	if r.Version == "0.1.8" {
+		for _, style := range []string{"a", "b", "c"} {
+			for _, item := range []struct {
+				scene string
+				rect  [4]float64
+			}{
+				{"yard", [4]float64{15, 37, 34, 66}},
+				{"village", [4]float64{10, 30, 42, 68}},
+			} {
+				src := pathOut(outDir, "after", fmt.Sprintf("art-facade-%s-%s.png", style, item.scene))
+				if !hasFile(src) {
+					continue
+				}
+				dst := filepath.Join(cropDir, fmt.Sprintf("facade-%s-%s.png", style, item.scene))
+				tasks = append(tasks, cropTask{src: src, dst: dst, rect: item.rect, name: "facade-" + style + "-" + item.scene})
+			}
+		}
+	}
 	return parallelDo(len(tasks), 4, func(i int) error {
 		t := tasks[i]
 		if err := cropAndSave(t.src, t.dst, t.rect); err != nil {
@@ -324,6 +342,8 @@ func generateCompareSheets(ctx context.Context, r *Recipe, outDir, bin string) e
 		baseLabel = "before-0.1.5"
 	} else if r.Version == "0.1.7" {
 		baseLabel = "before-0.1.6"
+	} else if r.Version == "0.1.8" {
+		baseLabel = "before-0.1.7"
 	}
 	// overview: all five scenes + two presets, before vs after at 10:05.
 	var rows []string
@@ -514,6 +534,102 @@ func generateCompareSheets(ctx context.Context, r *Recipe, outDir, bin string) e
 		}
 		tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "no-hud.png"), width: 520, cols: cols, rows: rows})
 	}
+	if r.Version == "0.1.8" {
+		after := func(name string) string { return pathOut(outDir, "after", name) }
+		before := func(name string) string { return pathOut(outDir, "before", name) }
+		if hasFile(after("art-facade-a-village.png")) {
+			tasks = append(tasks, sheetTask{
+				out: pathOut(outDir, "compare", "facade.png"), width: 480,
+				cols: []string{"A original", "B pale wood", "C plaster+timber"},
+				rows: []string{
+					"mid(village)=" + after("art-facade-a-village.png") + "|" + after("art-facade-b-village.png") + "|" + after("art-facade-c-village.png"),
+					"near(yard)=" + after("art-facade-a-yard.png") + "|" + after("art-facade-b-yard.png") + "|" + after("art-facade-c-yard.png"),
+				},
+			})
+			tasks = append(tasks, sheetTask{
+				out: pathOut(outDir, "compare", "facade-crops.png"), width: 480,
+				cols: []string{"A original", "B pale wood", "C plaster+timber"},
+				rows: []string{
+					"near-crop(village)=" + pathOut(outDir, "compare", "crops", "facade-a-village.png") + "|" + pathOut(outDir, "compare", "crops", "facade-b-village.png") + "|" + pathOut(outDir, "compare", "crops", "facade-c-village.png"),
+					"yard-crop=" + pathOut(outDir, "compare", "crops", "facade-a-yard.png") + "|" + pathOut(outDir, "compare", "crops", "facade-b-yard.png") + "|" + pathOut(outDir, "compare", "crops", "facade-c-yard.png"),
+				},
+			})
+		}
+		if hasFile(after("art-roof-village.png")) {
+			tasks = append(tasks, sheetTask{
+				out: pathOut(outDir, "compare", "roof-fence.png"), width: 480,
+				cols: []string{"old roof+fence", "roof only", "roof+light fence"},
+				rows: []string{
+					"mid(village)=" + after("art-facade-c-village.png") + "|" + after("art-roof-village.png") + "|" + after("art-fence-village.png"),
+					"near(yard)=" + after("art-facade-c-yard.png") + "|" + after("art-roof-yard.png") + "|" + after("art-fence-yard.png"),
+				},
+			})
+		}
+		if hasFile(after("art-lod-near-village.png")) && hasFile(before("art-lod-near-village.png")) {
+			tasks = append(tasks, sheetTask{
+				out: pathOut(outDir, "compare", "lod.png"), width: 480,
+				cols: []string{"before-0.1.7", "after-candidate"},
+				rows: []string{
+					"near(dist36)=" + before("art-lod-near-village.png") + "|" + after("art-lod-near-village.png"),
+					"far(dist72)=" + before("art-lod-far-village.png") + "|" + after("art-lod-far-village.png"),
+				},
+			})
+		}
+		if hasFile(after("art-gate-road-first.png")) && hasFile(before("art-gate-road-first.png")) {
+			tasks = append(tasks, sheetTask{
+				out: pathOut(outDir, "compare", "gate-lod.png"), width: 440,
+				cols: []string{"before-0.1.7", "after-candidate"},
+				rows: []string{
+					"none=" + before("art-gate-none.png") + "|" + after("art-gate-none.png"),
+					"road-first(rotates)=" + before("art-gate-road-first.png") + "|" + after("art-gate-road-first.png"),
+					"house-first(no-rotate)=" + before("art-gate-house-first.png") + "|" + after("art-gate-house-first.png"),
+				},
+			})
+		}
+		if hasFile(after("art-winter-early-yard.png")) && hasFile(before("art-winter-early-yard.png")) {
+			var rows []string
+			for _, item := range []struct{ file, label string }{
+				{"art-winter-early-yard.png", "early-yard"},
+				{"art-winter-deep-yard.png", "deep-yard"},
+				{"art-winter-deep-village.png", "deep-village"},
+				{"art-winter-deep-backlit.png", "deep-backlit"},
+				{"art-winter-deep-adjacent.png", "deep-adjacent"},
+				{"art-winter-deep-slope.png", "deep-slope"},
+			} {
+				if hasFile(before(item.file)) && hasFile(after(item.file)) {
+					rows = append(rows, item.label+"="+before(item.file)+"|"+after(item.file))
+				}
+			}
+			if len(rows) > 0 {
+				tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "snow.png"), width: 440, cols: []string{"before-0.1.7", "after-candidate"}, rows: rows})
+			}
+		}
+		if hasFile(after("art-adjacent-yards.png")) && hasFile(before("art-adjacent-yards.png")) {
+			var rows []string
+			for _, item := range []struct{ file, label string }{
+				{"art-yard-narrow.png", "narrow"},
+				{"art-yard-concave.png", "concave"},
+				{"art-yard-multi.png", "multi"},
+				{"art-yard-cross-tile.png", "cross-tile"},
+				{"art-yard-slope.png", "slope"},
+				{"art-adjacent-yards.png", "adjacent"},
+			} {
+				if hasFile(before(item.file)) && hasFile(after(item.file)) {
+					rows = append(rows, item.label+"="+before(item.file)+"|"+after(item.file))
+				}
+			}
+			if len(rows) > 0 {
+				tasks = append(tasks, sheetTask{out: pathOut(outDir, "compare", "adjacent.png"), width: 440, cols: []string{"before-0.1.7", "after-candidate"}, rows: rows})
+			}
+		}
+		if hasFile(after("art-backlit-village.png")) && hasFile(before("art-backlit-village.png")) {
+			tasks = append(tasks, sheetTask{
+				out: pathOut(outDir, "compare", "backlit.png"), width: 520,
+				cols: []string{"before-0.1.7", "after-candidate"},
+				rows: []string{"backlit-shade=" + before("art-backlit-village.png") + "|" + after("art-backlit-village.png")},
+			})
+		}
+	}
 	return parallelDo(len(tasks), 3, func(i int) error {
 		t := tasks[i]
 		return callArtCompare(ctx, bin, t.out, t.width, t.cols, t.rows)
@@ -689,7 +805,7 @@ func writePixelMetrics(r *Recipe, outDir string) error {
 		}
 		hdr := ""
 		if firstExtra {
-			hdr = "--- 0.1.7 extra scenes before->after ---"
+			hdr = "--- " + r.Version + " extra scenes before->after ---"
 			firstExtra = false
 		}
 		name := ex.Name + ".png"

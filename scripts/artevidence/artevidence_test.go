@@ -238,7 +238,7 @@ func TestTarExclusionRules(t *testing.T) {
 		"after/art-yard.png":                    false,
 	}
 	for rel, want := range cases {
-		if got := shouldExcludeTar(rel); got != want {
+		if got := shouldExcludeTarForVersion(rel, "0.1.6"); got != want {
 			t.Errorf("shouldExcludeTar(%q)=%v want %v", rel, got, want)
 		}
 	}
@@ -249,7 +249,7 @@ func TestTarExclusionRules(t *testing.T) {
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, []byte("x"), 0o644)
 	}
-	tarPath, err := writeTarSection(out)
+	tarPath, err := writeTarSection(out, "0.1.6")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,5 +426,57 @@ func TestCheckPNGAcceptsBackingScaleHalfSize(t *testing.T) {
 	}
 	if err := checkPNG(path, 2800, 1800); err == nil {
 		t.Fatal("unrelated size accepted as half-scale match")
+	}
+}
+
+func TestRecipeLoad018AndExtraJobs(t *testing.T) {
+	r, patch, err := loadRecipe("0.1.8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Version != "0.1.8" || r.BaseRef != "a01561b" {
+		t.Fatalf("unexpected 0.1.8 recipe identity: %+v", r)
+	}
+	if len(r.ExtraScenes) != 30 || len(patch) == 0 || !strings.Contains(string(patch), "art_018_test.go") {
+		t.Fatalf("0.1.8 recipe extra scenes/patch missing: scenes=%d patch=%d", len(r.ExtraScenes), len(patch))
+	}
+	if r.MetricsTest != "TestArt018Metrics" || r.MetricsLog != "art018-metrics.log" || r.ExtraSceneTest != "TestArt018Scenes" || r.ExtraSceneEnv != "VALLEYHAVEN_ART018" {
+		t.Fatalf("0.1.8 recipe fixture hooks wrong: %+v", r)
+	}
+	out := "/tmp/out"
+	scenes := buildSceneJobs(r, "/cand", "/base", out)
+	if len(scenes) != 102 {
+		t.Fatalf("0.1.8 scene jobs = %d, want 102", len(scenes))
+	}
+	before, after, extraBase, extraAfter := 0, 0, 0, 0
+	for _, j := range scenes {
+		if ex, ok := j.Env["VALLEYHAVEN_ART018"]; ok {
+			if j.TestName != "TestArt018Scenes" {
+				t.Fatalf("extra scene %s has test %s", j.ID, j.TestName)
+			}
+			if j.Side == "base" {
+				extraBase++
+			} else {
+				extraAfter++
+			}
+			_ = ex
+		}
+		if strings.HasPrefix(j.Outputs[0], "before/") {
+			before++
+		}
+		if strings.HasPrefix(j.Outputs[0], "after/") {
+			after++
+		}
+	}
+	if before != 45 || after != 57 || extraBase != 18 || extraAfter != 30 {
+		t.Fatalf("0.1.8 before/after extras = %d/%d (%d/%d), want 45/57 (18/30)", before, after, extraBase, extraAfter)
+	}
+	align := alignmentJobs(r, "/cand", "/tmp/tmp-pass")
+	if len(align) != 45 {
+		t.Fatalf("0.1.8 align jobs = %d, want 45", len(align))
+	}
+	groups := buildMotionGroupJobs(r, "/cand", out, false)
+	if len(groups) != 4 {
+		t.Fatalf("0.1.8 motion groups = %d, want 4", len(groups))
 	}
 }

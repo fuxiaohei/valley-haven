@@ -19,7 +19,7 @@ func TestCottageEnvelope(t *testing.T) {
 		h := build.Cottage{Pos: geom.Vec3{X: -41, Y: 2, Z: 63}, Right: right, Width: width, Depth: 0.59 * width, Seed: uint64(seed)}
 		var prop mesh.PropMesh
 		AppendYard(&prop, &build.Structure{Huts: []build.Cottage{h}}, nil)
-		var straw, wood, stone, pane, rope, grass int
+		var straw, wood, stone, plaster, pane, rope, grass int
 		for _, v := range prop.Vertices {
 			dx, dz := v.Pos.X-h.Pos.X, v.Pos.Z-h.Pos.Z
 			x, z := dx*right.X+dz*right.Z, dz*right.X-dx*right.Z
@@ -38,6 +38,8 @@ func TestCottageEnvelope(t *testing.T) {
 				rope++
 			case v.Color.W > 0.30:
 				pane++
+			case v.Color.W > 0.26:
+				plaster++
 			case v.Color.W > 0.17:
 				wood++
 			case v.Color.W > 0.04:
@@ -46,8 +48,8 @@ func TestCottageEnvelope(t *testing.T) {
 				t.Fatalf("seed %d: untagged yard vertex alpha=%g", seed, v.Color.W)
 			}
 		}
-		if straw == 0 || wood == 0 || stone == 0 || pane == 0 || rope == 0 || grass == 0 {
-			t.Fatalf("seed %d: incomplete materials straw=%d wood=%d stone=%d pane=%d rope=%d grass=%d", seed, straw, wood, stone, pane, rope, grass)
+		if straw == 0 || wood == 0 || stone == 0 || plaster == 0 || pane == 0 || rope == 0 || grass == 0 {
+			t.Fatalf("seed %d: incomplete materials straw=%d wood=%d stone=%d plaster=%d pane=%d rope=%d grass=%d", seed, straw, wood, stone, plaster, pane, rope, grass)
 		}
 		if seed == 0 {
 			t.Logf("cottage: %d vertices, %d triangles", len(prop.Vertices), len(prop.Indices)/3)
@@ -152,14 +154,15 @@ func TestDetailedYardAndFenceVariants(t *testing.T) {
 		base, near *mesh.PropMesh
 		min, max   float64
 	}{
-		{"yard", baseYard, detailYard, 3.5, 4.2},
-		{"fence", baseFence, detailFence, 3.2, 4.2},
+		{"yard", baseYard, detailYard, 2.4, 4.2},
+		{"fence", baseFence, detailFence, 2.2, 4.2},
 	}
 	for _, tc := range cases {
 		bt, nt := len(tc.base.Indices)/3, len(tc.near.Indices)/3
 		ratio := float64(nt) / float64(bt)
+		t.Logf("%s detailed/base triangles = %d/%d (%.2fx)", tc.name, nt, bt, ratio)
 		if ratio < tc.min || ratio > tc.max {
-			t.Fatalf("%s detailed/base triangles = %d/%d (%.2fx), want about 4x", tc.name, nt, bt, ratio)
+			t.Fatalf("%s detailed/base triangles = %d/%d (%.2fx), want %.1fx..%.1fx (see 0.1.8 plan)", tc.name, nt, bt, ratio, tc.min, tc.max)
 		}
 		if len(tc.near.Indices)%3 != 0 {
 			t.Fatalf("%s detailed indices are not triangles", tc.name)

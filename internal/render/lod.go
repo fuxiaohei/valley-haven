@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
@@ -397,6 +398,7 @@ func (r *Renderer) updateBuildingLOD(dev *gpu.Device, m *mapgen.Map, res *mapRes
 	if !changed {
 		return nil
 	}
+	rebuildStart := time.Now()
 	if err := r.uploadBuildingLODBatches(dev, m, res, next); err != nil {
 		return err
 	}
@@ -420,6 +422,6 @@ func (r *Renderer) updateBuildingLOD(dev *gpu.Device, m *mapgen.Map, res *mapRes
 			near++
 		}
 	}
-	log.Printf("building lod updated: lod0 yards=%d fence_post_shadows=%d", near, posts)
+	log.Printf("building lod updated: lod0 yards=%d fence_post_shadows=%d rebuild_ms=%.3f", near, posts, float64(time.Since(rebuildStart).Microseconds())/1000)
 	return nil
 }

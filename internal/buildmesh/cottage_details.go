@@ -36,6 +36,12 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	if b.detail {
 		cols = 180
 	}
+	if b.style.Roof == RoofLayered {
+		cols = 40
+		if b.detail {
+			cols = 112
+		}
+	}
 	const halfW = float32(0.765)
 	strawBase := shadeLin(mesh.HexLinear(0xfacb70), 0.95+0.08*mesh.Hash(seed+513))
 	first := len(b.m.Vertices)
@@ -130,6 +136,12 @@ func (b *structureBuilder) leanTo(seed uint64) {
 		if b.detail {
 			folds = 75
 		}
+		if b.style.Roof == RoofLayered {
+			folds = 12
+			if b.detail {
+				folds = 48
+			}
+		}
 		for k := 0; k < folds; k++ {
 			fn := func(n uint64) float32 { return mesh.Hash(seed + uint64(ci)*1777 + uint64(k)*347 + n*977) }
 			h1, h2, h3 := fn(1), fn(2), fn(3)
@@ -170,6 +182,9 @@ func (b *structureBuilder) leanTo(seed uint64) {
 	buttSides := 10
 	if b.detail {
 		buttSides = 16
+		if b.style.Roof == RoofLayered {
+			buttSides = 12
+		}
 	}
 	mesh.AppendLimb(b.m, ring(-0.07), ring(0.185), 0.138, 0.163, buttSides, wood)
 	mesh.AppendLimb(b.m, ring(0.185), ring(0.37), 0.163, 0.143, buttSides, wood)

@@ -11,6 +11,7 @@ import (
 	"valleyhaven/internal/buildmesh"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/mesh"
 )
 
 // TestShadowPatchBuffersMatchTerrainTriangulation checks the cheap mask-pass
@@ -277,5 +278,78 @@ func TestShadowMaskBoundsCoversVisibleTerrainVertices(t *testing.T) {
 	fb := shadowMaskBoundsFor(away, w, h)
 	if fb.Half < float32(mapgen.WorldHalf) {
 		t.Fatalf("missed-map fallback half=%.2f, want full-map coverage >= %.2f", fb.Half, mapgen.WorldHalf)
+	}
+}
+
+func TestFencePostShadowsAndContactsFollowYardStyle(t *testing.T) {
+	p := mapgen.DefaultParams()
+	p.Seed = 427
+	p.Season = mapgen.SeasonSpring
+	m := mapgen.Generate(p)
+	m.Trees = nil
+	m.Bushes = nil
+	m.Rocks = nil
+	const cx, cz = float32(4), float32(6)
+	m.Structures = []build.Structure{{
+		Kind: build.StructureCottage,
+		Poly: []geom.Vec2{{X: cx - 5, Z: cz - 4}, {X: cx + 5, Z: cz - 4}, {X: cx + 5, Z: cz + 4}, {X: cx - 5, Z: cz + 4}},
+		Huts: []build.Cottage{{Pos: geom.Vec3{X: cx, Y: 0, Z: cz}, Right: geom.Vec2{X: 1}, Width: 4, Depth: 2.4}},
+	}}
+	poly := [][2]float32{{cx - 5, cz - 4}, {cx + 5, cz - 4}, {cx + 5, cz + 4}, {cx - 5, cz + 4}}
+	gate := build.YardGate(&m.Structures[0])
+	for _, style := range []buildmesh.FenceStyle{buildmesh.FenceOriginal, buildmesh.FenceLight} {
+		for _, detail := range []bool{false, true} {
+			near := []bool{detail}
+			want := buildmesh.FencePostPositionsStyled(poly, m.HeightAt, detail, style, gate)
+			batch, posts := buildPostShadowBatchStyled(m, near, style)
+			if posts != len(want) || len(batch.transforms) != len(want) {
+				t.Fatalf("style=%v detail=%v post shadows=%d/%d want %d", style, detail, posts, len(batch.transforms), len(want))
+			}
+			contact := buildContactMeshStyled(m, near, style)
+			vertsPerPatch := (contactPatchCells + 1) * (contactPatchCells + 1)
+			if got, wantPatches := len(contact.Positions)/vertsPerPatch, 1+len(want); got != wantPatches {
+				t.Fatalf("style=%v detail=%v contact patches=%d want %d", style, detail, got, wantPatches)
+			}
+		}
+	}
+	oldCount := len(buildmesh.FencePostPositionsStyled(poly, m.HeightAt, true, buildmesh.FenceOriginal, gate))
+	newCount := len(buildmesh.FencePostPositionsStyled(poly, m.HeightAt, true, buildmesh.FenceLight, gate))
+	if newCount >= oldCount {
+		t.Fatalf("light fence post count %d should be below original %d", newCount, oldCount)
+	}
+}
+
+func TestCottageShadowFootprintCoversStyledRoofEnvelope(t *testing.T) {
+	height := func(x, z float32) float32 { return 0.03*x - 0.02*z }
+	for _, tc := range []struct {
+		name  string
+		style buildmesh.YardStyle
+	}{
+		{"original", buildmesh.OriginalYardStyle()},
+		{"production", buildmesh.DefaultYardStyle()},
+	} {
+		for seed := uint64(0); seed < 8; seed++ {
+			h := build.Cottage{Pos: geom.Vec3{X: 2, Y: 0.5, Z: -3}, Right: geom.Vec2{X: 1}, Width: 4.6, Depth: 4.6 * 0.59, Seed: seed}
+			st := build.Structure{Kind: build.StructureCottage, Huts: []build.Cottage{h}}
+			mesh := &mesh.PropMesh{}
+			buildmesh.AppendYardStyled(mesh, &st, height, false, tc.style)
+			maxX, maxZ := float32(0), float32(0)
+			for _, v := range mesh.Vertices {
+				dx := v.Pos.X - h.Pos.X
+				dz := v.Pos.Z - h.Pos.Z
+				// Right=(1,0): local X=dx, local Z=dz.
+				if absF32(dx) > maxX {
+					maxX = absF32(dx)
+				}
+				if absF32(dz) > maxZ {
+					maxZ = absF32(dz)
+				}
+			}
+			footU := h.Width * 0.61
+			footV := h.Depth * 0.56
+			if maxX > footU+1e-4 || maxZ > footV+1e-4 {
+				t.Fatalf("%s seed %d roof mesh extent (%.3f,%.3f) exceeds shadow proxy footprint (%.3f,%.3f)", tc.name, seed, maxX, maxZ, footU, footV)
+			}
+		}
 	}
 }

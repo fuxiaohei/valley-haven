@@ -187,8 +187,11 @@ func validateJobOutputs(spec ValidateSpec, outDir string, outputs []string, logR
 		if spec.ExpectDegrade && !degradeIsNoneInLine(line) {
 			return fmt.Errorf("log degrade is not none: %s", line)
 		}
-	case "art017":
-		needle := "art017 shot: name=" + spec.ExpectScene
+	case "art017", "extra_scene":
+		needle := spec.LogNeedle + " name=" + spec.ExpectScene
+		if spec.Kind == "art017" || spec.LogNeedle == "" {
+			needle = "art017 shot: name=" + spec.ExpectScene
+		}
 		line := ""
 		for _, l := range strings.Split(log, "\n") {
 			if strings.Contains(l, needle) {

@@ -14,7 +14,7 @@ func parseArtLogState(log string) map[string]string {
 	out := map[string]string{}
 	var line string
 	for _, l := range strings.Split(log, "\n") {
-		if strings.Contains(l, "art shot:") || strings.Contains(l, "art preset shot:") || strings.Contains(l, "art017 shot:") {
+		if strings.Contains(l, "art shot:") || strings.Contains(l, "art preset shot:") || strings.Contains(l, "art017 shot:") || strings.Contains(l, "art018 shot:") {
 			line = l
 			break
 		}

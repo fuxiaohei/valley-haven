@@ -21,18 +21,25 @@ const (
 // AppendYard emits world-space geometry. Each cottage has a level foundation
 // at its own elevation, while the fence follows the ground all the way around.
 func AppendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32) {
-	appendYard(mesh, st, heightAt, false)
+	appendYard(mesh, st, heightAt, false, DefaultYardStyle())
 }
 
 // AppendYardDetailed is the near-camera LOD0 yard: more fence posts and
 // braces, finer stone courses, tighter boards, doubled thatch reeds, finer
 // ridge lashings and richer door/window trims while keeping the same bounds.
 func AppendYardDetailed(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32) {
-	appendYard(mesh, st, heightAt, true)
+	appendYard(mesh, st, heightAt, true, DefaultYardStyle())
 }
 
-func appendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32, detail bool) {
-	b := structureBuilder{m: mesh, detail: detail}
+// AppendYardStyled builds a yard with an explicit review style. Production
+// render paths use DefaultYardStyle; the 0.1.8 fixtures use this entry to
+// isolate facade, roof, fence and prop choices on the same world geometry.
+func AppendYardStyled(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32, detail bool, style YardStyle) {
+	appendYard(mesh, st, heightAt, detail, style)
+}
+
+func appendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32, detail bool, style YardStyle) {
+	b := structureBuilder{m: mesh, detail: detail, style: style}
 	poly := make([][2]float32, len(st.Poly))
 	for i, p := range st.Poly {
 		poly[i] = [2]float32{p.X, p.Z}
@@ -257,6 +264,7 @@ func (f facade) boards(seed uint64) {
 	}
 	step := 2 * f.half / float32(n)
 	normal := f.point(0, 0, 1).Sub(f.point(0, 0, 0))
+	style := f.b.style.Facade
 	// Mid-height catches the sun; the top sits in the cool eave shadow and
 	// the foot picks up slightly warmer, darker bounce light.
 	stops := []struct {
@@ -281,10 +289,40 @@ func (f facade) boards(seed uint64) {
 			{plate, math3d.Vec3{X: 0.58, Y: 0.51, Z: 0.45}},
 		}
 	}
+	baseCol := mesh.HexLinear(0xd9a368)
+	if style == FacadePaleWood {
+		baseCol = mesh.HexLinear(0xefd2a4)
+	}
+	if style == FacadePlaster {
+		baseCol = mesh.HexLinear(0xeadfc8)
+		stops = []struct {
+			y    float32
+			tint math3d.Vec3
+		}{
+			{sill, math3d.Vec3{X: 0.87, Y: 0.84, Z: 0.78}},
+			{0.84, math3d.Vec3{X: 1.02, Y: 1.00, Z: 0.94}},
+			{1.20, math3d.Vec3{X: 0.95, Y: 0.92, Z: 0.86}},
+			{plate, math3d.Vec3{X: 0.72, Y: 0.68, Z: 0.61}},
+		}
+		if f.b.detail {
+			stops = []struct {
+				y    float32
+				tint math3d.Vec3
+			}{
+				{sill, math3d.Vec3{X: 0.87, Y: 0.84, Z: 0.78}},
+				{0.56, math3d.Vec3{X: 0.94, Y: 0.91, Z: 0.85}},
+				{0.84, math3d.Vec3{X: 1.02, Y: 1.00, Z: 0.94}},
+				{1.02, math3d.Vec3{X: 0.99, Y: 0.97, Z: 0.91}},
+				{1.20, math3d.Vec3{X: 0.95, Y: 0.92, Z: 0.86}},
+				{plate, math3d.Vec3{X: 0.72, Y: 0.68, Z: 0.61}},
+			}
+		}
+	}
 	doorStart, doorEnd := 6, 10
 	if f.b.detail {
 		doorStart, doorEnd = 12, 20
 	}
+	plasterFrom := len(f.b.m.Vertices)
 	for i := 0; i < n; i++ {
 		if front && i >= doorStart && i < doorEnd {
 			continue
@@ -292,14 +330,30 @@ func (f facade) boards(seed uint64) {
 		l := -f.half + float32(i)*step
 		v := mesh.Hash(seed + uint64(i)*59)
 		warm := mesh.Hash(seed + uint64(i)*37 + 11)
-		col := shadeLin(mesh.HexLinear(0xd9a368), 0.80+0.31*v)
+		col := shadeLin(baseCol, 0.80+0.31*v)
+		if style == FacadePaleWood {
+			col = shadeLin(baseCol, 0.88+0.16*v)
+		}
+		if style == FacadePlaster {
+			col = shadeLin(baseCol, 0.93+0.08*v)
+		}
+		warmTint, coolTint := math3d.Vec3{X: 1.045, Y: 1.0, Z: 0.91}, math3d.Vec3{X: 0.96, Y: 0.985, Z: 1.03}
+		if style == FacadePlaster {
+			warmTint, coolTint = math3d.Vec3{X: 1.018, Y: 1.0, Z: 0.965}, math3d.Vec3{X: 0.985, Y: 0.992, Z: 1.012}
+		}
 		if warm > 0.55 {
-			col = tintLin(col, math3d.Vec3{X: 1.045, Y: 1.0, Z: 0.91})
+			col = tintLin(col, warmTint)
 		} else {
-			col = tintLin(col, math3d.Vec3{X: 0.96, Y: 0.985, Z: 1.03})
+			col = tintLin(col, coolTint)
 		}
 		if f.end {
-			col = shadeLin(col, 0.81)
+			shade := float32(0.81)
+			if style == FacadePlaster {
+				shade = 0.88
+			} else if style == FacadePaleWood {
+				shade = 0.86
+			}
+			col = shadeLin(col, shade)
 		}
 		// The recessed lining closes the joints, so skip buried box faces.
 		r, d := l+step-0.010, 0.013+v*0.011
@@ -313,6 +367,12 @@ func (f facade) boards(seed uint64) {
 			)
 		}
 	}
+	if style == FacadePlaster && len(f.b.m.Vertices) > plasterFrom {
+		f.b.mark(plasterFrom, len(f.b.m.Vertices), matPlaster)
+	}
+	if style == FacadePlaster {
+		f.timberFrame()
+	}
 	if front {
 		trim := len(f.b.m.Vertices)
 		f.box(-0.42, 1.27, 0.42, plate, 0.035, mesh.HexLinear(0x77482b))
@@ -325,6 +385,35 @@ func (f facade) boards(seed uint64) {
 	}
 }
 
+// timberFrame lays the exposed dark posts and nogging over the plaster
+// panels. Corner posts, sill beams and the plate beam already exist; these
+// intermediate studs break the wall into readable plaster bays at mid view.
+func (f facade) timberFrame() {
+	wood := mesh.HexLinear(0x80573a)
+	add := func(u float32) {
+		first := len(f.b.m.Vertices)
+		f.box(u-0.036, sill, u+0.036, plate-0.028, 0.074, wood)
+		f.b.gradeY(first, len(f.b.m.Vertices), math3d.Vec3{X: 0.77, Y: 0.70, Z: 0.60}, math3d.Vec3{X: 1.03, Y: 1.0, Z: 0.92})
+	}
+	switch {
+	case f.end:
+		for _, u := range []float32{-0.62, 0.62} {
+			add(u)
+		}
+	case f.sign > 0:
+		for _, u := range []float32{-0.475, 0.475} {
+			add(u)
+		}
+	default:
+		for _, u := range []float32{-0.56, 0.56} {
+			add(u)
+		}
+		first := len(f.b.m.Vertices)
+		f.box(-f.half+0.04, 0.86, f.half-0.04, 0.93, 0.072, wood)
+		f.b.gradeY(first, len(f.b.m.Vertices), math3d.Vec3{X: 0.78, Y: 0.72, Z: 0.62}, math3d.Vec3{X: 1.02, Y: 0.99, Z: 0.91})
+	}
+}
+
 func (f facade) gable(seed uint64) {
 	if f.b.detail {
 		f.gableDetailed(seed)
@@ -332,20 +421,38 @@ func (f facade) gable(seed uint64) {
 	}
 	n := math3d.Vec3{X: f.sign}
 	peak := func(z float32) float32 { return 2.69 - 1.02*mesh.Abs32(z) }
+	style := f.b.style.Facade
+	base := mesh.HexLinear(0xa56a42)
+	toneLo, toneHi := float32(0.76), float32(0.31)
+	bottomTint, topTint := math3d.Vec3{X: 0.60, Y: 0.55, Z: 0.49}, math3d.Vec3{X: 1.03, Y: 0.99, Z: 0.91}
+	switch style {
+	case FacadePaleWood:
+		base = mesh.HexLinear(0xe0b98a)
+		toneLo, toneHi = 0.88, 0.14
+		bottomTint, topTint = math3d.Vec3{X: 0.70, Y: 0.66, Z: 0.59}, math3d.Vec3{X: 1.03, Y: 1.0, Z: 0.93}
+	case FacadePlaster:
+		base = mesh.HexLinear(0xeadfc8)
+		toneLo, toneHi = 0.93, 0.07
+		bottomTint, topTint = math3d.Vec3{X: 0.78, Y: 0.74, Z: 0.67}, math3d.Vec3{X: 1.01, Y: 0.99, Z: 0.94}
+	}
+	from := len(f.b.m.Vertices)
 	for i := 0; i < 12; i++ {
 		l, r := float32(i-6)*0.14, float32(i-5)*0.14
-		tone := 0.76 + 0.31*mesh.Hash(seed+uint64(i)*23)
-		col := shadeLin(mesh.HexLinear(0xa56a42), tone)
+		tone := toneLo + toneHi*mesh.Hash(seed+uint64(i)*23)
+		col := shadeLin(base, tone)
 		if i%2 == 0 {
-			col = tintLin(col, math3d.Vec3{X: 1.035, Y: 1.0, Z: 0.93})
+			col = tintLin(col, math3d.Vec3{X: 1.025, Y: 1.0, Z: 0.955})
 		}
-		bottom := tintLin(col, math3d.Vec3{X: 0.60, Y: 0.55, Z: 0.49})
-		top := tintLin(col, math3d.Vec3{X: 1.03, Y: 0.99, Z: 0.91})
+		bottom := tintLin(col, bottomTint)
+		top := tintLin(col, topTint)
 		f.b.quadGrad(
 			f.point(l, plate, 0), f.point(r, plate, 0),
 			f.point(r, peak(r), 0), f.point(l, peak(l), 0), n,
 			bottom, bottom, top, top,
 		)
+	}
+	if style == FacadePlaster {
+		f.b.mark(from, len(f.b.m.Vertices), matPlaster)
 	}
 	f.box(-0.62, 1.91, 0.62, 1.99, 0.063, mesh.HexLinear(0xa3683f))
 	for _, s := range []float32{-1, 1} {
@@ -359,16 +466,31 @@ func (f facade) gableDetailed(seed uint64) {
 	n := math3d.Vec3{X: f.sign}
 	peak := func(z float32) float32 { return 2.69 - 1.02*mesh.Abs32(z) }
 	const strips = 24
+	style := f.b.style.Facade
+	base := mesh.HexLinear(0xa56a42)
+	toneLo, toneHi := float32(0.76), float32(0.31)
+	bottomTint, midTint, topTint := math3d.Vec3{X: 0.60, Y: 0.55, Z: 0.49}, math3d.Vec3{X: 0.96, Y: 0.92, Z: 0.84}, math3d.Vec3{X: 1.03, Y: 0.99, Z: 0.91}
+	switch style {
+	case FacadePaleWood:
+		base = mesh.HexLinear(0xe0b98a)
+		toneLo, toneHi = 0.88, 0.14
+		bottomTint, midTint, topTint = math3d.Vec3{X: 0.70, Y: 0.66, Z: 0.59}, math3d.Vec3{X: 0.97, Y: 0.94, Z: 0.88}, math3d.Vec3{X: 1.03, Y: 1.0, Z: 0.93}
+	case FacadePlaster:
+		base = mesh.HexLinear(0xeadfc8)
+		toneLo, toneHi = 0.93, 0.07
+		bottomTint, midTint, topTint = math3d.Vec3{X: 0.78, Y: 0.74, Z: 0.67}, math3d.Vec3{X: 0.98, Y: 0.96, Z: 0.91}, math3d.Vec3{X: 1.01, Y: 0.99, Z: 0.94}
+	}
+	from := len(f.b.m.Vertices)
 	for i := 0; i < strips; i++ {
 		l, r := float32(i-strips/2)*0.07, float32(i-strips/2+1)*0.07
-		tone := 0.76 + 0.31*mesh.Hash(seed+uint64(i)*23)
-		col := shadeLin(mesh.HexLinear(0xa56a42), tone)
+		tone := toneLo + toneHi*mesh.Hash(seed+uint64(i)*23)
+		col := shadeLin(base, tone)
 		if i%2 == 0 {
-			col = tintLin(col, math3d.Vec3{X: 1.035, Y: 1.0, Z: 0.93})
+			col = tintLin(col, math3d.Vec3{X: 1.025, Y: 1.0, Z: 0.955})
 		}
-		bottom := tintLin(col, math3d.Vec3{X: 0.60, Y: 0.55, Z: 0.49})
-		mid := tintLin(col, math3d.Vec3{X: 0.96, Y: 0.92, Z: 0.84})
-		top := tintLin(col, math3d.Vec3{X: 1.03, Y: 0.99, Z: 0.91})
+		bottom := tintLin(col, bottomTint)
+		mid := tintLin(col, midTint)
+		top := tintLin(col, topTint)
 		pl, pr := peak(l), peak(r)
 		ml, mr := plate+(pl-plate)*0.46, plate+(pr-plate)*0.46
 		f.b.quadGrad(
@@ -381,6 +503,9 @@ func (f facade) gableDetailed(seed uint64) {
 			f.point(r, pr, 0), f.point(l, pl, 0), n,
 			mid, mid, top, top,
 		)
+	}
+	if style == FacadePlaster {
+		f.b.mark(from, len(f.b.m.Vertices), matPlaster)
 	}
 	f.box(-0.62, 1.91, 0.62, 1.99, 0.063, mesh.HexLinear(0xa3683f))
 	for _, s := range []float32{-1, 1} {

@@ -12,17 +12,34 @@ import (
 // FenceMesh is the closed version used by fields. A yard replaces one span
 // facing the principal cottage with a cross-braced wooden gate.
 func FenceMesh(poly [][2]float32, heightAt func(float32, float32) float32) *mesh.PropMesh {
-	b := structureBuilder{m: &mesh.PropMesh{}}
-	b.fence(poly, heightAt, nil)
-	return b.m
+	return FenceMeshStyled(poly, heightAt, false, DefaultYardStyle().Fence)
 }
 
 // FenceMeshDetailed is the near-camera LOD0 fence with closer posts, stone
 // post shoes, a third rail and added cap/brace detail.
 func FenceMeshDetailed(poly [][2]float32, heightAt func(float32, float32) float32) *mesh.PropMesh {
-	b := structureBuilder{m: &mesh.PropMesh{}, detail: true}
+	return FenceMeshStyled(poly, heightAt, true, DefaultYardStyle().Fence)
+}
+
+// FenceMeshStyled builds a closed field fence for a review style at the
+// requested LOD. Both style choices keep the same polygon and gate rules.
+func FenceMeshStyled(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, fence FenceStyle) *mesh.PropMesh {
+	b := structureBuilder{m: &mesh.PropMesh{}, detail: detail, style: YardStyle{Fence: fence}}
 	b.fence(poly, heightAt, nil)
 	return b.m
+}
+
+func fenceSpacing(detail bool, fence FenceStyle) float32 {
+	if fence == FenceOriginal {
+		if detail {
+			return 0.66
+		}
+		return 1.24
+	}
+	if detail {
+		return 0.86
+	}
+	return 1.56
 }
 
 func fenceArcSample(poly [][2]float32, dist []float32, total, s float32, heightAt func(float32, float32) float32) math3d.Vec3 {
@@ -71,7 +88,7 @@ func fenceArcParam(poly [][2]float32, dist []float32, x, z float32) float32 {
 // opening interval is left post-free, both gate posts sit exactly on the
 // gate's world endpoints, and the returning gateIdx marks the closing span
 // between nodes[gateIdx] and nodes[0] (where the gate leaf mesh goes).
-func fenceWalk(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gate build.YardGateInfo) (nodes, midpoints []math3d.Vec3, gateIdx int) {
+func fenceWalk(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gate build.YardGateInfo, fence FenceStyle) (nodes, midpoints []math3d.Vec3, gateIdx int) {
 	if len(poly) < 3 || heightAt == nil {
 		return nil, nil, -1
 	}
@@ -84,10 +101,7 @@ func fenceWalk(poly [][2]float32, heightAt func(float32, float32) float32, detai
 	if total < 0.5 {
 		return nil, nil, -1
 	}
-	spacing := float32(1.24)
-	if detail {
-		spacing = 0.66
-	}
+	spacing := fenceSpacing(detail, fence)
 	if gate.Valid && gate.Width > 0.2 && total > gate.Width+1.2 {
 		sA := fenceArcParam(poly, dist, gate.EndA.X, gate.EndA.Z)
 		sB := fenceArcParam(poly, dist, gate.EndB.X, gate.EndB.Z)
@@ -170,11 +184,18 @@ func fenceWalk(poly [][2]float32, heightAt func(float32, float32) float32, detai
 // LOD0 fence, false the coarse field/yard LOD1 fence. Ground-contact shadows
 // use them so every visible post has a foot darkening at its real position.
 func FencePostPositions(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gates ...build.YardGateInfo) []math3d.Vec3 {
+	return FencePostPositionsStyled(poly, heightAt, detail, DefaultYardStyle().Fence, gates...)
+}
+
+// FencePostPositionsStyled returns the visible post centres for a review
+// fence style. Contact feet and post shadows must call this with the same
+// style the fence mesh uses so spacing stays in lockstep in both LODs.
+func FencePostPositionsStyled(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, fence FenceStyle, gates ...build.YardGateInfo) []math3d.Vec3 {
 	var gate build.YardGateInfo
 	if len(gates) > 0 {
 		gate = gates[0]
 	}
-	nodes, _, _ := fenceWalk(poly, heightAt, detail, gate)
+	nodes, _, _ := fenceWalk(poly, heightAt, detail, gate, fence)
 	return nodes
 }
 
@@ -186,28 +207,60 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 	if st != nil && st.Kind == build.StructureCottage && len(st.Huts) > 0 {
 		gateInfo = build.YardGate(st)
 	}
-	nodes, midpoints, gate := fenceWalk(poly, heightAt, b.detail, gateInfo)
+	nodes, midpoints, gate := fenceWalk(poly, heightAt, b.detail, gateInfo, b.style.Fence)
 	n := len(nodes)
 	if n == 0 {
 		return
 	}
+	light := b.style.Fence != FenceOriginal
 	wood := mesh.HexLinear(0xa87556)
+	capCol := mesh.HexLinear(0xd0aa7c)
+	postShadeLo, postShadeHi := float32(0.82), float32(0.28)
+	railW, railH := float32(0.067), float32(0.092)
+	if light {
+		// 0.1.8 light fence: muted honey-brown timber with a narrow value range
+		// so the rail stays a quiet boundary under the roof and wall.
+		wood = mesh.HexLinear(0xb38c66)
+		capCol = mesh.HexLinear(0xd2b38d)
+		postShadeLo, postShadeHi = 0.92, 0.12
+		railW, railH = 0.105, 0.112
+		if b.detail {
+			railW, railH = 0.092, 0.105
+		}
+	}
 	for i, p := range nodes {
 		tint := mesh.Hash(uint64(i)*97 + 81)
 		w, top := float32(0.057), p.Y+0.71+0.07*tint
+		if light {
+			w, top = 0.050, p.Y+0.66+0.045*tint
+		}
 		if gate >= 0 && (i == gate || i == 0) {
 			w = 0.08
 			top += 0.09
+			if light {
+				w = 0.072
+				top = p.Y + 0.70 + 0.05*tint
+			}
 		}
-		b.box(p.X-w, p.Y-0.28, p.Z-w, p.X+w, top, p.Z+w, shadeLin(wood, 0.82+0.28*tint))
-		b.box(p.X-w, top, p.Z-w, p.X+w, top+0.042, p.Z+w, mesh.HexLinear(0xd0aa7c))
+		b.box(p.X-w, p.Y-0.28, p.Z-w, p.X+w, top, p.Z+w, shadeLin(wood, postShadeLo+postShadeHi*tint))
+		capH := float32(0.042)
+		if light {
+			capH = 0.036
+		}
+		b.box(p.X-w, top, p.Z-w, p.X+w, top+capH, p.Z+w, capCol)
 		if b.detail {
 			// Weathered stone post shoe and a small peaked cap.
 			shoe := len(b.m.Vertices)
 			sw := w + 0.035
 			b.box(p.X-sw, p.Y-0.25, p.Z-sw, p.X+sw, p.Y+0.035, p.Z+sw, shadeLin(mesh.HexLinear(0xc0b099), 0.84+0.14*tint))
 			b.mark(shoe, len(b.m.Vertices), matStone)
-			b.box(p.X-w*0.78, top+0.042, p.Z-w*0.78, p.X+w*0.78, top+0.095, p.Z+w*0.78, shadeLin(wood, 0.74+0.20*tint))
+			capW := w * 0.78
+			capShade := float32(0.74)
+			if light {
+				capW = w * 0.94
+				capShade = 0.88
+			}
+			b.box(p.X-capW, top+capH, p.Z-capW, p.X+capW, top+capH+0.048, p.Z+capW, shadeLin(wood, capShade+0.16*tint))
 		}
 		if gate >= 0 && i == gate {
 			b.yardGate(p, nodes[0])
@@ -216,27 +269,35 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 		q, mid := nodes[(i+1)%n], midpoints[i]
 		bend := mid.Sub(p.Add(q).Scale(0.5))
 		col := shadeLin(wood, 0.89+0.21*tint)
+		if light {
+			col = shadeLin(wood, 0.96+0.08*tint)
+		}
 		railYs := []float32{0.29, 0.57}
 		if b.detail {
 			railYs = []float32{0.24, 0.43, 0.63}
 		}
+		if light {
+			// One slightly thicker rail at mid height; the near LOD keeps the
+			// same silhouette and only adds a subtle lower cap rail shadow.
+			railYs = []float32{0.44}
+		}
 		for _, y := range railYs {
 			lift := math3d.Vec3{Y: y}
-			railW := float32(0.067)
-			if b.detail {
-				railW = 0.055
-			}
 			if bend.Dot(bend) > 0.035*0.035 {
-				b.beam(p.Add(lift), mid.Add(lift), railW, 0.092, col)
-				b.beam(mid.Add(lift), q.Add(lift), railW, 0.092, col)
+				b.beam(p.Add(lift), mid.Add(lift), railW, railH, col)
+				b.beam(mid.Add(lift), q.Add(lift), railW, railH, col)
 			} else {
-				b.beam(p.Add(lift), q.Add(lift), railW, 0.092, col)
+				b.beam(p.Add(lift), q.Add(lift), railW, railH, col)
 			}
 		}
 		if b.detail && i%2 == 0 && i != 0 {
 			// Alternating short knee braces stiffen the finer rail run without
 			// turning the fence into a lattice.
-			b.beam(p.Add(math3d.Vec3{Y: 0.055}), p.Add(math3d.Vec3{X: (q.X - p.X) * 0.44, Y: 0.27, Z: (q.Z - p.Z) * 0.44}), 0.045, 0.052, shadeLin(wood, 0.86))
+			braceShade := float32(0.86)
+			if light {
+				braceShade = 0.90
+			}
+			b.beam(p.Add(math3d.Vec3{Y: 0.055}), p.Add(math3d.Vec3{X: (q.X - p.X) * 0.44, Y: 0.27, Z: (q.Z - p.Z) * 0.44}), 0.042, 0.048, shadeLin(wood, braceShade))
 		}
 	}
 }
@@ -254,6 +315,15 @@ func (b *structureBuilder) yardGate(a, c math3d.Vec3) {
 		return p
 	}
 	oak := mesh.HexLinear(0x996b4a)
+	plankShadeLo, plankShadeHi := float32(0.75), float32(0.30)
+	braceCol := mesh.HexLinear(0xb18a64)
+	latchCol := mesh.HexLinear(0x4d3d30)
+	if b.style.Fence != FenceOriginal {
+		oak = mesh.HexLinear(0xa98562)
+		plankShadeLo, plankShadeHi = 0.86, 0.16
+		braceCol = mesh.HexLinear(0xc0a281)
+		latchCol = mesh.HexLinear(0x5a4b3d)
+	}
 	planks := 7
 	if b.detail {
 		planks = 14
@@ -264,11 +334,18 @@ func (b *structureBuilder) yardGate(a, c math3d.Vec3) {
 		if b.detail {
 			width = 0.067
 		}
-		b.beam(at(t+0.006, 0.40), at(t+width, 0.40), 0.054, 0.51, shadeLin(oak, 0.75+0.30*mesh.Hash(uint64(i))))
+		b.beam(at(t+0.006, 0.40), at(t+width, 0.40), 0.054, 0.51, shadeLin(oak, plankShadeLo+plankShadeHi*mesh.Hash(uint64(i))))
 	}
 	for _, h := range []float32{0.15, 0.66} {
 		b.beam(at(0, h), at(1, h), 0.097, 0.072, oak)
 	}
-	b.beam(at(0, 0.16), at(1, 0.65), 0.088, 0.06, mesh.HexLinear(0xb18a64))
-	b.beam(at(0.8, 0.55), at(1, 0.55), 0.112, 0.049, mesh.HexLinear(0x4d3d30))
+	b.beam(at(0, 0.16), at(1, 0.65), 0.088, 0.06, braceCol)
+	b.beam(at(0.8, 0.55), at(1, 0.55), 0.112, 0.049, latchCol)
+	if b.detail && b.style.Fence != FenceOriginal {
+		// A small forged ring plate and pull bar give the closing leaf a clear
+		// near-view catch without adding a second gate leaf or moving endpoints.
+		for _, h := range []float32{0.30, 0.42} {
+			b.beam(at(0.86, h), at(0.93, h), 0.064, 0.040, latchCol)
+		}
+	}
 }

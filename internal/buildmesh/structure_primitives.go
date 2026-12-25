@@ -12,8 +12,9 @@ import (
 const (
 	matDefault = float32(0)
 	matStone   = float32(0.10)
-	matWood    = float32(0.25)
-	matPane    = float32(0.375)
+	matWood    = float32(0.20)
+	matPlaster = float32(0.28)
+	matPane    = float32(0.36)
 	matRope    = float32(0.4375)
 	matGrass   = float32(0.46875)
 )
@@ -21,6 +22,7 @@ const (
 type structureBuilder struct {
 	m      *mesh.PropMesh
 	detail bool // near-camera LOD0: finer courses, boards, thatch and fence spacing
+	style  YardStyle
 }
 
 // tintLin scales linear RGB per channel, allowing warm highlights and cool

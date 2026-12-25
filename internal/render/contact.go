@@ -24,6 +24,10 @@ const contactPatchCells = 4
 // crossing it. The mesh is pure map data: rebuilding it never moves props and
 // it is bit-identical for equal maps.
 func buildContactMesh(m *mapgen.Map, cottageNear []bool) render3d.Mesh {
+	return buildContactMeshStyled(m, cottageNear, buildmesh.DefaultYardStyle().Fence)
+}
+
+func buildContactMeshStyled(m *mapgen.Map, cottageNear []bool, fence buildmesh.FenceStyle) render3d.Mesh {
 	var out render3d.Mesh
 	const lift = 0.045
 	// addPatch lays a local grid along the basis U (world xz) and its
@@ -117,7 +121,7 @@ func buildContactMesh(m *mapgen.Map, cottageNear []bool) render3d.Mesh {
 		if st.Kind == build.StructureCottage {
 			gate = build.YardGate(st)
 		}
-		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail, gate) {
+		for _, p := range buildmesh.FencePostPositionsStyled(poly, m.HeightAt, detail, fence, gate) {
 			addDisc(p.X, p.Z, 0.22, 0.30)
 		}
 	}

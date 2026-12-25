@@ -93,9 +93,9 @@ func buildMotionGroupJobs(r *Recipe, candDir, outDir string, cacheable bool) []J
 			Workdir:  candDir,
 			TestName: r.Motion.Test,
 			Env: map[string]string{
-				r.Motion.dirEnv():           filepathJoin(outDir, "motion-shadow"),
-				r.Motion.groupEnv():         group,
-				"VALLEYHAVEN_ART017_NO_HUD": "1",
+				r.Motion.dirEnv():   filepathJoin(outDir, "motion-shadow"),
+				r.Motion.groupEnv(): group,
+				r.Motion.noHudEnv(): "1",
 			},
 			Outputs:     outputs,
 			LogRel:      filepathJoin("logs", "motion-group-"+group+".log"),

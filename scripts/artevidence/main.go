@@ -522,7 +522,7 @@ func runCLI(args []string, stderr io.Writer) error {
 				secInfo.Status = "failed"
 				break
 			}
-			_, secErr = writeTarSection(out)
+			_, secErr = writeTarSection(out, r.Version)
 			if secErr != nil {
 				secInfo.Status = "failed"
 			}
@@ -574,7 +574,7 @@ func runCLI(args []string, stderr io.Writer) error {
 	// refresh both so the archived manifest does not show tar as "not run".
 	if summary.Sections["manifest"].Status == "ok" && summary.Sections["tar"].Status == "ok" {
 		if err := writeManifest(r, out, info, summary); err == nil {
-			_, _ = writeTarSection(out)
+			_, _ = writeTarSection(out, r.Version)
 		}
 	}
 	if len(failed) > 0 {

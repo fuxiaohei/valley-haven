@@ -458,19 +458,19 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			let fine = value_noise2(vec2<f32>(u*150.0+clump*4.2, along*10.5));
 			let streak = value_noise2(vec2<f32>(u*24.0+clump*1.5, along*1.8));
 			let groove = smoothstep(0.54, 0.76, streak);
-			lit *= 0.87 + 0.25*clump + 0.11*(patch-0.5)
-				+ 0.42*fibreFade*(fibre-0.5) + 0.18*fineFade*(fine-0.5)
-				- 0.13*groove*(0.5+0.5*(1.0-clump));
+			lit *= 0.90 + 0.18*clump + 0.08*(patch-0.5)
+				+ 0.24*fibreFade*(fibre-0.5) + 0.07*fineFade*(fine-0.5)
+				- 0.08*groove*(0.5+0.5*(1.0-clump));
 			lit *= mix(vec3<f32>(1.04,0.99,0.88), vec3<f32>(1.04,1.02,0.97), smoothstep(0.25,0.82,clump));
 		} else if (yardMat > 0.45) {
 			// Ridge sod: tiny chlorophyl variation, no timber grain.
 			let bladeN = value_noise2(vec2<f32>(p.x*38.0+p.z*19.0, p.y*22.0+p.z*37.0));
-			lit *= 0.90 + 0.22*(bladeN-0.5);
+			lit *= 0.94 + 0.12*(bladeN-0.5);
 			lit *= vec3<f32>(1.02,1.03,0.94);
 		} else if (yardMat > 0.41) {
 			// Twisted pale cord: light fibres catch the sun on the ridge.
 			let strand = value_noise2(vec2<f32>(p.x*74.0+p.z*38.0, p.y*48.0-p.x*17.0));
-			lit *= 0.92 + 0.28*(strand-0.5);
+			lit *= 0.95 + 0.18*(strand-0.5);
 			lit *= vec3<f32>(1.07,1.02,0.90);
 		} else if (yardMat > 0.30) {
 			// Deep window panes and the vestibule: soft reflected sky sheen.
@@ -478,6 +478,15 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			let glint = smoothstep(0.62, 0.88, sheen);
 			lit += vec3<f32>(0.040,0.036,0.030) * glint;
 			lit *= 0.92 + 0.15*value_noise2(vec2<f32>(p.x*1.3, p.y*1.8));
+		} else if (yardMat > 0.26) {
+			// Lime plaster: a quiet hand-trowelled surface. Broad warmth keeps
+			// the wall readable as a light plane without competing with the
+			// actual thatch facets or timber texture.
+			let broad = value_noise2(vec2<f32>(p.x*2.1+p.z*1.1, p.y*2.7));
+			let trowel = value_noise2(vec2<f32>(p.x*8.0+p.z*3.6, p.y*6.4+p.z*2.2));
+			let grainFade = 1.0 - smoothstep(0.55, 1.7, fwidth(p.y)*18.0);
+			lit *= 0.955 + 0.075*(broad-0.5) + 0.055*(trowel-0.5) + 0.030*grainFade*(value_noise2(vec2<f32>((p.x-p.z)*27.0, p.y*21.0))-0.5);
+			lit *= mix(vec3<f32>(0.985,0.975,0.945), vec3<f32>(1.025,1.005,0.955), smoothstep(0.30,0.78,broad));
 		} else if (yardMat > 0.17) {
 			// Timber grain runs across each board and stretches along it.
 			let vertical = 1.0 - smoothstep(0.4, 0.9, abs(n.y));
@@ -490,16 +499,16 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			let grain = mix(horiz, streak, vertical);
 			let grainFine = mix(value_noise2(vec2<f32>(p.x*61.0+p.z*17.0, p.z*7.0-p.x*3.0)), fine, vertical);
 			let woodFade = 1.0 - smoothstep(0.45, 1.4, fwidth(p.y)*6.0);
-			lit *= 0.90 + 0.17*(rings-0.5) + 0.22*(grain-0.5) + 0.13*woodFade*(grainFine-0.5);
+			lit *= 0.92 + 0.11*(rings-0.5) + 0.13*(grain-0.5) + 0.06*woodFade*(grainFine-0.5);
 			let warm = smoothstep(0.35, 0.80, value_noise2(vec2<f32>(across*2.2+1.3, p.y*1.3)));
-			lit *= mix(vec3<f32>(0.95,0.975,1.02), vec3<f32>(1.055,1.015,0.94), warm);
+			lit *= mix(vec3<f32>(0.955,0.98,1.02), vec3<f32>(1.045,1.01,0.95), warm);
 		} else if (yardMat > 0.04) {
 			// Limestone aggregate with warm and cool mottling.
 			let broad = value_noise2(vec2<f32>(p.x*2.2+p.z*1.3, p.y*4.4));
 			let mid = value_noise2(vec2<f32>((p.x-p.z)*11.0, p.y*14.0+broad*2.1));
 			let speck = value_noise2(vec2<f32>((p.x+p.z)*43.0, p.y*47.0));
 			let stoneFade = 1.0 - smoothstep(0.6, 2.0, fwidth(p.y*47.0));
-			lit *= 0.88 + 0.23*broad + 0.20*(mid-0.5) + 0.29*stoneFade*(speck-0.5);
+			lit *= 0.90 + 0.16*broad + 0.11*(mid-0.5) + 0.11*stoneFade*(speck-0.5);
 			lit *= mix(vec3<f32>(0.94,0.97,1.025), vec3<f32>(1.045,1.015,0.955), smoothstep(0.32,0.78,broad));
 		}
 	}

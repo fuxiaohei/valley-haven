@@ -39,6 +39,11 @@ type Recipe struct {
 	ExtraPerf       []ExtraPerf       `json:"extra_perf"`
 	MetricsTest     string            `json:"metrics_test"`
 	MetricsEnv      map[string]string `json:"metrics_env"`
+	MetricsLog      string            `json:"metrics_log"`
+	ExtraSceneTest  string            `json:"extra_scene_test"`
+	ExtraSceneEnv   string            `json:"extra_scene_env"`
+	ExtraSceneNoHud string            `json:"extra_scene_no_hud_env"`
+	ExtraSceneLog   string            `json:"extra_scene_log_prefix"`
 }
 
 type ExtraPerf struct {
@@ -101,6 +106,7 @@ type MotionSpec struct {
 	DirEnv     string              `json:"dir_env"`
 	Summary    string              `json:"summary"`
 	LinePrefix string              `json:"line_prefix"`
+	NoHudEnv   string              `json:"no_hud_env"`
 }
 
 func (m MotionSpec) groupEnv() string {
@@ -129,6 +135,13 @@ func (m MotionSpec) linePrefix() string {
 		return m.LinePrefix
 	}
 	return "SHADOW group="
+}
+
+func (m MotionSpec) noHudEnv() string {
+	if m.NoHudEnv != "" {
+		return m.NoHudEnv
+	}
+	return "VALLEYHAVEN_ART017_NO_HUD"
 }
 
 type CropSpec struct {
@@ -175,6 +188,21 @@ func loadRecipe(name string) (*Recipe, []byte, error) {
 	}
 	if r.Motion.Frames == 0 {
 		r.Motion.Frames = 37
+	}
+	if r.MetricsLog == "" {
+		r.MetricsLog = "art017-metrics.log"
+	}
+	if r.ExtraSceneTest == "" {
+		r.ExtraSceneTest = "TestArt017Scenes"
+	}
+	if r.ExtraSceneEnv == "" {
+		r.ExtraSceneEnv = "VALLEYHAVEN_ART017"
+	}
+	if r.ExtraSceneNoHud == "" {
+		r.ExtraSceneNoHud = "VALLEYHAVEN_ART017_NO_HUD"
+	}
+	if r.ExtraSceneLog == "" {
+		r.ExtraSceneLog = "art017 shot:"
 	}
 	return &r, patch, nil
 }

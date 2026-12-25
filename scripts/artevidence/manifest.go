@@ -62,9 +62,11 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 	fmt.Fprintf(&b, "- 仓库：`%s`\n", info.RepoPath)
 	fmt.Fprintf(&b, "- 输出目录：`%s`\n", outDir)
 	hasLegacyMotion := false
-	for _, g := range []string{"clear", "orbit", "clock"} {
-		if len(motionFilesFor(r)[g]) > 0 {
-			hasLegacyMotion = true
+	if r.Version == "0.1.5" || r.Version == "0.1.6" {
+		for _, g := range []string{"clear", "orbit", "clock"} {
+			if len(motionFilesFor(r)[g]) > 0 {
+				hasLegacyMotion = true
+			}
 		}
 	}
 	if hasLegacyMotion {
@@ -168,7 +170,25 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 			sheets = append(sheets, "compare/farm-seasons.png", "compare/farm-spring.png")
 		}
 		if ex.Key == "gate-road-first" {
-			sheets = append(sheets, "compare/gate.png", "compare/road-seam.png")
+			sheets = append(sheets, "compare/gate.png")
+			if r.Version == "0.1.7" {
+				sheets = append(sheets, "compare/road-seam.png")
+			}
+		}
+		if ex.Key == "gate-none" && r.Version == "0.1.8" {
+			sheets = append(sheets, "compare/gate-lod.png")
+		}
+		if ex.Key == "yard-narrow" && r.Version == "0.1.8" {
+			sheets = append(sheets, "compare/adjacent.png")
+		}
+		if ex.Key == "winter-early-yard" && r.Version == "0.1.8" {
+			sheets = append(sheets, "compare/snow.png")
+		}
+		if ex.Key == "lod-near-village" && r.Version == "0.1.8" {
+			sheets = append(sheets, "compare/lod.png")
+		}
+		if ex.Key == "backlit-village" && r.Version == "0.1.8" {
+			sheets = append(sheets, "compare/backlit.png")
 		}
 		if ex.Key == "yard-narrow" {
 			sheets = append(sheets, "compare/yard-fallback.png", "compare/tiles.png")
@@ -180,10 +200,18 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 	if r.Version == "0.1.7" {
 		sheets = append(sheets, "compare/yard-proposal.png", "compare/yard-proposal-crops.png")
 	}
+	if r.Version == "0.1.8" {
+		sheets = append(sheets, "compare/facade.png", "compare/facade-crops.png", "compare/roof-fence.png",
+			"compare/lod.png", "compare/gate-lod.png", "compare/snow.png", "compare/adjacent.png", "compare/backlit.png")
+	}
 	fmt.Fprintf(&b, "- 拼图：`compare/` %d 张 PNG；局部 crop：%d 张%s\n", compareN, cropN, presentPaths(outDir, sheets))
 	logNames := []string{"full-tests.log", "checks.log", "determinism-digest.log", "two-pass-align.log", "motion-shadow.log", "pixel-metrics.log", "perf-summary.json", "perf-extra-summary.json", "run-summary.json"}
 	if r.MetricsTest != "" {
-		logNames = append(logNames, "art017-metrics.log")
+		ml := r.MetricsLog
+		if ml == "" {
+			ml = "art017-metrics.log"
+		}
+		logNames = append(logNames, ml)
 	}
 	for _, name := range logNames {
 		state := "存在"
@@ -214,7 +242,7 @@ func writeManifest(r *Recipe, outDir string, info BuildInfo, summary *RunSummary
 	b.WriteString("\n")
 
 	writePerfManifest(&b, outDir)
-	writePerfExtraManifest(&b, outDir)
+	writePerfExtraManifest(&b, outDir, r.Version)
 	writeAlignManifest(&b, outDir)
 	writeDigestManifest(&b, outDir)
 	writeTestsManifest(&b, outDir)
@@ -345,8 +373,8 @@ func writePerfManifest(b *strings.Builder, outDir string) {
 	b.WriteString("\n")
 }
 
-func writePerfExtraManifest(b *strings.Builder, outDir string) {
-	b.WriteString("## 0.1.7 性能（全量生成与落子增量，来自 logs/perf-extra-summary.json）\n\n")
+func writePerfExtraManifest(b *strings.Builder, outDir, version string) {
+	fmt.Fprintf(b, "## %s 性能（全量生成与落子增量，来自 logs/perf-extra-summary.json）\n\n", version)
 	p := pathOut(outDir, "logs", "perf-extra-summary.json")
 	if !exists(p) {
 		b.WriteString("- 未运行/未生成。\n\n")

@@ -24,6 +24,7 @@ type ValidateSpec struct {
 	MotionGroups     map[string]int
 	MotionSummary    string
 	MotionLinePrefix string
+	LogNeedle        string
 }
 
 type Job struct {
@@ -222,18 +223,18 @@ func buildExtraSceneJobs(r *Recipe, candDir, baseDir, outDir string) []Job {
 			}
 			shotRel := filepathJoin(prefix, ex.Name+".png")
 			env := map[string]string{
-				"VALLEYHAVEN_ART017": ex.Key,
-				"VALLEYHAVEN_SHOT":   filepathJoin(outDir, shotRel),
+				r.ExtraSceneEnv:    ex.Key,
+				"VALLEYHAVEN_SHOT": filepathJoin(outDir, shotRel),
 			}
 			if ex.NoHud {
-				env["VALLEYHAVEN_ART017_NO_HUD"] = "1"
+				env[r.ExtraSceneNoHud] = "1"
 			}
 			jobs = append(jobs, Job{
 				ID:          fmt.Sprintf("%s-extra-%s", prefix, ex.Key),
 				Section:     "scenes",
 				Side:        side,
 				Workdir:     wd,
-				TestName:    "TestArt017Scenes",
+				TestName:    r.ExtraSceneTest,
 				Env:         env,
 				Outputs:     []string{shotRel},
 				LogRel:      filepathJoin("logs", prefix+"-"+ex.Name+".log"),
@@ -242,12 +243,13 @@ func buildExtraSceneJobs(r *Recipe, candDir, baseDir, outDir string) []Job {
 				TestTimeout: "10m",
 				Retries:     3,
 				Validate: ValidateSpec{
-					Kind:          "art017",
+					Kind:          "extra_scene",
 					Width:         r.ExpectedWidth,
 					Height:        r.ExpectedHeight,
 					ExpectScene:   ex.Name,
 					ExpectLayers:  "contact,shade,dir",
 					ExpectDegrade: true,
+					LogNeedle:     r.ExtraSceneLog,
 				},
 			})
 		}
@@ -394,8 +396,8 @@ func buildMotionJob(r *Recipe, candDir, outDir string) Job {
 		Workdir:  candDir,
 		TestName: r.Motion.Test,
 		Env: map[string]string{
-			r.Motion.dirEnv():           filepathJoin(outDir, "motion-shadow"),
-			"VALLEYHAVEN_ART017_NO_HUD": "1",
+			r.Motion.dirEnv():   filepathJoin(outDir, "motion-shadow"),
+			r.Motion.noHudEnv(): "1",
 		},
 		Outputs:     outputs,
 		LogRel:      "logs/motion-shadow.log",
@@ -488,18 +490,18 @@ func alignmentJobs(r *Recipe, candDir, tmpOut string) []Job {
 		}
 		shotRel := filepathJoin("pass-b", ex.Name+".png")
 		env := map[string]string{
-			"VALLEYHAVEN_ART017": ex.Key,
-			"VALLEYHAVEN_SHOT":   filepathJoin(tmpOut, shotRel),
+			r.ExtraSceneEnv:    ex.Key,
+			"VALLEYHAVEN_SHOT": filepathJoin(tmpOut, shotRel),
 		}
 		if ex.NoHud {
-			env["VALLEYHAVEN_ART017_NO_HUD"] = "1"
+			env[r.ExtraSceneNoHud] = "1"
 		}
 		jobs = append(jobs, Job{
 			ID:          "align-extra-" + ex.Key,
 			Section:     "align",
 			Side:        "candidate",
 			Workdir:     candDir,
-			TestName:    "TestArt017Scenes",
+			TestName:    r.ExtraSceneTest,
 			Env:         env,
 			Outputs:     []string{shotRel},
 			LogRel:      filepathJoin("logs", fmt.Sprintf("align-extra-%s.log", ex.Key)),
@@ -508,12 +510,13 @@ func alignmentJobs(r *Recipe, candDir, tmpOut string) []Job {
 			TestTimeout: "10m",
 			Retries:     2,
 			Validate: ValidateSpec{
-				Kind:          "art017",
+				Kind:          "extra_scene",
 				Width:         r.ExpectedWidth,
 				Height:        r.ExpectedHeight,
 				ExpectScene:   ex.Name,
 				ExpectLayers:  "contact,shade,dir",
 				ExpectDegrade: true,
+				LogNeedle:     r.ExtraSceneLog,
 			},
 		})
 	}

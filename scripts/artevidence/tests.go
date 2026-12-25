@@ -73,7 +73,11 @@ func runTestsSection(ctx context.Context, repo, outDir string, r *Recipe) error 
 		for k, v := range r.MetricsEnv {
 			env[k] = v
 		}
-		mexit, merr := runSimpleCommand(ctx, repo, pathOut(outDir, "logs", "art017-metrics.log"), false, env, 20*time.Minute, []string{
+		metricsLog := r.MetricsLog
+		if metricsLog == "" {
+			metricsLog = "art017-metrics.log"
+		}
+		mexit, merr := runSimpleCommand(ctx, repo, pathOut(outDir, "logs", metricsLog), false, env, 20*time.Minute, []string{
 			"go", "tool", "nsgo", "test", "-target", "macos", "-v", "-timeout", "10m", "-run", "^" + r.MetricsTest + "$", "./internal/app",
 		})
 		sum.MetricsExit = mexit

@@ -461,7 +461,7 @@ func (r *Renderer) uploadShadeMap(dev *gpu.Device, m *mapgen.Map, res *mapResour
 // never leaves a stale foot behind. Terrain, textures and prop instances are
 // untouched.
 func (r *Renderer) uploadContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
-	cm := buildContactMesh(m, res.buildingLOD)
+	cm := buildContactMeshStyled(m, res.buildingLOD, r.yardStyle.Fence)
 	if len(cm.Indices) == 0 {
 		if res.contactMesh != nil {
 			_ = res.contactMesh.Close()
@@ -509,7 +509,7 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 		for i, p := range st.Poly {
 			poly[i] = [2]float32{p.X, p.Z}
 		}
-		mesh := buildmesh.FenceMesh(poly, m.HeightAt)
+		mesh := buildmesh.FenceMeshStyled(poly, m.HeightAt, false, r.yardStyle.Fence)
 		if len(mesh.Vertices) == 0 || len(mesh.Indices) == 0 {
 			continue
 		}
@@ -595,9 +595,10 @@ const (
 )
 
 // buildBuildingShadowBatch collects cottage roof sweeps plus cottage fence
-// post shadows. near is the current building LOD state: detailed LOD0 yards
-// render posts every ~0.66 m, coarse LOD1 yards every ~1.24 m, so the post
-// shadows must follow the same spacing the fence mesh actually draws.
+// post shadows. near is the current building LOD state: the yard fence style
+// decides LOD0/LOD1 post spacing (0.86/1.56 m for the 0.1.8 light fence,
+// 0.66/1.24 m for the legacy style), so post shadows must follow the same
+// spacing the fence mesh actually draws.
 func buildBuildingShadowBatch(m *mapgen.Map, near []bool) shadowInstanceBatch {
 	var batch shadowInstanceBatch
 	for i := range m.Structures {
@@ -619,6 +620,10 @@ func buildBuildingShadowBatch(m *mapgen.Map, near []bool) shadowInstanceBatch {
 // the building LOD spacing; farm fences are always coarse). They are drawn
 // into the high-resolution post mask so thin shadows stay crisp (r02 R2).
 func buildPostShadowBatch(m *mapgen.Map, near []bool) (shadowInstanceBatch, int) {
+	return buildPostShadowBatchStyled(m, near, buildmesh.DefaultYardStyle().Fence)
+}
+
+func buildPostShadowBatchStyled(m *mapgen.Map, near []bool, fence buildmesh.FenceStyle) (shadowInstanceBatch, int) {
 	var batch shadowInstanceBatch
 	posts := 0
 	for i := range m.Structures {
@@ -635,7 +640,7 @@ func buildPostShadowBatch(m *mapgen.Map, near []bool) (shadowInstanceBatch, int)
 		if b.Kind == build.StructureCottage {
 			gate = build.YardGate(b)
 		}
-		for _, p := range buildmesh.FencePostPositions(poly, m.HeightAt, detail, gate) {
+		for _, p := range buildmesh.FencePostPositionsStyled(poly, m.HeightAt, detail, fence, gate) {
 			batch.addShadow(geom.Vec3{X: p.X, Y: p.Y, Z: p.Z}, 0, fencePostShadowHeight, fencePostShadowRadius, fencePostShadowRadius, fencePostShadowStrength, 1, 0, 0)
 			posts++
 		}
@@ -651,7 +656,7 @@ func (r *Renderer) uploadPostShadows(dev *gpu.Device, m *mapgen.Map, res *mapRes
 		res.postShadows = nil
 	}
 	res.postShadowCount = 0
-	batch, posts := buildPostShadowBatch(m, near)
+	batch, posts := buildPostShadowBatchStyled(m, near, r.yardStyle.Fence)
 	buf, count, err := batch.upload(r.cx, dev, "valley.post_shadows")
 	if err != nil {
 		return 0, err
@@ -726,9 +731,9 @@ func (r *Renderer) uploadBuildingLODBatches(dev *gpu.Device, m *mapgen.Map, res 
 			continue
 		}
 		if i < len(near) && near[i] {
-			buildmesh.AppendYardDetailed(yards, b, m.HeightAt)
+			buildmesh.AppendYardStyled(yards, b, m.HeightAt, true, r.yardStyle)
 		} else {
-			buildmesh.AppendYard(yards, b, m.HeightAt)
+			buildmesh.AppendYardStyled(yards, b, m.HeightAt, false, r.yardStyle)
 		}
 	}
 	if len(yards.Indices) == 0 {

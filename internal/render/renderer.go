@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 	"valleyhaven/internal/assets"
+	"valleyhaven/internal/buildmesh"
 	"valleyhaven/internal/mesh"
 )
 
@@ -138,6 +139,10 @@ type Renderer struct {
 
 	propMeshes []uploadedPropMesh
 	layouts    propLayouts
+
+	// 0.1.8 review style; the zero value is the production presentation
+	// (plaster facade, reduced layered thatch, light fence, extra props).
+	yardStyle buildmesh.YardStyle
 
 	// Map-dependent resources. previous is populated when a season switch
 	// starts and held until the crossfade finishes.

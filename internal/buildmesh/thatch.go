@@ -47,6 +47,12 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 	if b.detail {
 		count = 352
 	}
+	if b.style.Roof == RoofLayered {
+		count = 56
+		if b.detail {
+			count = 168
+		}
+	}
 	const span = float32(1.655)
 	type strand [6]math3d.Vec3
 	var prev strand
@@ -137,6 +143,9 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 				wisps := 2
 				if b.detail {
 					wisps = 4
+					if b.style.Roof == RoofLayered {
+						wisps = 3
+					}
 				}
 				for k := 0; k < wisps; k++ {
 					hv := hash(uint64(27 + j + k*100))
@@ -183,6 +192,12 @@ func (b *structureBuilder) roofTufts(seed uint64, side, span float32, straw math
 	tufts := 48
 	if b.detail {
 		tufts = 288
+	}
+	if b.style.Roof == RoofLayered {
+		tufts = 24
+		if b.detail {
+			tufts = 96
+		}
 	}
 	for k := 0; k < tufts; k++ {
 		ha := mesh.Hash(seed + uint64(k)*317 + 11)
@@ -232,9 +247,15 @@ func (b *structureBuilder) ridge(seed uint64) {
 	if b.detail {
 		segs = 28
 	}
+	if b.style.Roof == RoofLayered && b.detail {
+		segs = 16
+	}
 	ropeSides := 6
 	if b.detail {
 		ropeSides = 10
+		if b.style.Roof == RoofLayered {
+			ropeSides = 8
+		}
 	}
 	for i, n := range ring {
 		m := ring[(i+1)%len(ring)]
@@ -271,6 +292,9 @@ func (b *structureBuilder) ridge(seed uint64) {
 	anchors := []float32{-1.58, -0.55, 0.54, 1.57}
 	if b.detail {
 		anchors = []float32{-1.63, -1.22, -0.82, -0.42, -0.02, 0.38, 0.80, 1.22, 1.62}
+		if b.style.Roof == RoofLayered {
+			anchors = []float32{-1.58, -0.56, 0.55, 1.58}
+		}
 	}
 	for _, anchor := range anchors {
 		for _, tilt := range []float32{-0.048, 0.048} {
@@ -299,6 +323,12 @@ func (b *structureBuilder) ridge(seed uint64) {
 		sodSteps := 116
 		if b.detail {
 			sodSteps = 464
+		}
+		if b.style.Roof == RoofLayered {
+			sodSteps = 72
+			if b.detail {
+				sodSteps = 216
+			}
 		}
 		for i := 0; i <= sodSteps; i++ {
 			x := -1.65 + 3.30*float32(i)/float32(sodSteps)
