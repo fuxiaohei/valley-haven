@@ -34,6 +34,7 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 		OnPinch:     a.onPinch,
 		Children: []core.Node{
 			a.gpuNode(cx),
+			a.backdropVeil(),
 			a.placementOverlay(),
 			a.titleBar(),
 			core.Show{When: func() bool { return !a.titleOpen.Get() && !a.firstLaunchOpen.Get() && a.hudVisible.Get() }, Then: a.hudView},
@@ -61,13 +62,16 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 		OnReady: func(dev *gpu.Device) {
 			w, h := dev.SurfaceSize()
 			start := time.Now()
+			a.gpuSetupReady.Store(false)
 			if err := a.render.Setup(cx, dev, w, h); err != nil {
 				log.Printf("gpu setup failed: %v", err)
 				a.gpuStatus.Set(fmt.Sprintf("GPU setup: %v", err))
+				a.backdropReady.Store(true)
 				return
 			}
 			log.Printf("gpu ready: surface=%dx%d setup=%s", w, h, time.Since(start).Round(time.Millisecond))
 			a.gpuStatus.Set("")
+			a.gpuSetupReady.Store(true)
 		},
 		OnFrame: func(frame *gpu.Frame) {
 			noteFrame()
@@ -78,10 +82,16 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 			cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
 			if err := a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.seasonFade(), a.timeOfDay); err != nil {
 				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))
+				a.backdropReady.Store(true)
+				return
+			}
+			if a.gpuSetupReady.Load() {
+				a.backdropReady.Store(true)
 			}
 		},
 		OnError: func(err gpu.Error) {
 			log.Printf("gpu error: code=%v %v", err.Code, err)
+			a.backdropReady.Store(true)
 			if err.Code == gpu.ErrUnsupported {
 				a.gpuStatus.Set(a.t("gpu.unsupported"))
 				return

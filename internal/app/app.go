@@ -134,7 +134,11 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.timeTick = core.NewSignal(cx, uint64(0))
 	a.fpsTick = core.NewSignal(cx, uint64(0))
 	a.placeTick = core.NewSignal(cx, uint64(0))
+	a.backdropTick = core.NewSignal(cx, uint64(0))
 	a.bootstrapLaunch(cx)
+	// The startup veil only covers the title launch, where the title UI mounts
+	// before the GPU view has submitted its first frame.
+	a.startupVeil = a.onTitleScreen()
 	a.startGenerationWorker()
 	cx.Cleanup(a.stopGenerationWorker)
 
@@ -341,6 +345,17 @@ type valleyApp struct {
 	loadingEvents         chan loadingEvent
 	loadingDone           chan loadingResult
 	loadingTick           *core.Signal[uint64]
+
+	// Startup backdrop veil: the title UI mounts before the GPU view has
+	// drawn its first frame. A static gradient covers that gap and fades out
+	// once the first frame has been submitted (only on a title launch).
+	startupVeil       bool
+	gpuSetupReady     atomic.Bool
+	backdropReady     atomic.Bool
+	backdropRevealAt  time.Duration
+	backdropRevealing bool
+	backdropRevealed  bool
+	backdropTick      *core.Signal[uint64]
 
 	// Settings / accessibility plumbing kept from the NSGo template.
 	actions             *input.Actions

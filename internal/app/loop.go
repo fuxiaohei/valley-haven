@@ -10,6 +10,7 @@ import (
 
 func (a *valleyApp) stepLoop(dt time.Duration) {
 	a.elapsed += dt
+	a.pumpBackdrop(dt)
 	a.advanceSeasonTransition()
 	a.advanceTime(dt)
 	a.pumpGeneration()
