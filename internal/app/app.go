@@ -451,6 +451,9 @@ func newValleyApp(cfg Config) *valleyApp {
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
 	a.mapRev = 1
+	if a.mode == modeGame {
+		a.cam.ResetGame(a.mapData)
+	}
 	a.logMap("map generated", "initial")
 	return a
 }

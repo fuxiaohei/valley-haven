@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
@@ -123,6 +124,9 @@ type Renderer struct {
 	compositeLB     *gpu.BindGroupLayout
 	compositeVB     *gpu.Buffer
 	postPipe        *gpu.Pipeline
+	// Test/art-fixture switch only. Zero value keeps the single production
+	// grade enabled; production code never turns it off or exposes an option.
+	postGradeDisabled bool
 	// 0.1.6 r02 directional shadow receiver: caster silhouettes rasterise into
 	// a view-fitted world-space orthographic coverage texture, sampled by a
 	// second terrain-mesh pass that writes the scene alpha mask.
@@ -162,10 +166,11 @@ type Renderer struct {
 	transBG  *gpu.BindGroup
 
 	// Offscreen scene target used for the fullscreen color-grade pass.
-	postRT *gpu.RenderTarget
-	postBG *gpu.BindGroup
-	postW  int
-	postH  int
+	postRT        *gpu.RenderTarget
+	postBG        *gpu.BindGroup
+	postW         int
+	postH         int
+	resourceStats renderResourceCounters
 
 	// Streaming albedo texture accumulated from background generator tiles.
 	stream            *albedoStream
@@ -179,21 +184,30 @@ type Renderer struct {
 
 func (r *Renderer) closePostTarget() {
 	if r.postRT != nil {
+		log.Printf("renderer: closing post target %dx%d", r.postW, r.postH)
 		_ = r.postRT.Close()
 		r.postRT = nil
+		r.resourceStats.postClosed.Add(1)
 	}
 	r.postBG = nil
 	r.postW, r.postH = 0, 0
 }
 
 func (r *Renderer) closeTransitionTargets() {
+	closed := false
 	if r.transOld != nil {
+		log.Printf("renderer: closing transition target %dx%d", r.transW, r.transH)
 		_ = r.transOld.Close()
 		r.transOld = nil
+		closed = true
 	}
 	if r.transNew != nil {
 		_ = r.transNew.Close()
 		r.transNew = nil
+		closed = true
+	}
+	if closed {
+		r.resourceStats.transitionClosed.Add(1)
 	}
 	r.transBG = nil
 	r.transW, r.transH = 0, 0

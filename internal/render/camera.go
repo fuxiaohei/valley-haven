@@ -20,9 +20,12 @@ const (
 	// woods, meadow and the stream in the opening view.
 	camDefaultTargetX = float32(-0.25) * float32(mapgen.WorldHalf)
 	camDefaultTargetZ = float32(0.20) * float32(mapgen.WorldHalf)
-	camFOV            = float32(0.56) // ~32 degrees
-	camNear           = float32(0.5)
-	camFar            = float32(900)
+	// GameCameraDistance is the closer operating distance used by regular
+	// games (plan 0.1.9). Sandbox, title and old saves keep the 84m default.
+	GameCameraDistance = float32(60)
+	camFOV             = float32(0.56) // ~32 degrees
+	camNear            = float32(0.5)
+	camFar             = float32(900)
 
 	// camZoomWheelRate keeps a 40-point wheel notch near a 10% distance step.
 	camZoomWheelRate = float32(0.0025)
@@ -65,6 +68,156 @@ func (c *Camera) Reset() {
 	c.Dist = camDefaultDist
 	c.TargetX = camDefaultTargetX
 	c.TargetZ = camDefaultTargetZ
+}
+
+// visibleWaterFraction projects a coarse ground grid around a candidate
+// operating-camera target and returns the fraction of in-frame ground samples
+// that are water. It uses only natural terrain/water grids and the fixed
+// operating-camera lens (dist 60, yaw -0.62, pitch 0.92, 16:9 review aspect).
+func visibleWaterFraction(m *mapgen.Map, tx, tz float32) float32 {
+	if m == nil {
+		return 0
+	}
+	c := &Camera{Dist: GameCameraDistance, Yaw: camDefaultYaw, Pitch: camDefaultPitch, TargetX: tx, TargetZ: tz}
+	cam := c.Frame(16.0/9.0, 1440, 900)
+	const marginX, marginY = float32(60), float32(80)
+	const bottomY = float32(830)
+	var total, water int
+	for dz := float32(-44); dz <= 44; dz += 4 {
+		for dx := float32(-56); dx <= 56; dx += 4 {
+			x, z := tx+dx, tz+dz
+			if x < -mapgen.WorldHalf || x > mapgen.WorldHalf || z < -mapgen.WorldHalf || z > mapgen.WorldHalf {
+				continue
+			}
+			h, w := m.HeightAt(x, z), m.WaterAt(x, z)
+			y := h
+			if w > y {
+				y = w
+			}
+			p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, 1440, 900)
+			if !vis || p.X < marginX || p.X > 1440-marginX || p.Y < marginY || p.Y > bottomY {
+				continue
+			}
+			total++
+			if w > h+0.05 {
+				water++
+			}
+		}
+	}
+	if total == 0 {
+		return 0
+	}
+	return float32(water) / float32(total)
+}
+
+// VisibleWaterFraction reports the projected water fraction for the fixed
+// 60m operating-camera lens at a target. It is read-only and used by review
+// metrics/tests to quantify lake visibility.
+func VisibleWaterFraction(m *mapgen.Map, tx, tz float32) float32 {
+	return visibleWaterFraction(m, tx, tz)
+}
+
+// GameCameraTarget chooses the operating-camera target from natural terrain
+// only (never from player structures or cleared yard props). It scans a fixed
+// central grid for a low-slope, dry, open valley-floor spot with few natural
+// trees, then rewards candidates whose 60m operating frame actually contains
+// water and shoreline (without letting water fill the frame). A two-pass
+// threshold keeps the visibility projection cost to a handful of finalists.
+// The rule is deterministic and works for every seed/preset; NaturalTrees
+// keeps the natural tree snapshot so building/clearing sites cannot move it.
+func GameCameraTarget(m *mapgen.Map) (x, z float32) {
+	if m == nil || len(m.Heights) == 0 {
+		return 0, 0
+	}
+	trees := m.NaturalTrees
+	if len(trees) == 0 {
+		trees = m.Trees
+	}
+	type candidate struct {
+		x, z, base float32
+	}
+	var cands []candidate
+	lim := float32(mapgen.WorldHalf * 0.42)
+	const step = float32(5)
+	bestBase := float32(math.MaxFloat32)
+	for gz := -lim; gz <= lim+0.01; gz += step {
+		for gx := -lim; gx <= lim+0.01; gx += step {
+			h := m.HeightAt(gx, gz)
+			w := m.WaterAt(gx, gz)
+			if h <= w+1.1 {
+				continue
+			}
+			slope := m.SampleGrid(m.Slope, gx, gz)
+			if slope > 0.58 {
+				continue
+			}
+			forest := m.SampleGrid(m.Forest, gx, gz)
+			trees12, near22 := 0, 0
+			for i := range trees {
+				dx := trees[i].Pos.X - gx
+				dz := trees[i].Pos.Z - gz
+				d2 := dx*dx + dz*dz
+				if d2 < 22*22 {
+					near22++
+					if d2 < 12*12 {
+						trees12++
+					}
+				}
+			}
+			ringSlope, ringForest := float32(0), float32(0)
+			wet := 0
+			for _, off := range [][2]float32{{12, 0}, {-12, 0}, {0, 12}, {0, -12}} {
+				rx, rz := gx+off[0], gz+off[1]
+				ringSlope += m.SampleGrid(m.Slope, rx, rz)
+				ringForest += m.SampleGrid(m.Forest, rx, rz)
+				if m.HeightAt(rx, rz) <= m.WaterAt(rx, rz)+0.45 {
+					wet++
+				}
+			}
+			ringSlope *= 0.25
+			ringForest *= 0.25
+			centre := float32(math.Hypot(float64(gx), float64(gz)))
+			base := centre*0.06 + slope*2.5 + forest*2.0 + ringSlope*0.35 + ringForest*0.6 +
+				float32(trees12)*0.22 + float32(near22)*0.035 + float32(wet)*0.35
+			cands = append(cands, candidate{gx, gz, base})
+			if base < bestBase {
+				bestBase = base
+			}
+		}
+	}
+	if len(cands) == 0 {
+		return 0, 0
+	}
+	// Max water bonus is 1.0 (visible fraction capped at 0.12); only
+	// candidates within 1.0 of the best base score can win.
+	best := float32(math.MaxFloat32)
+	bestX, bestZ := cands[0].x, cands[0].z
+	for _, c := range cands {
+		if c.base > bestBase+1.0 {
+			continue
+		}
+		wf := visibleWaterFraction(m, c.x, c.z)
+		bonus := -min(wf/0.12, float32(1.0)) // reward seeing water/shore, capped
+		if wf > 0.55 {
+			bonus += (wf - 0.55) * 8 // reject frames dominated by water
+		}
+		score := c.base + bonus
+		if score < best {
+			best = score
+			bestX, bestZ = c.x, c.z
+		}
+	}
+	return bestX, bestZ
+}
+
+// ResetGame restores the selected operating camera for a regular game. The
+// target follows natural terrain via GameCameraTarget; sandbox and title keep
+// Reset/NewCamera's legacy framing.
+func (c *Camera) ResetGame(m *mapgen.Map) {
+	c.Yaw = camDefaultYaw
+	c.Pitch = camDefaultPitch
+	c.Dist = GameCameraDistance
+	c.TargetX, c.TargetZ = GameCameraTarget(m)
 }
 
 // SetViewSize records the logical view size in points for pan scaling.

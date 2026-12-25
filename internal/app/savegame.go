@@ -300,7 +300,11 @@ func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time
 	if a.hudVisible != nil {
 		a.hudVisible.Set(true)
 	}
-	a.cam.Reset()
+	if mode == modeGame {
+		a.cam.ResetGame(m)
+	} else {
+		a.cam.Reset()
+	}
 	a.saveDirty = false
 	a.logMap("map generated", "new-"+mode.String())
 	a.logSession("session started")
@@ -419,6 +423,7 @@ func (a *valleyApp) returnToTitle() {
 	if a.seedFocused != nil {
 		a.seedFocused.Set(false)
 	}
+	a.cam.Reset()
 	a.setTitle(true, "")
 }
 

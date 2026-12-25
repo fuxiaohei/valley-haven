@@ -115,11 +115,15 @@ type Map struct {
 	// properties alone (forest-density changes) starts from this snapshot.
 	propRNG rng
 
-	Trees      []Tree
-	Rocks      []Rock
-	Bushes     []Bush
-	Tufts      []Tuft
-	Structures []build.Structure
+	Trees []Tree
+	// NaturalTrees preserves the generated natural tree placement before
+	// structure-related clearing. Read-only framing helpers (operating camera
+	// target) use it so player yards/farms cannot move the target.
+	NaturalTrees []Tree
+	Rocks        []Rock
+	Bushes       []Bush
+	Tufts        []Tuft
+	Structures   []build.Structure
 
 	Stats Stats
 }
@@ -363,6 +367,7 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		m.Stats = Stats{}
 		m.applyStructureSites(p.Sites)
 		m.placeProps(p, base.propRNG)
+		m.NaturalTrees = append(m.NaturalTrees[:0], m.Trees...)
 		m.clearYardPropsAll()
 		m.clearFarmPropsAll()
 		m.clearRoadPropsAll()
@@ -432,6 +437,7 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 	reportProgress(ProgressVegetation, 0.31)
 	m.propRNG = structRNG
 	m.placeProps(p, structRNG)
+	m.NaturalTrees = append(m.NaturalTrees[:0], m.Trees...)
 	m.clearYardPropsAll()
 	m.clearFarmPropsAll()
 	m.clearRoadPropsAll()

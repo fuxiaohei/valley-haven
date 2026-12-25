@@ -8,6 +8,10 @@ import (
 
 func (a *valleyApp) resetCamera() {
 	a.closeBuildMenu()
+	if a.mode == modeGame && a.mapData != nil {
+		a.cam.ResetGame(a.mapData)
+		return
+	}
 	a.cam.Reset()
 }
 

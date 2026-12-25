@@ -70,7 +70,50 @@ func lightingBase(season int) seasonLighting {
 			moonIntensity:    0.20,
 			nightIntensity:   0.23,
 		}
-	default:
+	case mapgen.SeasonSummer:
+		// Deeper, richer summer light: a slightly stronger warm-day sun and a
+		// cleaner blue-green ambient keep the meadow saturated without going
+		// dark or neon.
+		return seasonLighting{
+			sunColor:         [3]float32{1.0, 0.95, 0.80},
+			sunIntensity:     0.78,
+			ambient:          [3]float32{0.94, 0.98, 0.93},
+			ambientIntensity: 0.49,
+			sky:              [3]float32{0.74, 0.86, 0.90},
+			fogRate:          0.00078,
+			shadowTint:       [3]float32{0.180, 0.292, 0.196},
+			moonIntensity:    0.18,
+			nightIntensity:   0.20,
+		}
+	case mapgen.SeasonEarly:
+		// Golden harvest light: warm sun, pale cream ambient and a mild warm
+		// shadow tint separate the wheat fields from the darker woodland.
+		return seasonLighting{
+			sunColor:         [3]float32{1.0, 0.91, 0.75},
+			sunIntensity:     0.76,
+			ambient:          [3]float32{1.0, 0.95, 0.88},
+			ambientIntensity: 0.48,
+			sky:              [3]float32{0.82, 0.86, 0.86},
+			fogRate:          0.00084,
+			shadowTint:       [3]float32{0.214, 0.284, 0.196},
+			moonIntensity:    0.17,
+			nightIntensity:   0.20,
+		}
+	case mapgen.SeasonLate:
+		// Cooler late-autumn light with a low peach sun and blue-grey shadows;
+		// copper foliage should not overpower wooden roofs or the lane.
+		return seasonLighting{
+			sunColor:         [3]float32{0.98, 0.86, 0.72},
+			sunIntensity:     0.68,
+			ambient:          [3]float32{0.92, 0.94, 1.0},
+			ambientIntensity: 0.45,
+			sky:              [3]float32{0.76, 0.82, 0.88},
+			fogRate:          0.00092,
+			shadowTint:       [3]float32{0.212, 0.278, 0.306},
+			moonIntensity:    0.17,
+			nightIntensity:   0.21,
+		}
+	default: // SeasonSpring and unknown/legacy seasons keep the 0.1.4 base.
 		return seasonLighting{
 			sunColor:         [3]float32{1.0, 0.94, 0.82},
 			sunIntensity:     0.74,

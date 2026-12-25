@@ -241,7 +241,18 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 }
 
 func (r *Renderer) postAvailable() bool {
-	return r.postPipe != nil && r.postPipe.Valid() && r.compositeVB != nil && r.compositeVB.Valid()
+	return !r.postGradeDisabled && r.postPipe != nil && r.postPipe.Valid() && r.compositeVB != nil && r.compositeVB.Valid()
+}
+
+// SetPostGradeEnabled is a test/art-fixture switch for the 0.1.9 same-frame
+// grade comparison. Production code never calls it; the zero value is enabled.
+func (r *Renderer) SetPostGradeEnabled(enabled bool) {
+	r.postGradeDisabled = !enabled
+}
+
+// PostGradeEnabled reports whether the single fullscreen grade is active.
+func (r *Renderer) PostGradeEnabled() bool {
+	return !r.postGradeDisabled && r.postPipe != nil && r.postPipe.Valid()
 }
 
 func (r *Renderer) ensurePostTarget(w, h int) error {
@@ -280,6 +291,8 @@ func (r *Renderer) ensurePostTarget(w, h int) error {
 	r.postRT = rt
 	r.postBG = bg
 	r.postW, r.postH = w, h
+	r.resourceStats.postCreated.Add(1)
+	log.Printf("renderer: created post target %dx%d", w, h)
 	return nil
 }
 
@@ -355,6 +368,8 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	r.transNew = newRT
 	r.transBG = bg
 	r.transW, r.transH = w, h
+	r.resourceStats.transitionCreated.Add(1)
+	log.Printf("renderer: created transition targets %dx%d", w, h)
 	return nil
 }
 
@@ -478,6 +493,12 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		return nil
 	}
 	r.width, r.height = w, h
+	// Offscreen transition targets are size-specific; release stale ones as
+	// soon as the surface size changes instead of waiting for the next season
+	// crossfade. The next transition recreates them at the new size.
+	if r.transW != 0 && (r.transW != w || r.transH != h) {
+		r.closeTransitionTargets()
+	}
 	if r.uploadedRev != rev {
 		fast := false
 		if !r.keepPreviousOnUpload && !r.hasPrevious {
@@ -485,11 +506,15 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		}
 		if !fast {
 			if r.keepPreviousOnUpload && r.uploadedRev != 0 {
+				r.resourceStats.previousClosed.Add(1)
 				r.previous.close()
 				r.previous = r.current
 				r.current = mapResources{}
 				r.hasPrevious = true
 			} else {
+				if r.hasPrevious {
+					r.resourceStats.previousClosed.Add(1)
+				}
 				r.previous.close()
 				r.previous = mapResources{}
 				r.hasPrevious = false
@@ -501,6 +526,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		}
 	}
 	if fade >= 1 && r.hasPrevious {
+		r.resourceStats.previousClosed.Add(1)
 		r.previous.close()
 		r.hasPrevious = false
 	}

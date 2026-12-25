@@ -92,3 +92,52 @@ func TestLightingSeasonAndClockHelpers(t *testing.T) {
 		t.Fatalf("deep winter shadow should stay blue-tinted: %v", winter.ShadowTint)
 	}
 }
+
+func TestLightingSeasonsAreDistinct(t *testing.T) {
+	seasons := []int{
+		mapgen.SeasonSpring, mapgen.SeasonSummer, mapgen.SeasonEarly,
+		mapgen.SeasonLate, mapgen.SeasonEarlyWinter, mapgen.SeasonDeepWinter,
+	}
+	seenSun := map[[3]float32]int{}
+	seenSky := map[uint32]int{}
+	for _, season := range seasons {
+		noon := LightingAt(0.5, season)
+		seenSun[noon.SunColor]++
+		seenSky[noon.ClearColor]++
+		if effectiveLight(noon) < 0.55 {
+			t.Fatalf("season %d noon too dark: %.3f", season, effectiveLight(noon))
+		}
+		morning := LightingAt(0.32, season)
+		evening := LightingAt(0.74, season)
+		night := LightingAt(0.0, season)
+		if !(effectiveLight(morning) > effectiveLight(night)*1.5 && effectiveLight(evening) > effectiveLight(night)*1.5) {
+			t.Fatalf("season %d morning/evening/night not separated: %.3f %.3f %.3f", season,
+				effectiveLight(morning), effectiveLight(evening), effectiveLight(night))
+		}
+		if lightLuminance(night.Sky) >= lightLuminance(noon.Sky)*0.5 {
+			t.Fatalf("season %d night sky too bright: %v vs %v", season, night.Sky, noon.Sky)
+		}
+		if evening.SunColor[0] <= evening.SunColor[2]+0.15 {
+			t.Fatalf("season %d evening sun should stay warm: %v", season, evening.SunColor)
+		}
+	}
+	if len(seenSun) != len(seasons) {
+		t.Fatalf("season noon sun colours are not distinct: %d unique for %d seasons", len(seenSun), len(seasons))
+	}
+	if len(seenSky) != len(seasons) {
+		t.Fatalf("season noon skies are not distinct: %d unique for %d seasons", len(seenSky), len(seasons))
+	}
+	summer := LightingAt(0.5, mapgen.SeasonSummer)
+	spring := LightingAt(0.5, mapgen.SeasonSpring)
+	if lightLuminance(summer.Ambient) <= lightLuminance(spring.Ambient)*0.85 {
+		t.Fatalf("summer ambient should stay rich, not dark: summer=%v spring=%v", summer.Ambient, spring.Ambient)
+	}
+	autumn := LightingAt(0.5, mapgen.SeasonEarly)
+	if autumn.SunColor[0]-autumn.SunColor[2] <= spring.SunColor[0]-spring.SunColor[2] {
+		t.Fatalf("early autumn sun should read warmer than spring: autumn=%v spring=%v", autumn.SunColor, spring.SunColor)
+	}
+	lateAutumn := LightingAt(0.5, mapgen.SeasonLate)
+	if lightLuminance(lateAutumn.SunColor)*lateAutumn.SunIntensity >= lightLuminance(spring.SunColor)*spring.SunIntensity {
+		t.Fatalf("late autumn direct light should be softer than spring: late=%v spring=%v", lateAutumn, spring)
+	}
+}
