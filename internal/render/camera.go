@@ -13,7 +13,7 @@ import (
 // radians.
 const (
 	camDefaultYaw   = float32(-0.62)
-	camDefaultPitch = float32(0.92)
+	camDefaultPitch = float32(0.80)
 	camDefaultDist  = float32(84)
 	// Default framing looks toward the forested side of the valley rather than
 	// dead centre (which tends to be open meadow and lake), showing a mix of
@@ -84,7 +84,7 @@ func (c *Camera) Reset() {
 // visibleWaterFraction projects a coarse ground grid around a candidate
 // operating-camera target and returns the fraction of in-frame ground samples
 // that are water. It uses only natural terrain/water grids and the fixed
-// operating-camera lens (dist 60, yaw -0.62, pitch 0.92, 16:9 review aspect).
+// operating-camera lens (dist 60, yaw -0.62, pitch 0.80, 16:9 review aspect).
 func visibleWaterFraction(m *mapgen.Map, tx, tz float32) float32 {
 	if m == nil {
 		return 0

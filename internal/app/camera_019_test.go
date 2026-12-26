@@ -28,8 +28,8 @@ func art019AssertLegacyCam(t *testing.T, a *valleyApp, why string) {
 func art019AssertGameCam(t *testing.T, a *valleyApp, why string) {
 	t.Helper()
 	tx, tz := render.GameCameraTarget(a.mapData)
-	if a.cam.TargetX != tx || a.cam.TargetZ != tz || a.cam.Dist != render.GameCameraDistance || a.cam.Yaw != -0.62 || a.cam.Pitch != 0.92 {
-		t.Fatalf("%s camera = %v, want operating target=(%.2f,%.2f) dist=%.0f yaw=-0.62 pitch=0.92",
+	if a.cam.TargetX != tx || a.cam.TargetZ != tz || a.cam.Dist != render.GameCameraDistance || a.cam.Yaw != -0.62 || a.cam.Pitch != 0.80 {
+		t.Fatalf("%s camera = %v, want operating target=(%.2f,%.2f) dist=%.0f yaw=-0.62 pitch=0.80",
 			why, art019CamState(a), tx, tz, render.GameCameraDistance)
 	}
 }

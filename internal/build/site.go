@@ -189,7 +189,7 @@ func NormalizeCells(cells []GridCell) []GridCell {
 // NewStructureSite normalizes a painted cell set for kind and derives its
 // deterministic seed. Connectivity/bounds are checked when placing.
 func NewStructureSite(kind StructureKind, cells []GridCell) (StructureSite, bool) {
-	return NewStructureSiteWithBoundary(kind, cells, kind.DefaultBoundary())
+	return NewStructureSiteWithBoundary(kind, cells, kind.BrushBoundary(cells))
 }
 
 // NewStructureSiteWithBoundary creates a site with explicit boundary options
@@ -236,4 +236,15 @@ func CellsConnected(cells []GridCell) bool {
 		}
 	}
 	return len(visited) == len(set)
+}
+
+// BrushBoundary keeps small cottage plots close to their grid rim so
+// a 4.2 m roof has clearance on a 4.5 m plot.
+func (k StructureKind) BrushBoundary(cells []GridCell) BoundaryOptions {
+	opts := k.DefaultBoundary()
+	if k == StructureCottage && len(NormalizeCells(cells)) <= 16 {
+		opts.Organic = false
+		opts.CornerCuts = 1
+	}
+	return opts
 }

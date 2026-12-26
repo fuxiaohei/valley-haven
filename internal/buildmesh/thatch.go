@@ -36,6 +36,9 @@ func (b *structureBuilder) thatch(seed uint64) {
 		coord := max(-1.9, min(1.9, v.Pos.X))
 		v.Color.W = 0.75 + 0.05*coord
 	}
+	if b.style.Roof == RoofLayered {
+		b.roundCorners(first, 1.69, 1.15, .39)
+	}
 	b.ridge(seed)
 }
 

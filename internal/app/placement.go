@@ -106,7 +106,7 @@ func (a *valleyApp) updatePlaceHover(pos core.Point) {
 	}
 	a.hoverCellActive, a.hoverCell = true, c
 	cells := build.StampCells(a.placeKind, c)
-	a.brushPoly = build.StructurePolygonForCells(cells, a.placeKind.DefaultBoundary())
+	a.brushPoly = build.StructurePolygonForCells(cells, a.placeKind.BrushBoundary(cells))
 	a.hoverCellBlocked = false
 	for _, v := range cells {
 		if a.cellBlocked(v) {
@@ -162,7 +162,8 @@ func (a *valleyApp) paintToCell(cell build.GridCell) {
 			a.paintBlocked[c] = true
 		}
 	}
-	a.paintPoly = build.StructurePolygonForCells(slices.Collect(maps.Keys(a.paintCells)), a.placeKind.DefaultBoundary())
+	cells := slices.Collect(maps.Keys(a.paintCells))
+	a.paintPoly = build.StructurePolygonForCells(cells, a.placeKind.BrushBoundary(cells))
 	a.bumpPlace()
 }
 

@@ -189,3 +189,33 @@ func TestDetailedYardAndFenceVariants(t *testing.T) {
 		t.Fatal("detailed yard mesh is not deterministic")
 	}
 }
+
+func TestHallEntrancesAcrossLODs(t *testing.T) {
+	h := build.Cottage{Seed: 1, Width: build.CottageWidth, Depth: build.CottageWidth * .59, Right: geom.Vec2{X: 1}}
+	for _, detail := range []bool{false, true} {
+		var m mesh.PropMesh
+		AppendYardStyled(&m, &build.Structure{Huts: []build.Cottage{h}}, nil, detail, DefaultYardStyle())
+		var steps, doors [2]bool
+		for _, v := range m.Vertices {
+			if mesh.Abs32(v.Pos.X) > h.Width/2 || mesh.Abs32(v.Pos.Z) > h.Depth/2 {
+				t.Fatal("hall exceeds footprint")
+			}
+			x := v.Pos.X*4/h.Width - frameOffset
+			z := v.Pos.Z * 2.36 / h.Depth
+			for i, c := range []float32{-.73, .73} {
+				if mesh.Abs32(x-c) > .38 {
+					continue
+				}
+				if z > 1.10 && v.Pos.Y < .15 {
+					steps[i] = true
+				}
+				if v.Color.W == matPane && mesh.Abs32(z-.609) < .001 {
+					doors[i] = true
+				}
+			}
+		}
+		if !steps[0] || !steps[1] || !doors[0] || !doors[1] {
+			t.Fatalf("detail=%v steps=%v doors=%v", detail, steps, doors)
+		}
+	}
+}

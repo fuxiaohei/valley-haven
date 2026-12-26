@@ -57,11 +57,12 @@ func newYardHutGeom(h build.Cottage) yardHutGeom {
 	// Matches the cottage mesh's frame offset and wall half extents.
 	wallCX := float32(-0.12) * scale
 	wallHX := float32(1.35) * scale
-	wallHZ := float32(0.80) * scale
+	wallHZ := float32(0.80) * h.Depth / 2.36
+	doorX := wallCX - h.DoorSpread()*scale
 	wise := Vec2{X: h.Right.X, Z: h.Right.Z}
 	doorFace := Vec2{
-		X: h.Pos.X + wise.X*wallCX + front.X*wallHZ,
-		Z: h.Pos.Z + wise.Z*wallCX + front.Z*wallHZ,
+		X: h.Pos.X + wise.X*doorX + front.X*wallHZ,
+		Z: h.Pos.Z + wise.Z*doorX + front.Z*wallHZ,
 	}
 	return yardHutGeom{
 		h: h, scale: scale, front: front, wallCX: wallCX,
@@ -433,7 +434,7 @@ func paintYardTile(albedo []byte, size int, m *Map, fields []yardField, px0, py0
 						}
 					}
 					lx, lz := hg.local(x, z)
-					dx := lx - hg.wallCX
+					dx := abs32(lx-hg.wallCX) - hg.h.DoorSpread()*hg.scale
 					dz := lz - (hg.wallHZ + 0.42)
 					dn := float32(math.Hypot(float64(dx/(0.62+0.10*nMid)), float64(dz/0.62)))
 					trample := 1 - smoothstep(0.55, 1.12+0.10*nFine, dn)

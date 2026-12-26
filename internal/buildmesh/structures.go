@@ -54,8 +54,13 @@ func appendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32,
 	}
 	for _, h := range st.Huts {
 		start := len(mesh.Vertices)
-		b.cottage(h.Seed)
+		b.cottage(h.Seed, h.DoorSpread(), h.Seed%3 == 2)
 		scale := h.Width / 4
+		depth := h.Depth / 2.36
+		if depth <= 0 {
+			depth = scale
+		}
+		height := min(scale, depth)
 		rotate := func(p math3d.Vec3) math3d.Vec3 {
 			return math3d.Vec3{X: p.X*h.Right.X - p.Z*h.Right.Z, Y: p.Y, Z: p.X*h.Right.Z + p.Z*h.Right.X}
 		}
@@ -63,7 +68,11 @@ func appendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32,
 		for j := start; j < len(mesh.Vertices); j++ {
 			v := &mesh.Vertices[j]
 			v.Pos.X += frameOffset
-			v.Pos = pos.Add(rotate(v.Pos).Scale(scale))
+			v.Pos.X *= scale
+			v.Pos.Y *= height
+			v.Pos.Z *= depth
+			v.Pos = pos.Add(rotate(v.Pos))
+			v.Normal = math3d.Vec3{X: v.Normal.X / scale, Y: v.Normal.Y / height, Z: v.Normal.Z / depth}.Norm()
 			v.Normal = rotate(v.Normal)
 			if v.Color.W == matDefault {
 				v.Color.W = matWood
@@ -72,7 +81,7 @@ func appendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32,
 	}
 }
 
-func (b *structureBuilder) cottage(seed uint64) {
+func (b *structureBuilder) cottage(seed uint64, spread float32, porch bool) {
 	first := len(b.m.Vertices)
 	oak := mesh.HexLinear(0x9f643b)
 	foundation := len(b.m.Vertices)
@@ -83,7 +92,9 @@ func (b *structureBuilder) cottage(seed uint64) {
 	inside := mesh.HexLinear(0x291b13)
 	b.box(-wallX+0.01, sill, -wallZ+0.01, wallX-0.01, plate, 0.605, inside)
 	for _, s := range []float32{-1, 1} {
-		b.box(0.325*s, sill, 0.50, (wallX-0.01)*s, plate, wallZ-0.01, inside)
+		if spread == 0 {
+			b.box(0.325*s, sill, 0.50, (wallX-0.01)*s, plate, wallZ-0.01, inside)
+		}
 		x := s * wallX
 		for _, z := range []float32{-wallZ, wallZ} {
 			foot := len(b.m.Vertices)
@@ -100,6 +111,10 @@ func (b *structureBuilder) cottage(seed uint64) {
 				f.origin, f.half = wallX, wallZ
 			}
 			f.footing(seed)
+			if spread > 0 && !end && s > 0 {
+				b.hallFront(f, spread)
+				continue
+			}
 			f.boards(seed)
 			f.box(-f.half-0.06, plate-0.055, f.half+0.06, plate+0.065, 0.085, oak)
 			seed += 781
@@ -126,9 +141,32 @@ func (b *structureBuilder) cottage(seed uint64) {
 			}
 		}
 	}
+	if b.style.Roof == RoofLayered {
+		b.roundCorners(first, wallX+.085, wallZ+.085, .23)
+	}
 	b.thatch(seed)
-	b.leanTo(seed)
-	b.doorstepProps(seed)
+	if b.style.Roof == RoofOriginal {
+		b.leanTo(seed)
+	} else if spread > 0 {
+		b.chimney()
+	}
+	if porch {
+		// The porch variant has a full-width timber stoop.
+		for i := 0; i < 3; i++ {
+			z := float32(.82) + float32(i)*.115
+			for _, s := range []float32{-1, 1} {
+				b.box(.46*s, .16, z, 1.52*s, .25, z+.11, mesh.HexLinear(0xb87948))
+			}
+		}
+		for _, s := range []float32{-1, 1} {
+			for _, x := range []float32{.52, 1.42} {
+				b.box(s*x-.045, -.12, 1.02, s*x+.045, 1.64, 1.11, oak)
+			}
+			b.box(s*.52, .61, 1.03, s*1.42, .69, 1.10, oak)
+		}
+	} else if spread == 0 {
+		b.doorstepProps(seed)
+	}
 	for i := first; i < len(b.m.Vertices); i++ {
 		if b.m.Vertices[i].Color.W == matDefault {
 			b.m.Vertices[i].Color.W = matWood
@@ -294,7 +332,7 @@ func (f facade) boards(seed uint64) {
 		baseCol = mesh.HexLinear(0xefd2a4)
 	}
 	if style == FacadePlaster {
-		baseCol = mesh.HexLinear(0xeadfc8)
+		baseCol = mesh.HexLinear(0xffedcc)
 		stops = []struct {
 			y    float32
 			tint math3d.Vec3
@@ -389,7 +427,7 @@ func (f facade) boards(seed uint64) {
 // panels. Corner posts, sill beams and the plate beam already exist; these
 // intermediate studs break the wall into readable plaster bays at mid view.
 func (f facade) timberFrame() {
-	wood := mesh.HexLinear(0x80573a)
+	wood := mesh.HexLinear(0x754329)
 	add := func(u float32) {
 		first := len(f.b.m.Vertices)
 		f.box(u-0.036, sill, u+0.036, plate-0.028, 0.074, wood)
@@ -414,13 +452,18 @@ func (f facade) timberFrame() {
 	}
 }
 
+func (f facade) gableHeight(z float32) float32 {
+	y := 2.69 - 1.02*mesh.Abs32(z)
+	return y
+}
+
 func (f facade) gable(seed uint64) {
 	if f.b.detail {
 		f.gableDetailed(seed)
 		return
 	}
 	n := math3d.Vec3{X: f.sign}
-	peak := func(z float32) float32 { return 2.69 - 1.02*mesh.Abs32(z) }
+	peak := f.gableHeight
 	style := f.b.style.Facade
 	base := mesh.HexLinear(0xa56a42)
 	toneLo, toneHi := float32(0.76), float32(0.31)
@@ -431,7 +474,7 @@ func (f facade) gable(seed uint64) {
 		toneLo, toneHi = 0.88, 0.14
 		bottomTint, topTint = math3d.Vec3{X: 0.70, Y: 0.66, Z: 0.59}, math3d.Vec3{X: 1.03, Y: 1.0, Z: 0.93}
 	case FacadePlaster:
-		base = mesh.HexLinear(0xeadfc8)
+		base = mesh.HexLinear(0xffedcc)
 		toneLo, toneHi = 0.93, 0.07
 		bottomTint, topTint = math3d.Vec3{X: 0.78, Y: 0.74, Z: 0.67}, math3d.Vec3{X: 1.01, Y: 0.99, Z: 0.94}
 	}
@@ -464,7 +507,7 @@ func (f facade) gable(seed uint64) {
 // at the mid sun line, adding a warmer middle tone between foot and ridge.
 func (f facade) gableDetailed(seed uint64) {
 	n := math3d.Vec3{X: f.sign}
-	peak := func(z float32) float32 { return 2.69 - 1.02*mesh.Abs32(z) }
+	peak := f.gableHeight
 	const strips = 24
 	style := f.b.style.Facade
 	base := mesh.HexLinear(0xa56a42)
@@ -476,7 +519,7 @@ func (f facade) gableDetailed(seed uint64) {
 		toneLo, toneHi = 0.88, 0.14
 		bottomTint, midTint, topTint = math3d.Vec3{X: 0.70, Y: 0.66, Z: 0.59}, math3d.Vec3{X: 0.97, Y: 0.94, Z: 0.88}, math3d.Vec3{X: 1.03, Y: 1.0, Z: 0.93}
 	case FacadePlaster:
-		base = mesh.HexLinear(0xeadfc8)
+		base = mesh.HexLinear(0xffedcc)
 		toneLo, toneHi = 0.93, 0.07
 		bottomTint, midTint, topTint = math3d.Vec3{X: 0.78, Y: 0.74, Z: 0.67}, math3d.Vec3{X: 0.98, Y: 0.96, Z: 0.91}, math3d.Vec3{X: 1.01, Y: 0.99, Z: 0.94}
 	}
@@ -513,7 +556,7 @@ func (f facade) gableDetailed(seed uint64) {
 	}
 	// Small purlin pegs under the ridge beam catch close-up light.
 	for _, x := range []float32{-0.52, 0, 0.52} {
-		f.b.beam(f.point(x, 2.49-1.02*mesh.Abs32(x), 0.05), f.point(x, 2.40-1.02*mesh.Abs32(x), 0.085), 0.045, 0.06, mesh.HexLinear(0xc4945d))
+		f.b.beam(f.point(x, peak(x)-0.20, 0.05), f.point(x, peak(x)-0.29, 0.085), 0.045, 0.06, mesh.HexLinear(0xc4945d))
 	}
 }
 

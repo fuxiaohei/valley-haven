@@ -11,9 +11,8 @@ func radial(a float32) math3d.Vec3 {
 	return math3d.Vec3{X: float32(math.Cos(float64(a))), Z: float32(math.Sin(float64(a)))}
 }
 
-// A spray is a continuous umbrella of foliage. Each sector has a broad shoulder
-// and a scalloped overhang. Only the perimeter needs the extra vertices: the
-// interior shares a smooth, much coarser dome. Pines have longer, split tips.
+// A closed crown supplies the shaded mass. Four folded leaf clusters per
+// sector break up its surface and silhouette within 18 triangles per sector.
 func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height, light float32, sectors int, pine bool) {
 	up := math3d.Vec3Up()
 	phase := rng.Range(0, 2*math.Pi)
@@ -26,18 +25,20 @@ func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height,
 	}
 	top := vertex(up.Scale(height).Add(lean), up, 1.13)
 	bottomLight := float32(0.28)
-	shoulder := float32(0.76)
+	shoulder := float32(0.80)
 	innerLight := float32(0.46)
 	if pine {
 		bottomLight = 0.32
-		shoulder = 0.44
+		shoulder = 0.51
 		innerLight = 0.44
 	}
 	bottom := vertex(up.Scale(-radius*0.37), up.Neg(), bottomLight)
-	// Four broad, uneven lobes per sector replace the old six-tooth comb.
-	// The silhouette reads as larger foliage masses instead of a regular
-	// saw-tooth skirt while keeping the same triangle multiplier between LODs.
-	const teeth = 4
+	const teeth = 2
+	type bough struct {
+		shoulder, edge math3d.Vec3
+		shade          float32
+	}
+	branches := make([]bough, sectors)
 	for i := 0; i < sectors; i++ {
 		a := phase + 2*math.Pi*float32(i)/float32(sectors)
 		dir := radial(a)
@@ -47,23 +48,22 @@ func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height,
 		}
 		size := rng.Range(sizeLo, 1.22)
 		rise := rng.Range(-0.15, 0.15)
-		shade := rng.Range(0.90, 1.07)
+		shade := rng.Range(0.84, 1.09)
 		p := dir.Scale(shoulder * size * radius).Add(lean.Scale(0.55))
-		p.Y = height * (0.56 + rise*0.67)
+		p.Y = height * (0.61 + rise*0.85)
 		vertex(p, dir.Scale(0.86).Add(up), shade*0.96)
-		tipBase := [...]float32{0.02, 0.88, 0.28, 1.08}
-		if pine {
-			tipBase = [...]float32{0.06, 0.80, 0.34, 0.97}
-		}
 		for j := 0; j < teeth; j++ {
-			d := radial(a + (float32(j)-1.5)*2*math.Pi/float32(teeth*sectors))
-			tip := tipBase[j] + rng.Range(-0.22, 0.22)
+			d := radial(a + float32(j)*math.Pi/float32(sectors))
+			tip := 0.86 - 0.70*float32(j) + rng.Range(-0.18, 0.18)
 			extent, drop := float32(0.135), float32(0.17)
 			if pine {
-				extent, drop = 0.30, 0.40
+				extent, drop = 0.23, 0.32
 			}
-			q := d.Scale(radius * size * (1 + extent*(tip-0.55)))
+			q := d.Scale(radius * size * (0.92 + extent*(tip-0.55)))
 			q.Y = radius * (rise + drop*(0.47-tip))
+			if j == 0 {
+				branches[i] = bough{p, q, shade}
+			}
 			n := d.Add(up.Scale(0.36 + 0.31*tip))
 			vertex(q, n, shade*(0.91+0.17*tip))
 			// A tucked, shaded lip under each edge casts a narrow line across
@@ -86,21 +86,44 @@ func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height,
 			m.Indices = append(m.Indices, s, b, a, a, b, b+1, a, b+1, a+1, bottom, a+1, b+1)
 		}
 	}
+	// Stagger the fans from the sunlit dome to the lower rim. Sink each
+	// root into the shell and lift the spine above its two shaded edges.
+	for i, branch := range branches {
+		angle := phase + 2*math.Pi*float32(i)/float32(sectors)
+		for j := 0; j < 4; j++ {
+			t := (float32(j) + rng.Range(0.05, 0.95)) / 4
+			c := branch.shoulder.Scale(1 - t).Add(branch.edge.Scale(t))
+			if j == 0 {
+				c = branch.shoulder.Scale(0.68).Add(lean.Add(up.Scale(height)).Scale(0.32))
+			}
+			dir := radial(angle + rng.Range(-0.48, 0.48))
+			side := math3d.Vec3{X: -dir.Z, Z: dir.X}
+			length := radius * rng.Range(0.17, 0.28)
+			width := radius * rng.Range(0.11, 0.20)
+			lift := height*rng.Range(0.06, 0.21) - radius*0.10*t
+			if pine {
+				width *= 0.74
+				lift = -radius * rng.Range(0.07, 0.24)
+			}
+			c = c.Add(side.Scale(radius * rng.Range(-0.10, 0.10)))
+			n := dir.Scale(0.50 + 0.45*t).Add(up.Scale(1.15 - 0.60*t))
+			shade := branch.shade * rng.Range(0.98, 1.22) * (1.08 - 0.19*t)
+			root := vertex(c.Sub(dir.Scale(length*0.58)).Sub(up.Scale(height*0.09)), n, shade*0.68)
+			mid := c.Add(dir.Scale(length * 0.38)).Add(up.Scale(lift*0.60 - height*0.075))
+			vertex(mid.Sub(side.Scale(width)), n.Sub(side.Scale(0.48)), shade*0.86)
+			vertex(c.Add(dir.Scale(length)).Add(up.Scale(lift)), n.Add(up.Scale(0.22)), shade)
+			vertex(mid.Add(side.Scale(width)), n.Add(side.Scale(0.48)), shade*0.93)
+			m.Indices = append(m.Indices, root, root+2, root+1, root, root+3, root+2)
+		}
+	}
 }
 
-// sprayCloud is the near-camera LOD0 canopy form. Instead of making one
-// umbrella with a denser saw-toothed edge, it overlaps a central dome with
-// three smaller rounded leaf clumps so the silhouette reads as layered
-// foliage. Four broad-rimmed sprays cost about 4x the LOD1 triangles while
-// keeping the same overall width and top height.
+// sprayCloud retains the exact base crown across LODs and adds three
+// overlapping side lobes for near views.
 func sprayCloud(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height, light float32, sectors int, pine bool) {
 	const clusters = 4
+	spray(m, rng, center, radius, height, light, sectors, pine)
 	phase := rng.Range(0, 2*math.Pi)
-	// One full-height core keeps the crown's top unchanged from LOD1.
-	spray(m, rng, center, radius*0.88, height, light*1.02, sectors, pine)
-	// Satellites sit as distinct large side lobes around a slightly narrower
-	// core: uneven angular spacing, a clear vertical drop and enough overlap
-	// to read layer-on-layer without turning into four equal balls.
 	angles := [...]float32{0.22, 2.38, 4.42}
 	for i := 1; i < clusters; i++ {
 		angle := phase + angles[i-1] + rng.Range(-0.30, 0.30) + float32(i-1)*0.11
@@ -120,7 +143,7 @@ func sprayCloud(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, he
 // crowns. Staggered forks carry their own side canopies below the sunlit top.
 func BroadleafVariants() []*mesh.PropMesh { return broadleafVariants(1) }
 
-// BroadleafDetailedVariants is the near-camera LOD0 canopy: same four tree
+// BroadleafDetailedVariants is the near-camera LOD0 canopy: same six tree
 // species and palette, with roughly four times the rim triangles.
 func BroadleafDetailedVariants() []*mesh.PropMesh { return broadleafVariants(2) }
 
@@ -245,7 +268,7 @@ func bushVariants(detail int) []*mesh.PropMesh {
 		rng := mesh.Rand{State: uint64(7701 + i)}
 		for j := 0; j < 3; j++ {
 			p := radial(float32(j) * 2.1).Scale(0.32)
-			p.Y = 0.19
+			p.Y = 0.19 + 0.10*float32((j+i)%3)
 			r, ht := rng.Range(0.42, 0.65), rng.Range(0.41, 0.75)
 			canopyRng := rng
 			if detail > 1 {
@@ -257,9 +280,9 @@ func bushVariants(detail int) []*mesh.PropMesh {
 		ht := 0.47 + float32(i)*0.24
 		canopyRng := rng
 		if detail > 1 {
-			sprayCloud(m, &canopyRng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
+			sprayCloud(m, &canopyRng, math3d.Vec3{X: 0.12, Y: 0.53, Z: -0.09}, 0.57, ht, 1.1, 8, false)
 		} else {
-			spray(m, &canopyRng, math3d.Vec3{Y: 0.56}, 0.57, ht, 1.1, 8, false)
+			spray(m, &canopyRng, math3d.Vec3{X: 0.12, Y: 0.53, Z: -0.09}, 0.57, ht, 1.1, 8, false)
 		}
 		out = append(out, m)
 	}

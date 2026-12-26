@@ -218,11 +218,10 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 	postShadeLo, postShadeHi := float32(0.82), float32(0.28)
 	railW, railH := float32(0.067), float32(0.092)
 	if light {
-		// 0.1.8 light fence: muted honey-brown timber with a narrow value range
-		// so the rail stays a quiet boundary under the roof and wall.
-		wood = mesh.HexLinear(0xb38c66)
-		capCol = mesh.HexLinear(0xd2b38d)
-		postShadeLo, postShadeHi = 0.92, 0.12
+		// Warm rails with lighter exposed end grain.
+		wood = mesh.HexLinear(0xad7245)
+		capCol = mesh.HexLinear(0xeac18b)
+		postShadeLo, postShadeHi = 0.84, 0.22
 		railW, railH = 0.105, 0.112
 		if b.detail {
 			railW, railH = 0.092, 0.105
@@ -247,7 +246,22 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 		if light {
 			capH = 0.036
 		}
+		capStart := len(b.m.Vertices)
 		b.box(p.X-w, top, p.Z-w, p.X+w, top+capH, p.Z+w, capCol)
+		if light {
+			// Bevel the cap without changing the gate clearance or post count.
+			for j := capStart; j < len(b.m.Vertices); j++ {
+				v := &b.m.Vertices[j]
+				if v.Pos.Y > top {
+					v.Pos.X = p.X + (v.Pos.X-p.X)*0.68
+					v.Pos.Z = p.Z + (v.Pos.Z-p.Z)*0.68
+				}
+				if v.Normal.Y == 0 {
+					v.Normal.Y = 0.32 * w / capH
+					v.Normal = v.Normal.Norm()
+				}
+			}
+		}
 		if b.detail {
 			// Weathered stone post shoe and a small peaked cap.
 			shoe := len(b.m.Vertices)
@@ -257,7 +271,7 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 			capW := w * 0.78
 			capShade := float32(0.74)
 			if light {
-				capW = w * 0.94
+				capW = w * 0.62
 				capShade = 0.88
 			}
 			b.box(p.X-capW, top+capH, p.Z-capW, p.X+capW, top+capH+0.048, p.Z+capW, shadeLin(wood, capShade+0.16*tint))
@@ -277,8 +291,10 @@ func (b *structureBuilder) fence(poly [][2]float32, heightAt func(float32, float
 			railYs = []float32{0.24, 0.43, 0.63}
 		}
 		if light {
-			// One slightly thicker rail at mid height; the near LOD keeps the
-			// same silhouette and only adds a subtle lower cap rail shadow.
+			// A shallow sag follows the measured midpoint on longer spans.
+			span := q.Sub(p)
+			mid.Y -= min(float32(0.055), 0.021*(span.X*span.X+span.Z*span.Z))
+			bend = mid.Sub(p.Add(q).Scale(0.5))
 			railYs = []float32{0.44}
 		}
 		for _, y := range railYs {

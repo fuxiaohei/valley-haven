@@ -185,7 +185,7 @@ func YardGate(st *Structure) YardGateInfo {
 	front := geom.Vec2{X: -h.Right.Z, Z: h.Right.X}
 	// Match the cottage wall frame offset used by the building meshes: the
 	// door axis sits slightly toward the leanto side of the ridge.
-	doorSideOffset := -0.12 * h.Width / 4
+	doorSideOffset := (-0.12 - h.DoorSpread()) * h.Width / 4
 	steps := max(16, int(math.Ceil(float64(arc.total)/0.08)))
 	if steps > 2400 {
 		steps = 2400

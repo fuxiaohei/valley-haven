@@ -65,7 +65,7 @@ func keepYardTuft(t Tuft, plan *yardPlan) bool {
 	nearDoor := false
 	for _, hg := range plan.huts {
 		lx, lz := hg.local(t.Pos.X, t.Pos.Z)
-		dx := lx - hg.wallCX
+		dx := abs32(lx-hg.wallCX) - hg.h.DoorSpread()*hg.scale
 		dz := lz - (hg.wallHZ + 0.45)
 		if dx*dx+dz*dz < 1.55*1.55 {
 			nearDoor = true

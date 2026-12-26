@@ -15,6 +15,17 @@ type Cottage struct {
 	Seed         uint64
 }
 
+const CottageWidth = float32(4.2)
+
+// Twin-entry cottages have two doors flanking a central window. Offsets are
+// measured from the wall centre in units of the four-unit mesh frame.
+func (h Cottage) DoorSpread() float32 {
+	if h.Seed%3 == 1 {
+		return 0.73
+	}
+	return 0
+}
+
 func (h Cottage) point(x, z float32) geom.Vec2 {
 	return geom.Vec2{X: h.Pos.X + x*h.Right.X - z*h.Right.Z, Z: h.Pos.Z + x*h.Right.Z + z*h.Right.X}
 }
@@ -51,7 +62,7 @@ func (h Cottage) radius() float32 {
 }
 
 // layoutYard lays out a courtyard, not a packing problem. Try full-size roofs
-// first, pointing into open space. Leave at least half the plot uncovered, and
+// first, pointing into open space. Reserve room for one full brush stamp and
 // stop rather than shrinking extra cottages to fill leftover corners.
 func layoutYard(field Field, st *Structure) []Cottage {
 	if len(st.Poly) < 3 {
@@ -64,7 +75,15 @@ func layoutYard(field Field, st *Structure) []Cottage {
 	}
 	area = abs32(area) * 0.5
 	budget := area * 0.46
+	if len(st.Cells) >= 9 {
+		budget = max(budget, CottageWidth*(CottageWidth*0.59))
+	}
 	target := min(3, 1+int(area/46))
+	if target > 1 {
+		if huts := courtyard(field, st, target, budget); huts != nil {
+			return huts
+		}
+	}
 	var anchors []geom.Vec2
 	for _, c := range st.Cells {
 		x, z := BuildingCellCenter(c)
@@ -80,8 +99,10 @@ func layoutYard(field Field, st *Structure) []Cottage {
 	const diag = 0.70710678
 	for i := 0; i < target; i++ {
 		var best Cottage
-		for _, width := range [...]float32{4.6, 4.05, 3.5, 3, 2.55, 2.12, 1.85, 1.55, 1.18} {
-			if i > 0 && width < 3 {
+		// Only legacy footprints without a full brush stamp may need
+		// a smaller single roof. Never shrink additional wings to fit.
+		for _, width := range [...]float32{CottageWidth, 3.5, 3, 2.55, 2.12, 1.85, 1.55, 1.18} {
+			if i > 0 && width < CottageWidth {
 				break
 			}
 			depth := width * 0.59
@@ -90,7 +111,7 @@ func layoutYard(field Field, st *Structure) []Cottage {
 			}
 			bestScore := float32(-1e6)
 			h := Cottage{Width: width, Depth: depth, Seed: st.Seed + uint64(i)*137}
-			margin := min(float32(0.30), width*0.095)
+			margin := min(float32(0.12), width*0.095)
 			for _, p := range anchors {
 				gap := float32(100)
 				for _, prev := range huts {
@@ -107,13 +128,7 @@ func layoutYard(field Field, st *Structure) []Cottage {
 						continue
 					}
 					// Prefer a flat foundation and a clear apron leading into the yard.
-					var slope float32
-					for _, dx := range [...]float32{-0.4, 0.4} {
-						for _, dz := range [...]float32{-0.4, 0.4} {
-							q := h.point(dx*width, dz*depth)
-							slope = max(slope, abs32(field.HeightAt(q.X, q.Z)-h.Pos.Y))
-						}
-					}
+					slope := foundationSlope(field, h)
 					score := min(space, 4) + 0.4*min(gap, 5) - 6*slope
 					if abs32(axis.X) == diag {
 						score -= 0.55
@@ -134,6 +149,70 @@ func layoutYard(field Field, st *Structure) []Cottage {
 		budget -= best.Width * best.Depth
 	}
 	return huts
+}
+
+// courtyard arranges a main hall and one or two wings around
+// a clear approach to the gate. Try both handednesses and all cardinal
+// fronts, using the site seed to break ties on level, symmetric plots.
+func courtyard(field Field, st *Structure, count int, budget float32) []Cottage {
+	const width = CottageWidth
+	var best []Cottage
+	bestSlope := float32(0.20)
+	for k := 0; k < 8; k++ {
+		choice := (int(st.Seed&7) + k) % 8
+		axis := hutAxes[choice%4]
+		side := float32(1)
+		if choice >= 4 {
+			side = -1
+		}
+		main := Cottage{Pos: st.Pos, Right: axis, Width: width, Depth: width * 0.59, Seed: st.Seed}
+		shift := float32(0)
+		if count == 2 {
+			shift = -side * 0.43
+		}
+		p := main.point(shift*width, -0.64*width)
+		main.Pos.X, main.Pos.Z = p.X, p.Z
+		huts := []Cottage{main}
+		for j := 1; j < count; j++ {
+			if count == 3 {
+				p = main.point(side*.95*width, 1.18*width)
+			} else {
+				p = main.point(side*1.07*width, 1.06*width)
+			}
+			huts = append(huts, Cottage{
+				Pos:   geom.Vec3{X: p.X, Z: p.Z},
+				Right: geom.Vec2{X: -axis.Z * side, Z: axis.X * side},
+				Width: width, Depth: width * 0.59, Seed: st.Seed + uint64(j)*137,
+			})
+			side = -side
+		}
+		remaining, slope := budget, float32(0)
+		for i := range huts {
+			h := &huts[i]
+			remaining -= h.Width * h.Depth
+			if remaining < 0 || !PointInPoly(h.Pos.X, h.Pos.Z, st.Poly) || h.frontSpace(st.Poly, 0.16) < 1 {
+				remaining = -1
+				break
+			}
+			h.Pos.Y = field.HeightAt(h.Pos.X, h.Pos.Z)
+			slope = max(slope, foundationSlope(field, *h))
+		}
+		if remaining >= 0 && slope < bestSlope {
+			best, bestSlope = huts, slope
+		}
+	}
+	return best
+}
+
+func foundationSlope(field Field, h Cottage) float32 {
+	var slope float32
+	for _, dx := range [...]float32{-0.4, 0.4} {
+		for _, dz := range [...]float32{-0.4, 0.4} {
+			q := h.point(dx*h.Width, dz*h.Depth)
+			slope = max(slope, abs32(field.HeightAt(q.X, q.Z)-h.Pos.Y))
+		}
+	}
+	return slope
 }
 
 // How far from a cottage's centre a road still pulls its door around.
