@@ -6,8 +6,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
-// sceneUniformSize is the byte size of sceneUniform: eight vec4<f32>.
-const sceneUniformSize = 128
+// sceneUniformSize is the byte size of sceneUniform: nine vec4<f32>.
+const sceneUniformSize = 144
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -22,6 +22,7 @@ struct SceneUniform {
 	fade: vec4<f32>,
 	extra: vec4<f32>,
 	fog_color: vec4<f32>,
+	layout: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -105,10 +106,10 @@ fn sky_distance_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
 	let fog_start = max(scene.fade.z, 1.5);
 	let d = max(dist - fog_start, 0.0);
 	let fog = clamp(1.0 - exp(-d * scene.sky.a * 5.5), 0.0, 0.48);
-	// WorldHalf = 120m in mapgen; the last 14m of the square map dissolve into
-	// the same cool haze so low camera pitches never expose a hard sand-table edge.
-	let edge = min(120.0 - abs(world_pos.x), 120.0 - abs(world_pos.z));
-	let edge_fog = (1.0 - smoothstep(0.0, 14.0, edge)) * 0.55;
+	// The last layout.z metres of the square map dissolve into the same cool
+	// haze so low camera pitches never expose a hard sand-table edge.
+	let edge = min(scene.layout.x - abs(world_pos.x), scene.layout.x - abs(world_pos.z));
+	let edge_fog = (1.0 - smoothstep(0.0, scene.layout.z, edge)) * scene.layout.w;
 	return mix(lit, sky_fog_color(), max(fog, edge_fog));
 }
 
@@ -261,6 +262,7 @@ struct WaterOut {
 	@builtin(position) clip: vec4<f32>,
 	@location(0) world_pos: vec3<f32>,
 	@location(1) uv: vec2<f32>,
+	@location(2) flow: vec2<f32>,
 }
 
 @vertex
@@ -269,6 +271,8 @@ fn vs_main(in: WaterIn) -> WaterOut {
 	out.world_pos = in.pos;
 	out.clip = camera.view_proj * vec4<f32>(in.pos, 1.0);
 	out.uv = in.uv;
+	// Water vertex normal.xz carries this vertex's upstream stream direction.
+	out.flow = in.normal.xz;
 	return out;
 }
 
@@ -370,7 +374,10 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let rapid = 1.0 - smoothstep(0.57,0.99,abs(face.y));
 	let lift = in.world_pos.y - scene.misc.y;
 	let run = smoothstep(0.0,0.32,lift);
-	let upstream = scene.misc.zw;
+	var upstream = in.flow;
+	if (length(upstream) < 0.01) {
+		upstream = scene.misc.zw;
+	}
 	let along = dot(wp,upstream) + 0.45*lift;
 	let across = dot(wp,vec2<f32>(upstream.y,-upstream.x));
 	let streak = value_noise2(vec2<f32>(across*6.2 + surface,along*0.83+t*1.7));
@@ -624,9 +631,9 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 }
 `
 
-// heightSamplingWGSL decodes the packed 16-bit terrain height grid (257 x 257
-// texels over the 240 m world) as the same triangulated piecewise-linear
-// surface buildTerrainMesh renders. The r02 shadow receiver samples only at
+// heightSamplingWGSL decodes the packed 16-bit terrain height grid
+// ((Cells+1)² texels over the layout's square world) as the same triangulated
+// piecewise-linear surface buildTerrainMesh renders. The r02 shadow receiver samples only at
 // terrain grid nodes (so its triangles coincide with the terrain triangles);
 // the triangle rule here keeps those node heights exact and is also used by
 // the contact/dir helpers that evaluate terrain surface heights.
@@ -642,21 +649,26 @@ fn height_decode(t: vec4<f32>) -> f32 {
 // height_node fetches one terrain grid node directly (single nearest texel,
 // no bilinear taps); the r02 shadow receiver maps its vertices onto nodes.
 fn height_node(node: vec2<f32>) -> f32 {
-	let n = clamp(node, vec2<f32>(0.0), vec2<f32>(256.0));
-	let uv = (n + vec2<f32>(0.5)) / 257.0;
+	let cells = scene.layout.y;
+	let stride = cells + 1.0;
+	let n = clamp(node, vec2<f32>(0.0), vec2<f32>(cells));
+	let uv = (n + vec2<f32>(0.5)) / stride;
 	return height_decode(textureSampleLevel(height_tex, height_samp, uv, 0.0));
 }
 
 fn height_sample(xz: vec2<f32>) -> f32 {
-	let f = clamp((xz + vec2<f32>(120.0)) * (256.0 / 240.0), vec2<f32>(0.0), vec2<f32>(256.0));
-	let i = min(floor(f), vec2<f32>(255.0));
+	let half = scene.layout.x;
+	let cells = scene.layout.y;
+	let stride = cells + 1.0;
+	let f = clamp((xz + vec2<f32>(half)) * (cells / (half * 2.0)), vec2<f32>(0.0), vec2<f32>(cells));
+	let i = min(floor(f), vec2<f32>(cells - 1.0));
 	let t = f - i;
-	let lo = vec2<f32>(0.5 / 257.0);
-	let hi = vec2<f32>(256.5 / 257.0);
-	let u00 = clamp((i + vec2<f32>(0.5, 0.5)) / 257.0, lo, hi);
-	let u10 = clamp((i + vec2<f32>(1.5, 0.5)) / 257.0, lo, hi);
-	let u01 = clamp((i + vec2<f32>(0.5, 1.5)) / 257.0, lo, hi);
-	let u11 = clamp((i + vec2<f32>(1.5, 1.5)) / 257.0, lo, hi);
+	let lo = vec2<f32>(0.5 / stride);
+	let hi = vec2<f32>((cells - 0.5) / stride);
+	let u00 = clamp((i + vec2<f32>(0.5, 0.5)) / stride, lo, hi);
+	let u10 = clamp((i + vec2<f32>(1.5, 0.5)) / stride, lo, hi);
+	let u01 = clamp((i + vec2<f32>(0.5, 1.5)) / stride, lo, hi);
+	let u11 = clamp((i + vec2<f32>(1.5, 1.5)) / stride, lo, hi);
 	let h00 = height_decode(textureSampleLevel(height_tex, height_samp, u00, 0.0));
 	let h10 = height_decode(textureSampleLevel(height_tex, height_samp, u10, 0.0));
 	let h01 = height_decode(textureSampleLevel(height_tex, height_samp, u01, 0.0));
@@ -976,6 +988,7 @@ struct SceneUniform {
 	fade: vec4<f32>,
 	extra: vec4<f32>,
 	fog_color: vec4<f32>,
+	layout: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1022,6 +1035,7 @@ struct SceneUniform {
 	fade: vec4<f32>,
 	extra: vec4<f32>,
 	fog_color: vec4<f32>,
+	layout: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;

@@ -297,15 +297,15 @@ func roadDirtColor(x, z, d float32) rgb {
 // paintRoadTile overlays all dirt roads onto albedo in [px0,px1) × [py0,py1).
 // Only pixels near road cells are evaluated; the union map prevents overlaps
 // from double-painting.
-func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, seams []gateSeam, px0, py0, px1, py1 int) {
+func paintRoadTile(albedo []byte, size int, l Layout, cells map[build.GridCell]struct{}, seams []gateSeam, px0, py0, px1, py1 int) {
 	if (len(cells) == 0 && len(seams) == 0) || px0 >= px1 || py0 >= py1 {
 		return
 	}
 	const reach = float32(1.6)
-	minX := ((float32(px0)+0.5)/float32(size)*2-1)*WorldHalf - reach
-	maxX := ((float32(px1-1)+0.5)/float32(size)*2-1)*WorldHalf + reach
-	minZ := ((float32(py0)+0.5)/float32(size)*2-1)*WorldHalf - reach
-	maxZ := ((float32(py1-1)+0.5)/float32(size)*2-1)*WorldHalf + reach
+	minX := ((float32(px0)+0.5)/float32(size)*2-1)*l.Half - reach
+	maxX := ((float32(px1-1)+0.5)/float32(size)*2-1)*l.Half + reach
+	minZ := ((float32(py0)+0.5)/float32(size)*2-1)*l.Half - reach
+	maxZ := ((float32(py1-1)+0.5)/float32(size)*2-1)*l.Half + reach
 	local := make([]build.GridCell, 0, 16)
 	for c := range cells {
 		cx := (float32(c.X) + 0.5) * build.BuildingModule
@@ -329,10 +329,10 @@ func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, s
 	for _, c := range local {
 		cx := (float32(c.X) + 0.5) * build.BuildingModule
 		cz := (float32(c.Z) + 0.5) * build.BuildingModule
-		bx0 := max(px0, int(math.Floor(float64((cx-reach+WorldHalf)/WorldSize*float32(size)))))
-		bx1 := min(px1-1, int(math.Ceil(float64((cx+reach+WorldHalf)/WorldSize*float32(size)))))
-		bz0 := max(py0, int(math.Floor(float64((cz-reach+WorldHalf)/WorldSize*float32(size)))))
-		bz1 := min(py1-1, int(math.Ceil(float64((cz+reach+WorldHalf)/WorldSize*float32(size)))))
+		bx0 := max(px0, int(math.Floor(float64((cx-reach+l.Half)/l.Span()*float32(size)))))
+		bx1 := min(px1-1, int(math.Ceil(float64((cx+reach+l.Half)/l.Span()*float32(size)))))
+		bz0 := max(py0, int(math.Floor(float64((cz-reach+l.Half)/l.Span()*float32(size)))))
+		bz1 := min(py1-1, int(math.Ceil(float64((cz+reach+l.Half)/l.Span()*float32(size)))))
 		for py := bz0; py <= bz1; py++ {
 			row := (py - py0) * w
 			for px := bx0; px <= bx1; px++ {
@@ -341,13 +341,13 @@ func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, s
 		}
 	}
 	for py := py0; py < py1; py++ {
-		z := ((float32(py)+0.5)/float32(size)*2 - 1) * WorldHalf
+		z := ((float32(py)+0.5)/float32(size)*2 - 1) * l.Half
 		row := (py - py0) * w
 		for px := px0; px < px1; px++ {
 			if !near[row+px-px0] {
 				continue
 			}
-			x := ((float32(px)+0.5)/float32(size)*2 - 1) * WorldHalf
+			x := ((float32(px)+0.5)/float32(size)*2 - 1) * l.Half
 			cov, d := roadCoverage(x, z, cells)
 			var seamMask float32
 			var seamCell bool

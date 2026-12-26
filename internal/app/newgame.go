@@ -227,7 +227,7 @@ func (a *valleyApp) handleNewGameSeedKeys(pressed []string) {
 }
 
 func (a *valleyApp) newGameParams(seed uint64, levels [terrainLevelCount]int) mapgen.Params {
-	p := mapgen.DefaultParams()
+	p := mapgen.NewWorldParams()
 	p.Seed = seed
 	p.Season = mapgen.SeasonSpring
 	for i, def := range terrainOptions {

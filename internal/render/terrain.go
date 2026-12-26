@@ -14,21 +14,22 @@ import (
 // buildTerrainMesh. m.HeightAt is bilinear and disagrees with the visible
 // triangle surface on slopes; decals must use this to stay attached.
 func terrainSurfaceHeight(m *mapgen.Map, x, z float32) float32 {
-	const n = mapgen.GridResolution
-	const g = n + 1
-	fx := (x + mapgen.WorldHalf) / mapgen.WorldSize * n
-	fz := (z + mapgen.WorldHalf) / mapgen.WorldSize * n
+	l := m.Params.Layout()
+	n := l.Cells
+	g := l.Stride()
+	fx := (x + l.Half) / l.Span() * float32(n)
+	fz := (z + l.Half) / l.Span() * float32(n)
 	if fx < 0 {
 		fx = 0
 	}
 	if fz < 0 {
 		fz = 0
 	}
-	if fx > n {
-		fx = n
+	if fx > float32(n) {
+		fx = float32(n)
 	}
-	if fz > n {
-		fz = n
+	if fz > float32(n) {
+		fz = float32(n)
 	}
 	ix, iz := int(fx), int(fz)
 	if ix >= n {
@@ -52,22 +53,23 @@ func terrainSurfaceHeight(m *mapgen.Map, x, z float32) float32 {
 }
 
 func buildTerrainMesh(m *mapgen.Map) render3d.Mesh {
-	n := mapgen.GridResolution
-	g := n + 1
+	l := m.Params.Layout()
+	n := l.Cells
+	g := l.Stride()
 	count := g * g
 	pos := make([]math3d.Vec3, count)
 	normals := make([]math3d.Vec3, count)
 	uvs := make([]math3d.Vec2, count)
-	cell := mapgen.WorldSize / float32(n)
+	cell := l.Span() / float32(n)
 	for iz := 0; iz < g; iz++ {
-		z := -mapgen.WorldHalf + float32(iz)*cell
+		z := -l.Half + float32(iz)*cell
 		for ix := 0; ix < g; ix++ {
-			x := -mapgen.WorldHalf + float32(ix)*cell
+			x := -l.Half + float32(ix)*cell
 			i := iz*g + ix
 			pos[i] = math3d.Vec3{X: x, Y: m.Heights[i], Z: z}
 			nrm := m.NormalAt(x, z)
 			normals[i] = math3d.Vec3{X: nrm.X, Y: nrm.Y, Z: nrm.Z}
-			uvs[i] = math3d.Vec2{X: (x + mapgen.WorldHalf) / mapgen.WorldSize, Y: (z + mapgen.WorldHalf) / mapgen.WorldSize}
+			uvs[i] = math3d.Vec2{X: (x + l.Half) / l.Span(), Y: (z + l.Half) / l.Span()}
 		}
 	}
 	indices := make([]uint32, 0, n*n*6)
@@ -88,14 +90,20 @@ func buildTerrainMesh(m *mapgen.Map) render3d.Mesh {
 // sloping water attached to both banks. Dry cells outside the stream are not
 // drawn, so no horizontal sheet can peek out from under the mountain rim.
 func waterPlaneMesh(m *mapgen.Map) render3d.Mesh {
-	const n = mapgen.GridResolution
+	l := m.Params.Layout()
+	n := l.Cells
+	stride := l.Stride()
 	var mesh render3d.Mesh
 	ids := make([]uint32, len(m.Heights))
 	vertex := func(i int) uint32 {
 		if ids[i] == 0 {
-			u, v := float32(i%(n+1))/n, float32(i/(n+1))/n
-			mesh.Positions = append(mesh.Positions, math3d.Vec3{X: (u - 0.5) * mapgen.WorldSize, Y: m.WaterSurface[i], Z: (v - 0.5) * mapgen.WorldSize})
-			mesh.Normals = append(mesh.Normals, math3d.Vec3Up())
+			u, v := float32(i%stride)/float32(n), float32(i/stride)/float32(n)
+			px, pz := (u-0.5)*l.Span(), (v-0.5)*l.Span()
+			flow := m.WaterFlowAt(px, pz)
+			mesh.Positions = append(mesh.Positions, math3d.Vec3{X: px, Y: m.WaterSurface[i], Z: pz})
+			// Water normals are unused for lighting (face normals come from
+			// derivatives); xz carries this vertex's upstream flow direction.
+			mesh.Normals = append(mesh.Normals, math3d.Vec3{X: flow.X, Y: 0, Z: flow.Z})
 			mesh.UVs = append(mesh.UVs, math3d.Vec2{X: u, Y: v})
 			ids[i] = uint32(len(mesh.Positions))
 		}
@@ -104,8 +112,8 @@ func waterPlaneMesh(m *mapgen.Map) render3d.Mesh {
 	wet := func(i int) bool { return m.Heights[i] < m.WaterSurface[i] }
 	for z := 0; z < n; z++ {
 		for x := 0; x < n; x++ {
-			i := z*(n+1) + x
-			j := i + n + 1
+			i := z*stride + x
+			j := i + stride
 			if !wet(i) && !wet(i+1) && !wet(j) && !wet(j+1) {
 				continue
 			}

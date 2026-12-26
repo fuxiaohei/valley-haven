@@ -28,7 +28,10 @@ type AlbedoTileUpdate struct {
 // season can be copied instead of repainted.
 func (m *Map) computeAlbedoTileSigs(p Params) {
 	const grid = AlbedoTileGrid
-	tileWorld := float32(WorldSize) / float32(grid)
+	l := m.layout()
+	step := l.Step()
+	stride := l.Stride()
+	tileWorld := l.Span() / float32(grid)
 
 	waterY := m.WaterY
 	snowLine := waterY + p.MountainHeight*0.78
@@ -48,32 +51,32 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 	// bilinear sample used inside the tile is covered.
 	for ty := 0; ty < grid; ty++ {
 		for tx := 0; tx < grid; tx++ {
-			x0 := -WorldHalf + float32(tx)*tileWorld
+			x0 := -l.Half + float32(tx)*tileWorld
 			x1 := x0 + tileWorld
-			z0 := -WorldHalf + float32(ty)*tileWorld
+			z0 := -l.Half + float32(ty)*tileWorld
 			z1 := z0 + tileWorld
-			ix0 := int(math.Floor(float64((x0-2*cellSize+WorldHalf)/cellSize))) - 1
-			ix1 := int(math.Floor(float64((x1+2*cellSize+WorldHalf)/cellSize))) + 1
-			iz0 := int(math.Floor(float64((z0-2*cellSize+WorldHalf)/cellSize))) - 1
-			iz1 := int(math.Floor(float64((z1+2*cellSize+WorldHalf)/cellSize))) + 1
+			ix0 := int(math.Floor(float64((x0-2*step+l.Half)/step))) - 1
+			ix1 := int(math.Floor(float64((x1+2*step+l.Half)/step))) + 1
+			iz0 := int(math.Floor(float64((z0-2*step+l.Half)/step))) - 1
+			iz1 := int(math.Floor(float64((z1+2*step+l.Half)/step))) + 1
 			if ix0 < 0 {
 				ix0 = 0
 			}
 			if iz0 < 0 {
 				iz0 = 0
 			}
-			if ix1 > GridResolution {
-				ix1 = GridResolution
+			if ix1 > l.Cells {
+				ix1 = l.Cells
 			}
-			if iz1 > GridResolution {
-				iz1 = GridResolution
+			if iz1 > l.Cells {
+				iz1 = l.Cells
 			}
 			h := uint64(0xcbf29ce484222325)
 			maxH := float32(-1e9)
 			maxRim := float32(-1e9)
 			for iz := iz0; iz <= iz1; iz++ {
 				for ix := ix0; ix <= ix1; ix++ {
-					i := gridIndex(ix, iz)
+					i := iz*stride + ix
 					hv := m.Heights[i]
 					h = keyFloat(h, hv)
 					h = keyFloat(h, m.WaterSurface[i])
@@ -107,10 +110,10 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 	}
 
 	hashTileRange := func(minX, maxX, minZ, maxZ float32) (tx0, tx1, ty0, ty1 int) {
-		tx0 = int(math.Floor(float64((minX + WorldHalf) / tileWorld)))
-		tx1 = int(math.Floor(float64((maxX + WorldHalf) / tileWorld)))
-		ty0 = int(math.Floor(float64((minZ + WorldHalf) / tileWorld)))
-		ty1 = int(math.Floor(float64((maxZ + WorldHalf) / tileWorld)))
+		tx0 = int(math.Floor(float64((minX + l.Half) / tileWorld)))
+		tx1 = int(math.Floor(float64((maxX + l.Half) / tileWorld)))
+		ty0 = int(math.Floor(float64((minZ + l.Half) / tileWorld)))
+		ty1 = int(math.Floor(float64((maxZ + l.Half) / tileWorld)))
 		if tx0 < 0 {
 			tx0 = 0
 		}

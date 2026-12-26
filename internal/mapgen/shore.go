@@ -6,6 +6,9 @@ import "math"
 // fractional position on the edge. Two chamfer sweeps extend the narrow band
 // over land and water. Low, flat meadows far from water must not become sand.
 func (m *Map) buildBankDistance() {
+	l := m.layout()
+	gridCount := l.Stride()
+	cellSize := l.Step()
 	d := make([]float32, len(m.Heights))
 	for i := range d {
 		d[i] = 6

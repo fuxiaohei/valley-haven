@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
@@ -303,6 +304,7 @@ func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time
 	if a.hudVisible != nil {
 		a.hudVisible.Set(true)
 	}
+	a.cam.SetWorld(m.Params.Layout().Half)
 	if mode == modeGame {
 		a.cam.ResetGame(m)
 	} else {
@@ -336,6 +338,9 @@ func (a *valleyApp) loadSave(slot string) error {
 	var data saveGame
 	if err := a.saveStore.Load(slot, &data); err != nil {
 		return err
+	}
+	if v := data.Params.LayoutVersion; v != mapgen.LayoutLegacy && v != mapgen.Layout480 {
+		return fmt.Errorf("unsupported world layout version %d", v)
 	}
 	a.cancelAsyncGeneration()
 	a.cancelPlaceTool()
@@ -391,6 +396,7 @@ func (a *valleyApp) loadSave(slot string) error {
 	if a.hudVisible != nil {
 		a.hudVisible.Set(true)
 	}
+	a.cam.SetWorld(m.Params.Layout().Half)
 	if data.Camera != nil && data.Camera.Dist > 0 {
 		a.cam.Yaw = data.Camera.Yaw
 		a.cam.Pitch = data.Camera.Pitch

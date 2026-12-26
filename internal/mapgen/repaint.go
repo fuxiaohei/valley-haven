@@ -9,15 +9,16 @@ import (
 // paintBaseTile paints the untouched natural ground for [px0,px1) × [py0,py1).
 // Full generation and incremental structure placement share this exact routine.
 func paintBaseTile(albedo []byte, size int, m *Map, gp *groundStyle, px0, py0, px1, py1 int, aborted func() bool) bool {
+	half := m.layout().Half
 	for py := py0; py < py1; py++ {
 		if aborted != nil && py&15 == 0 && aborted() {
 			return false
 		}
 		v := (float32(py)+0.5)/float32(size)*2 - 1
-		z := v * WorldHalf
+		z := v * half
 		for px := px0; px < px1; px++ {
 			u := (float32(px)+0.5)/float32(size)*2 - 1
-			col, detailMask := gp.pixel(m, u*WorldHalf, z)
+			col, detailMask := gp.pixel(m, u*half, z)
 			i := (py*size + px) * 4
 			albedo[i+0] = colorByte(col.r)
 			albedo[i+1] = colorByte(col.g)
@@ -31,11 +32,12 @@ func paintBaseTile(albedo []byte, size int, m *Map, gp *groundStyle, px0, py0, p
 // paintTuftShadowsTile applies remaining tuft contact shadows in asc order,
 // clipped to the inclusive-exclusive tile rectangle [px0,px1) × [py0,py1).
 func paintTuftShadowsTile(albedo []byte, size int, m *Map, gp *groundStyle, px0, py0, px1, py1 int) {
+	l := m.layout()
 	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
 	for ti := range m.Tufts {
 		t := &m.Tufts[ti]
 		radius := float32(0.24) * t.Scale
-		paintSoftShadow(albedo, size, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, gp.shadowTint, px0, py0, px1, py1)
+		paintSoftShadow(albedo, size, l, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, gp.shadowTint, px0, py0, px1, py1)
 	}
 }
 
@@ -94,13 +96,14 @@ func structureAlbedoTiles(m *Map, st *build.Structure) []int {
 	if grid == 1 {
 		return []int{0}
 	}
-	tileWorld := float32(WorldSize) / float32(grid)
+	l := m.layout()
+	tileWorld := l.Span() / float32(grid)
 	seen := make(map[int]struct{})
 	mark := func(minX, minZ, maxX, maxZ float32) {
-		tx0 := int(math.Floor(float64((minX + WorldHalf) / tileWorld)))
-		tx1 := int(math.Floor(float64((maxX + WorldHalf) / tileWorld)))
-		ty0 := int(math.Floor(float64((minZ + WorldHalf) / tileWorld)))
-		ty1 := int(math.Floor(float64((maxZ + WorldHalf) / tileWorld)))
+		tx0 := int(math.Floor(float64((minX + l.Half) / tileWorld)))
+		tx1 := int(math.Floor(float64((maxX + l.Half) / tileWorld)))
+		ty0 := int(math.Floor(float64((minZ + l.Half) / tileWorld)))
+		ty1 := int(math.Floor(float64((maxZ + l.Half) / tileWorld)))
 		for ty := max(0, ty0); ty <= min(grid-1, ty1); ty++ {
 			for tx := max(0, tx0); tx <= min(grid-1, tx1); tx++ {
 				seen[ty*grid+tx] = struct{}{}
@@ -127,8 +130,9 @@ func structureDirtyPixelRect(m *Map, st *build.Structure) (px0, py0, px1, py1 in
 	if !ok {
 		return 0, 0, 0, 0, false
 	}
+	l := m.layout()
 	toPx := func(v float32) float32 {
-		return (v + WorldHalf) / WorldSize * float32(size)
+		return (v + l.Half) / l.Span() * float32(size)
 	}
 	px0 = max(0, int(math.Floor(float64(toPx(minX))))-1)
 	px1 = min(size, int(math.Ceil(float64(toPx(maxX))))+1)
@@ -162,7 +166,7 @@ func (m *Map) repaintAlbedoRegion(tiles []int, rectX0, rectY0, rectX1, rectY1 in
 	look := farmLookForSeason(m.Params.Season)
 	roads := roadCellSet(m)
 	seams := activeGateSeams(m, roads)
-	tuftByTile := bucketTuftsByTile(m, grid)
+	tuftByTile := bucketTuftsByTile(m, grid, m.layout())
 	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
 	for _, ti := range tiles {
 		if ti < 0 || ti >= grid*grid {
@@ -184,9 +188,9 @@ func (m *Map) repaintAlbedoRegion(tiles []int, rectX0, rectY0, rectX1, rectY1 in
 		for _, tIndex := range tuftByTile[ti] {
 			t := &m.Tufts[tIndex]
 			radius := float32(0.24) * t.Scale
-			paintSoftShadow(m.Albedo, size, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, gp.shadowTint, sx0, sy0, sx1, sy1)
+			paintSoftShadow(m.Albedo, size, m.layout(), t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, gp.shadowTint, sx0, sy0, sx1, sy1)
 		}
-		paintRoadTile(m.Albedo, size, roads, seams, sx0, sy0, sx1, sy1)
+		paintRoadTile(m.Albedo, size, m.layout(), roads, seams, sx0, sy0, sx1, sy1)
 	}
 }
 

@@ -138,6 +138,7 @@ func (c *naturalPropCache) matchNaturalKind(kind, newLen int, keyAt func(int) ui
 		if i >= end {
 			return 0, false
 		}
+		c.props[i].prevLodIndex = c.props[i].lodIndex
 		c.props[i].lodIndex = int32(j)
 		i++
 		matched++
@@ -203,7 +204,7 @@ func (c *naturalPropCache) recolorTuftsForShade(shade []float32) {
 			continue
 		}
 		rec := &c.props[id]
-		col := shadeTuftColor(rec.baseColor, shadeAt(shade, rec.posX, rec.posZ))
+		col := shadeTuftColor(rec.baseColor, shadeAtLayout(shade, rec.posX, rec.posZ, c.layout))
 		off := id * propInstanceStride
 		if off >= 0 && off+propInstanceStride <= len(c.records) {
 			writeNaturalRecordColor(c.records[off:off+propInstanceStride], col)
@@ -240,17 +241,59 @@ func (r *Renderer) updateNaturalPropsIncremental(dev *gpu.Device, m *mapgen.Map,
 		}
 		r.shadowCasterVersion++
 	}
-	// A full prop rebuild starts the LOD state fresh; mirror that so the next
-	// LOD selection (keyed by the bumped res.rev) uses the same enter/exit
-	// thresholds and hysteresis state as the old full-update path.
-	res.lod = naturalLODState{
-		ready:  true,
-		trees:  make([]bool, len(m.Trees)),
-		bushes: make([]bool, len(m.Bushes)),
-		rocks:  make([]bool, len(m.Rocks)),
-		tufts:  make([]bool, len(m.Tufts)),
-	}
+	// Preserve per-prop LOD and far-cull hysteresis across the index shift
+	// instead of starting every surviving prop as "freshly visible".
+	res.lod = res.natural.remapNaturalLOD(res.lod, m)
 	r.lod.naturalKeyValid = false
 	res.natural.visKeyValid = false
 	return change, true, nil
+}
+
+// remapNaturalLOD maps the previous map-indexed LOD/cull flags onto the new
+// surviving prop indices after removals. Retired props vanish with their
+// flags; every surviving prop keeps its exact near-LOD and hide-hysteresis
+// state so a placement cannot flash far vegetation back into view.
+func (c *naturalPropCache) remapNaturalLOD(prev naturalLODState, m *mapgen.Map) naturalLODState {
+	next := naturalLODState{
+		ready:      prev.ready,
+		trees:      make([]bool, len(m.Trees)),
+		bushes:     make([]bool, len(m.Bushes)),
+		rocks:      make([]bool, len(m.Rocks)),
+		tufts:      make([]bool, len(m.Tufts)),
+		hideTrees:  make([]bool, len(m.Trees)),
+		hideBushes: make([]bool, len(m.Bushes)),
+		hideRocks:  make([]bool, len(m.Rocks)),
+		hideTufts:  make([]bool, len(m.Tufts)),
+	}
+	if c == nil || len(c.alive) != len(c.props) {
+		return next
+	}
+	copyKind := func(kind int, oldNear, oldHide, newNear, newHide []bool) {
+		if kind < 0 || kind >= len(c.kindStart) {
+			return
+		}
+		start := c.kindStart[kind]
+		end := start + c.kindLen[kind]
+		if start < 0 || end < start || end > len(c.props) {
+			return
+		}
+		for id := start; id < end; id++ {
+			if !c.alive[id] {
+				continue
+			}
+			rec := &c.props[id]
+			oldIdx, newIdx := int(rec.prevLodIndex), int(rec.lodIndex)
+			if oldIdx >= 0 && oldIdx < len(oldNear) && newIdx >= 0 && newIdx < len(newNear) {
+				newNear[newIdx] = oldNear[oldIdx]
+			}
+			if oldIdx >= 0 && oldIdx < len(oldHide) && newIdx >= 0 && newIdx < len(newHide) {
+				newHide[newIdx] = oldHide[oldIdx]
+			}
+		}
+	}
+	copyKind(0, prev.trees, prev.hideTrees, next.trees, next.hideTrees)
+	copyKind(1, prev.bushes, prev.hideBushes, next.bushes, next.hideBushes)
+	copyKind(2, prev.rocks, prev.hideRocks, next.rocks, next.hideRocks)
+	copyKind(3, prev.tufts, prev.hideTufts, next.tufts, next.hideTufts)
+	return next
 }

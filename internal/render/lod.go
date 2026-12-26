@@ -41,6 +41,25 @@ type naturalLODState struct {
 	bushes []bool
 	rocks  []bool
 	tufts  []bool
+	// Far-cull flags: props whose projected screen size is too small to read
+	// are skipped entirely at wide overview distances (the 480 m sandbox
+	// panorama); nil slices behave as visible for hand-built test states.
+	hideTrees  []bool
+	hideBushes []bool
+	hideRocks  []bool
+	hideTufts  []bool
+}
+
+// Far-cull projected-height thresholds in pixels. They sit comfortably below
+// the LOD near thresholds so close-up and operating views keep every prop
+// while whole-map overviews drop sub-pixel grass and speck-sized props.
+var naturalCullPx = struct {
+	tree, bush, rock, grass, flower, stalk float32
+}{
+	// Ground cover and shrubs are sub-pixel clutter at maximum zoom-out and
+	// make up most of the 15M-triangle overview budget; cull them earlier than
+	// the readably sized trees/rocks.
+	tree: 6.0, bush: 6.5, rock: 1.6, grass: 4.0, flower: 4.0, stalk: 6.5,
 }
 
 // lodCacheKey captures everything the LOD selection functions read: the
@@ -127,6 +146,16 @@ func lodNear(pixels, enter, exit float32, was bool) bool {
 	return pixels >= enter
 }
 
+// cullFar hides sub-pixel props below hideBelow and keeps them visible until
+// they grow past a 35% wider re-entry threshold, so zooming across the cull
+// border has hysteresis instead of flickering.
+func cullFar(pixels, hideBelow float32, wasHidden bool) bool {
+	if wasHidden {
+		return pixels < hideBelow*1.35
+	}
+	return pixels < hideBelow
+}
+
 // selectNaturalLOD decides which trees, bushes and rocks belong on the
 // near-camera LOD0 meshes. It uses projected screen height rather than a raw
 // world distance so zooming and viewport size both raise or lower detail in
@@ -147,6 +176,10 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 	next.bushes = resizeBoolSlice(next.bushes, len(m.Bushes))
 	next.rocks = resizeBoolSlice(next.rocks, len(m.Rocks))
 	next.tufts = resizeBoolSlice(next.tufts, len(m.Tufts))
+	next.hideTrees = resizeBoolSlice(next.hideTrees, len(m.Trees))
+	next.hideBushes = resizeBoolSlice(next.hideBushes, len(m.Bushes))
+	next.hideRocks = resizeBoolSlice(next.hideRocks, len(m.Rocks))
+	next.hideTufts = resizeBoolSlice(next.hideTufts, len(m.Tufts))
 	*dst = next
 	if cam == nil || viewH <= 0 {
 		return false
@@ -164,6 +197,10 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 		was := hadPrev(prev.trees, len(m.Trees)) && prev.trees[i]
 		next.trees[i] = lodNear(px, naturalLODThresholds.treeEnter, naturalLODThresholds.treeExit, was)
 		changed = changed || (was != next.trees[i])
+		wasHidden := len(prev.hideTrees) == len(m.Trees) && prev.hideTrees[i]
+		hide := cullFar(px, naturalCullPx.tree, wasHidden)
+		changed = changed || hide != wasHidden
+		next.hideTrees[i] = hide
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
@@ -172,6 +209,10 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 		was := hadPrev(prev.bushes, len(m.Bushes)) && prev.bushes[i]
 		next.bushes[i] = lodNear(px, naturalLODThresholds.bushEnter, naturalLODThresholds.bushExit, was)
 		changed = changed || (was != next.bushes[i])
+		wasHidden := len(prev.hideBushes) == len(m.Bushes) && prev.hideBushes[i]
+		hide := cullFar(px, naturalCullPx.bush, wasHidden)
+		changed = changed || hide != wasHidden
+		next.hideBushes[i] = hide
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
@@ -180,22 +221,34 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 		was := hadPrev(prev.rocks, len(m.Rocks)) && prev.rocks[i]
 		next.rocks[i] = lodNear(px, naturalLODThresholds.rockEnter, naturalLODThresholds.rockExit, was)
 		changed = changed || (was != next.rocks[i])
+		wasHidden := len(prev.hideRocks) == len(m.Rocks) && prev.hideRocks[i]
+		hide := cullFar(px, naturalCullPx.rock, wasHidden)
+		changed = changed || hide != wasHidden
+		next.hideRocks[i] = hide
 	}
 	for i := range m.Tufts {
 		tf := &m.Tufts[i]
-		if tf.Kind != 0 && tf.Kind != 1 { // grass and flowers only; tall stalks stay LOD1
-			continue
-		}
 		span := float32(0.42) * tf.Scale
 		enter, exit := naturalLODThresholds.grassEnter, naturalLODThresholds.grassExit
+		cullPx := naturalCullPx.grass
 		if tf.Kind == 1 {
 			span = float32(0.40) * tf.Scale
 			enter, exit = naturalLODThresholds.flowerEnter, naturalLODThresholds.flowerExit
+			cullPx = naturalCullPx.flower
+		} else if tf.Kind != 0 { // tall stalks stay LOD1
+			span = float32(0.85) * tf.Scale
+			cullPx = naturalCullPx.stalk
 		}
 		px := projectedPixels(cam.Pos, tf.Pos.X, tf.Pos.Y+span*0.5, tf.Pos.Z, span, pxPerMeter)
 		was := hadPrev(prev.tufts, len(m.Tufts)) && prev.tufts[i]
-		next.tufts[i] = lodNear(px, enter, exit, was)
-		changed = changed || (was != next.tufts[i])
+		if tf.Kind == 0 || tf.Kind == 1 {
+			next.tufts[i] = lodNear(px, enter, exit, was)
+			changed = changed || (was != next.tufts[i])
+		}
+		wasHidden := len(prev.hideTufts) == len(m.Tufts) && prev.hideTufts[i]
+		hide := cullFar(px, cullPx, wasHidden)
+		changed = changed || hide != wasHidden
+		next.hideTufts[i] = hide
 	}
 	return changed
 }

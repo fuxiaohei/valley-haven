@@ -19,22 +19,30 @@ type smoothNoiseFields struct {
 	band  []float32
 }
 
+type smoothNoiseKey struct {
+	seed    uint64
+	version int
+}
+
 var (
 	smoothNoiseMu    sync.Mutex
-	smoothNoiseCache = make(map[uint64]*smoothNoiseFields)
+	smoothNoiseCache = make(map[smoothNoiseKey]*smoothNoiseFields)
 )
 
-// smoothNoiseFor returns the cached seed-dependent smooth noise fields.
-// The cache keeps the two most recently used seeds (about 33 MB at 1024²).
-func smoothNoiseFor(seed uint64) *smoothNoiseFields {
+// smoothNoiseFor returns the cached seed- and layout-dependent smooth noise
+// fields. The cache keeps the two most recently used keys (about 33 MB at
+// 1024²); layouts never share a cache entry even for the same seed.
+func smoothNoiseFor(seed uint64, l Layout) *smoothNoiseFields {
+	key := smoothNoiseKey{seed: seed, version: l.Version}
 	smoothNoiseMu.Lock()
-	if f, ok := smoothNoiseCache[seed]; ok {
+	if f, ok := smoothNoiseCache[key]; ok {
 		smoothNoiseMu.Unlock()
 		return f
 	}
 	smoothNoiseMu.Unlock()
 
 	const res = smoothNoiseRes
+	half := l.Half
 	f := &smoothNoiseFields{
 		macro: make([]float32, res*res),
 		meso:  make([]float32, res*res),
@@ -55,10 +63,10 @@ func smoothNoiseFor(seed uint64) *smoothNoiseFields {
 			defer wg.Done()
 			for j := worker; j < res; j += workers {
 				v := (float32(j)+0.5)/float32(res)*2 - 1
-				z := v * WorldHalf
+				z := v * half
 				for i := 0; i < res; i++ {
 					u := (float32(i)+0.5)/float32(res)*2 - 1
-					x := u * WorldHalf
+					x := u * half
 					idx := j*res + i
 					f.macro[idx] = fbm(x*0.028+7.1, z*0.028+2.3, seed^0x101, 3)
 					f.meso[idx] = fbm(x*0.11+1.9, z*0.11+5.7, seed^0x202, 3)
@@ -77,7 +85,7 @@ func smoothNoiseFor(seed uint64) *smoothNoiseFields {
 			break
 		}
 	}
-	smoothNoiseCache[seed] = f
+	smoothNoiseCache[key] = f
 	smoothNoiseMu.Unlock()
 	return f
 }
@@ -85,10 +93,10 @@ func smoothNoiseFor(seed uint64) *smoothNoiseFields {
 // sampleSmoothNoise bilinearly samples a cached smooth noise grid at world
 // coordinates. Grid node centers match pixel centers of the same UV mapping,
 // so a 1024² preview samples exact nodes while the 3072² albedo interpolates.
-func sampleSmoothNoise(grid []float32, x, z float32) float32 {
+func sampleSmoothNoise(grid []float32, x, z float32, l Layout) float32 {
 	const res = smoothNoiseRes
-	fx := (x+WorldHalf)/WorldSize*float32(res) - 0.5
-	fz := (z+WorldHalf)/WorldSize*float32(res) - 0.5
+	fx := (x+l.Half)/l.Span()*float32(res) - 0.5
+	fz := (z+l.Half)/l.Span()*float32(res) - 0.5
 	if fx < 0 {
 		fx = 0
 	} else if fx > float32(res-1) {

@@ -529,7 +529,7 @@ func TestValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
 		t.Fatal("valley relief change did not clear hand-placed sites")
 	}
 	waitForMapRev(t, app, a, rev)
-	if a.mapData.AlbedoResolution() != mapgen.AlbedoSize {
+	if a.mapData.AlbedoResolution() != a.params.Layout().AlbedoSize {
 		t.Fatalf("released relief slider left a %dpx preview texture instead of full quality", a.mapData.AlbedoResolution())
 	}
 }
@@ -548,7 +548,7 @@ func TestSliderDragUpdatesParamAndRegenerates(t *testing.T) {
 		t.Fatalf("mountain height did not increase by dragging: %v -> %v", before, a.params.MountainHeight)
 	}
 	waitForMapRev(t, app, a, rev)
-	if a.mapData.AlbedoResolution() != mapgen.AlbedoSize {
+	if a.mapData.AlbedoResolution() != a.params.Layout().AlbedoSize {
 		t.Fatalf("released slider left a %dpx preview texture instead of full quality", a.mapData.AlbedoResolution())
 	}
 }
@@ -791,8 +791,9 @@ func cellScreenPoint(a *valleyApp, c build.GridCell) (core.Point, bool) {
 
 func albedoPixel(m *mapgen.Map, x, z float32) [3]byte {
 	size := m.AlbedoResolution()
-	px := int((x + mapgen.WorldHalf) / mapgen.WorldSize * float32(size))
-	pz := int((z + mapgen.WorldHalf) / mapgen.WorldSize * float32(size))
+	l := m.Params.Layout()
+	px := int((x + l.Half) / l.Span() * float32(size))
+	pz := int((z + l.Half) / l.Span() * float32(size))
 	if px < 0 {
 		px = 0
 	}
@@ -1525,14 +1526,14 @@ func TestSliderPreviewUpgradesToFullQuality(t *testing.T) {
 	// Advance past the preview debounce so pumpGeneration enqueues preview.
 	app.Advance(120 * time.Millisecond)
 	waitForMapRev(t, app, a, rev0)
-	if a.mapData.AlbedoResolution() != mapgen.PreviewAlbedoSize {
-		t.Fatalf("preview map texture = %dpx, want %dpx", a.mapData.AlbedoResolution(), mapgen.PreviewAlbedoSize)
+	if a.mapData.AlbedoResolution() != a.params.Layout().PreviewAlbedoSize {
+		t.Fatalf("preview map texture = %dpx, want %dpx", a.mapData.AlbedoResolution(), a.params.Layout().PreviewAlbedoSize)
 	}
 	previewRev := a.mapRev
 	a.commitSliderGeneration()
 	waitForMapRev(t, app, a, previewRev)
-	if a.mapData.AlbedoResolution() != mapgen.AlbedoSize {
-		t.Fatalf("full map texture = %dpx, want %dpx", a.mapData.AlbedoResolution(), mapgen.AlbedoSize)
+	if a.mapData.AlbedoResolution() != a.params.Layout().AlbedoSize {
+		t.Fatalf("full map texture = %dpx, want %dpx", a.mapData.AlbedoResolution(), a.params.Layout().AlbedoSize)
 	}
 	if a.params.MountainHeight != 32 {
 		t.Fatalf("mountain height changed after upgrade: %v", a.params.MountainHeight)

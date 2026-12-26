@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
@@ -28,8 +29,8 @@ func art019AssertLegacyCam(t *testing.T, a *valleyApp, why string) {
 func art019AssertGameCam(t *testing.T, a *valleyApp, why string) {
 	t.Helper()
 	tx, tz := render.GameCameraTarget(a.mapData)
-	if a.cam.TargetX != tx || a.cam.TargetZ != tz || a.cam.Dist != render.GameCameraDistance || a.cam.Yaw != -0.62 || a.cam.Pitch != 0.80 {
-		t.Fatalf("%s camera = %v, want operating target=(%.2f,%.2f) dist=%.0f yaw=-0.62 pitch=0.80",
+	if a.cam.TargetX != tx || a.cam.TargetZ != tz || a.cam.Dist != render.GameCameraDistance || a.cam.Yaw != 0 || a.cam.Pitch != 0.80 {
+		t.Fatalf("%s camera = %v, want operating target=(%.2f,%.2f) dist=%.0f yaw=0 pitch=0.80",
 			why, art019CamState(a), tx, tz, render.GameCameraDistance)
 	}
 }
@@ -51,8 +52,8 @@ func TestOperatingCameraModesResetAndSave(t *testing.T) {
 
 	// Placement, time flow and a window/view-size update never move the camera.
 	app.Post(func() {
-		site, ok := build.NewStructureSite(build.StructureCottage, art017GateCells)
-		if !ok || !a.placeStructureSite(site) {
+		site, _, found := findValidSites(a, false)
+		if !found || !a.placeStructureSite(site) {
 			t.Errorf("camera placement fixture failed")
 		}
 	})
@@ -173,7 +174,7 @@ func TestOperatingCameraModesResetAndSave(t *testing.T) {
 	sbApp.Advance(32 * time.Millisecond)
 	art019AssertLegacyCam(t, sb, "sandbox reset")
 	if math.Abs(float64(sb.cam.Dist-render.NewCamera().Dist)) > 1e-4 {
-		t.Fatalf("sandbox reset distance = %v", sb.cam.Dist)
+		t.Fatalf("sandbox reset distance = %v, want original 84m framing", sb.cam.Dist)
 	}
 }
 
@@ -203,35 +204,39 @@ func practicePanToCell(t *testing.T, app *nsgotest.App, a *valleyApp, cell build
 	t.Helper()
 	center := core.Point{X: 720, Y: 450}
 	const safeW, safeH = 360.0, 260.0
+	// Project without discarding off-screen points: WorldToScreen still returns
+	// usable extrapolated coordinates for points in front of the camera, which
+	// lets the pan drag head toward a site that starts outside the viewport.
+	project := func() (core.Point, bool) {
+		cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
+		x := float32(cell.X+1) * build.BuildingModule
+		z := float32(cell.Z+1) * build.BuildingModule
+		y := a.mapData.HeightAt(x, z)
+		if w := a.mapData.WaterAt(x, z); w > y {
+			y = w
+		}
+		p, _, inView := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.viewW, a.viewH)
+		return core.Point{X: core.Points(p.X), Y: core.Points(p.Y)}, inView
+	}
+	inSafe := func(p core.Point, inView bool) bool {
+		return inView && p.X > 720-safeW && p.X < 720+safeW && p.Y > 450-safeH && p.Y < 450+safeH
+	}
 	for iter := 0; iter < 24; iter++ {
-		p, vis := cellScreenPoint(a, cell)
-		if vis && p.X > 720-safeW && p.X < 720+safeW && p.Y > 450-safeH && p.Y < 450+safeH {
+		p, inView := project()
+		if inSafe(p, inView) {
 			return true
 		}
 		dx := float64(720 - p.X)
 		dy := float64(450 - p.Y)
-		if !vis {
-			// Off-screen points can report huge projections; pan toward the
-			// target with a bounded real drag and re-project next iteration.
-			dx = math.Max(-260, math.Min(260, dx))
-			dy = math.Max(-180, math.Min(180, dy))
+		if math.IsNaN(dx) || math.IsNaN(dy) || math.Abs(dx) > 2000 || math.Abs(dy) > 2000 {
+			dx, dy = 220, 140
 		}
 		if math.Abs(dx) < 1 && math.Abs(dy) < 1 {
 			dx, dy = 80, 0
 		}
 		const maxDragX, maxDragY = 260.0, 180.0
-		if dx > maxDragX {
-			dx = maxDragX
-		}
-		if dx < -maxDragX {
-			dx = -maxDragX
-		}
-		if dy > maxDragY {
-			dy = maxDragY
-		}
-		if dy < -maxDragY {
-			dy = -maxDragY
-		}
+		dx = math.Max(-maxDragX, math.Min(maxDragX, dx))
+		dy = math.Max(-maxDragY, math.Min(maxDragY, dy))
 		end := core.Point{X: center.X + core.Points(dx), Y: center.Y + core.Points(dy)}
 		app.HoverAt("id:valley-root", center)
 		app.Advance(16 * time.Millisecond)
@@ -242,8 +247,8 @@ func practicePanToCell(t *testing.T, app *nsgotest.App, a *valleyApp, cell build
 		app.MouseUpAt("id:valley-root", end, core.MouseButtonLeft)
 		app.Advance(16 * time.Millisecond)
 	}
-	p, vis := cellScreenPoint(a, cell)
-	return vis && p.X > 720-safeW && p.X < 720+safeW && p.Y > 450-safeH && p.Y < 450+safeH
+	p, inView := project()
+	return inSafe(p, inView)
 }
 
 // practicePaintCells drives the real toolbar tool and mouse events for any

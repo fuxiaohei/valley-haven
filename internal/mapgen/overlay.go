@@ -9,7 +9,7 @@ import "valleyhaven/internal/build"
 
 // buildWorld snapshots the placement view over this map.
 func (m *Map) buildWorld() build.World {
-	return build.World{Field: m, Structures: m.Structures, HalfExtent: WorldHalf}
+	return build.World{Field: m, Structures: m.Structures, HalfExtent: m.layout().Half}
 }
 
 func (m *Map) cellDry(c build.GridCell) bool { return build.CellDry(m, c) }

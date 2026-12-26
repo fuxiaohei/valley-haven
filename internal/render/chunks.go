@@ -34,13 +34,16 @@ const (
 // naturalPropRecord is the immutable per-prop instance metadata kept from map
 // upload. Slot/material data is pre-packed into naturalPropCache.records.
 type naturalPropRecord struct {
-	farSlot    int32
-	nearSlot   int32 // -1 when the prop has no detailed LOD variant
-	lodKind    uint8
-	lodIndex   int32
-	sourceKey  uint64
-	posX, posZ float32
-	baseColor  [3]float32
+	farSlot  int32
+	nearSlot int32 // -1 when the prop has no detailed LOD variant
+	lodKind  uint8
+	lodIndex int32
+	// prevLodIndex is the pre-placement map index carried across an
+	// incremental removal so LOD/cull hysteresis can be remapped to lodIndex.
+	prevLodIndex int32
+	sourceKey    uint64
+	posX, posZ   float32
+	baseColor    [3]float32
 }
 
 // naturalVisibilityKey identifies the exact camera projection used to produce
@@ -64,14 +67,20 @@ type naturalPropCache struct {
 	chunkProps   [][]int32
 	visibleData  [][]byte
 	chunkVisible []bool
+	worldHalf    float32
+	layout       mapgen.Layout
 	visKey       naturalVisibilityKey
 	visKeyValid  bool
 }
 
 func chunkIndexFor(x, z float32) int {
-	cell := float32(mapgen.WorldSize) / float32(naturalChunkGrid)
-	cx := int((x + mapgen.WorldHalf) / cell)
-	cz := int((z + mapgen.WorldHalf) / cell)
+	return chunkIndexForHalf(x, z, float32(mapgen.WorldHalf))
+}
+
+func chunkIndexForHalf(x, z, half float32) int {
+	cell := half * 2 / float32(naturalChunkGrid)
+	cx := int((x + half) / cell)
+	cz := int((z + half) / cell)
 	if cx < 0 {
 		cx = 0
 	} else if cx >= naturalChunkGrid {
@@ -91,14 +100,15 @@ func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot
 	material := layouts.naturalMaterial(farSlot)
 	id := int32(len(c.props))
 	c.props = append(c.props, naturalPropRecord{
-		farSlot:   int32(farSlot),
-		nearSlot:  int32(nearSlot),
-		lodKind:   lodKind,
-		lodIndex:  lodIndex,
-		sourceKey: sourceKey,
-		posX:      tf[12],
-		posZ:      tf[14],
-		baseColor: baseColor,
+		farSlot:      int32(farSlot),
+		nearSlot:     int32(nearSlot),
+		lodKind:      lodKind,
+		lodIndex:     lodIndex,
+		prevLodIndex: lodIndex,
+		sourceKey:    sourceKey,
+		posX:         tf[12],
+		posZ:         tf[14],
+		baseColor:    baseColor,
 	})
 	c.alive = append(c.alive, true)
 	c.records = appendNaturalInstanceRecord(c.records, tf, color, material)
@@ -106,7 +116,11 @@ func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot
 	if nearSlot >= 0 {
 		c.maxSlotCount[nearSlot]++
 	}
-	ci := chunkIndexFor(tf[12], tf[14])
+	half := c.worldHalf
+	if half <= 0 {
+		half = float32(mapgen.WorldHalf)
+	}
+	ci := chunkIndexForHalf(tf[12], tf[14], half)
 	c.chunkProps[ci] = append(c.chunkProps[ci], id)
 	if !localBounds.Empty() {
 		world := localBounds.Transform(tf)
@@ -115,6 +129,24 @@ func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot
 		c.chunkBounds[ci] = c.chunkBounds[ci].Union(world)
 	}
 	return id
+}
+
+func naturalPropHidden(lod *naturalLODState, kind uint8, idx int32) bool {
+	if idx < 0 || lod == nil {
+		return false
+	}
+	switch kind {
+	case naturalLodTree:
+		return int(idx) < len(lod.hideTrees) && lod.hideTrees[idx]
+	case naturalLodBush:
+		return int(idx) < len(lod.hideBushes) && lod.hideBushes[idx]
+	case naturalLodRock:
+		return int(idx) < len(lod.hideRocks) && lod.hideRocks[idx]
+	case naturalLodTuft:
+		return int(idx) < len(lod.hideTufts) && lod.hideTufts[idx]
+	default:
+		return false
+	}
 }
 
 func naturalPropNear(lod *naturalLODState, kind uint8, idx int32) bool {
@@ -163,6 +195,9 @@ func (c *naturalPropCache) gatherNaturalVisible(frustum math3d.Frustum, lod *nat
 				continue
 			}
 			p := &c.props[id]
+			if p.lodKind != naturalLodNone && naturalPropHidden(lod, p.lodKind, p.lodIndex) {
+				continue
+			}
 			slot := int(p.farSlot)
 			if p.nearSlot >= 0 && p.lodKind != naturalLodNone && naturalPropNear(lod, p.lodKind, p.lodIndex) {
 				slot = int(p.nearSlot)

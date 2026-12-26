@@ -17,6 +17,11 @@ import (
 	"valleyhaven/internal/mesh"
 )
 
+const (
+	edgeFogBand     = float32(14)
+	edgeFogStrength = float32(0.55)
+)
+
 func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod, fogStart float32) {
 	var data [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
@@ -55,6 +60,10 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 	fogG := sky.Y + (haze.Y-sky.Y)*0.35
 	fogB := sky.Z + (haze.Z-sky.Z)*0.35
 	put4(112, fogR, fogG, fogB, 0)
+	// Layout vector: world half extent, height cells, edge fog band (m), edge
+	// fog strength. The shaders derive span, stride and height texel mapping.
+	layout := res.params.Layout()
+	put4(128, layout.Half, float32(layout.Cells), edgeFogBand, edgeFogStrength)
 	dev.WriteBuffer(buf, 0, data[:])
 }
 
@@ -76,11 +85,11 @@ func (r *Renderer) CancelTransition() {
 
 // writeShadowMaskMapping updates the world-space orthographic mask rectangle
 // for the current camera before any mask/receiver pass runs this frame.
-func (r *Renderer) writeShadowMaskMapping(dev *gpu.Device, cam *scene3d.Camera, w, h int) {
+func (r *Renderer) writeShadowMaskMapping(dev *gpu.Device, cam *scene3d.Camera, w, h int, worldHalf float32) {
 	if dev == nil || r.shadowMaskBuf == nil {
 		return
 	}
-	m := r.shadowMaskMappingFor(cam, float32(w), float32(h))
+	m := r.shadowMaskMappingFor(cam, float32(w), float32(h), worldHalf)
 	if r.shadowMapWrittenValid && r.shadowMapWritten == m {
 		return
 	}
@@ -632,7 +641,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	r.fogStart = distToTarget + 22
 	frustum := cam.Frustum()
 	r.camBuf.WriteCamera(cam)
-	r.writeShadowMaskMapping(dev, cam, w, h)
+	r.writeShadowMaskMapping(dev, cam, w, h, r.current.params.Layout().Half)
 	if err := r.ensureTerrainShadowBG(dev, &r.current); err != nil {
 		r.lastErr = err
 		return err

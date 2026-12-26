@@ -224,6 +224,7 @@ func newYardPlan(st *build.Structure) *yardPlan {
 
 // yardFields collects player-built cottage yards with pixel bounding boxes.
 func yardFields(m *Map, size int) []yardField {
+	l := m.layout()
 	fields := make([]yardField, 0, len(m.Structures))
 	for si := range m.Structures {
 		st := &m.Structures[si]
@@ -233,10 +234,10 @@ func yardFields(m *Map, size int) []yardField {
 		}
 		minX, minZ, maxX, maxZ := build.PolyBounds(st.Poly)
 		yf := yardField{plan: plan}
-		yf.px0 = int(math.Floor(float64((minX+WorldHalf)/WorldSize*float32(size)))) - 1
-		yf.px1 = int(math.Ceil(float64((maxX+WorldHalf)/WorldSize*float32(size)))) + 1
-		yf.pz0 = int(math.Floor(float64((minZ+WorldHalf)/WorldSize*float32(size)))) - 1
-		yf.pz1 = int(math.Ceil(float64((maxZ+WorldHalf)/WorldSize*float32(size)))) + 1
+		yf.px0 = int(math.Floor(float64((minX+l.Half)/l.Span()*float32(size)))) - 1
+		yf.px1 = int(math.Ceil(float64((maxX+l.Half)/l.Span()*float32(size)))) + 1
+		yf.pz0 = int(math.Floor(float64((minZ+l.Half)/l.Span()*float32(size)))) - 1
+		yf.pz1 = int(math.Ceil(float64((maxZ+l.Half)/l.Span()*float32(size)))) + 1
 		if yf.px0 < 0 {
 			yf.px0 = 0
 		}
@@ -262,7 +263,7 @@ func yardFields(m *Map, size int) []yardField {
 // O(pixels * polygon edges) and keeps single placement inside the 0.1.7
 // performance budget. Distances are capped at 1.2 m (enough for the yard
 // tint and path edge fades).
-func yardTileMask(poly []Vec2, size, px0, py0, px1, py1 int) (inside []bool, dist []float32, w, h int) {
+func yardTileMask(poly []Vec2, size, px0, py0, px1, py1 int, l Layout) (inside []bool, dist []float32, w, h int) {
 	w = px1 - px0 + 1
 	h = py1 - py0 + 1
 	if w <= 0 || h <= 0 {
@@ -271,7 +272,7 @@ func yardTileMask(poly []Vec2, size, px0, py0, px1, py1 int) (inside []bool, dis
 	inside = make([]bool, w*h)
 	xs := make([]float32, 0, len(poly))
 	for py := py0; py <= py1; py++ {
-		z := ((float32(py)+0.5)/float32(size)*2 - 1) * WorldHalf
+		z := ((float32(py)+0.5)/float32(size)*2 - 1) * l.Half
 		xs = xs[:0]
 		j := len(poly) - 1
 		for i := 0; i < len(poly); i++ {
@@ -291,8 +292,8 @@ func yardTileMask(poly []Vec2, size, px0, py0, px1, py1 int) (inside []bool, dis
 			if b <= a {
 				continue
 			}
-			ia := int(math.Ceil((float64(a+WorldHalf)/WorldSize)*float64(size) - 0.5))
-			ib := int(math.Floor((float64(b+WorldHalf)/WorldSize)*float64(size) - 0.5))
+			ia := int(math.Ceil((float64(a+l.Half)/float64(l.Span()))*float64(size) - 0.5))
+			ib := int(math.Floor((float64(b+l.Half)/float64(l.Span()))*float64(size) - 0.5))
 			if ia < px0 {
 				ia = px0
 			}
@@ -315,7 +316,7 @@ func yardTileMask(poly []Vec2, size, px0, py0, px1, py1 int) (inside []bool, dis
 			dist[i] = capM
 		}
 	}
-	pxM := WorldSize / float32(size)
+	pxM := l.Span() / float32(size)
 	diagStep := pxM * 1.41421356
 	relax := func(idx int, nIdx int, step float32) {
 		if !inside[idx] {
@@ -391,7 +392,8 @@ func paintYardTile(albedo []byte, size int, m *Map, fields []yardField, px0, py0
 // the clipped pixels byte-identical to a full-tile repaint; Phase 6 uses this
 // for small placement dirty rects.
 func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, tilePx0, tilePy0, tilePx1, tilePy1, clipPx0, clipPy0, clipPx1, clipPy1 int) {
-	pxM := WorldSize / float32(size)
+	l := m.layout()
+	pxM := l.Span() / float32(size)
 	maskMargin := int(math.Ceil(float64(1.2/pxM))) + 2
 	for fi := range fields {
 		yf := &fields[fi]
@@ -423,19 +425,19 @@ func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, ti
 		ex1 := min(fpx1, cpx1+maskMargin)
 		ez0 := max(fpz0, cpz0-maskMargin)
 		ez1 := min(fpz1, cpz1+maskMargin)
-		maskInside, maskDist, maskW, _ := yardTileMask(st.Poly, size, ex0, ez0, ex1, ez1)
+		maskInside, maskDist, maskW, _ := yardTileMask(st.Poly, size, ex0, ez0, ex1, ez1, l)
 		if maskW == 0 {
 			continue
 		}
 		for py := cpz0; py <= cpz1; py++ {
-			z := ((float32(py)+0.5)/float32(size)*2 - 1) * WorldHalf
+			z := ((float32(py)+0.5)/float32(size)*2 - 1) * l.Half
 			row := (py - ez0) * maskW
 			for px := cpx0; px <= cpx1; px++ {
 				maskIdx := row + px - ex0
 				if !maskInside[maskIdx] {
 					continue
 				}
-				x := ((float32(px)+0.5)/float32(size)*2 - 1) * WorldHalf
+				x := ((float32(px)+0.5)/float32(size)*2 - 1) * l.Half
 				edgeDist := maskDist[maskIdx]
 				i := (py*size + px) * 4
 				old := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}

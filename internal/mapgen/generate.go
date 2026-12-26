@@ -124,10 +124,18 @@ type Map struct {
 	Bushes       []Bush
 	Tufts        []Tuft
 	Structures   []build.Structure
+	// Rivers holds every generated tributary (primary first) for expanded
+	// maps; River mirrors Rivers[0] for legacy readers.
+	Rivers []River
+	// WaterFallback records why an expanded map kept only the main lake/stream
+	// (empty when the secondary lake and stream were validated).
+	WaterFallback string
 
 	Stats Stats
 }
 
+// gridCount and cellSize are the legacy 240 m grid helpers retained for
+// hand-built legacy test maps. Production paths use the map's Layout.
 const (
 	gridCount = GridResolution + 1
 	cellSize  = WorldSize / GridResolution
@@ -135,35 +143,41 @@ const (
 
 func gridIndex(ix, iz int) int { return iz*gridCount + ix }
 
+func (m *Map) layout() Layout { return m.Params.Layout() }
+
 // HeightAt samples the height grid bilinearly at world coordinates.
 func (m *Map) HeightAt(x, z float32) float32 {
-	fx := (x + WorldHalf) / cellSize
-	fz := (z + WorldHalf) / cellSize
+	l := m.layout()
+	step := l.Step()
+	n := float32(l.Cells)
+	stride := l.Stride()
+	fx := (x + l.Half) / step
+	fz := (z + l.Half) / step
 	if fx < 0 {
 		fx = 0
 	}
 	if fz < 0 {
 		fz = 0
 	}
-	if fx > GridResolution {
-		fx = GridResolution
+	if fx > n {
+		fx = n
 	}
-	if fz > GridResolution {
-		fz = GridResolution
+	if fz > n {
+		fz = n
 	}
 	ix := int(fx)
 	iz := int(fz)
-	if ix >= GridResolution {
-		ix = GridResolution - 1
+	if ix >= l.Cells {
+		ix = l.Cells - 1
 	}
-	if iz >= GridResolution {
-		iz = GridResolution - 1
+	if iz >= l.Cells {
+		iz = l.Cells - 1
 	}
 	tx := fx - float32(ix)
 	tz := fz - float32(iz)
-	i00 := gridIndex(ix, iz)
+	i00 := iz*stride + ix
 	i10 := i00 + 1
-	i01 := i00 + gridCount
+	i01 := i00 + stride
 	i11 := i01 + 1
 	a := lerp(m.Heights[i00], m.Heights[i10], tx)
 	b := lerp(m.Heights[i01], m.Heights[i11], tx)
@@ -177,39 +191,43 @@ func (m *Map) SlopeAt(x, z float32) float32 {
 
 // SampleGrid bilinearly samples a grid field at world coordinates.
 func (m *Map) SampleGrid(g []float32, x, z float32) float32 {
-	fx := (x + WorldHalf) / cellSize
-	fz := (z + WorldHalf) / cellSize
+	l := m.layout()
+	step := l.Step()
+	n := float32(l.Cells)
+	stride := l.Stride()
+	fx := (x + l.Half) / step
+	fz := (z + l.Half) / step
 	if fx < 0 {
 		fx = 0
 	}
 	if fz < 0 {
 		fz = 0
 	}
-	if fx > GridResolution {
-		fx = GridResolution
+	if fx > n {
+		fx = n
 	}
-	if fz > GridResolution {
-		fz = GridResolution
+	if fz > n {
+		fz = n
 	}
 	ix := int(fx)
 	iz := int(fz)
-	if ix >= GridResolution {
-		ix = GridResolution - 1
+	if ix >= l.Cells {
+		ix = l.Cells - 1
 	}
-	if iz >= GridResolution {
-		iz = GridResolution - 1
+	if iz >= l.Cells {
+		iz = l.Cells - 1
 	}
 	tx := fx - float32(ix)
 	tz := fz - float32(iz)
-	i00 := gridIndex(ix, iz)
+	i00 := iz*stride + ix
 	a := lerp(g[i00], g[i00+1], tx)
-	b := lerp(g[i00+gridCount], g[i00+gridCount+1], tx)
+	b := lerp(g[i00+stride], g[i00+stride+1], tx)
 	return lerp(a, b, tz)
 }
 
 // NormalAt returns a smooth surface normal from the height grid gradient.
 func (m *Map) NormalAt(x, z float32) Vec3 {
-	const e = cellSize * 0.5
+	e := m.layout().Step() * 0.5
 	hx1 := m.HeightAt(x+e, z)
 	hx0 := m.HeightAt(x-e, z)
 	hz1 := m.HeightAt(x, z+e)
@@ -254,19 +272,9 @@ type Progress struct {
 // generate serializes the calls it makes to this function.
 type ProgressFunc func(Progress)
 
-func (d Detail) albedoSize() int {
-	if d == DetailPreview {
-		return PreviewAlbedoSize
-	}
-	return AlbedoSize
-}
+func (d Detail) albedoSize(l Layout) int { return l.AlbedoTextureSize(d) }
 
-func (d Detail) waterMapSize() int {
-	if d == DetailPreview {
-		return PreviewWaterMapSize
-	}
-	return WaterMapSize
-}
+func (d Detail) waterMapSize(l Layout) int { return l.WaterTextureSize(d) }
 
 func (m *Map) aborted() bool {
 	return m.cancelled != nil && m.cancelled()
@@ -275,7 +283,7 @@ func (m *Map) aborted() bool {
 // AlbedoResolution returns the actual albedo texture edge length.
 func (m *Map) AlbedoResolution() int {
 	if m.AlbedoRes <= 0 {
-		return AlbedoSize
+		return m.layout().AlbedoSize
 	}
 	return m.AlbedoRes
 }
@@ -283,7 +291,7 @@ func (m *Map) AlbedoResolution() int {
 // WaterMapResolution returns the actual water-map texture edge length.
 func (m *Map) WaterMapResolution() int {
 	if m.WaterMapRes <= 0 {
-		return WaterMapSize
+		return m.layout().WaterMapSize
 	}
 	return m.WaterMapRes
 }
@@ -345,7 +353,7 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 			build.HashStructureSites(0x51a7, build.StructureRoad, p.Sites) {
 		return generate(p, detail, cancelled, base, onTile, nil)
 	}
-	sameRes := base.AlbedoResolution() == detail.albedoSize() && base.WaterMapResolution() == detail.waterMapSize()
+	sameRes := base.AlbedoResolution() == detail.albedoSize(p.Layout()) && base.WaterMapResolution() == detail.waterMapSize(p.Layout())
 	if base.Params == p {
 		if sameRes {
 			return base, true
@@ -387,11 +395,12 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 func generate(params Params, detail Detail, cancelled func() bool, base *Map, onTile func(AlbedoTileUpdate), onProgress ProgressFunc) (*Map, bool) {
 	start := time.Now()
 	p := params.Normalize()
+	l := p.Layout()
 	m := &Map{
 		Params:      p,
 		WaterY:      p.WaterWorldY(),
-		AlbedoRes:   detail.albedoSize(),
-		WaterMapRes: detail.waterMapSize(),
+		AlbedoRes:   detail.albedoSize(l),
+		WaterMapRes: detail.waterMapSize(l),
 		cancelled:   cancelled,
 	}
 
@@ -472,14 +481,30 @@ func generate(params Params, detail Detail, cancelled func() bool, base *Map, on
 	return m, true
 }
 
-// Select the lake and its tributary before reserving mountain passes.
+// Select the lake(s) and tributary stream(s) before reserving mountain passes.
 func (m *Map) buildLandform() rng {
 	p := m.Params
+	l := m.layout()
 	structRNG := newRNG(p.Seed ^ 0x51ed2701b2a9d3c1)
 	valleyScale := p.ValleySize
 	ang := structRNG.rangeFloat(0, 2*math.Pi)
-	// One broad basin, elongated across the incoming stream. The level slider
-	// moves this shoreline instead of flooding unrelated valley depressions.
+	if l.Version == Layout480 {
+		// Main lake: a 55–85 m basin elongated across the incoming stream,
+		// converted to the layout's normalized semi-axis. The level slider
+		// moves the shoreline instead of flooding unrelated depressions.
+		mainRadius := structRNG.rangeFloat(27.5, 42.5) * float32(math.Sqrt(float64(valleyScale))) * (0.86 + 0.28*p.WaterLevel)
+		lakeDist := structRNG.rangeFloat(0.05, 0.18) * valleyScale
+		mainCenter := Vec2{
+			X: float32(math.Cos(float64(ang))) * lakeDist * l.Half,
+			Z: float32(math.Sin(float64(ang))) * lakeDist * l.Half,
+		}
+		streamAngle := ang + structRNG.rangeFloat(0.7, 1.8)
+		streamDir := Vec2{X: float32(math.Cos(float64(streamAngle))), Z: float32(math.Sin(float64(streamAngle)))}
+		m.buildPasses(streamDir)
+		m.buildExpandedWater(lakeSpec{Center: mainCenter, Radius: mainRadius, StreamDir: streamDir})
+		return structRNG
+	}
+	// Legacy 240 m layout: one broad basin and one tributary.
 	lakeR := structRNG.rangeFloat(0.134, 0.164) * float32(math.Sqrt(float64(valleyScale))) * (0.86 + 0.28*p.WaterLevel)
 	lakeDist := structRNG.rangeFloat(0.05, 0.18) * valleyScale
 	lake := Vec2{X: float32(math.Cos(float64(ang))) * lakeDist, Z: float32(math.Sin(float64(ang))) * lakeDist}
@@ -494,8 +519,16 @@ func (m *Map) buildLandform() rng {
 func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 	p := m.Params
 	seed := p.Seed
-	n := GridResolution
-	g := gridCount
+	l := m.layout()
+	n := l.Cells
+	g := l.Stride()
+	step := l.Step()
+	// Fixed-scale noise coordinates (same metric wavelength as the legacy map).
+	reach := l.Half / 120.0
+	hillMin, hillMax := float32(0.60), float32(0.86)
+	if reach == 1 {
+		hillMin, hillMax = 0.38, 0.62
+	}
 	m.Heights = make([]float32, g*g)
 	m.Moisture = make([]float32, g*g)
 	m.Forest = make([]float32, g*g)
@@ -522,14 +555,16 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 					return
 				}
 				v := float32(iz)/float32(n)*2 - 1
+				rv := v * reach
 				for ix := 0; ix < g; ix++ {
 					u := float32(ix)/float32(n)*2 - 1
-					i := gridIndex(ix, iz)
+					ru := u * reach
+					i := iz*g + ix
 
 					// Gentle rolling valley floor.
 					floor := 1.25 +
-						0.75*(fbm(u*2.2+5.1, v*2.2+7.9, seed^0xc33, 4)-0.5)*2 +
-						0.28*(fbm(u*5.6+1.4, v*5.6+3.3, seed^0xd44, 3)-0.5)*2
+						0.75*(fbm(ru*2.2+5.1, rv*2.2+7.9, seed^0xc33, 4)-0.5)*2 +
+						0.28*(fbm(ru*5.6+1.4, rv*5.6+3.3, seed^0xd44, 3)-0.5)*2
 					// Preserve relief in low meadows but keep them above the lake datum.
 					// Only the basin and the channel may cut through this dry floor.
 					floor = max(floor, waterY+0.20+0.24*(floor-0.55))
@@ -550,10 +585,10 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 					// Interior knolls and tiered little hills/cliffs; density follows
 					// ValleyRelief while each landform stays modest in height. Keep them
 					// off the lake apron, mountain rim and map-edge passes.
-					if hill := valleyLandform(u, v, p.ValleyRelief, seed); hill > 0 {
+					if hill := valleyLandform(ru, rv, p.ValleyRelief, seed); hill > 0 {
 						shore := smoothstep(1.0, 1.22, bank)
 						interior := (1 - smoothstep(0.05, 0.36, rim)) *
-							(1 - smoothstep(0.38, 0.62, max(abs32(u), abs32(v))))
+							(1 - smoothstep(hillMin, hillMax, max(abs32(u), abs32(v))))
 						h += hill * shore * interior
 					}
 
@@ -561,8 +596,8 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 					m.Rim[i] = rim
 
 					// Moisture: noise, lake proximity, valley floor and altitude.
-					m0 := fbm(u*1.55+3.2, v*1.55+7.1, seed^0x1234, 4)
-					shoreDist := max(0, bank-1) * lakeR * WorldHalf
+					m0 := fbm(ru*1.55+3.2, rv*1.55+7.1, seed^0x1234, 4)
+					shoreDist := max(0, bank-1) * lakeR * l.Half
 					lakeBoost := 1 / (1 + (shoreDist/10)*(shoreDist/10))
 					alt := clamp01((h - 3) / max32(p.MountainHeight*0.6, 1))
 					moist := 0.22 + 0.58*m0 + 0.28*lakeBoost + 0.18*(1-rim) - 0.24*alt
@@ -571,8 +606,8 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 
 					// Forest potential: clustered patches that like moisture and the
 					// lower slopes, thinning out above the treeline.
-					f0 := fbm(u*2.5+11.4, v*2.5+4.3, seed^0x5678, 4)
-					f1 := fbm(u*5.1+1.7, v*5.1+8.9, seed^0x9abc, 3)
+					f0 := fbm(ru*2.5+11.4, rv*2.5+4.3, seed^0x5678, 4)
+					f1 := fbm(ru*5.1+1.7, rv*5.1+8.9, seed^0x9abc, 3)
 					forest := 0.58*f0 + 0.42*f1
 					forest = forest*0.75 + 0.25*moist
 					forest -= 0.35 * smoothstep(0.55, 0.95, rim)
@@ -586,7 +621,7 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 		return
 	}
 
-	m.carveRiver(lake, streamDir, lakeR*WorldHalf)
+	m.carveRiver(lake, streamDir, lakeR*l.Half)
 
 	// Slope from central differences (clamped at borders).
 	for worker := 0; worker < workers; worker++ {
@@ -604,9 +639,9 @@ func (m *Map) generateHeights(lake Vec2, lakeR float32, streamDir Vec2) {
 					ixp = min(ix+1, n)
 					izm := max(iz-1, 0)
 					izp := min(iz+1, n)
-					dx := (m.Heights[gridIndex(ixp, iz)] - m.Heights[gridIndex(ixm, iz)]) / (float32(ixp-ixm) * cellSize)
-					dz := (m.Heights[gridIndex(ix, izp)] - m.Heights[gridIndex(ix, izm)]) / (float32(izp-izm) * cellSize)
-					m.Slope[gridIndex(ix, iz)] = float32(math.Sqrt(float64(dx*dx + dz*dz)))
+					dx := (m.Heights[iz*g+ixp] - m.Heights[iz*g+ixm]) / (float32(ixp-ixm) * step)
+					dz := (m.Heights[izp*g+ix] - m.Heights[izm*g+ix]) / (float32(izp-izm) * step)
+					m.Slope[iz*g+ix] = float32(math.Sqrt(float64(dx*dx + dz*dz)))
 				}
 			}
 		}(worker)
@@ -634,12 +669,13 @@ func (m *Map) placeProps(p Params, r rng) {
 	seed := p.Seed
 	waterY := m.WaterY
 	treeline := waterY + p.MountainHeight*0.52
+	worldHalf := m.layout().Half
 
 	// Broadleaf trees: jittered grid with forest-mask probability. The grid is
 	// fixed so ForestDensity changes tree cover linearly rather than cubically.
 	{
 		const step = float32(1.72)
-		half := float32(WorldHalf * 0.93)
+		half := float32(worldHalf * 0.93)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
 			if m.aborted() {
@@ -708,7 +744,7 @@ func (m *Map) placeProps(p Params, r rng) {
 	// Conifers on the mountain foothills and cooler slopes.
 	{
 		const step = float32(2.05)
-		half := float32(WorldHalf * 0.97)
+		half := float32(worldHalf * 0.97)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
 			if m.aborted() {
@@ -749,7 +785,7 @@ func (m *Map) placeProps(p Params, r rng) {
 	// Bushes: low shrubs along forest edges and meadows.
 	{
 		step := float32(1.95)
-		half := float32(WorldHalf * 0.9)
+		half := float32(worldHalf * 0.9)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
 			if m.aborted() {
@@ -818,7 +854,7 @@ func (m *Map) placeProps(p Params, r rng) {
 	// boulders scattered on the valley floor.
 	{
 		step := float32(2.15)
-		half := float32(WorldHalf * 0.97)
+		half := float32(worldHalf * 0.97)
 		count := int(2 * half / step)
 		for gz := 0; gz <= count; gz++ {
 			if m.aborted() {
@@ -887,13 +923,15 @@ func (m *Map) computeStats(start time.Time) {
 	s.Bushes = len(m.Bushes)
 	s.Tufts = len(m.Tufts)
 
-	g := gridCount
+	l := m.layout()
+	g := l.Stride()
+	stride := g
 	water, meadow, forest := 0, 0, 0
 	s.MinHeight = float32(math.MaxFloat32)
 	s.MaxHeight = float32(-math.MaxFloat32)
 	for iz := 0; iz < g; iz++ {
 		for ix := 0; ix < g; ix++ {
-			i := gridIndex(ix, iz)
+			i := iz*stride + ix
 			h := m.Heights[i]
 			if h < s.MinHeight {
 				s.MinHeight = h
@@ -924,7 +962,7 @@ func (m *Map) computeStats(start time.Time) {
 	peak := float32(0)
 	for iz := 8; iz < g-8; iz++ {
 		for ix := 8; ix < g-8; ix++ {
-			i := gridIndex(ix, iz)
+			i := iz*stride + ix
 			if m.Rim[i] > 0.75 && m.Heights[i] > peak {
 				peak = m.Heights[i]
 			}

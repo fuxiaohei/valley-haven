@@ -7,6 +7,7 @@ import "math"
 // Both paths call pixel so their output stays byte-for-byte identical.
 type groundStyle struct {
 	seed                            uint64
+	layout                          Layout
 	smooth                          *smoothNoiseFields
 	winter, earlyWinter, deepWinter bool
 	snowLine, snowRimMin, slopeCut  float32
@@ -39,7 +40,8 @@ func (m *Map) newGroundStyle() *groundStyle {
 	}
 	g := &groundStyle{
 		seed:        seed,
-		smooth:      smoothNoiseFor(seed),
+		layout:      m.layout(),
+		smooth:      smoothNoiseFor(seed, m.layout()),
 		winter:      earlyWinter || deepWinter,
 		earlyWinter: earlyWinter,
 		deepWinter:  deepWinter,
@@ -48,20 +50,20 @@ func (m *Map) newGroundStyle() *groundStyle {
 		slopeCut:    slopeCut,
 		// 0.1.9-2 B palette: neutral-cool meadow greens replace the bright
 		// yellow-lime base; autumn/summer keep a warmer lean on the same scale.
-		cDry:        rgb{0.610, 0.660, 0.390},
-		cLight:      rgb{0.570, 0.630, 0.360},
-		cMid:        rgb{0.490, 0.590, 0.330},
-		cLush:       rgb{0.390, 0.540, 0.310},
-		cDeep:       rgb{0.290, 0.470, 0.270},
-		cSand:       rgb{0.820, 0.760, 0.560},
-		cWetSand:    rgb{0.640, 0.590, 0.430},
-		cUnder:      rgb{0.190, 0.360, 0.330},
-		cRockLight:  rgb{0.824, 0.788, 0.714},
-		cRockMid:    rgb{0.647, 0.616, 0.553},
-		cRockDark:   rgb{0.435, 0.416, 0.373},
-		cSnow:       rgb{0.965, 0.957, 0.929},
-		cSnowShade:  rgb{0.831, 0.843, 0.847},
-		shadowTint:  [3]byte{52, 78, 48},
+		cDry:       rgb{0.610, 0.660, 0.390},
+		cLight:     rgb{0.570, 0.630, 0.360},
+		cMid:       rgb{0.490, 0.590, 0.330},
+		cLush:      rgb{0.390, 0.540, 0.310},
+		cDeep:      rgb{0.290, 0.470, 0.270},
+		cSand:      rgb{0.820, 0.760, 0.560},
+		cWetSand:   rgb{0.640, 0.590, 0.430},
+		cUnder:     rgb{0.190, 0.360, 0.330},
+		cRockLight: rgb{0.824, 0.788, 0.714},
+		cRockMid:   rgb{0.647, 0.616, 0.553},
+		cRockDark:  rgb{0.435, 0.416, 0.373},
+		cSnow:      rgb{0.965, 0.957, 0.929},
+		cSnowShade: rgb{0.831, 0.843, 0.847},
+		shadowTint: [3]byte{52, 78, 48},
 	}
 	switch p.Season {
 	case SeasonSpring:
@@ -124,8 +126,8 @@ func (g *groundStyle) pixel(m *Map, x, z float32) (rgb, float32) {
 	moisture := m.SampleGrid(m.Moisture, x, z)
 	rim := m.SampleGrid(m.Rim, x, z)
 
-	nMacro := sampleSmoothNoise(g.smooth.macro, x, z)
-	nMeso := sampleSmoothNoise(g.smooth.meso, x, z)
+	nMacro := sampleSmoothNoise(g.smooth.macro, x, z, g.layout)
+	nMeso := sampleSmoothNoise(g.smooth.meso, x, z, g.layout)
 	nFine := valueNoise(x*0.55+3.3, z*0.55+8.1, seed^0x303)
 	grain := (nFine - 0.5) * 0.10
 
@@ -195,7 +197,7 @@ func (g *groundStyle) pixel(m *Map, x, z float32) (rgb, float32) {
 	cliffAmt := smoothstep(0.86, 1.38, slope+(nMeso-0.5)*0.20) * smoothstep(0.10, 0.40, rim+0.35*slope)
 	rockAmt := max32(mountainAmt, cliffAmt)
 	if rockAmt > 0 {
-		band := sampleSmoothNoise(g.smooth.band, x, z)
+		band := sampleSmoothNoise(g.smooth.band, x, z, g.layout)
 		strata := 0.5 + 0.5*float32(math.Sin(float64(h*0.55+band*5.5+x*0.015)))
 		rc := mixRGB(g.cRockDark, g.cRockMid, smoothstep(0.1, 0.75, strata))
 		rc = mixRGB(rc, g.cRockLight, smoothstep(0.55, 0.95, nFine*0.5+band*0.5))
@@ -214,7 +216,7 @@ func (g *groundStyle) pixel(m *Map, x, z float32) (rgb, float32) {
 	}
 
 	shade := 1 - 0.10*smoothstep(0.35, 0.85, rim)
-	shade += 0.055 * (sampleSmoothNoise(g.smooth.shade, x, z) - 0.5)
+	shade += 0.055 * (sampleSmoothNoise(g.smooth.shade, x, z, g.layout) - 0.5)
 	col.r *= shade
 	col.g *= shade
 	col.b *= shade

@@ -27,14 +27,15 @@ func mixRGB(a, b rgb, t float32) rgb {
 // paintSoftShadow darkens a soft ellipse in the albedo buffer around world
 // position (wx,wz). The ellipse is rotated by rot (radians) and lerps toward
 // tint, which lets winter snow keep cool blue shadows instead of green ones.
-func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength float32, tint [3]byte, clipX0, clipY0, clipX1, clipY1 int) {
+func paintSoftShadow(albedo []byte, size int, l Layout, wx, wz, rx, rz, rot, strength float32, tint [3]byte, clipX0, clipY0, clipX1, clipY1 int) {
+	half, span := l.Half, l.Span()
 	cs := float32(math.Cos(float64(rot)))
 	sn := float32(math.Sin(float64(rot)))
 	rad := max32(rx, rz) * 1.25
-	px0 := int((wx-rad+WorldHalf)/WorldSize*float32(size)) - 1
-	px1 := int((wx+rad+WorldHalf)/WorldSize*float32(size)) + 1
-	pz0 := int((wz-rad+WorldHalf)/WorldSize*float32(size)) - 1
-	pz1 := int((wz+rad+WorldHalf)/WorldSize*float32(size)) + 1
+	px0 := int((wx-rad+half)/span*float32(size)) - 1
+	px1 := int((wx+rad+half)/span*float32(size)) + 1
+	pz0 := int((wz-rad+half)/span*float32(size)) - 1
+	pz1 := int((wz+rad+half)/span*float32(size)) + 1
 	if px0 < clipX0 {
 		px0 = clipX0
 	}
@@ -52,10 +53,10 @@ func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength floa
 	}
 	for py := pz0; py <= pz1; py++ {
 		v := (float32(py)+0.5)/float32(size)*2 - 1
-		z := v * WorldHalf
+		z := v * half
 		for px := px0; px <= px1; px++ {
 			u := (float32(px)+0.5)/float32(size)*2 - 1
-			x := u * WorldHalf
+			x := u * half
 			dx := x - wx
 			dz := z - wz
 			lx := dx*cs + dz*sn
@@ -81,6 +82,7 @@ func paintSoftShadow(albedo []byte, size int, wx, wz, rx, rz, rot, strength floa
 
 func (m *Map) renderWaterMap() {
 	size := m.WaterMapResolution()
+	half := m.layout().Half
 	pix := make([]byte, size*size*4)
 	workers := runtime.NumCPU()
 	if workers > 16 {
@@ -99,10 +101,10 @@ func (m *Map) renderWaterMap() {
 					return
 				}
 				v := (float32(py)+0.5)/float32(size)*2 - 1
-				z := v * WorldHalf
+				z := v * half
 				for px := 0; px < size; px++ {
 					u := (float32(px)+0.5)/float32(size)*2 - 1
-					x := u * WorldHalf
+					x := u * half
 					h := m.HeightAt(x, z)
 					i := (py*size + px) * 4
 					depth := clamp01((m.WaterAt(x, z) - h) / 1.35)

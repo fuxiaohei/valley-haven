@@ -302,6 +302,7 @@ func (a *valleyApp) pumpGeneration() {
 func (a *valleyApp) applyGeneratedMap(res genResult) {
 	m := res.m
 	a.mapData = m
+	a.cam.SetWorld(m.Params.Layout().Half)
 	a.mapDuration = res.duration
 	// Keep a.params as the source of truth for the slider/controls; a
 	// transient preview may have been generated for slightly older params.
@@ -335,6 +336,7 @@ func (a *valleyApp) applyGeneratedMap(res genResult) {
 func (a *valleyApp) applySeasonSwitchMap(res genResult) {
 	m := res.m
 	a.mapData = m
+	a.cam.SetWorld(m.Params.Layout().Half)
 	a.params = m.Params
 	a.mapDuration = res.duration
 	a.render.CommitAlbedoStream(res.token)

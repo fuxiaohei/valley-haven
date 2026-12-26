@@ -13,6 +13,7 @@ import (
 // onTile as soon as they are ready so the caller can stream them to the GPU.
 func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	size := m.AlbedoResolution()
+	l := m.layout()
 	albedo := make([]byte, size*size*4)
 	gp := m.newGroundStyle()
 	seed := p.Seed
@@ -53,7 +54,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	seams := activeGateSeams(m, roads)
 
 	// Tuft shadow indices bucketed by the tiles they can touch.
-	tuftByTile := bucketTuftsByTile(m, grid)
+	tuftByTile := bucketTuftsByTile(m, grid, l)
 	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
 
 	workers := runtime.NumCPU()
@@ -100,9 +101,9 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 					for _, tIndex := range tuftByTile[ti] {
 						t := &m.Tufts[tIndex]
 						radius := float32(0.24) * t.Scale
-						paintSoftShadow(albedo, size, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, shadowTint, px0, py0, px1, py1)
+						paintSoftShadow(albedo, size, l, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, shadowTint, px0, py0, px1, py1)
 					}
-					paintRoadTile(albedo, size, roads, seams, px0, py0, px1, py1)
+					paintRoadTile(albedo, size, l, roads, seams, px0, py0, px1, py1)
 				}
 
 				if onTile != nil {
@@ -127,7 +128,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 // bucketTuftsByTile groups tuft indices by every albedo tile their baked soft
 // shadow can touch. Order inside each bucket follows map order, so painting a
 // bucket clipped to a tile/sub-rect reproduces the full-map paint order.
-func bucketTuftsByTile(m *Map, grid int) [][]int {
+func bucketTuftsByTile(m *Map, grid int, l Layout) [][]int {
 	tileCount := grid * grid
 	buckets := make([][]int, tileCount)
 	for ti := range m.Tufts {
@@ -136,8 +137,8 @@ func bucketTuftsByTile(m *Map, grid int) [][]int {
 		cz := t.Pos.Z + 0.10
 		radius := float32(0.24) * t.Scale
 		bound := radius*1.38*1.25 + 0.5
-		tx0, tx1 := tileRange(cx-bound, cx+bound, grid)
-		ty0, ty1 := tileRange(cz-bound, cz+bound, grid)
+		tx0, tx1 := tileRange(cx-bound, cx+bound, grid, l)
+		ty0, ty1 := tileRange(cz-bound, cz+bound, grid, l)
 		for ty := ty0; ty <= ty1; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
 				buckets[ty*grid+tx] = append(buckets[ty*grid+tx], ti)
@@ -147,10 +148,10 @@ func bucketTuftsByTile(m *Map, grid int) [][]int {
 	return buckets
 }
 
-func tileRange(minV, maxV float32, grid int) (int, int) {
-	tileWorld := float32(WorldSize) / float32(grid)
-	a := int(math.Floor(float64((minV + WorldHalf) / tileWorld)))
-	b := int(math.Floor(float64((maxV + WorldHalf) / tileWorld)))
+func tileRange(minV, maxV float32, grid int, l Layout) (int, int) {
+	tileWorld := l.Span() / float32(grid)
+	a := int(math.Floor(float64((minV + l.Half) / tileWorld)))
+	b := int(math.Floor(float64((maxV + l.Half) / tileWorld)))
 	if a < 0 {
 		a = 0
 	}

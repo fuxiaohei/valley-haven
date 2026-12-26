@@ -47,7 +47,7 @@ type mapResources struct {
 	shadeGrid         []float32         // 0.1.6 shade layer: canopy coverage, shadeRes²
 	shadeTex          *render3d.GPUTexture
 	shadeBG           *gpu.BindGroup
-	heightTex         *render3d.GPUTexture // packed 16-bit terrain heights, 257²
+	heightTex         *render3d.GPUTexture // packed 16-bit terrain heights, (Cells+1)²
 	heightBG          *gpu.BindGroup
 	// Building overlays are isolated so adding a cottage can rebuild just
 	// these few buffers without touching terrain, textures, props or fences.
@@ -216,6 +216,8 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	nchunks := naturalChunkGrid * naturalChunkGrid
 	nc := naturalPropCache{
 		ready:        true,
+		worldHalf:    m.Params.Layout().Half,
+		layout:       m.Params.Layout(),
 		props:        make([]naturalPropRecord, 0, totalProps),
 		records:      make([]byte, 0, totalProps*propInstanceStride),
 		maxSlotCount: make([]int, r.layouts.total),
@@ -294,7 +296,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		tf := &m.Tufts[i]
 		// Ground cover under the canopy darkens with the shade layer so
 		// clumps never pop against the darkened forest floor.
-		col := shadeTuftColor(tf.Color, shadeAt(shade, tf.Pos.X, tf.Pos.Z))
+		col := shadeTuftColor(tf.Color, shadeAtLayout(shade, tf.Pos.X, tf.Pos.Z, m.Params.Layout()))
 		scale := math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}
 		switch tf.Kind {
 		case 0:
@@ -324,11 +326,15 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	res.instCounts = make([]uint32, r.layouts.total)
 	res.natural = nc
 	res.lod = naturalLODState{
-		ready:  true,
-		trees:  make([]bool, len(m.Trees)),
-		bushes: make([]bool, len(m.Bushes)),
-		rocks:  make([]bool, len(m.Rocks)),
-		tufts:  make([]bool, len(m.Tufts)),
+		ready:      true,
+		trees:      make([]bool, len(m.Trees)),
+		bushes:     make([]bool, len(m.Bushes)),
+		rocks:      make([]bool, len(m.Rocks)),
+		tufts:      make([]bool, len(m.Tufts)),
+		hideTrees:  make([]bool, len(m.Trees)),
+		hideBushes: make([]bool, len(m.Bushes)),
+		hideRocks:  make([]bool, len(m.Rocks)),
+		hideTufts:  make([]bool, len(m.Tufts)),
 	}
 	if err := r.uploadShadeMap(dev, m, res, shade); err != nil {
 		setErr(err)
@@ -343,7 +349,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 // the 16-bit height over the [-8, 56] m range in millimetre steps. The
 // shadow vertex shader samples it nearest with manual bilinear interpolation.
 func heightTexturePixels(m *mapgen.Map) []byte {
-	n := mapgen.GridResolution + 1
+	n := m.Params.Layout().Stride()
 	px := make([]byte, n*n*4)
 	for i, h := range m.Heights {
 		v := uint32(clampF3201((h+8)/64)*65535 + 0.5)
@@ -357,7 +363,7 @@ func heightTexturePixels(m *mapgen.Map) []byte {
 // the map geometry, so it rides the full map upload, never the incremental
 // prop or structure updates.
 func (r *Renderer) uploadHeightMap(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
-	n := mapgen.GridResolution + 1
+	n := m.Params.Layout().Stride()
 	tex, err := render3d.UploadTexturePixels(r.cx, dev, render3d.PixelBuffer{
 		Width:  n,
 		Height: n,

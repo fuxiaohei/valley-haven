@@ -148,6 +148,7 @@ func farmLookForSeason(season int) farmLook {
 
 // farmFields collects player-built farm polygons with pixel bounding boxes.
 func farmFields(m *Map, size int) []tileField {
+	l := m.layout()
 	fields := make([]tileField, 0, len(m.Structures))
 	for si := range m.Structures {
 		st := &m.Structures[si]
@@ -163,10 +164,10 @@ func farmFields(m *Map, size int) []tileField {
 			rowX:   rowX,
 			rowZ:   rowZ,
 		}
-		tf.px0 = int((minX+WorldHalf)/WorldSize*float32(size)) - 1
-		tf.px1 = int((maxX+WorldHalf)/WorldSize*float32(size)) + 1
-		tf.pz0 = int((minZ+WorldHalf)/WorldSize*float32(size)) - 1
-		tf.pz1 = int((maxZ+WorldHalf)/WorldSize*float32(size)) + 1
+		tf.px0 = int((minX+l.Half)/l.Span()*float32(size)) - 1
+		tf.px1 = int((maxX+l.Half)/l.Span()*float32(size)) + 1
+		tf.pz0 = int((minZ+l.Half)/l.Span()*float32(size)) - 1
+		tf.pz1 = int((maxZ+l.Half)/l.Span()*float32(size)) + 1
 		if tf.px0 < 0 {
 			tf.px0 = 0
 		}
@@ -188,6 +189,7 @@ func farmFields(m *Map, size int) []tileField {
 // inclusive-exclusive pixel rectangle [px0,px1) × [py0,py1). Used by full
 // generation and incremental yard repainting so nearby farms survive unchanged.
 func paintFarmTile(albedo []byte, size int, m *Map, fields []tileField, look farmLook, seed uint64, px0, py0, px1, py1 int) {
+	half := m.layout().Half
 	for fi := range fields {
 		fd := &fields[fi]
 		if fd.px0 >= px1 || fd.px1 < px0 || fd.pz0 >= py1 || fd.pz1 < py0 {
@@ -199,10 +201,10 @@ func paintFarmTile(albedo []byte, size int, m *Map, fields []tileField, look far
 		fpx1 := min(fd.px1, px1-1)
 		for py := fpz0; py <= fpz1; py++ {
 			v := (float32(py)+0.5)/float32(size)*2 - 1
-			z := v * WorldHalf
+			z := v * half
 			for px := fpx0; px <= fpx1; px++ {
 				u := (float32(px)+0.5)/float32(size)*2 - 1
-				x := u * WorldHalf
+				x := u * half
 				if !build.PointInPoly(x, z, fd.poly) {
 					continue
 				}

@@ -46,19 +46,27 @@ func (m *Map) WaterAt(x, z float32) float32 {
 	return m.SampleGrid(m.WaterSurface, x, z)
 }
 
-func (m *Map) carveRiver(lake, dir Vec2, lakeRadius float32) {
-	r := River{Mouth: Vec2{X: lake.X * WorldHalf, Z: lake.Z * WorldHalf}, Direction: dir, phase: float32(m.Params.Seed % 17)}
-	// Trace the undisturbed slope before changing any height. Stop at a
-	// spring on the shoulder, not at a fixed contour cut down to lake level.
-	goal := clampRange(m.Params.MountainHeight*0.39, 6, 12)
-	for s := float32(8); s < 3*WorldHalf; s += 0.5 {
+// traceRiver walks an undisturbed height field from a lake mouth upstream
+// until the spring reaches goal above the lake (or the map boundary). It does
+// not touch any grid: callers can validate a candidate stream on temporary
+// terrain before committing it.
+func traceRiver(m *Map, mouth, dir Vec2, phase, goal, maxLen, minLen float32) River {
+	l := m.layout()
+	return traceRiverWithHeight(m.HeightAt, l.Half, m.WaterY, mouth, dir, phase, goal, maxLen, minLen)
+}
+
+// traceRiverWithHeight is traceRiver over an arbitrary undisturbed height
+// field, letting candidate systems be validated before the full grids commit.
+func traceRiverWithHeight(height func(x, z float32) float32, half, waterY float32, mouth, dir Vec2, phase, goal, maxLen, minLen float32) River {
+	r := River{Mouth: mouth, Direction: dir, phase: phase}
+	for s := float32(8); s < maxLen; s += 0.5 {
 		p := r.Point(s)
-		if max(abs32(p.X), abs32(p.Z)) > WorldHalf-7 {
+		if max(abs32(p.X), abs32(p.Z)) > half-7 {
 			break
 		}
 		r.Length = s
-		r.Rise = m.HeightAt(p.X, p.Z) - m.WaterY
-		if r.Rise >= goal {
+		r.Rise = height(p.X, p.Z) - waterY
+		if s >= minLen && r.Rise >= goal {
 			break
 		}
 	}
@@ -66,17 +74,34 @@ func (m *Map) carveRiver(lake, dir Vec2, lakeRadius float32) {
 	r.Foot = r.Length - 1
 	for r.Foot > 9 {
 		p := r.Point(r.Foot)
-		if m.HeightAt(p.X, p.Z) < m.WaterY+1.35 {
+		if height(p.X, p.Z) < waterY+1.35 {
 			break
 		}
 		r.Foot--
 	}
 	r.Foot = max(5, min(r.Foot, r.Length-16))
-	m.River = r
+	return r
+}
+
+// initWaterSurface resets the level surface grid to the shared lake datum.
+func (m *Map) initWaterSurface() {
 	m.WaterSurface = make([]float32, len(m.Heights))
-	for i, h := range m.Heights {
+	for i := range m.WaterSurface {
 		m.WaterSurface[i] = m.WaterY
-		x, z := float32(i%gridCount)*cellSize-WorldHalf, float32(i/gridCount)*cellSize-WorldHalf
+	}
+}
+
+// applyRiver carves one traced stream into the existing height/water grids.
+// It preserves any higher water level already written by another stream, so
+// several rivers can share one WaterSurface without fighting over cells.
+func (m *Map) applyRiver(r River, lakeRadius float32) {
+	l := m.layout()
+	stride := l.Stride()
+	step := l.Step()
+	dir := r.Direction
+	for i := range m.Heights {
+		h := m.Heights[i]
+		x, z := float32(i%stride)*step-l.Half, float32(i/stride)*step-l.Half
 		dx, dz := x-r.Mouth.X, z-r.Mouth.Z
 		s := dx*dir.X + dz*dir.Z
 		if s < 0 || s > r.Length+6 {
@@ -105,6 +130,67 @@ func (m *Map) carveRiver(lake, dir Vec2, lakeRadius float32) {
 		// the dry apron above the local water until the elevated sheet ends.
 		blend := 1 - smoothstep(radius+0.5, radius+2.0+3.1*up, d)
 		m.Heights[i] = lerp(h, bed, blend)
-		m.WaterSurface[i] = m.WaterY + lift*(1-smoothstep(radius+0.18, radius+1.45, d))
+		ws := m.WaterY + lift*(1-smoothstep(radius+0.18, radius+1.45, d))
+		if ws > m.WaterSurface[i] {
+			m.WaterSurface[i] = ws
+		}
 	}
+}
+
+// carveRiver is the legacy single-lake path: trace the main tributary, reset
+// the water surface and carve it into the height grid.
+func (m *Map) carveRiver(lake, dir Vec2, lakeRadius float32) {
+	l := m.layout()
+	mouth := Vec2{X: lake.X * l.Half, Z: lake.Z * l.Half}
+	phase := float32(m.Params.Seed % 17)
+	goal := clampRange(m.Params.MountainHeight*0.39, 6, 12)
+	r := traceRiver(m, mouth, dir, phase, goal, 3*l.Span(), 8)
+	m.River = r
+	m.Rivers = []River{r}
+	m.initWaterSurface()
+	m.applyRiver(r, lakeRadius)
+}
+
+// AllRivers returns every generated tributary; legacy maps hold just the
+// primary river. The first entry always matches Map.River.
+func (m *Map) AllRivers() []River {
+	if len(m.Rivers) > 0 {
+		return m.Rivers
+	}
+	if m.River.Direction != (Vec2{}) {
+		return []River{m.River}
+	}
+	return nil
+}
+
+// WaterFlowAt returns the upstream flow direction used by the water shader at
+// world (x,z). Expanded maps carry one direction per stream and return zero
+// on open lake surface (the shader falls back to the primary stream there for
+// legacy ripples); the legacy layout keeps the original global direction.
+func (m *Map) WaterFlowAt(x, z float32) Vec2 {
+	if m.Params.LayoutVersion != Layout480 {
+		return m.River.Direction
+	}
+	best := float32(1e9)
+	var dir Vec2
+	for _, r := range m.AllRivers() {
+		dx, dz := x-r.Mouth.X, z-r.Mouth.Z
+		s := dx*r.Direction.X + dz*r.Direction.Z
+		if s < 0 || s > r.Length+6 {
+			continue
+		}
+		cross := dx*r.Direction.Z - dz*r.Direction.X - r.bend(s)
+		if abs32(cross) > 8 {
+			continue
+		}
+		d := float32(math.Hypot(float64(cross), float64(max(0, s-r.Length))))
+		if d < best {
+			best = d
+			dir = r.Direction
+		}
+	}
+	if best > 8 {
+		return Vec2{}
+	}
+	return dir
 }

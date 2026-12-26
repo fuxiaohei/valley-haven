@@ -99,10 +99,13 @@ type shadowMaskMapping struct {
 // (which can all miss the map while the map is still visible, r02 review R4).
 // If the intersection is empty or degenerate we fall back to the full map.
 func shadowMaskBoundsFor(cam *scene3d.Camera, w, h float32) shadowMaskMapping {
+	return shadowMaskBoundsForHalf(cam, w, h, float32(mapgen.WorldHalf))
+}
+
+func shadowMaskBoundsForHalf(cam *scene3d.Camera, w, h, worldHalf float32) shadowMaskMapping {
 	const (
-		worldHalf = float32(mapgen.WorldHalf)
-		lowY      = float32(-10)
-		highY     = float32(60)
+		lowY  = float32(-10)
+		highY = float32(60)
 	)
 	full := func() shadowMaskMapping {
 		return shadowMaskMapping{CenterX: 0, CenterZ: 0, Half: worldHalf + shadowMaskPadMetre}
@@ -193,6 +196,7 @@ type shadowBoundsCacheKey struct {
 	rot        math3d.Quat
 	projection scene3d.Projection
 	w, h       float32
+	half       float32
 }
 
 type shadowBoundsCache struct {
@@ -203,15 +207,18 @@ type shadowBoundsCache struct {
 
 // shadowMaskMappingFor returns the cached mask rectangle for cam and the given
 // viewport, recomputing only when the camera frustum or size changed.
-func (r *Renderer) shadowMaskMappingFor(cam *scene3d.Camera, w, h float32) shadowMaskMapping {
-	if cam == nil || w <= 0 || h <= 0 {
-		return shadowMaskBoundsFor(cam, w, h)
+func (r *Renderer) shadowMaskMappingFor(cam *scene3d.Camera, w, h, worldHalf float32) shadowMaskMapping {
+	if worldHalf <= 0 {
+		worldHalf = float32(mapgen.WorldHalf)
 	}
-	key := shadowBoundsCacheKey{pos: cam.Pos, rot: cam.Rot, projection: cam.Projection, w: w, h: h}
+	if cam == nil || w <= 0 || h <= 0 {
+		return shadowMaskBoundsForHalf(cam, w, h, worldHalf)
+	}
+	key := shadowBoundsCacheKey{pos: cam.Pos, rot: cam.Rot, projection: cam.Projection, w: w, h: h, half: worldHalf}
 	if r.shadowBounds.valid && r.shadowBounds.key == key {
 		return r.shadowBounds.value
 	}
-	m := shadowMaskBoundsFor(cam, w, h)
+	m := shadowMaskBoundsForHalf(cam, w, h, worldHalf)
 	r.shadowBounds = shadowBoundsCache{valid: true, key: key, value: m}
 	return m
 }

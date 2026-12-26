@@ -650,16 +650,58 @@ func TestArt017OrderConsistency(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()
 	artLockEnv(t, filepath.Join(t.TempDir(), "art017-order.png"))
+	// Incremental path in the live app (same deterministic order). The 0.1.11
+	// expanded layout has a different lake/valley floor, so translate the
+	// legacy village fixture to a dry buildable area of the live map.
+	app, a := startValley(t, nsgotest.Size(640, 480))
 	specs := artVillageSpecs()
+	found := false
+	for dz := -60; dz <= 60 && !found; dz += 2 {
+		for dx := -80; dx <= 80 && !found; dx += 2 {
+			shifted := make([]artStructureSpec, 0, len(specs))
+			occupied := map[build.GridCell]bool{}
+			okAll := true
+			for _, spec := range specs {
+				cells := make([]build.GridCell, len(spec.cells))
+				for i, c := range spec.cells {
+					c = build.GridCell{X: c.X + dx, Z: c.Z + dz}
+					if occupied[c] {
+						okAll = false
+						break
+					}
+					cells[i] = c
+				}
+				if !okAll {
+					break
+				}
+				site, ok := build.NewStructureSite(spec.kind, cells)
+				if !ok || !a.mapData.CanPlaceStructure(site) {
+					okAll = false
+					break
+				}
+				for _, c := range cells {
+					occupied[c] = true
+				}
+				next := spec
+				next.cells = cells
+				shifted = append(shifted, next)
+			}
+			if okAll {
+				specs = shifted
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no dry buildable area found for village fixture on expanded map")
+	}
 	sites := art017Sites(specs)
-	p := art017Params(art017SeasonSpring)
+	p := a.params
 	p.Sites = sites
 	full := mapgen.Generate(p)
 	if full == nil {
 		t.Fatal("full generation failed")
 	}
-	// Incremental path in the live app (same deterministic order).
-	app, a := startValley(t, nsgotest.Size(640, 480))
 	app.Post(func() {
 		for i, spec := range specs {
 			site, ok := build.NewStructureSite(spec.kind, spec.cells)

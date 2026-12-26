@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/mapgen"
 )
@@ -54,6 +55,40 @@ func TestCameraPanOrbitZoomAndReset(t *testing.T) {
 	c.Reset()
 	if c.Yaw != camDefaultYaw || c.Pitch != camDefaultPitch || c.Dist != camDefaultDist || c.TargetX != camDefaultTargetX || c.TargetZ != camDefaultTargetZ {
 		t.Fatalf("Reset did not restore defaults: %+v", c)
+	}
+}
+
+func TestDefaultCameraFacesMapEdgeHorizontally(t *testing.T) {
+	c := NewCamera()
+	if c.Yaw != 0 {
+		t.Fatalf("default yaw = %v, want 0 (front-facing map edge)", c.Yaw)
+	}
+	cam := c.Frame(16.0/9.0, 1440, 900)
+	// Same-height left/right endpoints on the near and far sides of the
+	// framing must project to the same screen Y when yaw is zero.
+	tx, tz := c.TargetX, c.TargetZ
+	const dx, dz = float32(10), float32(10)
+	nearL, _, okL1 := cam.WorldToScreen(math3d.Vec3{X: tx - dx, Y: 4, Z: tz - dz}, 1440, 900)
+	nearR, _, okR1 := cam.WorldToScreen(math3d.Vec3{X: tx + dx, Y: 4, Z: tz - dz}, 1440, 900)
+	farL, _, okL2 := cam.WorldToScreen(math3d.Vec3{X: tx - dx, Y: 4, Z: tz + dz}, 1440, 900)
+	farR, _, okR2 := cam.WorldToScreen(math3d.Vec3{X: tx + dx, Y: 4, Z: tz + dz}, 1440, 900)
+	if !okL1 || !okR1 || !okL2 || !okR2 {
+		t.Fatal("frame corners not visible from default camera")
+	}
+	if dy := float32(math.Abs(float64(nearL.Y - nearR.Y))); dy >= 1 {
+		t.Fatalf("near edge is not horizontal: y difference %.3f px", dy)
+	}
+	if dy := float32(math.Abs(float64(farL.Y - farR.Y))); dy >= 1 {
+		t.Fatalf("far edge is not horizontal: y difference %.3f px", dy)
+	}
+	// Orbit away and reset: the reset must return to the front-facing yaw.
+	c.Orbit(80, 0)
+	if c.Yaw == 0 {
+		t.Fatal("orbit did not turn camera away")
+	}
+	c.Reset()
+	if c.Yaw != 0 {
+		t.Fatalf("Reset yaw = %v, want 0", c.Yaw)
 	}
 }
 

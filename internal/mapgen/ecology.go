@@ -221,7 +221,7 @@ func (m *Map) placeGroundCover(p Params) {
 		coverFactor = 0.20
 	}
 	const step = float32(0.88)
-	half := float32(WorldHalf * 0.88)
+	half := float32(m.layout().Half * 0.88)
 	for gz := -half; gz < half; gz += step {
 		if m.aborted() {
 			return
@@ -343,12 +343,14 @@ func (m *Map) dressBanks() {
 	case SeasonDeepWinter:
 		reeds = []uint32{0xc4baa0, 0xb5ab92, 0xd0c7af}
 	}
+	l := m.layout()
+	stride, cellStep := l.Stride(), l.Step()
 	for i, dist := range m.bankDistance {
 		high := m.WaterSurface[i] > m.WaterY+0.05
 		if dist > 0.65 || m.Heights[i] < m.WaterSurface[i] || !r.chance(0.24) && !high {
 			continue
 		}
-		x, z := float32(i%gridCount)*cellSize-WorldHalf, float32(i/gridCount)*cellSize-WorldHalf
+		x, z := float32(i%stride)*cellStep-l.Half, float32(i/stride)*cellStep-l.Half
 		stones := high || r.chance(0.48)
 		count := 4 + r.intn(6)
 		for j := 0; j < count; j++ {

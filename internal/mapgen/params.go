@@ -21,6 +21,11 @@ func keyFloat(h uint64, v float32) uint64 {
 // ForestDensity do not change these grids, so they can be updated in place.
 func (p Params) GeometryKey() uint64 {
 	h := uint64(0x243f6a8885a308d3)
+	// Legacy layouts keep their original hash; only explicit newer layouts
+	// mix the version so old saves and caches remain stable.
+	if p.LayoutVersion != LayoutLegacy {
+		h = keyMix(h, uint64(p.LayoutVersion))
+	}
 	h = keyMix(h, p.Seed)
 	h = keyFloat(h, p.ValleySize)
 	h = keyFloat(h, p.MountainHeight)
@@ -76,6 +81,9 @@ const (
 // Params controls one generated map. Zero values are filled in by Normalize,
 // so a freshly constructed Params generates the default valley.
 type Params struct {
+	// LayoutVersion selects the world size/sampling specification; zero is the
+	// original 240 m layout used by old saves.
+	LayoutVersion  int     `json:"layoutVersion,omitempty"`
 	Seed           uint64  `json:"seed"`
 	ValleySize     float32 `json:"valleySize"`     // multiplier of the flat valley floor: 0.6..1.3
 	MountainHeight float32 `json:"mountainHeight"` // rim peak scale in meters: 14..44
@@ -102,10 +110,21 @@ func DefaultParams() Params {
 	}
 }
 
+// NewWorldParams returns the default settings for newly created worlds. It
+// uses the 480 m layout; DefaultParams stays the legacy 240 m baseline.
+func NewWorldParams() Params {
+	p := DefaultParams()
+	p.LayoutVersion = Layout480
+	return p
+}
+
 // Normalize fills zero values with defaults and clamps every field to its
 // supported range. It is idempotent.
 func (p Params) Normalize() Params {
 	d := DefaultParams()
+	if p.LayoutVersion != LayoutLegacy && p.LayoutVersion != Layout480 {
+		p.LayoutVersion = LayoutLegacy
+	}
 	if p.Seed == 0 {
 		p.Seed = d.Seed
 	}

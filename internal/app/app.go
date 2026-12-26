@@ -386,7 +386,7 @@ type valleyApp struct {
 }
 
 func newValleyApp(cfg Config) *valleyApp {
-	params := mapgen.DefaultParams()
+	params := mapgen.NewWorldParams()
 	envSeed := false
 	// Optional environment overrides make reproducible screenshots and
 	// command-line runs easy without touching the UI.
@@ -463,8 +463,11 @@ func newValleyApp(cfg Config) *valleyApp {
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
 	a.mapRev = 1
+	a.cam.SetWorld(a.mapData.Params.Layout().Half)
 	if a.mode == modeGame {
 		a.cam.ResetGame(a.mapData)
+	} else {
+		a.cam.Reset()
 	}
 	a.logMap("map generated", "initial")
 	return a

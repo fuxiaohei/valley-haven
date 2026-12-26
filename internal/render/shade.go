@@ -43,17 +43,19 @@ func (r *Renderer) buildShadeGridForMap(m *mapgen.Map) []float32 {
 // keep a stale shade patch; the soft disc edge gives forest margins a natural
 // transition instead of a stamped outline.
 func buildShadeMap(m *mapgen.Map) []float32 {
+	l := m.Params.Layout()
+	half := l.Half
 	g := make([]float32, shadeRes*shadeRes)
-	cell := mapgen.WorldSize / float32(shadeRes)
+	cell := l.Span() / float32(shadeRes)
 	addDisc := func(x, z, rad, weight float32) {
-		ix0 := max(0, int((x-rad+mapgen.WorldHalf)/cell))
-		ix1 := min(shadeRes-1, int((x+rad+mapgen.WorldHalf)/cell))
-		iz0 := max(0, int((z-rad+mapgen.WorldHalf)/cell))
-		iz1 := min(shadeRes-1, int((z+rad+mapgen.WorldHalf)/cell))
+		ix0 := max(0, int((x-rad+half)/cell))
+		ix1 := min(shadeRes-1, int((x+rad+half)/cell))
+		iz0 := max(0, int((z-rad+half)/cell))
+		iz1 := min(shadeRes-1, int((z+rad+half)/cell))
 		for iz := iz0; iz <= iz1; iz++ {
-			cz := -mapgen.WorldHalf + (float32(iz)+0.5)*cell
+			cz := -half + (float32(iz)+0.5)*cell
 			for ix := ix0; ix <= ix1; ix++ {
-				cx := -mapgen.WorldHalf + (float32(ix)+0.5)*cell
+				cx := -half + (float32(ix)+0.5)*cell
 				dx, dz := cx-x, cz-z
 				d := float32(math.Sqrt(float64(dx*dx + dz*dz)))
 				if d >= rad {
@@ -105,13 +107,19 @@ func smoothstepF32(edge0, edge1, x float32) float32 {
 
 // shadeAt bilinearly samples the coverage grid at world coordinates (0..1).
 func shadeAt(g []float32, x, z float32) float32 {
+	return shadeAtLayout(g, x, z, layoutLegacyForRender)
+}
+
+var layoutLegacyForRender = mapgen.DefaultParams().Layout()
+
+func shadeAtLayout(g []float32, x, z float32, l mapgen.Layout) float32 {
 	if len(g) != shadeRes*shadeRes {
 		return 0
 	}
 	// Match GPU bilinear sampling: texture coordinate 0 is the outer edge of
 	// texel 0, so the first texel centre sits at 0.5/res, not 0.
-	fx := (x+mapgen.WorldHalf)/mapgen.WorldSize*shadeRes - 0.5
-	fz := (z+mapgen.WorldHalf)/mapgen.WorldSize*shadeRes - 0.5
+	fx := (x+l.Half)/l.Span()*shadeRes - 0.5
+	fz := (z+l.Half)/l.Span()*shadeRes - 0.5
 	if fx < 0 {
 		fx = 0
 	}

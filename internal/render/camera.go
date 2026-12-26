@@ -12,7 +12,7 @@ import (
 // Default isometric-style camera. Pitch is the elevation above the horizon in
 // radians.
 const (
-	camDefaultYaw   = float32(-0.62)
+	camDefaultYaw   = float32(0)
 	camDefaultPitch = float32(0.80)
 	camDefaultDist  = float32(84)
 	// Default framing looks toward the forested side of the valley rather than
@@ -34,6 +34,12 @@ const (
 	camMaxDist  = float32(330)
 	camMinPitch = float32(0.42)
 	camMaxPitch = float32(1.32)
+
+	// The expanded layout allows zooming out to 360 m; Reset still keeps the
+	// original close opening framing. Panning may leave at most 20% of the
+	// viewport beyond the map edge on each side.
+	camWorldMaxDist       = float32(360)
+	camPanOutsideFraction = float32(0.20)
 )
 
 // BackgroundColor is the clear color behind the map; app and launch-screen
@@ -52,6 +58,9 @@ type Camera struct {
 	// Optional orbit overrides for dedicated viewers (asset preview). Zero
 	// keeps the normal valley limits and the 1.5 m ground focus.
 	minDist, maxDist, focusY float32
+	// worldHalf selects the current map's layout limits; zero keeps the legacy
+	// 120 m half extent (asset preview / hand-built test cameras).
+	worldHalf float32
 
 	cam   *scene3d.Camera
 	viewW float32
@@ -72,7 +81,33 @@ func (c *Camera) SetOrbitLimits(minDist, maxDist, focusY float32) {
 	c.Clamp()
 }
 
-// Reset returns to the default framing.
+// SetWorld updates the layout limits for a map's half extent without
+// resetting the current orbit pose.
+func (c *Camera) SetWorld(half float32) {
+	if half <= 0 {
+		return
+	}
+	if half == float32(mapgen.WorldHalf) {
+		c.worldHalf = 0
+	} else {
+		c.worldHalf = half
+	}
+	c.Clamp()
+}
+
+func (c *Camera) halfExtent() float32 {
+	if c.worldHalf > 0 {
+		return c.worldHalf
+	}
+	return float32(mapgen.WorldHalf)
+}
+
+func (c *Camera) expandedWorld() bool {
+	return c.worldHalf > float32(mapgen.WorldHalf)
+}
+
+// Reset returns to the default opening framing. Both layouts keep the original
+// close operating magnification; zooming out (not Reset) reveals the full map.
 func (c *Camera) Reset() {
 	c.Yaw = camDefaultYaw
 	c.Pitch = camDefaultPitch
@@ -89,6 +124,7 @@ func visibleWaterFraction(m *mapgen.Map, tx, tz float32) float32 {
 	if m == nil {
 		return 0
 	}
+	l := m.Params.Layout()
 	c := &Camera{Dist: GameCameraDistance, Yaw: camDefaultYaw, Pitch: camDefaultPitch, TargetX: tx, TargetZ: tz}
 	cam := c.Frame(16.0/9.0, 1440, 900)
 	const marginX, marginY = float32(60), float32(80)
@@ -97,7 +133,7 @@ func visibleWaterFraction(m *mapgen.Map, tx, tz float32) float32 {
 	for dz := float32(-44); dz <= 44; dz += 4 {
 		for dx := float32(-56); dx <= 56; dx += 4 {
 			x, z := tx+dx, tz+dz
-			if x < -mapgen.WorldHalf || x > mapgen.WorldHalf || z < -mapgen.WorldHalf || z > mapgen.WorldHalf {
+			if x < -l.Half || x > l.Half || z < -l.Half || z > l.Half {
 				continue
 			}
 			h, w := m.HeightAt(x, z), m.WaterAt(x, z)
@@ -148,7 +184,7 @@ func GameCameraTarget(m *mapgen.Map) (x, z float32) {
 		x, z, base float32
 	}
 	var cands []candidate
-	lim := float32(mapgen.WorldHalf * 0.42)
+	lim := float32(math.Floor(float64(m.Params.Layout().Half*0.42)/5) * 5)
 	const step = float32(5)
 	bestBase := float32(math.MaxFloat32)
 	for gz := -lim; gz <= lim+0.01; gz += step {
@@ -199,16 +235,49 @@ func GameCameraTarget(m *mapgen.Map) (x, z float32) {
 	if len(cands) == 0 {
 		return 0, 0
 	}
-	// Max water bonus is 1.0 (visible fraction capped at 0.12); only
-	// candidates within 1.0 of the best base score can win.
-	best := float32(math.MaxFloat32)
-	bestX, bestZ := cands[0].x, cands[0].z
-	for _, c := range cands {
-		if c.base > bestBase+1.0 {
+	// First pass: prefer dry, open candidates beside the main lake whose
+	// 60 m operating frame shows a readable slice of water (roughly 5–35%).
+	// The main lake mouth anchors the score so a distant lake or dry meadow
+	// cannot win just by being empty. If no candidate qualifies, fall back to
+	// the original base-score ranking with its capped water reward.
+	lake := m.River.Mouth
+	wfs := make([]float32, len(cands))
+	const (
+		minOpeningWater = float32(0.05)
+		maxOpeningWater = float32(0.35)
+	)
+	bestWaterScore := float32(math.MaxFloat32)
+	bestWaterX, bestWaterZ := float32(0), float32(0)
+	foundWater := false
+	for i, c := range cands {
+		wf := visibleWaterFraction(m, c.x, c.z)
+		wfs[i] = wf
+		if wf < minOpeningWater || wf > maxOpeningWater {
 			continue
 		}
-		wf := visibleWaterFraction(m, c.x, c.z)
-		bonus := -min(wf/0.12, float32(1.0)) // reward seeing water/shore, capped
+		dLake := float32(math.Hypot(float64(c.x-lake.X), float64(c.z-lake.Z)))
+		score := c.base*0.35 + dLake*0.18 + absF32(wf-0.15)*2.0
+		if score < bestWaterScore {
+			bestWaterScore = score
+			bestWaterX, bestWaterZ = c.x, c.z
+			foundWater = true
+		}
+	}
+	if foundWater {
+		return bestWaterX, bestWaterZ
+	}
+	// Fallback: water reward is worth several base-score units so the opening
+	// framing stays beside water instead of drifting far up the dry meadow.
+	// Max water bonus is 3.0 (visible fraction capped at 0.10); only
+	// candidates within 3.0 of the best base score can win.
+	best := float32(math.MaxFloat32)
+	bestX, bestZ := cands[0].x, cands[0].z
+	for i, c := range cands {
+		if c.base > bestBase+3.0 {
+			continue
+		}
+		wf := wfs[i]
+		bonus := -min(wf/0.10, float32(3.0)) // reward seeing water/shore, capped
 		if wf > 0.55 {
 			bonus += (wf - 0.55) * 8 // reject frames dominated by water
 		}
@@ -225,10 +294,14 @@ func GameCameraTarget(m *mapgen.Map) (x, z float32) {
 // target follows natural terrain via GameCameraTarget; sandbox and title keep
 // Reset/NewCamera's legacy framing.
 func (c *Camera) ResetGame(m *mapgen.Map) {
+	if m != nil {
+		c.SetWorld(m.Params.Layout().Half)
+	}
 	c.Yaw = camDefaultYaw
 	c.Pitch = camDefaultPitch
 	c.Dist = GameCameraDistance
 	c.TargetX, c.TargetZ = GameCameraTarget(m)
+	c.Clamp()
 }
 
 // SetViewSize records the logical view size in points for pan scaling.
@@ -258,8 +331,16 @@ func (c *Camera) Zoom(delta float32) {
 	c.ZoomScale(float32(math.Exp(float64(-delta * camZoomWheelRate))))
 }
 
-func (c *Camera) distLimits() (float32, float32) {
+func (c *Camera) worldDistLimits() (float32, float32) {
 	minD, maxD := camMinDist, camMaxDist
+	if c.expandedWorld() {
+		maxD = max(camMaxDist, camWorldMaxDist)
+	}
+	return minD, maxD
+}
+
+func (c *Camera) distLimits() (float32, float32) {
+	minD, maxD := c.worldDistLimits()
 	if c.minDist > 0 {
 		minD = c.minDist
 	}
@@ -279,6 +360,7 @@ func (c *Camera) ZoomScale(scale float32) {
 	}
 	minD, maxD := c.distLimits()
 	c.Dist = clampF32(c.Dist/scale, minD, maxD)
+	c.Clamp()
 }
 
 // Pan moves the target across the ground so that content follows a drag of
@@ -293,14 +375,85 @@ func (c *Camera) Pan(dx, dy float32) {
 	c.Clamp()
 }
 
-// Clamp keeps the target, pitch and distance inside sensible bounds.
+// expandedPanLimits returns the target range keeping the central 60% of the
+// viewport (20% inset from every edge) over the map, so panning to an edge
+// leaves at most 20% blank background on that side at the current zoom.
+func (c *Camera) expandedPanLimits() (loX, hiX, loZ, hiZ float32) {
+	half := c.halfExtent()
+	sp, cp := float32(math.Sin(float64(c.Pitch))), float32(math.Cos(float64(c.Pitch)))
+	sy, cy := float32(math.Sin(float64(c.Yaw))), float32(math.Cos(float64(c.Yaw)))
+	w, h := c.viewW, c.viewH
+	if w <= 0 || h <= 0 {
+		w, h = 1440, 900
+	}
+	tanHalf := float32(math.Tan(float64(camFOV) * 0.5))
+	aspect := w / h
+	// Camera basis (yaw 0 looks toward -Z; offset points target -> camera).
+	offX, offY, offZ := sy*cp*c.Dist, sp*c.Dist, cy*cp*c.Dist
+	fwdX, fwdY, fwdZ := -sy*cp, -sp, -cy*cp
+	rightX, rightZ := cy, -sy
+	upX, upY, upZ := -sy*sp, cp, -cy*sp
+	// NDC extent of the central 60% after the allowed 20% outer margin.
+	ndc := 1 - 2*camPanOutsideFraction
+	minDX, maxDX := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	minDZ, maxDZ := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	for _, nx := range [...]float32{-ndc, ndc} {
+		for _, ny := range [...]float32{-ndc, ndc} {
+			tx := nx * tanHalf * aspect
+			ty := ny * tanHalf
+			dx := fwdX + rightX*tx + upX*ty
+			dy := fwdY + upY*ty
+			dz := fwdZ + rightZ*tx + upZ*ty
+			if dy >= -1e-4 {
+				return -half, half, -half, half
+			}
+			t := -offY / dy
+			rx, rz := offX+dx*t, offZ+dz*t
+			if rx < minDX {
+				minDX = rx
+			}
+			if rx > maxDX {
+				maxDX = rx
+			}
+			if rz < minDZ {
+				minDZ = rz
+			}
+			if rz > maxDZ {
+				maxDZ = rz
+			}
+		}
+	}
+	loX = -half - minDX
+	hiX = half - maxDX
+	loZ = -half - minDZ
+	hiZ = half - maxDZ
+	if loX > hiX {
+		mid := (loX + hiX) * 0.5
+		loX, hiX = mid, mid
+	}
+	if loZ > hiZ {
+		mid := (loZ + hiZ) * 0.5
+		loZ, hiZ = mid, mid
+	}
+	return loX, hiX, loZ, hiZ
+}
+
+// Clamp keeps the target, pitch and distance inside sensible bounds. Pitch and
+// distance are clamped first so the viewport-dependent pan limits are derived
+// from the pose that will actually be rendered (a single Clamp call is stable).
 func (c *Camera) Clamp() {
-	lim := float32(mapgen.WorldHalf * 0.94) // inspect the springs and mountain passes up close
-	c.TargetX = clampF32(c.TargetX, -lim, lim)
-	c.TargetZ = clampF32(c.TargetZ, -lim, lim)
 	c.Pitch = clampF32(c.Pitch, camMinPitch, camMaxPitch)
 	minD, maxD := c.distLimits()
 	c.Dist = clampF32(c.Dist, minD, maxD)
+	if c.expandedWorld() && c.minDist == 0 && c.maxDist == 0 {
+		loX, hiX, loZ, hiZ := c.expandedPanLimits()
+		c.TargetX = clampF32(c.TargetX, loX, hiX)
+		c.TargetZ = clampF32(c.TargetZ, loZ, hiZ)
+	} else {
+		lim := c.halfExtent() * 0.94 // inspect the springs and mountain passes up close
+		c.TargetX = clampF32(c.TargetX, -lim, lim)
+		c.TargetZ = clampF32(c.TargetZ, -lim, lim)
+	}
 }
 
 // Frame updates and returns the scene3d camera for the given aspect ratio and
@@ -310,11 +463,15 @@ func (c *Camera) Frame(aspect, viewW, viewH float32) *scene3d.Camera {
 	if aspect <= 0 {
 		aspect = 1
 	}
+	far := camFar
+	if c.expandedWorld() {
+		far = max(camFar, c.worldHalf*10)
+	}
 	if c.cam == nil {
-		c.cam = scene3d.NewPerspectiveCamera(math3d.Vec3{}, camFOV, aspect, camNear, camFar)
+		c.cam = scene3d.NewPerspectiveCamera(math3d.Vec3{}, camFOV, aspect, camNear, far)
 	}
 	c.Clamp()
-	c.cam.Projection = scene3d.PerspectiveProjection(camFOV, aspect, camNear, camFar)
+	c.cam.Projection = scene3d.PerspectiveProjection(camFOV, aspect, camNear, far)
 	targetY := float32(1.5)
 	if c.focusY > 0 {
 		targetY = c.focusY
@@ -347,7 +504,7 @@ func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *
 	cam := c.Frame(aspect, viewW, viewH)
 	ray := cam.ScreenRay(screenX, screenY, viewW, viewH)
 	origin, dir := ray.Origin, ray.Dir
-	limit := float32(mapgen.WorldHalf * 0.985)
+	limit := c.halfExtent() * 0.985
 	surface := func(x, z float32) float32 {
 		h := m.HeightAt(x, z)
 		if w := m.WaterAt(x, z); w > h {
@@ -355,7 +512,10 @@ func (c *Camera) GroundPoint(screenX, screenY, viewW, viewH, aspect float32, m *
 		}
 		return h
 	}
-	const maxDist = float32(620)
+	maxDist := float32(620)
+	if c.expandedWorld() {
+		maxDist = max(maxDist, c.worldHalf*10)
+	}
 	const step = float32(0.55)
 	prevT := float32(0)
 	havePrev := false

@@ -170,3 +170,67 @@ func TestIncrementalTuftRecolorMatchesFullUpload(t *testing.T) {
 		t.Fatal("packed tuft color bytes mismatch")
 	}
 }
+
+func TestIncrementalRemovalPreservesLODAndCullHysteresis(t *testing.T) {
+	layouts := propLayouts{
+		broadleafStart: 0, broadleafCount: 1,
+		lodBroadleafStart: 1, lodBroadleafCount: 1,
+		grass: 2, lodGrass: 3,
+		total: 4,
+	}
+	c := newIncrementalTestCache(layouts, naturalChunkGrid*naturalChunkGrid)
+	local := math3d.AABB{Min: math3d.Vec3{X: -1, Y: -1, Z: -1}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}}
+	trees := []mapgen.Tree{
+		{Pos: mapgen.Vec3{X: 1, Y: 0, Z: 1}, Scale: 1, RotY: 0.1, Color: [3]float32{0.2, 0.4, 0.1}},
+		{Pos: mapgen.Vec3{X: 2, Y: 0, Z: 2}, Scale: 1.2, RotY: 0.2, Color: [3]float32{0.3, 0.5, 0.2}},
+		{Pos: mapgen.Vec3{X: 3, Y: 0, Z: 3}, Scale: 0.9, RotY: 0.3, Color: [3]float32{0.4, 0.6, 0.3}},
+	}
+	tufts := []mapgen.Tuft{
+		{Pos: mapgen.Vec3{X: 4, Y: 0, Z: 4}, Scale: 1, RotY: 0.4, Kind: 0, Color: [3]float32{0.5, 0.7, 0.2}},
+		{Pos: mapgen.Vec3{X: 5, Y: 0, Z: 5}, Scale: 1, RotY: 0.5, Kind: 0, Color: [3]float32{0.6, 0.7, 0.3}},
+	}
+	c.kindStart[0] = len(c.props)
+	for i := range trees {
+		tr := &trees[i]
+		tf := makePropTransform(tr.Pos, tr.RotY, math3d.Vec3{X: 1, Y: 1, Z: 1})
+		c.addNaturalProp(layouts, 0, 1, naturalLodTree, int32(i), tf, core.RGBA(0x112233ff, 1), tr.Color, treeSourceKey(tr), local)
+	}
+	c.kindLen[0] = len(c.props) - c.kindStart[0]
+	c.kindStart[1], c.kindLen[1] = len(c.props), 0
+	c.kindStart[2], c.kindLen[2] = len(c.props), 0
+	c.kindStart[3] = len(c.props)
+	for i := range tufts {
+		tu := &tufts[i]
+		tf := makePropTransform(tu.Pos, tu.RotY, math3d.Vec3{X: 1, Y: 1, Z: 1})
+		c.addNaturalProp(layouts, layouts.grass, layouts.lodGrass, naturalLodTuft, int32(i), tf, core.RGBA(0x445566ff, 1), tu.Color, tuftSourceKey(tu), local)
+	}
+	c.kindLen[3] = len(c.props) - c.kindStart[3]
+
+	prev := naturalLODState{
+		ready:     true,
+		trees:     []bool{false, true, false},
+		tufts:     []bool{false, true},
+		hideTrees: []bool{true, false, true},
+		hideTufts: []bool{true, false},
+	}
+	m := &mapgen.Map{
+		Trees: []mapgen.Tree{trees[0], trees[2]},
+		Tufts: []mapgen.Tuft{tufts[1]},
+	}
+	if _, ok := c.applyNaturalRemovals(m); !ok {
+		t.Fatal("removal was rejected")
+	}
+	got := c.remapNaturalLOD(prev, m)
+	if len(got.trees) != 2 || len(got.hideTrees) != 2 || len(got.tufts) != 1 || len(got.hideTufts) != 1 {
+		t.Fatalf("remapped slice lengths trees=%d hide=%d tufts=%d hide=%d",
+			len(got.trees), len(got.hideTrees), len(got.tufts), len(got.hideTufts))
+	}
+	// tree0 kept (false, hidden); old tree2 shifted to index 1 keeping its hide
+	// flag; old tuft1 shifted to index 0 keeping near=true/hide=false.
+	if got.trees[0] != false || got.hideTrees[0] != true || got.trees[1] != false || got.hideTrees[1] != true {
+		t.Fatalf("remapped trees near=%v hide=%v", got.trees, got.hideTrees)
+	}
+	if got.tufts[0] != true || got.hideTufts[0] != false {
+		t.Fatalf("remapped tufts near=%v hide=%v", got.tufts, got.hideTufts)
+	}
+}
