@@ -325,6 +325,7 @@ func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapReso
 	if !changed {
 		return nil
 	}
+	rebuildStart := time.Now()
 	lists := make([]propInstanceBatch, r.layouts.total)
 	fillNaturalLODLists(m, r.layouts, next, lists, res.shadeGrid)
 	lookup := map[int]propInstanceBatch{}
@@ -341,6 +342,7 @@ func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapReso
 		if len(batch.transforms) == 0 {
 			continue
 		}
+		r.perf.instanceBuffersCreated.Add(1)
 		buf, err := uploadInstanceBatch(r.cx, dev, fmt.Sprintf("valley.inst%d", slot), batch)
 		if err != nil {
 			return fmt.Errorf("natural lod slot %d: %w", slot, err)
@@ -349,6 +351,8 @@ func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapReso
 		res.instCounts[slot] = uint32(len(batch.transforms))
 	}
 	res.lod = next
+	r.perf.naturalLODRebuilds.Add(1)
+	r.perf.naturalLODRebuildNanos.Add(time.Since(rebuildStart).Nanoseconds())
 	trees, bushes, rocks, grass, flowers := naturalLODCounts(m, next)
 	log.Printf("natural lod updated: lod0 trees=%d bushes=%d rocks=%d grass=%d flowers=%d", trees, bushes, rocks, grass, flowers)
 	return nil
@@ -422,6 +426,8 @@ func (r *Renderer) updateBuildingLOD(dev *gpu.Device, m *mapgen.Map, res *mapRes
 			near++
 		}
 	}
+	r.perf.buildingLODRebuilds.Add(1)
+	r.perf.buildingLODRebuildNanos.Add(time.Since(rebuildStart).Nanoseconds())
 	log.Printf("building lod updated: lod0 yards=%d fence_post_shadows=%d rebuild_ms=%.3f", near, posts, float64(time.Since(rebuildStart).Microseconds())/1000)
 	return nil
 }

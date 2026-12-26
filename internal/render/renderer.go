@@ -183,6 +183,7 @@ type Renderer struct {
 	postW         int
 	postH         int
 	resourceStats renderResourceCounters
+	perf          renderPerfCounters
 
 	// Streaming albedo texture accumulated from background generator tiles.
 	stream            *albedoStream

@@ -39,7 +39,7 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, category string, seed uint64) 
 	r.closePreview()
 	batches := preview.SceneFor(category, seed)
 	for _, b := range batches {
-		cp, err := uploadCustomProp(r.cx, dev, "valley.preview."+b.Label, b.Mesh, b.Transforms, b.Colors, b.Materials)
+		cp, err := r.uploadCustomProp(dev, "valley.preview."+b.Label, b.Mesh, b.Transforms, b.Colors, b.Materials)
 		if err != nil {
 			r.closePreview()
 			return fmt.Errorf("preview batch %s: %w", b.Label, err)
@@ -69,6 +69,7 @@ func (r *Renderer) DrawAssetPreview(frame *gpu.Frame, cam *scene3d.Camera, elaps
 		return nil
 	}
 	r.width, r.height = w, h
+	r.beginFrameWork()
 	if err := r.ensurePreview(dev, category, seed); err != nil {
 		return err
 	}
@@ -145,6 +146,7 @@ func (r *Renderer) drawPreviewScene(pass *gpu.RenderPass) {
 		pass.SetVertexBuffer(1, b.instances.Buffer(), 0)
 		pass.SetIndexBuffer(b.ib, gpu.IndexUint32, 0)
 		pass.DrawIndexedInstanced(b.indexCount, b.count, 0, 0, 0)
+		r.countDraw(int(b.indexCount/3)*int(b.count), int(b.count))
 	}
 }
 

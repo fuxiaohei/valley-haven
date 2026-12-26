@@ -115,6 +115,7 @@ func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGr
 			}
 			pass.SetVertexBuffer(1, b.buf.Buffer(), 0)
 			pass.DrawIndexedInstanced(r.shadowPatchIndices, b.count, 0, 0, 0)
+			r.countDraw(int(r.shadowPatchIndices/3)*int(b.count), int(b.count))
 		}
 		pass.End()
 		return nil
@@ -126,6 +127,7 @@ func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGr
 	// Always clear both masks while the dir layer is on: a scene without
 	// fence posts (e.g. the title-screen backdrop or forest camera) must not
 	// leave stale or uninitialised post-mask texels sampled as full coverage.
+	r.perf.shadowMaskRenders.Add(1)
 	if err := drawPass("valley.shadow_mask",
 		r.shadowMaskTargets[slot],
 		batchArg{res.shadows, res.shadowCount},
@@ -157,6 +159,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(2, res.albedo.bg)
 		pass.SetBindGroup(3, shadeBG)
 		res.terrainMesh.Draw(pass)
+		r.countDraw(int(res.terrainMesh.Triangles()), 0)
 	}
 	// Water (opaque, depth-tested against the terrain).
 	if res.waterMesh != nil && res.waterMesh.Valid() && res.waterBG != nil && res.waterBG.Valid() && r.waterPipe != nil && r.waterPipe.Valid() {
@@ -165,6 +168,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetBindGroup(2, res.waterBG)
 		res.waterMesh.Draw(pass)
+		r.countDraw(int(res.waterMesh.Triangles()), 0)
 	}
 	// 0.1.6 contact layer: static terrain-conforming foot darkening, drawn
 	// under the moving projection so the two can be toggled per the shadow
@@ -177,6 +181,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetBindGroup(2, res.heightBG)
 		res.contactMesh.Draw(pass)
+		r.countDraw(int(res.contactMesh.Triangles()), 0)
 	}
 	// 0.1.6 r02 directional projection: the terrain mesh is drawn again as a
 	// depth-equal coverage receiver sampling the world-space shadow mask at
@@ -191,6 +196,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetBindGroup(2, maskBG)
 		res.terrainMesh.Draw(pass)
+		r.countDraw(int(res.terrainMesh.Triangles()), 0)
 	}
 	// Apply the MAX-accumulated shadow/contact coverage over the ground and
 	// restore opaque alpha for the props pass.
@@ -199,6 +205,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
 		pass.Draw(3, 0)
+		r.countDraw(1, 0)
 	}
 	// Instanced props.
 	if r.propsPipe != nil && r.propsPipe.Valid() {
@@ -217,6 +224,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			pass.SetVertexBuffer(1, res.instances[i].Buffer(), 0)
 			pass.SetIndexBuffer(pm.ib, gpu.IndexUint32, 0)
 			pass.DrawIndexedInstanced(pm.indexCount, res.instCounts[i], 0, 0, 0)
+			r.countDraw(int(pm.indexCount/3)*int(res.instCounts[i]), int(res.instCounts[i]))
 		}
 		for _, cp := range res.custom {
 			if cp == nil || cp.count == 0 || cp.vb == nil || cp.ib == nil || cp.instances == nil || cp.instances.Buffer() == nil {
@@ -229,6 +237,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
 			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
 			pass.DrawIndexedInstanced(cp.indexCount, cp.count, 0, 0, 0)
+			r.countDraw(int(cp.indexCount/3)*int(cp.count), int(cp.count))
 		}
 		for _, cp := range res.buildings {
 			if cp == nil || cp.count == 0 || cp.vb == nil || cp.ib == nil || cp.instances == nil || cp.instances.Buffer() == nil {
@@ -241,6 +250,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
 			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
 			pass.DrawIndexedInstanced(cp.indexCount, cp.count, 0, 0, 0)
+			r.countDraw(int(cp.indexCount/3)*int(cp.count), int(cp.count))
 		}
 	}
 }
@@ -314,6 +324,7 @@ func (r *Renderer) drawPostPass(frame *gpu.Frame) error {
 	pass.SetBindGroup(1, r.postBG)
 	pass.SetVertexBuffer(0, r.compositeVB, 0)
 	pass.Draw(3, 0)
+	r.countDraw(1, 0)
 	pass.End()
 	return nil
 }
@@ -472,6 +483,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	compPass.SetBindGroup(1, r.transBG)
 	compPass.SetVertexBuffer(0, r.compositeVB, 0)
 	compPass.Draw(3, 0)
+	r.countDraw(1, 0)
 	compPass.End()
 	if usePost {
 		if err := r.drawPostPass(frame); err != nil {
@@ -500,6 +512,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		return nil
 	}
 	r.width, r.height = w, h
+	r.beginFrameWork()
 	// Offscreen transition targets are size-specific; release stale ones as
 	// soon as the surface size changes instead of waiting for the next season
 	// crossfade. The next transition recreates them at the new size.

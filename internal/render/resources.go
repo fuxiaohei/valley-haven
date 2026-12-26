@@ -333,11 +333,17 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	}
 	// Fence posts (farm + cottage) live in their own batch because thin post
 	// shadows use a separate higher-resolution mask (see uploadPostShadows).
+	if len(treeShadows.transforms) > 0 {
+		r.perf.instanceBuffersCreated.Add(1)
+	}
 	if buf, count, err := treeShadows.upload(r.cx, dev, "valley.shadows"); err != nil {
 		setErr(err)
 	} else if buf != nil {
 		res.shadows = buf
 		res.shadowCount = count
+	}
+	if len(smallShadows.transforms) > 0 {
+		r.perf.instanceBuffersCreated.Add(1)
 	}
 	if buf, count, err := smallShadows.upload(r.cx, dev, "valley.small_shadows"); err != nil {
 		setErr(err)
@@ -352,6 +358,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		if n == 0 {
 			continue
 		}
+		r.perf.instanceBuffersCreated.Add(1)
 		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
 			Label:    fmt.Sprintf("valley.inst%d", i),
 			Capacity: n,
@@ -466,6 +473,7 @@ func (r *Renderer) uploadShadeMap(dev *gpu.Device, m *mapgen.Map, res *mapResour
 // never leaves a stale foot behind. Terrain, textures and prop instances are
 // untouched.
 func (r *Renderer) uploadContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	rebuildStart := time.Now()
 	cm := buildContactMeshStyled(m, res.buildingLOD, r.yardStyle.Fence)
 	if len(cm.Indices) == 0 {
 		if res.contactMesh != nil {
@@ -482,6 +490,8 @@ func (r *Renderer) uploadContactShadows(dev *gpu.Device, m *mapgen.Map, res *map
 		_ = res.contactMesh.Close()
 	}
 	res.contactMesh = gm
+	r.perf.contactRebuilds.Add(1)
+	r.perf.contactRebuildNanos.Add(time.Since(rebuildStart).Nanoseconds())
 	return nil
 }
 
@@ -518,7 +528,7 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 		if len(mesh.Vertices) == 0 || len(mesh.Indices) == 0 {
 			continue
 		}
-		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.farm_fence_%d", fi), mesh,
+		cp, err := r.uploadCustomProp(dev, fmt.Sprintf("valley.farm_fence_%d", fi), mesh,
 			[]math3d.Mat4{math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})},
 			[]core.Color{white}, []math3d.Vec4{structureMaterial})
 		if err != nil {
@@ -557,7 +567,7 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 		if len(batch.transforms) == 0 {
 			continue
 		}
-		cp, err := uploadCustomProp(r.cx, dev, fmt.Sprintf("valley.farm_wheat_%d", vi), wheatVariants[vi], batch.transforms, batch.colors, batch.materials)
+		cp, err := r.uploadCustomProp(dev, fmt.Sprintf("valley.farm_wheat_%d", vi), wheatVariants[vi], batch.transforms, batch.colors, batch.materials)
 		if err != nil {
 			setErr(err)
 		} else {
@@ -662,6 +672,9 @@ func (r *Renderer) uploadPostShadows(dev *gpu.Device, m *mapgen.Map, res *mapRes
 	}
 	res.postShadowCount = 0
 	batch, posts := buildPostShadowBatchStyled(m, near, r.yardStyle.Fence)
+	if len(batch.transforms) > 0 {
+		r.perf.instanceBuffersCreated.Add(1)
+	}
 	buf, count, err := batch.upload(r.cx, dev, "valley.post_shadows")
 	if err != nil {
 		return 0, err
@@ -681,6 +694,9 @@ func (r *Renderer) uploadBuildingShadows(dev *gpu.Device, m *mapgen.Map, res *ma
 	}
 	res.buildingShadowCount = 0
 	batch := buildBuildingShadowBatch(m, near)
+	if len(batch.transforms) > 0 {
+		r.perf.instanceBuffersCreated.Add(1)
+	}
 	buf, count, err := batch.upload(r.cx, dev, "valley.building_shadows")
 	if err != nil {
 		return err
@@ -747,7 +763,7 @@ func (r *Renderer) uploadBuildingLODBatches(dev *gpu.Device, m *mapgen.Map, res 
 	white := mesh.LinearInstanceColor([3]float32{1, 1, 1})
 	structureMaterial := math3d.Vec4{Z: 1, W: 1} // snow receiver, yard with material/roof codes
 	identity := math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
-	cp, err := uploadCustomProp(r.cx, dev, "valley.yards", yards, []math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{structureMaterial})
+	cp, err := r.uploadCustomProp(dev, "valley.yards", yards, []math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{structureMaterial})
 	if err != nil {
 		return err
 	}
@@ -757,7 +773,8 @@ func (r *Renderer) uploadBuildingLODBatches(dev *gpu.Device, m *mapgen.Map, res 
 
 // uploadCustomProp uploads a map-dependent structure mesh and its instance
 // buffer so it draws through the shared instanced props pipeline.
-func uploadCustomProp(cx *core.Scope, dev *gpu.Device, label string, mesh *mesh.PropMesh, transforms []math3d.Mat4, colors []core.Color, materials []math3d.Vec4) (*customProp, error) {
+func (r *Renderer) uploadCustomProp(dev *gpu.Device, label string, mesh *mesh.PropMesh, transforms []math3d.Mat4, colors []core.Color, materials []math3d.Vec4) (*customProp, error) {
+	cx := r.cx
 	vbBytes, ibBytes := mesh.Pack()
 	vb, err := dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + ".vb",
@@ -778,6 +795,7 @@ func uploadCustomProp(cx *core.Scope, dev *gpu.Device, label string, mesh *mesh.
 		_ = vb.Close()
 		return nil, fmt.Errorf("%s index buffer: %w", label, err)
 	}
+	r.perf.instanceBuffersCreated.Add(1)
 	inst, err := render3d.NewInstanceBuffer(cx, dev, render3d.InstanceBufferOptions{
 		Label:    label + ".instances",
 		Capacity: len(transforms),
@@ -881,6 +899,8 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 	r.current.rev = rev
 	r.uploadedRev = rev
 	r.uploadCount++
+	r.perf.mapUpdates.Add(1)
+	r.perf.mapUpdateNanos.Add(time.Since(start).Nanoseconds())
 	log.Printf("map updated: rev=%d textures=%v instances=%v buildings=%v farms=%v albedo=%d upload=%s",
 		rev, textures, rebuilt, buildings, farms, m.AlbedoResolution(), time.Since(start).Round(time.Millisecond))
 	return true
@@ -953,6 +973,7 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 
 	r.uploadedRev = rev
 	r.uploadCount++
+	r.perf.mapUploads.Add(1)
 	if firstErr != nil {
 		r.lastErr = firstErr
 		log.Printf("map render upload failed: rev=%d %v", rev, firstErr)

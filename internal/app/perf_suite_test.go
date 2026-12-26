@@ -1,0 +1,322 @@
+package app
+
+import (
+	"log"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/nsgotest"
+	"valleyhaven/internal/build"
+	"valleyhaven/internal/mapgen"
+)
+
+// TestPerfSuite is the Phase 0 performance benchmark suite. It extends the
+// legacy TestPerfRoute (forest/village dolly cadence) with the scenarios called
+// out by the optimization plan:
+//
+//	forest_far     forest framing, far camera, paused clock
+//	forest_near    forest framing, close camera, paused clock
+//	village_dense  dense village (extra cottages), wide framing, paused clock
+//	orbit          continuous zoom + rotate + pan around the village
+//	build          continuous incremental building + road placement
+//	time_flow      static village camera with the clock running
+//	season_switch  static village camera with one live season transition
+//	paused_static  static village camera, paused clock (idle steady state)
+//
+// Each scenario logs frame interval quantiles (P50/P95/P99/max), submitted
+// draw calls/triangles/instances, renderer resource rebuild counts and CPU
+// allocation per frame. Run one scenario per independent process for clean
+// numbers:
+//
+//	VALLEYHAVEN_PERF_SUITE=orbit VALLEYHAVEN_PERF_ROUND=1 \
+//	  go tool nsgo test -target macos -run TestPerfSuite ./internal/app
+//
+// VALLEYHAVEN_PERF_SUITE=all runs every scenario sequentially.
+func TestPerfSuite(t *testing.T) {
+	scene := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PERF_SUITE"))
+	if scene == "" {
+		t.Skip("set VALLEYHAVEN_PERF_SUITE=forest_far|forest_near|village_dense|orbit|build|time_flow|season_switch|paused_static|all")
+	}
+	round := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PERF_ROUND"))
+	if round == "" {
+		round = "1"
+	}
+	scenes := []string{"forest_far", "forest_near", "village_dense", "orbit", "build", "time_flow", "season_switch", "paused_static"}
+	if scene == "all" {
+		for _, name := range scenes {
+			name := name
+			t.Run(name, func(t *testing.T) {
+				runPerfSuiteScene(t, name, round)
+			})
+		}
+		return
+	}
+	valid := false
+	for _, name := range scenes {
+		if scene == name {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		t.Fatalf("VALLEYHAVEN_PERF_SUITE=%q is not a known scenario (%s)", scene, strings.Join(scenes, "|"))
+	}
+	runPerfSuiteScene(t, scene, round)
+}
+
+const (
+	perfSuiteWarmup = 2 * time.Second
+	perfSuiteSample = 3 * time.Second
+)
+
+func runPerfSuiteScene(t *testing.T, scene, round string) {
+	t.Helper()
+	artLockEnv(t, filepath.Join(t.TempDir(), "perf-suite.png"))
+	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH), nsgotest.Measure())
+	defer stopFrameTimes()
+	if a.mapData == nil {
+		t.Fatal("perf suite scene has no generated map")
+	}
+	artCheckTerrain(t, a)
+
+	waitPost := func(what string, work func()) {
+		done := make(chan struct{})
+		app.Post(func() {
+			work()
+			close(done)
+		})
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s did not complete", what)
+			}
+			app.Advance(20 * time.Millisecond)
+		}
+	}
+
+	withVillage := scene == "village_dense" || scene == "orbit" || scene == "build" || scene == "time_flow" || scene == "season_switch" || scene == "paused_static"
+	extraVillage := 0
+	if withVillage {
+		art017PlaceSpecs(t, app, a, artVillageSpecs())
+		waitPost("dense village", func() {
+			// Add a few more small cottages on free cells around the main
+			// village so the scene exercises dense structure batches.
+			for _, off := range [][2]int{{-14, 14}, {-16, 8}, {-8, 8}, {0, 18}, {-12, 20}, {2, 14}, {-4, 4}} {
+				if extraVillage >= 3 {
+					break
+				}
+				cells := artBrushCells(artSmallCottageAnchors(), off[0], off[1])
+				site, ok := build.NewStructureSite(build.StructureCottage, cells)
+				if !ok || !a.mapData.CanPlaceStructure(site) {
+					continue
+				}
+				if a.placeStructureSite(site) {
+					extraVillage++
+				}
+			}
+		})
+		// Let the incremental uploads settle before warmup.
+		app.Advance(200 * time.Millisecond)
+	}
+
+	setCam := func(tx, tz, dist, yaw, pitch float32) {
+		a.cam.TargetX, a.cam.TargetZ = tx, tz
+		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = dist, yaw, pitch
+		a.cam.Clamp()
+	}
+
+	// Road cells / extra cottage sites for the continuous build scenario are
+	// chosen from the settled map before sampling starts.
+	var buildActions []build.StructureSite
+	if scene == "build" {
+		view := artScenes["village"]
+		// Prefer two extra cottage footprints near the view first, then a long
+		// list of single-cell road stamps.
+		for _, off := range [][2]int{{2, 20}, {-14, 2}, {-18, 18}} {
+			cells := artBrushCells(artSmallCottageAnchors(), off[0], off[1])
+			site, ok := build.NewStructureSite(build.StructureCottage, cells)
+			if ok && a.mapData.CanPlaceStructure(site) {
+				buildActions = append(buildActions, site)
+				if len(buildActions) >= 2 {
+					break
+				}
+			}
+		}
+		seen := map[build.GridCell]bool{}
+		for r := float32(0); r <= 42 && len(buildActions) < 30; r += 3 {
+			for ang := 0.0; ang < 2*math.Pi && len(buildActions) < 30; ang += math.Pi / 8 {
+				c := build.BuildingCellAt(view.targetX+r*float32(math.Cos(ang)), view.targetZ+r*float32(math.Sin(ang)))
+				if seen[c] {
+					continue
+				}
+				seen[c] = true
+				site, ok := build.NewStructureSite(build.StructureRoad, []build.GridCell{c})
+				if ok && a.mapData.CanPlaceStructure(site) {
+					buildActions = append(buildActions, site)
+				}
+			}
+		}
+		if len(buildActions) < 6 {
+			t.Fatalf("build scenario found only %d valid placements", len(buildActions))
+		}
+	}
+
+	// Initial framing and clock state per scenario.
+	startTimePlaying := false
+	switch scene {
+	case "forest_far":
+		setCam(-48, 22, 110, -0.62, 0.86)
+	case "forest_near":
+		setCam(-48, 22, 30, -0.62, 0.86)
+	case "village_dense":
+		setCam(-2, 19, 84, -0.62, 0.78)
+	case "orbit":
+		setCam(-2, 19, 56, -0.62, 0.78)
+	case "build":
+		setCam(-2, 19, 56, -0.62, 0.78)
+	case "time_flow":
+		setCam(-2, 19, 56, -0.62, 0.78)
+		startTimePlaying = true
+	case "season_switch":
+		setCam(-2, 19, 56, -0.62, 0.78)
+	case "paused_static":
+		setCam(-2, 19, 56, -0.62, 0.78)
+	}
+	if startTimePlaying {
+		waitPost("time play", func() {
+			if !a.isTimePlaying() {
+				a.toggleTimePlay()
+			}
+		})
+	}
+
+	// Warm up: let LOD buckets, shadow masks and incremental uploads settle.
+	app.Advance(perfSuiteWarmup)
+
+	waitPost("perf counters reset", func() {
+		a.render.ResetPerfCounters()
+	})
+	var timeBefore float32
+	waitPost("read clock start", func() { timeBefore = a.timeOfDay })
+	perfBefore := a.render.PerfStats()
+	var memBefore runtime.MemStats
+	runtime.ReadMemStats(&memBefore)
+
+	startFrameTimes()
+
+	switch scene {
+	case "orbit":
+		base := artScenes["village"]
+		start := time.Now()
+		for time.Since(start) < perfSuiteSample {
+			phase := float32(time.Since(start).Seconds() / perfSuiteSample.Seconds())
+			a.cam.Dist = base.dist * (0.72 + 0.34*float32(math.Sin(float64(phase*2*math.Pi*0.75))))
+			a.cam.Yaw = base.yaw + 0.62*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
+			a.cam.TargetX = base.targetX + 4.0*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
+			a.cam.TargetZ = base.targetZ + 3.0*float32(math.Cos(float64(phase*2*math.Pi*0.5)))
+			a.cam.Clamp()
+			app.Advance(16 * time.Millisecond)
+		}
+	case "build":
+		start := time.Now()
+		step := 0
+		iter := 0
+		for time.Since(start) < perfSuiteSample {
+			if iter%10 == 0 && step < len(buildActions) {
+				site := buildActions[step]
+				step++
+				app.Post(func() {
+					a.placeStructureSite(site)
+				})
+			}
+			app.Advance(16 * time.Millisecond)
+			iter++
+		}
+	case "season_switch":
+		mid := perfSuiteSample * 2 / 5
+		app.Advance(mid)
+		waitPost("season switch", func() { a.switchSeason(mapgen.SeasonSummer) })
+		app.Advance(perfSuiteSample - mid)
+	default:
+		app.Advance(perfSuiteSample)
+	}
+
+	report := stopFrameReport()
+	var timeAfter float32
+	waitPost("read clock end", func() { timeAfter = a.timeOfDay })
+	perfAfter := a.render.PerfStats()
+	var memAfter runtime.MemStats
+	runtime.ReadMemStats(&memAfter)
+
+	if len(report.Times) < 10 {
+		t.Fatalf("perf suite scene %s collected only %d frame samples", scene, len(report.Times))
+	}
+	frames := len(report.Times)
+	ms := make([]float64, frames)
+	sum := 0.0
+	for i, d := range report.Times {
+		ms[i] = float64(d.Microseconds()) / 1000
+		sum += ms[i]
+	}
+	sort.Float64s(ms)
+	quantile := func(q float64) float64 {
+		return ms[min(frames-1, int(q*float64(frames)))]
+	}
+	medianInt := func(v []int) int {
+		if len(v) == 0 {
+			return 0
+		}
+		cp := append([]int(nil), v...)
+		sort.Ints(cp)
+		return cp[len(cp)/2]
+	}
+	maxInt := func(v []int) int {
+		m := 0
+		for _, x := range v {
+			if x > m {
+				m = x
+			}
+		}
+		return m
+	}
+	allocPerFrame := float64(memAfter.TotalAlloc-memBefore.TotalAlloc) / float64(frames)
+	allocsPerFrame := float64(memAfter.Mallocs-memBefore.Mallocs) / float64(frames)
+	gcDelta := memAfter.NumGC - memBefore.NumGC
+	msDelta := func(after, before int64) float64 { return float64(after-before) / 1e6 }
+	trisMed := medianInt(report.Triangles)
+	drawMed := medianInt(report.DrawCalls)
+	instMed := medianInt(report.Instances)
+	trisMax := maxInt(report.Triangles)
+	log.Printf("PERFSUITE scene=%s round=%s frames=%d mean_ms=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f "+
+		"drawcalls_med=%d triangles_med=%d triangles_max=%d instances_med=%d "+
+		"alloc_bytes_per_frame=%.0f allocs_per_frame=%.1f gc=%d "+
+		"map_uploads=%d map_updates=%d inst_buffers=%d natural_lod=%d building_lod=%d contact=%d shadow_masks=%d "+
+		"map_update_ms=%.2f natural_lod_ms=%.2f building_lod_ms=%.2f contact_ms=%.2f "+
+		"village_extra_cottages=%d time_delta=%.5f",
+		scene, round, frames, sum/float64(frames), quantile(0.50), quantile(0.95), quantile(0.99), ms[frames-1],
+		drawMed, trisMed, trisMax, instMed,
+		allocPerFrame, allocsPerFrame, gcDelta,
+		perfAfter.MapUploads-perfBefore.MapUploads,
+		perfAfter.MapUpdates-perfBefore.MapUpdates,
+		perfAfter.InstanceBuffersCreated-perfBefore.InstanceBuffersCreated,
+		perfAfter.NaturalLODRebuilds-perfBefore.NaturalLODRebuilds,
+		perfAfter.BuildingLODRebuilds-perfBefore.BuildingLODRebuilds,
+		perfAfter.ContactRebuilds-perfBefore.ContactRebuilds,
+		perfAfter.ShadowMaskRenders-perfBefore.ShadowMaskRenders,
+		msDelta(perfAfter.MapUpdateNanos, perfBefore.MapUpdateNanos),
+		msDelta(perfAfter.NaturalLODRebuildNanos, perfBefore.NaturalLODRebuildNanos),
+		msDelta(perfAfter.BuildingLODRebuildNanos, perfBefore.BuildingLODRebuildNanos),
+		msDelta(perfAfter.ContactRebuildNanos, perfBefore.ContactRebuildNanos),
+		extraVillage, float32(timeAfter-timeBefore))
+}

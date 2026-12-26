@@ -100,6 +100,10 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 				a.backdropReady.Store(true)
 				return
 			}
+			if perfFrames.enabled.Load() {
+				dc, tri, inst := a.render.FrameWork()
+				noteFrameWork(int(dc), int(tri), int(inst))
+			}
 			if a.gpuSetupReady.Load() {
 				a.backdropReady.Store(true)
 			}
