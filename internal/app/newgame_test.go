@@ -231,20 +231,20 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 
 	// Time flows on its own and can be paused/resumed in game mode, while
 	// manual season switching stays locked.
-	t0 := a.timeOfDay
+	t0 := a.clock.Microseconds()
 	app.Advance(time.Second)
-	if sq := float64(a.timeOfDay - t0); sq <= 0 {
-		t.Fatalf("game time did not advance: %v -> %v", t0, a.timeOfDay)
+	if a.clock.Microseconds() <= t0 {
+		t.Fatalf("game time did not advance: %d -> %d", t0, a.clock.Microseconds())
 	}
 	app.Press("id:toggle-time-play")
 	app.Advance(32 * time.Millisecond)
 	if a.isTimePlaying() {
 		t.Fatal("regular game time toggle did not pause")
 	}
-	pausedAt := a.timeOfDay
+	pausedAt := a.clock.Microseconds()
 	app.Advance(time.Second)
-	if a.timeOfDay != pausedAt {
-		t.Fatalf("paused regular game time advanced: %v -> %v", pausedAt, a.timeOfDay)
+	if a.clock.Microseconds() != pausedAt {
+		t.Fatalf("paused regular game time advanced: %d -> %d", pausedAt, a.clock.Microseconds())
 	}
 	app.Press("id:toggle-time-play")
 	app.Advance(32 * time.Millisecond)
@@ -329,7 +329,7 @@ func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 	// A game save with a paused clock resumes paused when continued, matching
 	// the pause toggle in the regular game HUD.
 	a.timePlaying.Set(false)
-	a.timeOfDay = 0.30
+	a.clock.SetMinute(432) // 07:12 = 0.30
 	a.touchSave()
 	app.Advance(750 * time.Millisecond)
 	entries := captureStorage(a)
@@ -337,8 +337,8 @@ func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 	if reloaded.mode != modeGame || reloaded.isTimePlaying() {
 		t.Fatalf("resumed game = mode:%v playing:%v, want game and paused", reloaded.mode, reloaded.isTimePlaying())
 	}
-	if reloaded.timeOfDay < 0.29 || reloaded.timeOfDay > 0.34 {
-		t.Fatalf("resumed game time = %v, want near 0.30", reloaded.timeOfDay)
+	if got := reloaded.clock.Fraction(); got < 0.29 || got > 0.34 {
+		t.Fatalf("resumed game time = %v, want near 0.30", got)
 	}
 	reloaded.toggleTimePlay()
 	if !reloaded.isTimePlaying() {

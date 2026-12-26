@@ -129,6 +129,71 @@ func artVillageSpecs() []artStructureSpec {
 	}
 }
 
+// artVillageShift searches the expanded layout for a dry, buildable area that
+// still fits the fixed 0.1.4 village footprint (the original cells belong to
+// the legacy 240 m layout and are rejected on the 480 m valley).
+func artVillageShift(a *valleyApp) (dx, dz int, ok bool) {
+	specs := artVillageSpecs()
+	try := func(dx, dz int) bool {
+		occupied := map[build.GridCell]bool{}
+		for _, spec := range specs {
+			cells := make([]build.GridCell, len(spec.cells))
+			for i, c := range spec.cells {
+				c = build.GridCell{X: c.X + dx, Z: c.Z + dz}
+				if occupied[c] {
+					return false
+				}
+				cells[i] = c
+			}
+			site, valid := build.NewStructureSite(spec.kind, cells)
+			if !valid || !a.Map().CanPlaceStructure(site) {
+				return false
+			}
+			for _, c := range cells {
+				occupied[c] = true
+			}
+		}
+		return true
+	}
+	// Prefer the closest dry area to the original 240 m village anchor so the
+	// fixed art framing stays in the central valley basin.
+	for radius := 0; radius <= 160; radius += 2 {
+		for _, off := range ringOffsets(radius) {
+			if try(off[0], off[1]) {
+				return off[0], off[1], true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func ringOffsets(r int) [][2]int {
+	if r == 0 {
+		return [][2]int{{0, 0}}
+	}
+	var out [][2]int
+	for x := -r; x <= r; x += 2 {
+		out = append(out, [2]int{x, -r}, [2]int{x, r})
+	}
+	for z := -r + 2; z <= r-2; z += 2 {
+		out = append(out, [2]int{-r, z}, [2]int{r, z})
+	}
+	return out
+}
+
+func artShiftedVillageSpecs(dx, dz int) []artStructureSpec {
+	specs := artVillageSpecs()
+	out := make([]artStructureSpec, len(specs))
+	for i, spec := range specs {
+		cells := make([]build.GridCell, len(spec.cells))
+		for j, c := range spec.cells {
+			cells[j] = build.GridCell{X: c.X + dx, Z: c.Z + dz}
+		}
+		out[i] = artStructureSpec{kind: spec.kind, cells: cells}
+	}
+	return out
+}
+
 func artIrregularBuildingCells() []build.GridCell {
 	return []build.GridCell{
 		{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0},
@@ -238,8 +303,55 @@ func art017Params(season int) mapgen.Params {
 	}.Normalize()
 }
 
+// artAutoShiftSpecs keeps legacy fixed fixtures usable on the expanded layout:
+// when the requested cells are no longer buildable, translate the whole set to
+// the nearest dry buildable area. Already-valid input is returned unchanged.
+func artAutoShiftSpecs(a *valleyApp, specs []artStructureSpec) []artStructureSpec {
+	fits := func(dx, dz int) bool {
+		occupied := map[build.GridCell]bool{}
+		for _, spec := range specs {
+			cells := make([]build.GridCell, len(spec.cells))
+			for i, c := range spec.cells {
+				c = build.GridCell{X: c.X + dx, Z: c.Z + dz}
+				if occupied[c] {
+					return false
+				}
+				cells[i] = c
+			}
+			site, ok := build.NewStructureSite(spec.kind, cells)
+			if !ok || !a.Map().CanPlaceStructure(site) {
+				return false
+			}
+			for _, c := range cells {
+				occupied[c] = true
+			}
+		}
+		return true
+	}
+	if fits(0, 0) {
+		return specs
+	}
+	for radius := 2; radius <= 160; radius += 2 {
+		for _, off := range ringOffsets(radius) {
+			if fits(off[0], off[1]) {
+				out := make([]artStructureSpec, len(specs))
+				for i, spec := range specs {
+					cells := make([]build.GridCell, len(spec.cells))
+					for j, c := range spec.cells {
+						cells[j] = build.GridCell{X: c.X + off[0], Z: c.Z + off[1]}
+					}
+					out[i] = artStructureSpec{kind: spec.kind, cells: cells}
+				}
+				return out
+			}
+		}
+	}
+	return specs
+}
+
 func art017PlaceSpecs(t *testing.T, app *nsgotest.App, a *valleyApp, specs []artStructureSpec) []build.Structure {
 	t.Helper()
+	specs = artAutoShiftSpecs(a, specs)
 	var placed []build.Structure
 	var placeErr error
 	app.Post(func() {

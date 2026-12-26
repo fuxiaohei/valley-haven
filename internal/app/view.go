@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/ui"
 )
@@ -86,14 +87,14 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 			var err error
 			if a.previewActive() {
 				cam := a.previewCam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
-				category := "mixed"
-				if a.previewCategory != nil {
-					category = a.previewCategory.GetUntracked()
+				season := mapgen.SeasonSpring
+				if a.previewSeason != nil {
+					season = a.previewSeason.GetUntracked()
 				}
-				err = a.render.DrawAssetPreview(frame, cam, float32(a.elapsed.Seconds()), category, a.previewSeed)
+				err = a.render.DrawAssetPreview(frame, cam, float32(a.elapsed.Seconds()), a.previewSeed, season, a.previewCategoryValue())
 			} else {
 				cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
-				err = a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.Gen.SeasonFade(), a.timeOfDay)
+				err = a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.animationTime.Seconds()), a.Gen.SeasonFade(), a.clock.Fraction())
 			}
 			if err != nil {
 				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))

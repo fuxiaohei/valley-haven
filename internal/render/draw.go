@@ -22,7 +22,7 @@ const (
 	edgeFogStrength = float32(0.55)
 )
 
-func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod, fogStart float32) {
+func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade float32, light environment.DayLighting, fogStart float32) {
 	var data [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
 		binary.LittleEndian.PutUint32(data[off+0:], math.Float32bits(x))
@@ -30,7 +30,6 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 		binary.LittleEndian.PutUint32(data[off+8:], math.Float32bits(z))
 		binary.LittleEndian.PutUint32(data[off+12:], math.Float32bits(w))
 	}
-	light := environment.LightingAt(tod, res.season)
 	tune := effectiveSdanTuning(r.sdan, r.sdanSet)
 	sunIntensity := light.SunIntensity * tune.SunScale
 	ambient := [3]float32{light.Ambient[0] * tune.AmbientScale, light.Ambient[1] * tune.AmbientScale, light.Ambient[2] * tune.AmbientScale}
@@ -64,7 +63,18 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 	// fog strength. The shaders derive span, stride and height texel mapping.
 	layout := res.params.Layout()
 	put4(128, layout.Half, float32(layout.Cells), edgeFogBand, edgeFogStrength)
+	// Daylight-only directional shadow weight; moonlight keeps lighting and
+	// contact shadows but draws zero directional coverage.
+	put4(144, light.DayShadow, 0, 0, 0)
 	dev.WriteBuffer(buf, 0, data[:])
+}
+
+// writeScene evaluates one season's lighting for the asset preview and any
+// caller that only has a time-of-day; the main Draw path precomputes light
+// once and calls writeSceneWithLight so uniform, clear and shadow keys share
+// the same sample.
+func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod, fogStart float32) {
+	r.writeSceneWithLight(dev, buf, elapsed, res, fade, environment.LightingAt(tod, res.season), fogStart)
 }
 
 // BeginTransition keeps the currently uploaded map GPU resources alive when
@@ -108,7 +118,7 @@ func (r *Renderer) writeShadowMaskMapping(dev *gpu.Device, cam *scene3d.Camera, 
 // the main mask; fence posts go into a higher-resolution mask so their thin
 // silhouettes stay crisp. Both passes have no depth attachment and blend
 // coverage with MAX, so overlaps keep the strongest single coverage.
-func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGroup *gpu.BindGroup, slot int, tod float32) error {
+func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGroup *gpu.BindGroup, slot int, light environment.DayLighting) error {
 	if !r.ShadowLayers().Dir || r.shadowMaskPipe == nil || !r.shadowMaskPipe.Valid() ||
 		r.shadowPatchVB == nil || r.shadowPatchIB == nil || r.shadowMaskMapBG == nil ||
 		slot < 0 || slot >= len(r.shadowMaskTargets) || r.shadowMaskTargets[slot] == nil || r.shadowPostMaskTargets[slot] == nil {
@@ -117,7 +127,7 @@ func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGr
 	if res == nil {
 		return nil
 	}
-	key := r.shadowMaskKeyFor(res, tod)
+	key := r.shadowMaskKeyFor(res, light)
 	if r.shadowMaskCache[slot].valid && r.shadowMaskCache[slot].key == key {
 		return nil
 	}
@@ -190,7 +200,7 @@ func (r *Renderer) drawShadowMaskPass(frame *gpu.Frame, sceneGroup *gpu.BindGrou
 	return nil
 }
 
-func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup, maskBG *gpu.BindGroup, tod float32, frustum math3d.Frustum) {
+func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup, maskBG *gpu.BindGroup, frustum math3d.Frustum) {
 	layers := r.ShadowLayers()
 	// Terrain (opaque, writes depth). It also samples the directional shadow
 	// masks at each visible terrain fragment and writes coverage into the scene
@@ -451,7 +461,7 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	return nil
 }
 
-func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod float32, frustum math3d.Frustum) error {
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousLight, currentLight environment.DayLighting, frustum math3d.Frustum) error {
 	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
 		return errors.New("valley: transition composite pipeline unavailable")
 	}
@@ -464,17 +474,20 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 			return err
 		}
 	}
-	// Scene alpha starts clear (0) and is used as the shadow/contact coverage
-	// mask until the apply pass restores opaque alpha.
-	clear := core.RGBA(environment.LightingAt(tod, r.current.season).ClearColor, 0)
+	// Each side clears with its own season sky and samples the shared
+	// time-of-day with its own season lighting; the composite then blends
+	// colors and backgrounds by the existing fade weight.
+	clearOld := core.RGBA(previousLight.ClearColor, 0)
+	clearNew := core.RGBA(currentLight.ClearColor, 0)
+	clearMixed := core.RGBA(mixClearColor(previousLight.ClearColor, currentLight.ClearColor, fade), 0)
 	// The fog start comes from the current camera focus and is reused for both
 	// sides of the season crossfade.
-	r.writeScene(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, tod, r.fogStart)
-	r.writeScene(r.dev, r.sceneBuf, elapsed, &r.current, fade, tod, r.fogStart)
-	if err := r.renderShadowMask(frame, &r.previous, r.prevSceneGroup, 0, tod); err != nil {
+	r.writeSceneWithLight(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, previousLight, r.fogStart)
+	r.writeSceneWithLight(r.dev, r.sceneBuf, elapsed, &r.current, fade, currentLight, r.fogStart)
+	if err := r.renderShadowMask(frame, &r.previous, r.prevSceneGroup, 0, previousLight); err != nil {
 		return err
 	}
-	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 1, tod); err != nil {
+	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 1, currentLight); err != nil {
 		return err
 	}
 
@@ -485,7 +498,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 			ResolveTarget: r.transOld.Resolve,
 			LoadOp:        gpu.LoadClear,
 			StoreOp:       gpu.StoreStore,
-			ClearColor:    clear,
+			ClearColor:    clearOld,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			Texture:       r.transOld.Depth,
@@ -498,7 +511,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	if oldPass == nil {
 		return errors.New("valley: begin old transition pass failed")
 	}
-	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], tod, frustum)
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum)
 	oldPass.End()
 
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
@@ -508,7 +521,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 			ResolveTarget: r.transNew.Resolve,
 			LoadOp:        gpu.LoadClear,
 			StoreOp:       gpu.StoreStore,
-			ClearColor:    clear,
+			ClearColor:    clearNew,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			Texture:       r.transNew.Depth,
@@ -521,13 +534,13 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	if newPass == nil {
 		return errors.New("valley: begin new transition pass failed")
 	}
-	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], tod, frustum)
+	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum)
 	newPass.End()
 
 	compAttachments := []gpu.ColorAttachment{{
 		LoadOp:     gpu.LoadClear,
 		StoreOp:    gpu.StoreStore,
-		ClearColor: clear,
+		ClearColor: clearMixed,
 	}}
 	if usePost {
 		compAttachments[0].Texture = r.postRT.Color
@@ -556,6 +569,23 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	frame.Submit()
 	r.frames++
 	return nil
+}
+
+// mixClearColor blends two packed sRGB clear colors by the same fade weight
+// used by the transition composite so background clears never lead the sky.
+func mixClearColor(prev, next uint32, t float32) uint32 {
+	if t <= 0 {
+		return prev
+	}
+	if t >= 1 {
+		return next
+	}
+	channel := func(shift uint) uint32 {
+		a := float32((prev >> shift) & 0xff)
+		b := float32((next >> shift) & 0xff)
+		return uint32(a + (b-a)*t + 0.5)
+	}
+	return channel(16)<<16 | channel(8)<<8 | channel(0)
 }
 
 // Draw renders one frame of the valley. elapsed is the animation clock and m
@@ -653,17 +683,18 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		}
 	}
 
+	currentLight := environment.LightingAt(tod, r.current.season)
 	if fade < 1 && r.hasPrevious {
-		if err := r.drawTransition(frame, w, h, elapsed, fade, tod, frustum); err == nil {
+		previousLight := environment.LightingAt(tod, r.previous.season)
+		if err := r.drawTransition(frame, w, h, elapsed, fade, previousLight, currentLight, frustum); err == nil {
 			return nil
 		} else {
 			r.lastErr = err
 		}
 	}
 
-	light := environment.LightingAt(tod, r.current.season)
-	r.writeScene(dev, r.sceneBuf, elapsed, &r.current, 1, tod, r.fogStart)
-	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 0, tod); err != nil {
+	r.writeSceneWithLight(dev, r.sceneBuf, elapsed, &r.current, 1, currentLight, r.fogStart)
+	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 0, currentLight); err != nil {
 		return err
 	}
 	if r.postAvailable() {
@@ -678,7 +709,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 				ResolveTarget: rt.Resolve,
 				LoadOp:        gpu.LoadClear,
 				StoreOp:       gpu.StoreStore,
-				ClearColor:    core.RGBA(light.ClearColor, 0),
+				ClearColor:    core.RGBA(currentLight.ClearColor, 0),
 			}},
 			DepthStencil: &gpu.DepthStencilAttachment{
 				Texture:       rt.Depth,
@@ -691,7 +722,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		if pass == nil {
 			return errors.New("valley: begin render pass failed")
 		}
-		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], tod, frustum)
+		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum)
 		pass.End()
 		if err := r.drawPostPass(frame); err != nil {
 			return err
@@ -704,9 +735,9 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	if pass == nil {
 		return errors.New("valley: begin render pass failed")
 	}
-	pass.ClearColor(core.RGBA(light.ClearColor, 0))
+	pass.ClearColor(core.RGBA(currentLight.ClearColor, 0))
 	pass.ClearDepth(1)
-	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], tod, frustum)
+	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum)
 	pass.End()
 	frame.Submit()
 	r.frames++

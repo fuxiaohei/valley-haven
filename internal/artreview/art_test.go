@@ -210,10 +210,20 @@ func resolveArtRequest(getenv func(string) string) (artRequest, error) {
 // incremental overlay path (never regenerating terrain) and verifies counts.
 func artPlaceVillage(t *testing.T, app *nsgotest.App, a *valleyApp) []build.Structure {
 	t.Helper()
+	placed, _, _ := artPlaceVillageShifted(t, app, a)
+	return placed
+}
+
+func artPlaceVillageShifted(t *testing.T, app *nsgotest.App, a *valleyApp) ([]build.Structure, int, int) {
+	t.Helper()
+	dx, dz, ok := artVillageShift(a)
+	if !ok {
+		t.Fatal("no dry buildable area found for village fixture on expanded map")
+	}
 	var placed []build.Structure
 	var placeErr error
 	app.Post(func() {
-		for i, spec := range artVillageSpecs() {
+		for i, spec := range artShiftedVillageSpecs(dx, dz) {
 			site, ok := build.NewStructureSite(spec.kind, spec.cells)
 			if !ok {
 				placeErr = fmt.Errorf("art site %d invalid for kind %v", i, spec.kind)
@@ -236,7 +246,8 @@ func artPlaceVillage(t *testing.T, app *nsgotest.App, a *valleyApp) []build.Stru
 	if len(cottages) < 3 || len(farms) != 1 || len(roads) != 1 {
 		t.Fatalf("art village fixture incomplete: cottages=%d farms=%d roads=%d", len(cottages), len(farms), len(roads))
 	}
-	return placed
+	t.Logf("art village fixture shifted by cells=(%d,%d) world=(%.1f,%.1f)", dx, dz, float32(dx)*build.BuildingModule, float32(dz)*build.BuildingModule)
+	return placed, dx, dz
 }
 
 func TestArtRenders(t *testing.T) {
@@ -263,11 +274,13 @@ func TestArtRenders(t *testing.T) {
 	}
 
 	var placed []build.Structure
+	shiftX, shiftZ := 0, 0
 	if scene.withVillage {
-		placed = artPlaceVillage(t, app, a)
+		placed, shiftX, shiftZ = artPlaceVillageShifted(t, app, a)
 	}
 
-	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().TargetX = scene.targetX + float32(shiftX)*build.BuildingModule
+	a.Cam().TargetZ = scene.targetZ + float32(shiftZ)*build.BuildingModule
 	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
 	a.Cam().Clamp()
 	// Commit the camera/LOD change across real display frames with the
@@ -279,6 +292,7 @@ func TestArtRenders(t *testing.T) {
 	// to 12% differing pixels in water-heavy frames that way).
 	for i := 0; i < 20; i++ {
 		a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+		a.SetAnimationTime(artFixedElapsed)
 		app.Advance(10 * time.Millisecond)
 	}
 	if scene.withVillage {
@@ -593,6 +607,7 @@ func TestArtPresetRenders(t *testing.T) {
 	a.Cam().Clamp()
 	for i := 0; i < 20; i++ {
 		a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+		a.SetAnimationTime(artFixedElapsed)
 		app.Advance(10 * time.Millisecond)
 	}
 	img, err := app.GPUReadPixels("id:valley-gpu")
@@ -802,6 +817,7 @@ func TestArtMotionRenders(t *testing.T) {
 		// shot settle in TestArtRenders) before taking the readback.
 		for i := 0; i < 20; i++ {
 			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+			a.SetAnimationTime(artFixedElapsed)
 			app.Advance(10 * time.Millisecond)
 		}
 		img := motionReadback(fmt.Sprintf("frame %03d %s", frame, label), recents)
@@ -939,6 +955,7 @@ func TestShadowLODRenders(t *testing.T) {
 		a.Cam().Clamp()
 		for i := 0; i < 20; i++ {
 			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+			a.SetAnimationTime(artFixedElapsed)
 			app.Advance(10 * time.Millisecond)
 		}
 		rejects := 0
@@ -1003,6 +1020,7 @@ func TestShadowYardClosingRenders(t *testing.T) {
 		a.SetTimeOfDay(float32(clock) / 1440)
 		for i := 0; i < 20; i++ {
 			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+			a.SetAnimationTime(artFixedElapsed)
 			app.Advance(10 * time.Millisecond)
 		}
 		label := fmt.Sprintf("yard-%02d%02d", clock/60, clock%60)
@@ -1112,6 +1130,7 @@ func TestShadowZoomRenders(t *testing.T) {
 		a.Cam().Clamp()
 		for i := 0; i < 20; i++ {
 			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+			a.SetAnimationTime(artFixedElapsed)
 			app.Advance(10 * time.Millisecond)
 		}
 		camState := [5]float32{a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch}
@@ -1252,6 +1271,7 @@ func TestShadowMotionRenders(t *testing.T) {
 		frames++
 		for i := 0; i < 20; i++ {
 			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+			a.SetAnimationTime(artFixedElapsed)
 			app.Advance(10 * time.Millisecond)
 		}
 		img := artStableReadback(t, app, group+"/"+label, &rejects, recents...)

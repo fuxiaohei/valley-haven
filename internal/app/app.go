@@ -126,6 +126,8 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.titleOpen = core.NewSignal(cx, false)
 	a.titleNotice = core.NewSignal(cx, "")
 	a.previewOpen = core.NewSignal(cx, false)
+	a.previewSeason = core.NewSignal(cx, mapgen.SeasonSpring)
+	a.previewSeasonOpen = core.NewSignal(cx, false)
 	a.previewCategory = core.NewSignal(cx, "mixed")
 	a.NewGame = newgame.NewController(cx, &newGameHost{a: a})
 	a.Place = placement.NewController(cx, &placementHost{a: a})
@@ -185,7 +187,7 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	log.Printf("startup: %s v%s window=%dx%d locale=%s mode=%s title=%v seed=%d season=%s time=%s playing=%v slot=%q",
 		cfg.Name, cfg.Version, int(cfg.WindowWidth), int(cfg.WindowHeight),
 		a.locale.GetUntracked(), a.mode, a.titleOpen.GetUntracked(), a.params.Seed, seasonName(a.params.Season),
-		environment.FormatClock(a.timeOfDay), a.isTimePlaying(), a.saveSlot)
+		a.clock.ClockString(), a.isTimePlaying(), a.saveSlot)
 	if ready != nil {
 		ready(a)
 	}
@@ -223,10 +225,14 @@ type valleyApp struct {
 	saveDirty   bool
 	saveDirtyAt time.Duration
 
-	// Time of day 0..1 (0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset).
-	// timePlaying toggles whether the day/night cycle advances on its own.
-	timeOfDay          float32
+	// World time accumulates in the environment.Clock; baseTimeOfDay is only
+	// the fresh-session starting time of day. animationTime accumulates real
+	// playback time for water/wind (paused freezes it, camera stays free).
+	clock              environment.Clock
 	baseTimeOfDay      float32
+	animationTime      time.Duration
+	timeScrubbing      bool
+	timeScrubDirty     bool
 	timePlayingDefault bool
 	timePlaying        *core.Signal[bool]
 	timeTick           *core.Signal[uint64]
@@ -256,25 +262,27 @@ type valleyApp struct {
 	uiHover       map[string]bool
 
 	// Render / UI signals.
-	elapsed         time.Duration
-	alpha           float64
-	frame           *core.Signal[uint64]
-	hudVisible      *core.Signal[bool]
-	panel           *core.Signal[hudPanel]
-	buildMenu       *core.Signal[bool]
-	locale          *core.Signal[string]
-	gpuStatus       *core.Signal[string]
-	paramsTick      *core.Signal[uint64]
-	mapTick         *core.Signal[uint64]
-	seedInput       *core.Signal[string]
-	seedFocused     *core.Signal[bool]
-	seedReplace     bool
-	titleOpen       *core.Signal[bool]
-	titleNotice     *core.Signal[string]
-	previewOpen     *core.Signal[bool]
-	previewCategory *core.Signal[string]
-	previewSeed     uint64
-	saveTick        *core.Signal[uint64]
+	elapsed           time.Duration
+	alpha             float64
+	frame             *core.Signal[uint64]
+	hudVisible        *core.Signal[bool]
+	panel             *core.Signal[hudPanel]
+	buildMenu         *core.Signal[bool]
+	locale            *core.Signal[string]
+	gpuStatus         *core.Signal[string]
+	paramsTick        *core.Signal[uint64]
+	mapTick           *core.Signal[uint64]
+	seedInput         *core.Signal[string]
+	seedFocused       *core.Signal[bool]
+	seedReplace       bool
+	titleOpen         *core.Signal[bool]
+	titleNotice       *core.Signal[string]
+	previewOpen       *core.Signal[bool]
+	previewSeason     *core.Signal[int]
+	previewSeasonOpen *core.Signal[bool]
+	previewCategory   *core.Signal[string]
+	previewSeed       uint64
+	saveTick          *core.Signal[uint64]
 
 	// New-game setup shown on the title screen. It only creates a regular
 	// game world (fixed spring opening, autosave) and never hosts sandbox mode.
@@ -344,6 +352,14 @@ func newValleyApp(cfg Config) *valleyApp {
 			params.ValleyRelief = float32(f)
 		}
 	}
+	// Optional time-of-day startup overrides for reproducible screenshots:
+	// VALLEYHAVEN_TIME accepts 0..1 or HH:MM; VALLEYHAVEN_TIME_PLAY=0 pauses.
+	var baseTime float32 = environment.DefaultTimeOfDay
+	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_TIME")); v != "" {
+		if tod, err := environment.ParseTimeOfDay(v); err == nil {
+			baseTime = tod
+		}
+	}
 	opts := launch.Parse(cfg.Args)
 	a := &valleyApp{
 		cfg:                cfg,
@@ -352,26 +368,20 @@ func newValleyApp(cfg Config) *valleyApp {
 		previewCam:         camera.NewCamera(),
 		prevKeys:           map[string]bool{},
 		uiHover:            map[string]bool{},
-		timeOfDay:          environment.DefaultTimeOfDay,
+		baseTimeOfDay:      baseTime,
+		clock:              environment.NewClock(environment.DefaultDayLength),
 		timePlayingDefault: true,
 		fpsValue:           -1,
 		previewSeed:        1,
 	}
-	// Optional time-of-day startup overrides for reproducible screenshots:
-	// VALLEYHAVEN_TIME accepts 0..1 or HH:MM; VALLEYHAVEN_TIME_PLAY=0 pauses.
-	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_TIME")); v != "" {
-		if tod, err := environment.ParseTimeOfDay(v); err == nil {
-			a.timeOfDay = tod
-		}
-	}
+	a.clock.SetMinute(minuteOfTimeOfDay(baseTime))
+	a.lastTimeMinute = a.clock.MinuteOfDay()
 	if v := strings.TrimSpace(strings.ToLower(os.Getenv("VALLEYHAVEN_TIME_PLAY"))); v != "" {
 		switch v {
 		case "0", "false", "off", "no":
 			a.timePlayingDefault = false
 		}
 	}
-	a.baseTimeOfDay = a.timeOfDay
-	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
 	// CLI seed overrides the base params; a direct --game without a seed gets
 	// a fresh valley seed, while the title/sandbox keep the default seed.
 	if opts.SeedSet {
@@ -555,6 +565,7 @@ func (h *generationHost) BumpParamsTick() {
 		h.a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
+func (h *generationHost) BumpTimeTick()                       { h.a.refreshTimeTick() }
 func (h *generationHost) Elapsed() time.Duration              { return h.a.elapsed }
 func (h *generationHost) Render() *render.Renderer            { return &h.a.render }
 func (h *generationHost) Cam() *camera.Camera                 { return h.a.cam }
@@ -606,7 +617,10 @@ func (h *hudHost) ParamsTickSignal() *core.Signal[uint64] { return h.a.paramsTic
 func (h *hudHost) FPSTickSignal() *core.Signal[uint64]    { return h.a.fpsTick }
 func (h *hudHost) FPSValue() int                          { return h.a.fpsValue }
 func (h *hudHost) TimeTickSignal() *core.Signal[uint64]   { return h.a.timeTick }
-func (h *hudHost) TimeOfDay() float32                     { return h.a.timeOfDay }
+func (h *hudHost) TimeMinute() int                        { return h.a.clock.MinuteOfDay() }
+func (h *hudHost) SetTimeMinute(minute int)               { h.a.setTimeMinute(minute) }
+func (h *hudHost) BeginTimeScrub()                        { h.a.beginTimeScrub() }
+func (h *hudHost) EndTimeScrub()                          { h.a.endTimeScrub() }
 func (h *hudHost) GPUStatusSignal() *core.Signal[string]  { return h.a.gpuStatus }
 func (h *hudHost) TitleOpenSignal() *core.Signal[bool]    { return h.a.titleOpen }
 func (h *hudHost) ApplySeedInput()                        { h.a.applySeedInput() }

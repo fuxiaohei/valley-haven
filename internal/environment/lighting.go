@@ -12,9 +12,8 @@ import (
 const (
 	// DefaultTimeOfDay starts the valley in late morning, close to the
 	// original fixed light direction but with enough room to see the sun move.
+	// DayLengthSeconds and DefaultDayLength live in clock.go.
 	DefaultTimeOfDay = 0.42
-	// DayLengthSeconds is how long a full day/night cycle takes in real time.
-	DayLengthSeconds = 120.0
 )
 
 // DayLighting is the complete lighting state for one time-of-day and season.
@@ -29,7 +28,11 @@ type DayLighting struct {
 	FogRate       float32
 	ShadowTint    [3]float32 // sRGB color shadows blend toward
 	ShadowOpacity float32
-	ClearColor    uint32 // sRGB background clear color
+	// DayShadow is the daylight-only directional projection weight: 1 high in
+	// the day, smoothly fading to 0 at the horizon and 0 throughout the night
+	// so moonlight never draws a directional shadow.
+	DayShadow  float32
+	ClearColor uint32 // sRGB background clear color
 }
 
 type seasonLighting struct {
@@ -161,17 +164,6 @@ func normalize3(v [3]float32) [3]float32 {
 	return [3]float32{v[0] / l, v[1] / l, v[2] / l}
 }
 
-func sunAngle(tod float32) float32 {
-	return (tod - 0.25) * 2 * float32(math.Pi)
-}
-
-// celestialDir maps an arc angle to a direction: angle 0 rises in the east
-// (+X), PI/2 peaks high to the north (-Z), PI sets in the west (-X).
-func celestialDir(angle float32) [3]float32 {
-	c, s := float32(math.Cos(float64(angle))), float32(math.Sin(float64(angle)))
-	return normalize3([3]float32{c, 0.92 * s, -0.58 * s})
-}
-
 func rgbHex(c [3]float32) uint32 {
 	b := func(v float32) uint32 {
 		if v < 0 {
@@ -185,18 +177,28 @@ func rgbHex(c [3]float32) uint32 {
 	return b(c[0])<<16 | b(c[1])<<8 | b(c[2])
 }
 
-// LightingAt evaluates the sun/moon position, light colors, ambient, sky,
-// shadows and clear color for a time of day (0..1, 0.25 sunrise, 0.75 sunset)
-// and season.
+// LightingAt evaluates sunlight, moonlight, ambient, sky, shadows and clear
+// color for a time of day (0..1) and season, consuming the shared SolarAt
+// trajectory and the season's sunrise/sunset window.
 func LightingAt(tod float32, season int) DayLighting {
 	tod = tod - float32(math.Floor(float64(tod)))
 	base := lightingBase(season)
-	a := sunAngle(tod)
-	e := float32(math.Sin(float64(a))) // solar elevation -1..1
+	solar := SolarAt(tod, season)
+	e := solar.Elevation // solar elevation -1..1
 
-	sunDir := celestialDir(a)
-	moonDir := celestialDir(a + float32(math.Pi))
-	morning := tod < 0.5
+	sunDir := solar.SunDir
+	moonDir := solar.MoonDir
+	sunrise, sunset := DaylightWindow(season)
+	noonMin := float32(sunrise+sunset) / 2
+	noon := noonMin / float32(MinutesPerDay)
+	morning := tod < noon
+	nowMin := tod * float32(MinutesPerDay)
+	// Warmth follows the clock as well as elevation so 10:05 keeps a distinct
+	// golden morning light while noon returns to the neutral season key; the
+	// afternoon warms gradually toward the existing sunset treatment.
+	morningGold := smoothstepF(float32(sunrise), float32(sunrise)+60, nowMin) *
+		(1 - smoothstepF(10*60+30, noonMin, nowMin))
+	afternoonWarm := smoothstepF(noonMin+120, float32(sunset), nowMin)
 
 	// Direct light fades out at the horizon; the moon only ramps in once the
 	// sun is clearly below it, leaving a brief bright-ambient twilight.
@@ -218,6 +220,12 @@ func LightingAt(tod float32, season int) DayLighting {
 	lowSunW := 1 - smoothstepF(0.03, 0.42, e)
 	sunDayW := smoothstepF(0.03, 0.42, e)
 	baseSunColor := mix3(warmSun, base.sunColor, sunDayW)
+	// Keep the season base hue intact; only the direct light leans golden in
+	// the morning and amber in the afternoon.
+	morningGoldTint := [3]float32{1.0, 0.84, 0.58}
+	afternoonTint := [3]float32{1.0, 0.62, 0.32}
+	baseSunColor = mix3(baseSunColor, morningGoldTint, 0.38*morningGold)
+	baseSunColor = mix3(baseSunColor, afternoonTint, 0.28*afternoonWarm)
 	sunIntensity := base.sunIntensity * sunVis * (0.80 + 0.20*sunDayW)
 
 	moonColor := [3]float32{0.62, 0.76, 1.0}
@@ -226,7 +234,7 @@ func LightingAt(tod float32, season int) DayLighting {
 	var sunDirActive [3]float32
 	var sunColor [3]float32
 	var sunIntensityActive float32
-	if e >= 0 {
+	if solar.IsDay {
 		sunDirActive, sunColor, sunIntensityActive = sunDir, baseSunColor, sunIntensity
 	} else {
 		sunDirActive, sunColor, sunIntensityActive = moonDir, moonColor, moonIntensity
@@ -235,19 +243,25 @@ func LightingAt(tod float32, season int) DayLighting {
 	// Ambient: bright neutral/warm by day, rose/peach at twilight, deep blue
 	// moonlight at night.
 	dayAmbient := scale3(base.ambient, base.ambientIntensity)
-	morningAmbient := [3]float32{0.90, 0.64, 0.62}
+	morningDayAmbient := scale3([3]float32{1.0, 0.86, 0.68}, base.ambientIntensity)
+	afternoonDayAmbient := scale3([3]float32{1.0, 0.82, 0.64}, base.ambientIntensity)
+	dayAmbient = mix3(dayAmbient, morningDayAmbient, 0.22*morningGold)
+	dayAmbient = mix3(dayAmbient, afternoonDayAmbient, 0.16*afternoonWarm)
+	morningAmbient := [3]float32{0.88, 0.62, 0.68}
 	eveningAmbient := [3]float32{0.98, 0.55, 0.40}
 	ambientTint := eveningAmbient
 	if morning {
 		ambientTint = morningAmbient
 	}
 	twilightAmbient := scale3(mix3(base.ambient, ambientTint, 0.55), base.ambientIntensity*1.0)
-	nightAmbient := scale3([3]float32{0.30, 0.42, 0.78}, base.nightIntensity)
+	// Keep night shadows readable (review P3-3): lift night ambient ~7%
+	// without flattening the daytime/moonlight contrast.
+	nightAmbient := scale3([3]float32{0.30, 0.42, 0.78}, base.nightIntensity*1.07)
 	ambient := add3(add3(scale3(dayAmbient, dayW), scale3(twilightAmbient, twilightW)), scale3(nightAmbient, nightW))
 
 	// Sky/fog and background follow the same day/twilight/night weights.
 	nightSky := [3]float32{0.08, 0.12, 0.21}
-	morningSky := [3]float32{0.94, 0.74, 0.68}
+	morningSky := [3]float32{0.95, 0.72, 0.76}
 	eveningSky := [3]float32{0.96, 0.58, 0.42}
 	twilightSky := eveningSky
 	if morning {
@@ -282,14 +296,30 @@ func LightingAt(tod float32, season int) DayLighting {
 		FogRate:       fogRate,
 		ShadowTint:    shadowTint,
 		ShadowOpacity: shadowOpacity,
+		DayShadow:     sunVis,
 		ClearColor:    rgbHex(sky),
 	}
 }
 
-// IsDayTime reports whether the sun is above the horizon (used by the HUD
-// sky icon).
-func IsDayTime(tod float32) bool {
-	return float32(math.Sin(float64(sunAngle(tod)))) >= 0
+// IsDayTime reports whether tod falls in the season's half-open daylight
+// interval [sunrise, sunset).
+func IsDayTime(tod float32, season int) bool {
+	tod -= float32(math.Floor(float64(tod)))
+	sunrise, sunset := DaylightWindow(season)
+	return tod >= float32(sunrise)/float32(MinutesPerDay) &&
+		tod < float32(sunset)/float32(MinutesPerDay)
+}
+
+// IsDayTimeMinute reports whether an integer clock minute is in the season's
+// half-open daylight interval [sunrise, sunset), matching the HUD clock
+// minute and sky icon without relying on a floating sin(PI) sign.
+func IsDayTimeMinute(minute int, season int) bool {
+	minute %= MinutesPerDay
+	if minute < 0 {
+		minute += MinutesPerDay
+	}
+	sunrise, sunset := DaylightWindow(season)
+	return minute >= sunrise && minute < sunset
 }
 
 // FormatClock renders 0..1 time-of-day as a 24-hour HH:MM clock.
@@ -321,7 +351,7 @@ func ParseTimeOfDay(s string) (float32, error) {
 		if h < 0 || h > 23 || m < 0 || m > 59 {
 			return 0, fmt.Errorf("time out of range: %q", s)
 		}
-		return float32(h*60+m) / (24 * 60), nil
+		return dayFraction(int64(h*60+m) * MicrosecondsPerMinute), nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil {

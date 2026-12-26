@@ -59,7 +59,7 @@ type Host interface {
 	FPSTickSignal() *core.Signal[uint64]
 	FPSValue() int
 	TimeTickSignal() *core.Signal[uint64]
-	TimeOfDay() float32
+	TimeMinute() int
 	GPUStatusSignal() *core.Signal[string]
 	TitleOpenSignal() *core.Signal[bool]
 	ApplySeedInput()
@@ -70,10 +70,17 @@ type Host interface {
 	IsTimePlaying() bool
 	IsTimePlayingReactive() bool
 	ToggleTimePlay()
+	SetTimeMinute(int)
+	BeginTimeScrub()
+	EndTimeScrub()
 	SwitchSeason(int)
 }
 
-type Controller struct{ host Host }
+type Controller struct {
+	host         Host
+	timeBarWidth float32
+	timeDrag     timeDragState
+}
 
 func NewController(host Host) *Controller { return &Controller{host: host} }
 
@@ -159,7 +166,10 @@ func (h *Controller) TitleBar() core.Node {
 		if !visible && insets.Top == 0 && !macWindow {
 			return core.View{}
 		}
-		cx.Cleanup(func() { delete(h.host.UIHover(), "title-bar") })
+		cx.Cleanup(func() {
+			h.cancelTimeDrag()
+			delete(h.host.UIHover(), "title-bar")
+		})
 		left, right := insets.Left, insets.Right
 		if macWindow && left == 0 {
 			left = 78 // before the host reports its first traffic-light frame
@@ -177,7 +187,7 @@ func (h *Controller) TitleBar() core.Node {
 		// name and falls back to its sandbox label.
 		// The terrain stats are a sandbox editing readout; regular games keep
 		// the title bar focused on the world name, clock and controls.
-		showStats := visible && width >= 540 && !h.host.IsGameMode()
+		showStats := visible && width >= 600 && !h.host.IsGameMode()
 		brandSt := row(9)
 		brandSt.FlexShrink = core.Shrink(1)
 		brandSt.MinWidth = core.Pt(0)
@@ -219,6 +229,13 @@ func (h *Controller) TitleBar() core.Node {
 					controls = append(controls, h.seasonTrigger(showLabels))
 				}
 				controls = append(controls, h.timeToggle(showLabels))
+				if width >= 720 {
+					barWidth := timeBarWideWidth
+					if width < 760 {
+						barWidth = timeBarNarrowWidth
+					}
+					controls = append(controls, h.timeBar(barWidth))
+				}
 				if !h.host.IsGameMode() {
 					controls = append(controls, divider())
 				}
@@ -342,33 +359,37 @@ func (h *Controller) timeToggle(showName bool) core.Node {
 		if h.host.TimeTickSignal() != nil {
 			_ = h.host.TimeTickSignal().Get()
 		}
+		season := h.displayedSeason()
 		icon := ui.Moon
-		if environment.IsDayTime(h.host.TimeOfDay()) {
+		if environment.IsDayTimeMinute(h.host.TimeMinute(), season) {
 			icon = ui.Sun
 		}
 		return icon.Icon(21)
 	})
-	children := []core.Node{sunMoon}
+	// Narrow title bars prioritize the clock digits and pause entry; the
+	// sun/moon icon is decorative and only appears with labels.
+	children := make([]core.Node, 0, 3)
 	if showName {
-		children = append(children, core.Text{
-			TestID: "time-clock",
-			ContentFunc: func() string {
-				if h.host.TimeTickSignal() != nil {
-					_ = h.host.TimeTickSignal().Get()
-				}
-				return environment.FormatClock(h.host.TimeOfDay())
-			},
-			Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums},
-		})
-		stateIcon := core.Dynamic(func(*core.Scope) core.Node {
-			icon := ui.Pause
-			if !h.host.IsTimePlayingReactive() {
-				icon = ui.Play
-			}
-			return icon.Icon(11)
-		})
-		children = append(children, stateIcon)
+		children = append(children, sunMoon)
 	}
+	children = append(children, core.Text{
+		TestID: "time-clock",
+		ContentFunc: func() string {
+			if h.host.TimeTickSignal() != nil {
+				_ = h.host.TimeTickSignal().Get()
+			}
+			return environment.FormatMinute(h.host.TimeMinute())
+		},
+		Style: core.Style{Color: core.RGB(ui.PaperLight), FontSize: 13, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums},
+	})
+	stateIcon := core.Dynamic(func(*core.Scope) core.Node {
+		icon := ui.Pause
+		if !h.host.IsTimePlayingReactive() {
+			icon = ui.Play
+		}
+		return icon.Icon(11)
+	})
+	children = append(children, stateIcon)
 	st := row(0)
 	st.Height, st.MinWidth = core.Pt(32), core.Pt(32)
 	st.JustifyContent = core.JustifyCenter
@@ -386,7 +407,7 @@ func (h *Controller) timeToggle(showName bool) core.Node {
 		Children:      children,
 	}
 	// Build the button once instead of inside a Dynamic: timeTick bumps every
-	// displayed game minute (~83 ms), and rebuilding the button between press
+	// displayed game minute (~250 ms at 1x), and rebuilding the button between press
 	// down and up drops the native pressed state, so OnPress never fires.
 	// Only the clock/icon children update reactively.
 	return base.Button{
@@ -1030,6 +1051,24 @@ func (h *Controller) controlPanel() core.Node {
 			slider("valley-relief", "label.valleyRelief", 0.2, 1.6, func(p *mapgen.Params) *float32 { return &p.ValleyRelief }, func(v float32) string { return fmt.Sprintf("%.2fx", v) })),
 		slider("forest-density", "label.forestDensity", 0.2, 1.6, func(p *mapgen.Params) *float32 { return &p.ForestDensity }, func(v float32) string { return fmt.Sprintf("%.2fx", v) }),
 		footer))
+}
+
+// SeasonOption is one selectable season shown by the top-bar picker.
+type SeasonOption struct {
+	ID    string
+	Key   string
+	Value int
+	Icon  ui.Badge
+}
+
+// SeasonOptions returns the canonical season list shared by the game HUD and
+// the title-screen asset preview.
+func SeasonOptions() []SeasonOption {
+	out := make([]SeasonOption, len(seasons))
+	for i, s := range seasons {
+		out[i] = SeasonOption{ID: s.id, Key: s.key, Value: s.value, Icon: s.icon}
+	}
+	return out
 }
 
 // SeasonKey returns the localization key for a season value.

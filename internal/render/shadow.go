@@ -51,6 +51,7 @@ type shadowMaskCacheKey struct {
 	sunY          float32
 	sunZ          float32
 	sunIntensity  float32
+	dayShadow     float32
 	shadowOpacity float32
 	mapRev        uint64
 	casterVersion uint64
@@ -61,12 +62,12 @@ type shadowMaskCacheEntry struct {
 	key   shadowMaskCacheKey
 }
 
-// shadowMaskKeyFor builds the cache key for res's current season at tod. It
-// mirrors the values writeScene writes into the scene uniform and the mask
-// shader actually reads (sun direction/intensity + shadow opacity) plus the
-// mapping uniform and directional caster generation.
-func (r *Renderer) shadowMaskKeyFor(res *mapResources, tod float32) shadowMaskCacheKey {
-	light := environment.LightingAt(tod, res.season)
+// shadowMaskKeyFor builds the cache key for res's current season from its
+// already evaluated DayLighting. It mirrors the values writeScene writes into
+// the scene uniform and the mask shader actually reads (sun direction,
+// intensity, daylight projection weight + shadow opacity) plus the mapping
+// uniform and directional caster generation.
+func (r *Renderer) shadowMaskKeyFor(res *mapResources, light environment.DayLighting) shadowMaskCacheKey {
 	tune := effectiveSdanTuning(r.sdan, r.sdanSet)
 	return shadowMaskCacheKey{
 		mapping:       r.shadowMapWritten,
@@ -74,6 +75,7 @@ func (r *Renderer) shadowMaskKeyFor(res *mapResources, tod float32) shadowMaskCa
 		sunY:          light.SunDir[1],
 		sunZ:          light.SunDir[2],
 		sunIntensity:  light.SunIntensity * tune.SunScale,
+		dayShadow:     light.DayShadow,
 		shadowOpacity: light.ShadowOpacity,
 		mapRev:        res.rev,
 		casterVersion: r.shadowCasterVersion,

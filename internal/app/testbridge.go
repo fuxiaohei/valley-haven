@@ -32,31 +32,42 @@ func RootForTest(cfg Config, ready func(*TestApp)) func(*core.Scope) core.Node {
 	}
 }
 
-func (t *TestApp) Cam() *camera.Camera            { return t.app.cam }
-func (t *TestApp) Map() *mapgen.Map               { return t.app.mapData }
-func (t *TestApp) Render() *render.Renderer       { return &t.app.render }
-func (t *TestApp) ViewW() float32                 { return t.app.viewW }
-func (t *TestApp) ViewH() float32                 { return t.app.viewH }
-func (t *TestApp) ViewAspect() float32            { return t.app.viewAspect() }
-func (t *TestApp) TimeOfDay() float32             { return t.app.timeOfDay }
-func (t *TestApp) SetTimeOfDay(v float32)         { t.app.timeOfDay = v }
-func (t *TestApp) TimePlayingDefault() bool       { return t.app.timePlayingDefault }
-func (t *TestApp) Elapsed() time.Duration         { return t.app.elapsed }
-func (t *TestApp) SetElapsed(d time.Duration)     { t.app.elapsed = d }
-func (t *TestApp) Transitioning() bool            { return t.app.Gen.Transitioning }
-func (t *TestApp) TransitionStart() time.Duration { return t.app.Gen.TransitionStart }
-func (t *TestApp) Params() mapgen.Params          { return t.app.params }
-func (t *TestApp) SetParams(p mapgen.Params)      { t.app.params = p }
-func (t *TestApp) SetMap(m *mapgen.Map)           { t.app.mapData = m }
-func (t *TestApp) SetMapDuration(d time.Duration) { t.app.mapDuration = d }
-func (t *TestApp) BumpMapRev()                    { t.app.mapRev++ }
-func (t *TestApp) IsGameMode() bool               { return t.app.mode == modeGame }
-func (t *TestApp) ModeString() string             { return t.app.mode.String() }
-func (t *TestApp) SetSaveSlot(slot string)        { t.app.saveSlot = slot }
-func (t *TestApp) PlaceActive() bool              { return t.app.Place.Active }
-func (t *TestApp) PlaceKind() build.StructureKind { return t.app.Place.Kind }
-func (t *TestApp) PaintActive() bool              { return t.app.Place.PaintActive }
-func (t *TestApp) PaintCellCount() int            { return len(t.app.Place.PaintCells) }
+func (t *TestApp) Cam() *camera.Camera      { return t.app.cam }
+func (t *TestApp) Map() *mapgen.Map         { return t.app.mapData }
+func (t *TestApp) Render() *render.Renderer { return &t.app.render }
+func (t *TestApp) ViewW() float32           { return t.app.viewW }
+func (t *TestApp) ViewH() float32           { return t.app.viewH }
+func (t *TestApp) ViewAspect() float32      { return t.app.viewAspect() }
+func (t *TestApp) TimeOfDay() float32       { return t.app.clock.Fraction() }
+func (t *TestApp) SetTimeOfDay(v float32) {
+	t.app.clock.SetMinute(minuteOfTimeOfDay(v))
+	t.app.lastTimeMinute = t.app.clock.MinuteOfDay()
+}
+func (t *TestApp) ClockMinute() int         { return t.app.clock.MinuteOfDay() }
+func (t *TestApp) ClockMicroseconds() int64 { return t.app.clock.Microseconds() }
+func (t *TestApp) SetClockMicroseconds(us int64) {
+	t.app.clock.SetMicroseconds(us)
+	t.app.lastTimeMinute = t.app.clock.MinuteOfDay()
+}
+func (t *TestApp) AnimationTime() time.Duration     { return t.app.animationTime }
+func (t *TestApp) SetAnimationTime(d time.Duration) { t.app.animationTime = d }
+func (t *TestApp) TimePlayingDefault() bool         { return t.app.timePlayingDefault }
+func (t *TestApp) Elapsed() time.Duration           { return t.app.elapsed }
+func (t *TestApp) SetElapsed(d time.Duration)       { t.app.elapsed = d }
+func (t *TestApp) Transitioning() bool              { return t.app.Gen.Transitioning }
+func (t *TestApp) TransitionStart() time.Duration   { return t.app.Gen.TransitionStart }
+func (t *TestApp) Params() mapgen.Params            { return t.app.params }
+func (t *TestApp) SetParams(p mapgen.Params)        { t.app.params = p }
+func (t *TestApp) SetMap(m *mapgen.Map)             { t.app.mapData = m }
+func (t *TestApp) SetMapDuration(d time.Duration)   { t.app.mapDuration = d }
+func (t *TestApp) BumpMapRev()                      { t.app.mapRev++ }
+func (t *TestApp) IsGameMode() bool                 { return t.app.mode == modeGame }
+func (t *TestApp) ModeString() string               { return t.app.mode.String() }
+func (t *TestApp) SetSaveSlot(slot string)          { t.app.saveSlot = slot }
+func (t *TestApp) PlaceActive() bool                { return t.app.Place.Active }
+func (t *TestApp) PlaceKind() build.StructureKind   { return t.app.Place.Kind }
+func (t *TestApp) PaintActive() bool                { return t.app.Place.PaintActive }
+func (t *TestApp) PaintCellCount() int              { return len(t.app.Place.PaintCells) }
 
 func (t *TestApp) BumpMapTick() {
 	if t.app.mapTick != nil {

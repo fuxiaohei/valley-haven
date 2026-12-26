@@ -9,14 +9,13 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
-	"valleyhaven/internal/assets/preview"
 	"valleyhaven/internal/environment"
-	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/mesh"
+	"valleyhaven/internal/preview"
 )
 
 // previewTimeOfDay matches the valley's default late-morning key so the
-// experimental meshes are judged under the same light as the game.
+// in-game vegetation is judged under the same light as the valley.
 const previewTimeOfDay = float32(0.40)
 
 func (r *Renderer) closePreview() {
@@ -28,8 +27,8 @@ func (r *Renderer) closePreview() {
 	r.previewKey = ""
 }
 
-func (r *Renderer) ensurePreview(dev *gpu.Device, category string, seed uint64) error {
-	key := category + ":" + strconv.FormatUint(seed, 10)
+func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, category string) error {
+	key := strconv.FormatUint(seed, 10) + ":" + strconv.Itoa(season) + ":" + category
 	if r.previewReady && r.previewKey == key {
 		return nil
 	}
@@ -37,7 +36,7 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, category string, seed uint64) 
 		return errors.New("valley preview: renderer not ready")
 	}
 	r.closePreview()
-	batches := preview.SceneFor(category, seed)
+	batches := preview.Scene(seed, season, category)
 	for _, b := range batches {
 		cp, err := r.uploadCustomProp(dev, "valley.preview."+b.Label, b.Mesh, b.Transforms, b.Colors, b.Materials)
 		if err != nil {
@@ -51,12 +50,12 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, category string, seed uint64) 
 	return nil
 }
 
-// DrawAssetPreview renders the isolated vegetation diorama used by the title
-// screen's Asset Preview entry. It reuses the existing prop pipeline, lighting
+// DrawAssetPreview renders the isolated asset preview diorama used by the
+// title screen's Asset Preview entry. It reuses the existing prop pipeline, lighting
 // uniforms and fullscreen grade but never uploads a map, so the normal valley
 // render path and its caches remain untouched. The next Draw call resumes the
 // valley exactly where it left off.
-func (r *Renderer) DrawAssetPreview(frame *gpu.Frame, cam *scene3d.Camera, elapsed float32, category string, seed uint64) error {
+func (r *Renderer) DrawAssetPreview(frame *gpu.Frame, cam *scene3d.Camera, elapsed float32, seed uint64, season int, category string) error {
 	if r == nil || !r.ready || r.dev == nil || frame == nil || cam == nil {
 		return nil
 	}
@@ -70,16 +69,16 @@ func (r *Renderer) DrawAssetPreview(frame *gpu.Frame, cam *scene3d.Camera, elaps
 	}
 	r.width, r.height = w, h
 	r.beginFrameWork()
-	if err := r.ensurePreview(dev, category, seed); err != nil {
+	if err := r.ensurePreview(dev, seed, season, category); err != nil {
 		return err
 	}
 	cam.SetViewport(float32(w), float32(h))
 	r.camBuf.WriteCamera(cam)
 	// A minimal season shell gives writeScene the lighting inputs; no map
 	// textures, instance buffers or shadow layers are required here.
-	shell := mapResources{season: mapgen.SeasonSpring}
+	shell := mapResources{season: season}
 	r.writeScene(dev, r.sceneBuf, elapsed, &shell, 1, previewTimeOfDay, 80)
-	clear := previewClearColor()
+	clear := previewClearColor(season)
 
 	if r.postAvailable() {
 		if err := r.ensurePostTarget(w, h); err != nil {
@@ -160,8 +159,8 @@ func (r *Renderer) drawPreviewScene(pass *gpu.RenderPass) {
 
 // previewClearColor matches sky_fog_color() in the prop shader so the horizon
 // of the large preview ground melts into the clear color exactly like fog.
-func previewClearColor() core.Color {
-	light := environment.LightingAt(previewTimeOfDay, mapgen.SeasonSpring)
+func previewClearColor(season int) core.Color {
+	light := environment.LightingAt(previewTimeOfDay, season)
 	sky := mesh.SRGBLinear(light.Sky)
 	haze := mesh.SRGBLinear([3]float32{0.62, 0.72, 0.72})
 	fog := sky.Scale(0.65).Add(haze.Scale(0.35))

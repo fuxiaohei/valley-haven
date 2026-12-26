@@ -145,20 +145,22 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_TIME", "6:00")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
 	app, a := startValley(t, nsgotest.Size(1000, 700))
-	if math.Abs(float64(a.timeOfDay-0.25)) > 0.01 {
-		t.Fatalf("initial time = %v, want ~0.25 (06:00)", a.timeOfDay)
+	if got := a.clock.MinuteOfDay(); got != 6*60 {
+		t.Fatalf("initial minute = %d, want 360 (06:00)", got)
 	}
 	app.Find("id:toggle-time-play")
 	app.Find("id:time-clock")
-	t0 := a.timeOfDay
+	t0 := a.clock.Microseconds()
 	app.Advance(1200 * time.Millisecond)
-	t1 := a.timeOfDay
-	want := t0 + float32(1.2/environment.DayLengthSeconds)
-	if math.Abs(float64(t1-want)) > 0.002 {
-		t.Fatalf("time after 1.2s = %v, want ~%v", t1, want)
+	// 1.2 real seconds at 360 s/day is 288 game seconds = 4m48s.
+	if got := a.clock.Microseconds() - t0; got < 287_900_000 || got > 288_100_000 {
+		t.Fatalf("time after 1.2s advanced %d us, want ~288000000", got)
 	}
-	// The clock updates every game minute (~83 ms), but the toggle button
-	// itself must stay mounted so a press spanning a clock tick still fires.
+	if got := a.clock.MinuteOfDay(); got != 364 {
+		t.Fatalf("minute after 1.2s = %d, want 364", got)
+	}
+	// The clock updates every game minute (~250 ms at 1x), but the toggle
+	// button itself must stay mounted so a press spanning a clock tick still fires.
 	id, clock := app.Find("id:toggle-time-play").ID, app.Find("id:time-clock").Text
 	app.Advance(200 * time.Millisecond)
 	if got := app.Find("id:toggle-time-play").ID; got != id {
@@ -188,10 +190,10 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 	if a.isTimePlaying() {
 		t.Fatal("pressing the clock digits did not pause time")
 	}
-	paused := a.timeOfDay
+	paused := a.clock.Microseconds()
 	app.Advance(800 * time.Millisecond)
-	if a.timeOfDay != paused {
-		t.Fatalf("time moved while paused: %v -> %v", paused, a.timeOfDay)
+	if a.clock.Microseconds() != paused {
+		t.Fatalf("time moved while paused: %d -> %d", paused, a.clock.Microseconds())
 	}
 	app.Press("id:toggle-time-play")
 	app.Advance(32 * time.Millisecond)
@@ -199,8 +201,8 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 		t.Fatal("second toggle did not resume time")
 	}
 	app.Advance(400 * time.Millisecond)
-	if a.timeOfDay <= paused {
-		t.Fatalf("time did not resume: %v still <= %v", a.timeOfDay, paused)
+	if a.clock.Microseconds() <= paused {
+		t.Fatalf("time did not resume: %d still <= %d", a.clock.Microseconds(), paused)
 	}
 }
 
@@ -208,16 +210,22 @@ func TestTimeEnvDefaults(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_TIME", "")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
 	a := newValleyApp(Config{})
-	if a.timeOfDay != environment.DefaultTimeOfDay {
-		t.Fatalf("default time = %v, want %v", a.timeOfDay, environment.DefaultTimeOfDay)
+	if a.baseTimeOfDay != environment.DefaultTimeOfDay {
+		t.Fatalf("base time = %v, want %v", a.baseTimeOfDay, environment.DefaultTimeOfDay)
+	}
+	if got := a.clock.MinuteOfDay(); got != 10*60+5 {
+		t.Fatalf("default minute = %d, want 605 (10:05)", got)
 	}
 	if a.timePlayingDefault || a.isTimePlaying() {
 		t.Fatal("VALLEYHAVEN_TIME_PLAY=0 should start paused")
 	}
 	t.Setenv("VALLEYHAVEN_TIME", "0.5")
 	a = newValleyApp(Config{})
-	if a.timeOfDay != 0.5 {
-		t.Fatalf("env time = %v, want 0.5", a.timeOfDay)
+	if got := a.clock.MinuteOfDay(); got != 12*60 {
+		t.Fatalf("env minute = %d, want 720", got)
+	}
+	if math.Abs(float64(a.clock.Fraction()-0.5)) > 1e-6 {
+		t.Fatalf("env fraction = %v, want 0.5", a.clock.Fraction())
 	}
 }
 

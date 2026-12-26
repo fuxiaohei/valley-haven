@@ -71,7 +71,11 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		// advancing, but do not let gameplay shortcuts touch the map.
 		if a.previewActive() {
 			if slices.Contains(pressed, "escape") {
-				a.closeAssetsPreview()
+				if a.previewSeasonOpen != nil && a.previewSeasonOpen.GetUntracked() {
+					a.previewSeasonOpen.Set(false)
+				} else {
+					a.closeAssetsPreview()
+				}
 			}
 			if a.Settings.Captions != nil {
 				a.Settings.Captions.Update(dt)

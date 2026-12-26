@@ -6,8 +6,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
-// sceneUniformSize is the byte size of sceneUniform: nine vec4<f32>.
-const sceneUniformSize = 144
+// sceneUniformSize is the byte size of sceneUniform: ten vec4<f32>.
+const sceneUniformSize = 160
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -23,6 +23,7 @@ struct SceneUniform {
 	extra: vec4<f32>,
 	fog_color: vec4<f32>,
 	layout: vec4<f32>,
+	day_shadow: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -599,7 +600,10 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let detail = 0.86 + patch*0.12 + dabs*0.07;
 		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 		let rim = pow(1.0-clamp(dot(n,eye),0.0,1.0),3.0);
-		let rimGlow = 0.35 + 0.65 * clamp(key.g * 1.3, 0.0, 1.0);
+		// Directional rim light follows direct intensity with no residual
+		// floor: at the sun/moon handoff key is zero so the glow fades away
+		// before the primary light direction flips.
+		let rimGlow = clamp(key.g * 1.3, 0.0, 1.0);
 		var leafBase = in.color;
 		if (season > 4.5) {
 			let snowNoise = value_noise2(in.local.xz * 2.7 + vec2<f32>(in.local.y * 1.9, 3.1));
@@ -893,7 +897,11 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	// readable direction without laying dark slabs across the whole yard.
 	let lowFade = smoothstep(0.06, 0.34, scene.sun_dir.y);
 	let lightFade = smoothstep(0.10, 0.26, scene.sun_dir.w);
-	let fade = lightFade * mix(0.30, 1.0, lowFade);
+	// DayShadow is a daylight-only projection weight: it fades to zero at the
+	// horizon so moonlight lights the valley without drawing directional moon
+	// shadows. Moonlit contact patches remain from contactWGSL.
+	let dayShadow = clamp(scene.day_shadow.x, 0.0, 1.0);
+	let fade = lightFade * dayShadow * mix(0.30, 1.0, lowFade);
 	let amt = in.world.z * fall * (0.86 + 0.24 * noise) * fade;
 	let alpha = clamp(amt * 1.30, 0.0, 0.52) * scene.extra.a;
 	return vec4<f32>(alpha, alpha, alpha, alpha);
@@ -989,6 +997,7 @@ struct SceneUniform {
 	extra: vec4<f32>,
 	fog_color: vec4<f32>,
 	layout: vec4<f32>,
+	day_shadow: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1036,6 +1045,7 @@ struct SceneUniform {
 	extra: vec4<f32>,
 	fog_color: vec4<f32>,
 	layout: vec4<f32>,
+	day_shadow: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;

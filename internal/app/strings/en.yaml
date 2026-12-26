@@ -65,17 +65,13 @@ strings:
   title.quit: Quit
   title.preview: Asset Preview
   preview.title: Asset Preview
-  preview.subtitle: "New trees · shrubs · grass (left: current assets / right: new designs)"
+  preview.subtitle: "Valley trees · shrubs · grass (current in-game assets)"
+  preview.subtitle.cottage: "Cottages · timber fences · yards (current in-game assets)"
   preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
   preview.back: Back
   preview.cat.mixed: Mixed
-  preview.cat.broadleaf: Broadleaf
-  preview.cat.conifer: Conifers
-  preview.cat.shrub: Shrubs
-  preview.cat.grass: Grasses
+  preview.cat.cottage: Cottage
   preview.random: Shuffle
-  preview.cat.compare: Compare
-  preview.compareHint: "Left: current assets · Right: new low-poly designs · Left-drag orbit · Right-drag pan · Wheel zoom · Esc back"
   title.saveMissing: Save "{slot}" not found.
   title.saveBroken: Save "{slot}" could not be loaded.
   title.saveSummary: "{name} · {mode} · {season} · {structures} structures"

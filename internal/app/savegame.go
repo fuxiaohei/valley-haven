@@ -243,8 +243,11 @@ func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time
 	a.params = m.Params
 	a.mapRev++
 	a.mapDuration = genTime
-	a.timeOfDay = a.baseTimeOfDay
-	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
+	a.clock = environment.NewClock(environment.DefaultDayLength)
+	a.clock.SetMinute(minuteOfTimeOfDay(a.baseTimeOfDay))
+	a.lastTimeMinute = a.clock.MinuteOfDay()
+	a.timeScrubbing = false
+	a.timeScrubDirty = false
 	playing := a.timePlayingDefault
 	if mode == modeGame {
 		playing = true
@@ -334,12 +337,11 @@ func (a *valleyApp) loadSave(slot string) error {
 	a.params = m.Params
 	a.mapRev++
 	a.mapDuration = time.Since(start)
-	if data.TimeOfDay > 0 && data.TimeOfDay < 1 {
-		a.timeOfDay = data.TimeOfDay
-	} else {
-		a.timeOfDay = a.baseTimeOfDay
-	}
-	a.lastTimeMinute = int(a.timeOfDay * 24 * 60)
+	a.clock = environment.NewClock(environment.DefaultDayLength)
+	a.clock.SetMicroseconds(session.ResolveWorldTimeUS(data, a.baseTimeOfDay))
+	a.lastTimeMinute = a.clock.MinuteOfDay()
+	a.timeScrubbing = false
+	a.timeScrubDirty = false
 	playing := data.TimePlaying
 	if a.timePlaying != nil {
 		a.timePlaying.Set(playing)
@@ -387,6 +389,7 @@ func (a *valleyApp) returnToTitle() {
 	if a.Settings.OpenSignal != nil && a.Settings.OpenSignal.GetUntracked() {
 		a.Settings.Close()
 	}
+	a.endTimeScrub()
 	if a.saveDirty {
 		_ = a.saveSession()
 	}
@@ -413,14 +416,21 @@ func (a *valleyApp) saveData() saveGame {
 		TargetX: a.cam.TargetX, TargetZ: a.cam.TargetZ,
 	}
 	name := a.savedWorldName()
+	// Snapshot the clock once so accumulated microseconds, the legacy
+	// time-of-day fraction and playback state describe the same save instant.
+	clock := a.clock
+	worldUS := clock.Microseconds()
+	legacyTOD := clock.Fraction()
+	playing := a.isTimePlaying()
 	return saveGame{
 		Mode:        a.mode.String(),
 		NameKey:     name.Key,
 		NameCustom:  name.Custom,
 		Params:      a.params,
 		Sites:       a.params.Sites,
-		TimeOfDay:   a.timeOfDay,
-		TimePlaying: a.isTimePlaying(),
+		TimeOfDay:   &legacyTOD,
+		WorldTimeUS: &worldUS,
+		TimePlaying: playing,
 		Camera:      cam,
 	}
 }
@@ -456,7 +466,7 @@ func (a *valleyApp) saveSession() error {
 	a.recordLastSlot(a.saveSlot)
 	a.bumpSaveTick()
 	log.Printf("session saved: mode=%s slot=%s seed=%d structures=%d time=%s",
-		a.mode, a.saveSlot, a.params.Seed, a.saveHeader().Structures, environment.FormatClock(a.timeOfDay))
+		a.mode, a.saveSlot, a.params.Seed, a.saveHeader().Structures, a.clock.ClockString())
 	return nil
 }
 
@@ -490,6 +500,9 @@ func (a *valleyApp) tickAutoSave() {
 		return
 	}
 	if a.titleOpen != nil && a.titleOpen.GetUntracked() {
+		return
+	}
+	if a.timeScrubbing {
 		return
 	}
 	if a.Gen.Transitioning || a.Gen.PreviewScheduled || a.Gen.PreviewDirty {

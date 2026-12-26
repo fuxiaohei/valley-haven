@@ -5,14 +5,18 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
+	"valleyhaven/internal/app/hud"
+	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render/camera"
 	"valleyhaven/internal/ui"
 )
 
-// Asset Preview is an isolated title-screen viewer for experimental vegetation
-// designs. It deliberately shares no geometry with the live map's natural
-// props: the in-game trees, shrubs and grass remain untouched. Category tabs
-// show several randomized individuals of each tree/shrub/grass archetype.
+// Asset Preview is an isolated title-screen viewer for the valley's vegetation
+// assets. It deliberately shares no geometry with the live map except the
+// natural prop meshes it displays: the in-game trees, shrubs and grass are
+// shown on a preview meadow under the selected season's light and palette.
+// Shuffle rearranges the specimens.
 
 type previewCameraPreset struct {
 	minDist, maxDist, focusY float32
@@ -21,44 +25,58 @@ type previewCameraPreset struct {
 	panX, panZ               float32
 }
 
-func previewCameraPresetFor(category string) previewCameraPreset {
-	// All category scenes show the original assets on the left and the
-	// experimental designs on the right under the same light and camera, so
-	// yaw is kept straight-on and distances frame both groups side by side.
-	switch category {
-	case "broadleaf":
-		return previewCameraPreset{minDist: 26, maxDist: 120, focusY: 2.6, targetX: 0, targetZ: -0.3, dist: 50, pitch: 0.64, yaw: 0, panX: 27, panZ: 13}
-	case "conifer":
-		return previewCameraPreset{minDist: 20, maxDist: 135, focusY: 3.7, targetX: 0, targetZ: 0, dist: 56, pitch: 0.66, yaw: 0, panX: 25, panZ: 19}
-	case "shrub":
-		return previewCameraPreset{minDist: 7, maxDist: 45, focusY: 0.65, targetX: 0, targetZ: 0, dist: 24, pitch: 0.60, yaw: 0, panX: 13, panZ: 6}
-	case "grass":
-		return previewCameraPreset{minDist: 3.5, maxDist: 28, focusY: 0.40, targetX: 0, targetZ: 0, dist: 15.5, pitch: 0.56, yaw: 0, panX: 13, panZ: 4}
-	case "compare":
-		return previewCameraPreset{minDist: 16, maxDist: 75, focusY: 1.9, targetX: 0, targetZ: -0.2, dist: 35, pitch: 0.62, yaw: 0, panX: 15, panZ: 9}
-	default: // mixed
-		return previewCameraPreset{minDist: 16, maxDist: 120, focusY: 2.7, targetX: 0, targetZ: 0, dist: 50, pitch: 0.64, yaw: 0, panX: 26, panZ: 11}
-	}
+const (
+	previewCategoryMixed   = "mixed"
+	previewCategoryCottage = "cottage"
+)
+
+var previewCameras = map[string]previewCameraPreset{
+	previewCategoryMixed: {
+		minDist: 16, maxDist: 110, focusY: 2.7,
+		targetX: 0, targetZ: 0, dist: 42, pitch: 0.64, yaw: 0,
+		panX: 12, panZ: 8,
+	},
+	previewCategoryCottage: {
+		minDist: 9, maxDist: 75, focusY: 1.5,
+		targetX: 0, targetZ: 0, dist: 23, pitch: 0.62, yaw: 0,
+		panX: 9, panZ: 7,
+	},
 }
 
-func (a *valleyApp) currentPreviewCategory() string {
-	if a.previewCategory != nil {
-		if cat := a.previewCategory.GetUntracked(); cat != "" {
-			return cat
-		}
+func previewCameraPresetFor(category string) previewCameraPreset {
+	if p, ok := previewCameras[category]; ok {
+		return p
 	}
-	return "mixed"
+	return previewCameras[previewCategoryMixed]
 }
 
 func (a *valleyApp) previewActive() bool {
 	return a.previewOpen != nil && a.previewOpen.GetUntracked() && a.titleOpen != nil && a.titleOpen.GetUntracked()
 }
 
-func (a *valleyApp) resetPreviewCamera(category string) {
+func (a *valleyApp) previewCategoryValue() string {
+	if a.previewCategory != nil {
+		if c := a.previewCategory.GetUntracked(); c != "" {
+			return c
+		}
+	}
+	return previewCategoryMixed
+}
+
+func (a *valleyApp) previewSeasonValue() int {
+	if a.previewSeason != nil {
+		if s := a.previewSeason.GetUntracked(); s != 0 {
+			return s
+		}
+	}
+	return mapgen.SeasonSpring
+}
+
+func (a *valleyApp) resetPreviewCamera() {
 	if a.previewCam == nil {
 		a.previewCam = camera.NewCamera()
 	}
-	p := previewCameraPresetFor(category)
+	p := previewCameraPresetFor(a.previewCategoryValue())
 	c := a.previewCam
 	c.SetOrbitLimits(p.minDist, p.maxDist, p.focusY)
 	c.TargetX, c.TargetZ = p.targetX, p.targetZ
@@ -73,10 +91,23 @@ func (a *valleyApp) clampPreviewCamera() {
 	if c == nil {
 		return
 	}
-	p := previewCameraPresetFor(a.currentPreviewCategory())
+	p := previewCameraPresetFor(a.previewCategoryValue())
 	c.TargetX = max(-p.panX, min(p.panX, c.TargetX))
 	c.TargetZ = max(-p.panZ, min(p.panZ, c.TargetZ))
 	c.Clamp()
+}
+
+func (a *valleyApp) setPreviewCategory(category string) {
+	if category != previewCategoryCottage {
+		category = previewCategoryMixed
+	}
+	if a.previewCategory != nil {
+		a.previewCategory.Set(category)
+	}
+	a.resetPreviewCamera()
+	a.dragging = false
+	a.pinchScale = 0
+	a.Hud.ClearUIHover()
 }
 
 func (a *valleyApp) openAssetsPreview() {
@@ -89,9 +120,12 @@ func (a *valleyApp) openAssetsPreview() {
 	if a.previewSeed == 0 {
 		a.previewSeed = 1
 	}
-	a.resetPreviewCamera(a.currentPreviewCategory())
+	if a.previewSeasonOpen != nil {
+		a.previewSeasonOpen.Set(false)
+	}
+	a.resetPreviewCamera()
 	a.previewOpen.Set(true)
-	log.Printf("asset preview opened: category=%s seed=%d", a.currentPreviewCategory(), a.previewSeed)
+	log.Printf("asset preview opened: category=%s seed=%d season=%d", a.previewCategoryValue(), a.previewSeed, a.previewSeasonValue())
 }
 
 func (a *valleyApp) closeAssetsPreview() {
@@ -101,17 +135,10 @@ func (a *valleyApp) closeAssetsPreview() {
 	if a.previewOpen.GetUntracked() {
 		log.Printf("asset preview closed")
 	}
-	a.previewOpen.Set(false)
-	a.dragging = false
-	a.pinchScale = 0
-	a.Hud.ClearUIHover()
-}
-
-func (a *valleyApp) setPreviewCategory(category string) {
-	if a.previewCategory != nil {
-		a.previewCategory.Set(category)
+	if a.previewSeasonOpen != nil {
+		a.previewSeasonOpen.Set(false)
 	}
-	a.resetPreviewCamera(category)
+	a.previewOpen.Set(false)
 	a.dragging = false
 	a.pinchScale = 0
 	a.Hud.ClearUIHover()
@@ -122,7 +149,41 @@ func (a *valleyApp) randomizePreview() {
 	if a.previewSeed == 0 {
 		a.previewSeed = 1
 	}
-	log.Printf("asset preview shuffled: category=%s seed=%d", a.currentPreviewCategory(), a.previewSeed)
+	log.Printf("asset preview shuffled: category=%s seed=%d", a.previewCategoryValue(), a.previewSeed)
+}
+
+func (a *valleyApp) togglePreviewSeasonPanel() {
+	if a.previewSeasonOpen == nil {
+		return
+	}
+	a.previewSeasonOpen.Update(func(open bool) bool { return !open })
+}
+
+func (a *valleyApp) setPreviewSeason(season int) {
+	if a.previewSeasonOpen != nil {
+		a.previewSeasonOpen.Set(false)
+	}
+	if a.previewSeason != nil {
+		a.previewSeason.Set(season)
+	}
+	log.Printf("asset preview season: %d", season)
+}
+
+func (a *valleyApp) openPreviewSettings() {
+	if a.previewSeasonOpen != nil {
+		a.previewSeasonOpen.Set(false)
+	}
+	a.Settings.OpenSettings()
+}
+
+func (a *valleyApp) previewSeasonOption() hud.SeasonOption {
+	current := a.previewSeasonValue()
+	for _, s := range hud.SeasonOptions() {
+		if s.Value == current {
+			return s
+		}
+	}
+	return hud.SeasonOptions()[0]
 }
 
 func (a *valleyApp) assetsPreviewView() core.Node {
@@ -134,7 +195,11 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				a.titleOpen != nil && a.titleOpen.Get()
 		},
 		Then: func(cx *core.Scope) core.Node {
-			cx.Cleanup(func() { delete(a.uiHover, "preview-hud") })
+			cx.Cleanup(func() {
+				delete(a.uiHover, "preview-hud")
+				delete(a.uiHover, "preview-top-bar")
+				delete(a.uiHover, "preview-season-panel")
+			})
 			winW := float32(cx.Env().Window().Width)
 			winH := float32(cx.Env().Window().Height)
 			scale := min(float32(1.5), winW/1280, winH/720)
@@ -149,6 +214,108 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				}
 				return a.t(key)
 			}
+
+			// ---- top bar (mirrors the in-game HUD title bar) -------------
+			insets := desktop.TitleBar(cx)
+			left, right := insets.Left, insets.Right
+			macWindow := cx.Env().OS() == core.OSMacOS && !desktop.FullScreen(cx) && !cx.Env().Simulated()
+			if macWindow && left == 0 {
+				left = 78
+			}
+			barH := max(hud.TitleBarHeight, insets.Top)
+			availW := winW - float32(left) - float32(right)
+			topSt := core.Style{
+				Position:     core.Absolute,
+				Top:          core.Pt(0),
+				Left:         core.Pt(0),
+				Right:        core.Pt(0),
+				Height:       core.Pt(barH),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          10,
+				Padding:      core.Edges{Left: left + 14, Right: right + 14},
+				Background:   core.RGB(ui.Pine),
+				ShadowColor:  core.RGBA(0x16261a, 0.30),
+				ShadowRadius: 7,
+				ShadowOffset: core.Point{Y: 3},
+			}
+			brandSt := core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}
+			logo := core.View{
+				TestID:        "brand-logo",
+				PointerEvents: core.PointerEventsNone,
+				Style:         core.Style{Width: core.Pt(35), Height: core.Pt(35)},
+				Children:      []core.Node{ui.Valley.Icon(35)},
+			}
+			title := core.Text{
+				TestID:        "preview-title",
+				ContentFunc:   func() string { return localized("preview.title") },
+				MaxLines:      1,
+				EllipsizeMode: core.EllipsizeTail,
+				Style: core.Style{
+					Color:      core.RGB(ui.PaperLight),
+					FontSize:   16,
+					FontWeight: core.FontWeightMedium,
+					FlexShrink: core.Shrink(1),
+					MinWidth:   core.Pt(0),
+				},
+			}
+			barButton := func(id, key string, press func(), children ...core.Node) core.Node {
+				st := core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					Gap:            7,
+					Height:         core.Pt(32),
+					MinWidth:       core.Pt(32),
+					Padding:        core.Symmetric(0, 7),
+					CornerRadius:   9,
+					Hover:          &core.Style{Background: core.RGB(ui.PineLight)},
+					Active:         &core.Style{Opacity: core.Alpha(0.75)},
+				}
+				return base.Button{
+					TestID:    id,
+					LabelFunc: func() string { return localized(key) },
+					OnPress:   func(core.PressEvent) { press() },
+					Style:     st,
+					Children:  children,
+				}
+			}
+			showSeasonName := availW >= 520
+			seasonTrigger := core.Dynamic(func(*core.Scope) core.Node {
+				if a.previewSeason != nil {
+					_ = a.previewSeason.Get()
+				}
+				opt := a.previewSeasonOption()
+				children := []core.Node{opt.Icon.Icon(23)}
+				if showSeasonName {
+					children = append(children, core.Text{
+						TestID:      "preview-season-label",
+						ContentFunc: func() string { return localized(opt.Key) },
+						Style: core.Style{
+							Color:      core.RGB(ui.PaperLight),
+							FontSize:   13,
+							FontWeight: core.FontWeightMedium,
+						},
+					})
+				}
+				children = append(children, ui.Down.Icon(11))
+				return barButton("choose-season", "label.season", func() { a.togglePreviewSeasonPanel() }, children...)
+			})
+			settingsBtn := barButton("open-settings", "settings", func() { a.openPreviewSettings() }, ui.Gear.Icon(21))
+			topBar := ui.HoverCard("preview-top-bar", a.Hud.OnHover, topSt,
+				core.View{TestID: "brand", Style: brandSt, Children: []core.Node{logo, title}},
+				core.View{Style: core.Style{FlexGrow: 1}},
+				core.View{
+					TestID:   "preview-actions",
+					Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+					Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+					Children: []core.Node{seasonTrigger, settingsBtn},
+				},
+				core.View{Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Height: core.Pt(2), Background: core.RGB(ui.Brass)}},
+			)
+			topBar.Desktop = core.DesktopViewProps{WindowDrag: core.WindowDragOn}
+
+			// ---- left tool card: what to view + controls -----------------
 			back := base.Button{
 				TestID:    "preview-back",
 				LabelFunc: func() string { return localized("preview.back") },
@@ -171,18 +338,14 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 					},
 				}},
 			}
-			title := core.Text{
-				TestID:      "preview-title",
-				ContentFunc: func() string { return localized("preview.title") },
-				Style: core.Style{
-					Color:      core.RGB(0xf7e8c2),
-					FontSize:   sz(15.5),
-					FontWeight: core.FontWeightBold,
-				},
-			}
 			subtitle := core.Text{
-				TestID:      "preview-subtitle",
-				ContentFunc: func() string { return localized("preview.subtitle") },
+				TestID: "preview-subtitle",
+				ContentFunc: func() string {
+					if a.previewCategory != nil && a.previewCategory.Get() == previewCategoryCottage {
+						return localized("preview.subtitle.cottage")
+					}
+					return localized("preview.subtitle")
+				},
 				Style: core.Style{
 					Color:    core.RGB(0xcadbd0),
 					FontSize: sz(10.5),
@@ -191,7 +354,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 			hint := core.Text{
 				TestID: "preview-hint",
 				ContentFunc: func() string {
-					return localized("preview.compareHint")
+					return localized("preview.hint")
 				},
 				Style: core.Style{
 					Color:    core.RGBA(0xf2e8cf, 0.80),
@@ -199,19 +362,15 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				},
 			}
 
-			// Category tabs + shuffle. Each button is a plain text pill; the
-			// selected category is filled gold and the others stay translucent.
+			// Asset-type tabs + shuffle. The active tab is filled gold and
+			// the others stay translucent; Shuffle rearranges the selected type.
 			type tabDef struct{ key, labelKey string }
 			tabs := []tabDef{
-				{"mixed", "preview.cat.mixed"},
-				{"broadleaf", "preview.cat.broadleaf"},
-				{"conifer", "preview.cat.conifer"},
-				{"shrub", "preview.cat.shrub"},
-				{"grass", "preview.cat.grass"},
-				{"compare", "preview.cat.compare"},
+				{previewCategoryMixed, "preview.cat.mixed"},
+				{previewCategoryCottage, "preview.cat.cottage"},
 			}
 			tabRow := core.Dynamic(func(cx *core.Scope) core.Node {
-				current := "mixed"
+				current := previewCategoryMixed
 				if a.previewCategory != nil {
 					current = a.previewCategory.Get()
 				}
@@ -285,7 +444,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 			hudStyle := core.Style{
 				Position:        core.Absolute,
 				Left:            core.Pt(pt(20)),
-				Top:             core.Pt(pt(18)),
+				Top:             core.Pt(barH + pt(10)),
 				Direction:       core.Column,
 				AlignItems:      core.AlignStart,
 				Gap:             pt(6),
@@ -305,20 +464,77 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 					AlignItems: core.AlignCenter,
 					Gap:        pt(10),
 				},
-				Children: []core.Node{
-					back,
-					core.View{
-						Style:    core.Style{Direction: core.Column, Gap: pt(1)},
-						Children: []core.Node{title, subtitle},
-					},
+				Children: []core.Node{back, subtitle},
+			}
+			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, hint)
+
+			seasonPanel := core.Show{
+				When: func() bool {
+					return a.previewSeasonOpen != nil && a.previewSeasonOpen.Get()
+				},
+				Then: func(cx *core.Scope) core.Node {
+					cx.Cleanup(func() { delete(a.uiHover, "preview-season-panel") })
+					st := ui.PaperCard()
+					pi := desktop.TitleBar(cx)
+					st.Position = core.Absolute
+					st.Top = core.Pt(max(hud.TitleBarHeight, pi.Top) + 10)
+					st.Right = core.Pt(pi.Right + 12)
+					st.Gap = 9
+					headerRow := core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 10}
+					closeBtn := base.Button{
+						TestID:    "preview-season-close",
+						LabelFunc: func() string { return localized("button.close") },
+						OnPress: func(core.PressEvent) {
+							if a.previewSeasonOpen != nil {
+								a.previewSeasonOpen.Set(false)
+							}
+						},
+						Style: core.Style{
+							Padding:      core.All(4),
+							CornerRadius: 7,
+							Hover:        &core.Style{Background: core.RGB(ui.Track)},
+						},
+						Children: []core.Node{ui.Close.Icon(18)},
+					}
+					header := core.View{
+						Style: headerRow,
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string { return localized("label.season") },
+								Style: core.Style{
+									Color:      core.RGB(ui.Pine),
+									FontSize:   17,
+									FontWeight: core.FontWeightMedium,
+								},
+							},
+							closeBtn,
+						},
+					}
+					children := []core.Node{header}
+					for _, opt := range hud.SeasonOptions() {
+						o := opt
+						children = append(children, ui.ToggleButton(ui.ToggleButtonConfig{
+							ID:    o.ID,
+							Label: func() string { return localized(o.Key) },
+							Icon:  o.Icon,
+							Selected: func() bool {
+								_ = a.previewSeason.Get()
+								return a.previewSeasonValue() == o.Value
+							},
+							OnPress: func() { a.setPreviewSeason(o.Value) },
+						}))
+					}
+					return ui.HoverCard("preview-season-panel", a.Hud.OnHover, st, children...)
 				},
 			}
-			hud := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, hint)
+
 			return core.View{
 				TestID: "preview-screen",
 				Style:  core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100), Height: core.Pct(100)},
 				Children: []core.Node{
-					hud,
+					topBar,
+					hudCard,
+					seasonPanel,
 				},
 			}
 		},

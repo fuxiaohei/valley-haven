@@ -197,6 +197,7 @@ func art017ReadSurface(t *testing.T, app *nsgotest.App, a *valleyApp) (*image.RG
 		}
 		// Keep the animation phase pinned while pumping engine events.
 		a.SetElapsed(artFixedElapsed - 16*time.Millisecond)
+		a.SetAnimationTime(artFixedElapsed)
 		app.Advance(16 * time.Millisecond)
 	}
 	if readErr != nil {
@@ -267,6 +268,7 @@ func art017WritePNG(t *testing.T, path string, img image.Image) {
 func art017Settle(app *nsgotest.App, a *valleyApp) {
 	for i := 0; i < 20; i++ {
 		a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
+		a.SetAnimationTime(artFixedElapsed)
 		app.Advance(10 * time.Millisecond)
 	}
 }

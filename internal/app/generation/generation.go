@@ -32,6 +32,7 @@ type Host interface {
 	LogMap(verb, tag string)
 	IsGameMode() bool
 	SeasonTransitionTime() time.Duration
+	BumpTimeTick()
 }
 
 // Controller owns all async generation and season-transition state.
@@ -394,6 +395,7 @@ func (g *Controller) applySeasonSwitchMap(res genResult) {
 	g.host.Render().BeginTransition()
 	g.host.BumpMapRev()
 	g.host.BumpMapTick()
+	g.host.BumpTimeTick()
 	g.SeasonPending = false
 	g.Transitioning = true
 	g.TransitionStart = g.host.Elapsed()
@@ -483,6 +485,7 @@ func (g *Controller) SwitchSeasonSync(value int) {
 	g.host.BumpMapRev()
 	g.host.SetMapDuration(genTime)
 	g.host.BumpMapTick()
+	g.host.BumpTimeTick()
 	g.Transitioning = true
 	g.SeasonPending = false
 	g.TransitionStart = g.host.Elapsed()
@@ -510,6 +513,7 @@ func (g *Controller) FinishTransition(suffix string) {
 	total := time.Since(g.TransitionWall)
 	g.Transitioning = false
 	g.SeasonPending = false
+	g.host.BumpTimeTick()
 	tag := ""
 	if suffix != "" {
 		tag = " (" + suffix + ")"

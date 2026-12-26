@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/buildmesh"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/mesh"
@@ -366,26 +367,28 @@ func TestShadowMaskCacheKeyTracksInputs(t *testing.T) {
 	r.shadowMapWritten = shadowMaskMapping{CenterX: 1, CenterZ: 2, Half: 30}
 	r.shadowMapWrittenValid = true
 	res := &mapResources{rev: 7, season: mapgen.SeasonSpring}
-	const tod = float32(0.4)
-	base := r.shadowMaskKeyFor(res, tod)
-	if got := r.shadowMaskKeyFor(res, tod); got != base {
+	light := func(tod float32) environment.DayLighting {
+		return environment.LightingAt(tod, res.season)
+	}
+	base := r.shadowMaskKeyFor(res, light(0.4))
+	if got := r.shadowMaskKeyFor(res, light(0.4)); got != base {
 		t.Fatalf("unchanged frame key changed: %+v vs %+v", got, base)
 	}
-	if key := r.shadowMaskKeyFor(res, 0.6); key == base {
+	if key := r.shadowMaskKeyFor(res, light(0.6)); key == base {
 		t.Fatal("key ignored time-of-day sun/shadow lighting change")
 	}
 	r.shadowMapWritten = shadowMaskMapping{CenterX: 1.5, CenterZ: 2, Half: 30}
-	if key := r.shadowMaskKeyFor(res, tod); key == base {
+	if key := r.shadowMaskKeyFor(res, light(0.4)); key == base {
 		t.Fatal("key ignored shadow mask mapping change")
 	}
 	r.shadowMapWritten = shadowMaskMapping{CenterX: 1, CenterZ: 2, Half: 30}
 	r.shadowCasterVersion++
-	if key := r.shadowMaskKeyFor(res, tod); key == base {
+	if key := r.shadowMaskKeyFor(res, light(0.4)); key == base {
 		t.Fatal("key ignored directional caster batch change")
 	}
 	r.shadowCasterVersion = 0
 	res.rev = 8
-	if key := r.shadowMaskKeyFor(res, tod); key == base {
+	if key := r.shadowMaskKeyFor(res, light(0.4)); key == base {
 		t.Fatal("key ignored map revision change")
 	}
 }

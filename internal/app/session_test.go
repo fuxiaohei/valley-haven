@@ -123,7 +123,7 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 	if wantStructures != 1 {
 		t.Fatalf("structures after placing = %d, want 1", wantStructures)
 	}
-	a.timeOfDay = 0.31
+	a.clock.SetMinute(446) // 07:26 ≈ 0.31
 	a.cam.TargetX, a.cam.TargetZ, a.cam.Dist = 12.5, -7.25, 42
 	a.touchSave()
 	// Debounced autosave persists the placed site and time.
@@ -151,8 +151,8 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 	if a.params.Sites == nil || len(a.params.Sites.Structures) != 1 {
 		t.Fatalf("restored Sites = %+v", a.params.Sites)
 	}
-	if a.timeOfDay < 0.30 || a.timeOfDay > 0.33 || !a.isTimePlaying() {
-		t.Fatalf("restored time = %v playing=%v", a.timeOfDay, a.isTimePlaying())
+	if got := a.clock.Fraction(); got < 0.30 || got > 0.33 || !a.isTimePlaying() {
+		t.Fatalf("restored time = %v playing=%v", got, a.isTimePlaying())
 	}
 	if a.cam.TargetX != 12.5 || a.cam.TargetZ != -7.25 || a.cam.Dist != 42 {
 		t.Fatalf("restored camera = (%v,%v,%v)", a.cam.TargetX, a.cam.TargetZ, a.cam.Dist)
@@ -189,7 +189,7 @@ func TestCLIModesAndNamedSaveRoundTrip(t *testing.T) {
 		t.Fatal("could not place a site for --save")
 	}
 	a.timePlaying.Set(false)
-	a.timeOfDay = 0.44
+	a.clock.SetMinute(634) // 10:34 ≈ 0.44
 	a.cam.TargetX, a.cam.Dist = -3.5, 55
 	if err := a.saveSession(); err != nil {
 		t.Fatalf("saveSession: %v", err)
@@ -209,8 +209,8 @@ func TestCLIModesAndNamedSaveRoundTrip(t *testing.T) {
 	if len(reloaded.mapData.Structures) != 1 || len(structuresOf(reloaded.mapData, build.StructureCottage)) != 1 {
 		t.Fatalf("loaded structures = %d", len(reloaded.mapData.Structures))
 	}
-	if reloaded.timeOfDay < 0.43 || reloaded.timeOfDay > 0.45 || reloaded.isTimePlaying() {
-		t.Fatalf("loaded time = %v playing=%v", reloaded.timeOfDay, reloaded.isTimePlaying())
+	if got := reloaded.clock.Fraction(); got < 0.43 || got > 0.45 || reloaded.isTimePlaying() {
+		t.Fatalf("loaded time = %v playing=%v", got, reloaded.isTimePlaying())
 	}
 	if reloaded.cam.TargetX != -3.5 || reloaded.cam.Dist != 55 {
 		t.Fatalf("loaded camera target=%v dist=%v", reloaded.cam.TargetX, reloaded.cam.Dist)
