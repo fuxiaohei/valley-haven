@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"errors"
@@ -138,8 +138,8 @@ func art019LockEnv(t *testing.T, shotPath string, scene art019Scene) {
 }
 
 func art019PresetIndex(key string) int {
-	for i, p := range terrainPresets {
-		if strings.TrimPrefix(p.id, "new-game-preset-") == key {
+	for i, id := range presetIDs() {
+		if strings.TrimPrefix(id, "new-game-preset-") == key {
 			return i
 		}
 	}
@@ -168,10 +168,10 @@ func TestArt019Scenes(t *testing.T) {
 	art019LockEnv(t, shotPath, scene)
 
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("art019 scene has no generated map")
 	}
-	if a.timePlayingDefault {
+	if a.TimePlayingDefault() {
 		t.Fatal("art019 scenes must start paused")
 	}
 	if scene.preset != "" {
@@ -182,7 +182,7 @@ func TestArt019Scenes(t *testing.T) {
 		var want mapgen.Params
 		var genErr error
 		app.Post(func() {
-			want = a.newGameParams(art019PresetSeed, terrainPresets[idx].levels)
+			want = newGamePresetParams(art019PresetSeed, idx)
 			want.Season = scene.season
 			if want.Season == 0 {
 				want.Season = art017SeasonSpring
@@ -192,13 +192,11 @@ func TestArt019Scenes(t *testing.T) {
 				genErr = errors.New("preset map generation failed")
 				return
 			}
-			a.params = want
-			a.mapData = m
-			a.mapDuration = m.Stats.Duration
-			a.mapRev++
-			if a.mapTick != nil {
-				a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
-			}
+			a.SetParams(want)
+			a.SetMap(m)
+			a.SetMapDuration(m.Stats.Duration)
+			a.BumpMapRev()
+			a.BumpMapTick()
 		})
 		app.Advance(240 * time.Millisecond)
 		if genErr != nil {
@@ -212,19 +210,19 @@ func TestArt019Scenes(t *testing.T) {
 	if scene.fixture == "village" {
 		placed = artPlaceVillage(t, app, a)
 		for i := range placed {
-			art017LogStructure(fmt.Sprintf("SHOT %s step=%d", scene.name, i), a.mapData, &placed[i])
+			art017LogStructure(fmt.Sprintf("SHOT %s step=%d", scene.name, i), a.Map(), &placed[i])
 		}
 	}
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().Clamp()
 	art017Settle(app, a)
 	img, captureMode := art017Capture(t, app, a)
 	art017WritePNG(t, shotPath, img)
-	terrain := a.mapData.Params
-	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers := a.render.ShadowLayers()
-	degrade := a.render.DegradeReason()
+	terrain := a.Map().Params
+	sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+	layers := a.Render().ShadowLayers()
+	degrade := a.Render().DegradeReason()
 	if degrade == "" {
 		degrade = "none"
 	}
@@ -233,8 +231,8 @@ func TestArt019Scenes(t *testing.T) {
 		names = append(names, fmt.Sprintf("%s:cells=%d:pos=(%.2f,%.2f)", st.Kind, len(st.Cells), st.Pos.X, st.Pos.Z))
 	}
 	log.Printf("art019 shot: name=%s key=%s preset=%s fixture=%s capture=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs window=%dx%d pixels=%dx%d sites=[%s] shot=%s",
-		scene.name, key, scene.preset, scene.fixture, captureMode, terrain.Seed, terrain.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
+		scene.name, key, scene.preset, scene.fixture, captureMode, terrain.Seed, terrain.Season, a.TimeOfDay(), a.TimePlayingDefault(), sunAz, sunEl, layers, degrade,
 		terrain.ValleySize, terrain.MountainHeight, terrain.WaterLevel, terrain.ValleyRelief, terrain.ForestDensity,
-		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, a.elapsed.Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(),
+		a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, a.Elapsed().Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(),
 		strings.Join(names, ";"), shotPath)
 }

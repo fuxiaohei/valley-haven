@@ -1,4 +1,4 @@
-package app
+package perfcheck
 
 import (
 	"log"
@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	arreview "valleyhaven/internal/artreview"
 
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/mapgen"
@@ -26,7 +27,7 @@ func TestArt017Perf(t *testing.T) {
 	if round == "" {
 		round = "1"
 	}
-	p := art017Params(art017SeasonSpring)
+	p := arreview.Params(arreview.SeasonSpring)
 
 	// Full generation (terrain + props + albedo), 5 runs.
 	var gen []float64
@@ -38,10 +39,10 @@ func TestArt017Perf(t *testing.T) {
 		gen = append(gen, float64(time.Since(start).Microseconds())/1000)
 	}
 
-	specs := art017FixtureSpecs("village")
-	var cottageSpec, farmSpec, roadSpec *artStructureSpec
+	specs := arreview.VillageSpecs()
+	var cottageSpec, farmSpec, roadSpec *arreview.StructureSpec
 	for i := range specs {
-		switch specs[i].kind {
+		switch specs[i].Kind() {
 		case build.StructureCottage:
 			if cottageSpec == nil {
 				cottageSpec = &specs[i]
@@ -59,7 +60,7 @@ func TestArt017Perf(t *testing.T) {
 	if cottageSpec == nil || farmSpec == nil || roadSpec == nil {
 		t.Fatalf("0.1.7 perf fixture missing structure kinds: cottage=%v farm=%v road=%v", cottageSpec != nil, farmSpec != nil, roadSpec != nil)
 	}
-	singleRoadCells := []build.GridCell{roadSpec.cells[0]}
+	singleRoadCells := []build.GridCell{roadSpec.Cells()[0]}
 
 	type placeResult struct {
 		median, p95 float64
@@ -96,9 +97,9 @@ func TestArt017Perf(t *testing.T) {
 		}
 		return site
 	}
-	cottageRes := measure(makeSite(build.StructureCottage, cottageSpec.cells), 3)
-	farmRes := measure(makeSite(build.StructureFarm, farmSpec.cells), 3)
-	roadRes := measure(makeSite(build.StructureRoad, roadSpec.cells), 3)
+	cottageRes := measure(makeSite(build.StructureCottage, cottageSpec.Cells()), 3)
+	farmRes := measure(makeSite(build.StructureFarm, farmSpec.Cells()), 3)
+	roadRes := measure(makeSite(build.StructureRoad, roadSpec.Cells()), 3)
 	singleRoadRes := measure(makeSite(build.StructureRoad, singleRoadCells), 3)
 
 	sort.Float64s(gen)

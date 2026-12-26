@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"errors"
@@ -115,7 +115,7 @@ func art019StartProbe(t *testing.T, shotPath string, scene art019ProbeScene) (*n
 		t.Setenv("VALLEYHAVEN_SEED", fmt.Sprint(scene.presetSeed))
 	}
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("art019 probe has no map")
 	}
 	if scene.preset != "" {
@@ -129,7 +129,7 @@ func art019StartProbe(t *testing.T, shotPath string, scene art019ProbeScene) (*n
 		}
 		var genErr error
 		app.Post(func() {
-			want := a.newGameParams(seed, terrainPresets[idx].levels)
+			want := newGamePresetParams(seed, idx)
 			want.Season = scene.season
 			if want.Season == 0 {
 				want.Season = art017SeasonSpring
@@ -139,13 +139,11 @@ func art019StartProbe(t *testing.T, shotPath string, scene art019ProbeScene) (*n
 				genErr = errors.New("preset generation failed")
 				return
 			}
-			a.params = want
-			a.mapData = m
-			a.mapDuration = m.Stats.Duration
-			a.mapRev++
-			if a.mapTick != nil {
-				a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
-			}
+			a.SetParams(want)
+			a.SetMap(m)
+			a.SetMapDuration(m.Stats.Duration)
+			a.BumpMapRev()
+			a.BumpMapTick()
 		})
 		app.Advance(240 * time.Millisecond)
 		if genErr != nil {
@@ -157,7 +155,7 @@ func art019StartProbe(t *testing.T, shotPath string, scene art019ProbeScene) (*n
 	if scene.fixture == "village" {
 		artPlaceVillage(t, app, a)
 	}
-	a.render.SetPostGradeEnabled(scene.postOn)
+	a.Render().SetPostGradeEnabled(scene.postOn)
 	return app, a
 }
 
@@ -180,26 +178,26 @@ func TestArt019Probe(t *testing.T) {
 	}
 	app, a := art019StartProbe(t, shotPath, scene)
 	if scene.dist == 0 {
-		a.cam.ResetGame(a.mapData)
+		a.Cam().ResetGame(a.Map())
 	} else {
 		tx, tz := scene.targetX, scene.targetZ
 		if strings.Contains(key, "-open-") {
-			tx, tz = camera.GameCameraTarget(a.mapData)
+			tx, tz = camera.GameCameraTarget(a.Map())
 		}
 		if scene.preset == "default" || strings.Contains(key, "open") {
 			// preset-old keys carry explicit old target; empty open keys above.
 		}
-		a.cam.TargetX, a.cam.TargetZ = tx, tz
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
+		a.Cam().TargetX, a.Cam().TargetZ = tx, tz
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
 	}
-	a.cam.Clamp()
+	a.Cam().Clamp()
 	art017Settle(app, a)
 	img, captureMode := art017Capture(t, app, a)
 	art017WritePNG(t, shotPath, img)
-	tx, tz := camera.GameCameraTarget(a.mapData)
+	tx, tz := camera.GameCameraTarget(a.Map())
 	log.Printf("art019 probe: name=%s key=%s preset=%s fixture=%s post=%v capture=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f) natural_target=(%.2f,%.2f) pixels=%dx%d shot=%s",
-		scene.name, key, scene.preset, scene.fixture, a.render.PostGradeEnabled(), captureMode,
-		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, tx, tz, img.Bounds().Dx(), img.Bounds().Dy(), shotPath)
+		scene.name, key, scene.preset, scene.fixture, a.Render().PostGradeEnabled(), captureMode,
+		a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, tx, tz, img.Bounds().Dx(), img.Bounds().Dy(), shotPath)
 }
 
 // TestArt019GradeCompare captures the same frame with the production grade on
@@ -243,12 +241,12 @@ func TestArt019GradeCompare(t *testing.T) {
 		shot := filepath.Join(dir, scene.name+".png")
 		app, a := art019StartProbe(t, shot, scene)
 		if scene.dist == 0 {
-			a.cam.ResetGame(a.mapData)
+			a.Cam().ResetGame(a.Map())
 		} else {
-			a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-			a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
+			a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+			a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
 		}
-		a.cam.Clamp()
+		a.Cam().Clamp()
 		art017Settle(app, a)
 		fade := float32(1)
 		if ui == "build-menu" {
@@ -264,10 +262,10 @@ func TestArt019GradeCompare(t *testing.T) {
 		var img *image.RGBA
 		var mode string
 		if transition {
-			app.Post(func() { a.switchSeason(mapgen.SeasonSummer) })
+			app.Post(func() { a.SwitchSeason(mapgen.SeasonSummer) })
 			app.Advance(16 * time.Millisecond)
-			for i := 0; i < 40 && a.transitioning && a.elapsed-a.transitionStart < 375*time.Millisecond; i++ {
-				remain := 375*time.Millisecond - (a.elapsed - a.transitionStart)
+			for i := 0; i < 40 && a.Transitioning() && a.Elapsed()-a.TransitionStart() < 375*time.Millisecond; i++ {
+				remain := 375*time.Millisecond - (a.Elapsed() - a.TransitionStart())
 				step := 32 * time.Millisecond
 				if remain < step {
 					step = remain
@@ -277,10 +275,10 @@ func TestArt019GradeCompare(t *testing.T) {
 				}
 				app.Advance(step)
 			}
-			if !a.transitioning {
+			if !a.Transitioning() {
 				t.Fatalf("grade transition %s finished before mid-frame", suffix)
 			}
-			fade = a.seasonFade()
+			fade = a.SeasonFade()
 			var rejects int
 			img, mode = art017StableCapture(t, app, a, scene.name, nil, &rejects)
 		} else {
@@ -510,8 +508,7 @@ func TestArt019CameraMetrics(t *testing.T) {
 	for _, seed := range []uint64{art019PresetSeed, 513} {
 		for _, key := range art019PresetKeys {
 			idx := art019PresetIndex(key)
-			a := &valleyApp{}
-			want := a.newGameParams(seed, terrainPresets[idx].levels)
+			want := newGamePresetParams(seed, idx)
 			want.Season = art017SeasonSpring
 			m := mapgen.Generate(want)
 			label := fmt.Sprintf("preset-%d-%s", seed, key)

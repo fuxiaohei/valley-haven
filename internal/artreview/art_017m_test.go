@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"bytes"
@@ -164,29 +164,29 @@ func TestArt017MotionRenders(t *testing.T) {
 		}
 		art017WritePNG(t, filepath.Join(outDir, name), img)
 		files = append(files, name)
-		degrade := a.render.DegradeReason()
+		degrade := a.Render().DegradeReason()
 		if degrade == "" {
 			degrade = "none"
 		}
 		log.Printf("ART017_MOTION group=%s frame=%d file=%s capture=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f) layers=%s degrade=%s elapsed=%.4fs rejects=%d note=%s",
-			group, len(files), name, mode, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch,
-			a.render.ShadowLayers(), degrade, a.elapsed.Seconds(), motionRejects, note)
+			group, len(files), name, mode, a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch,
+			a.Render().ShadowLayers(), degrade, a.Elapsed().Seconds(), motionRejects, note)
 		return img
 	}
 	logPlaced := func(prefix string, a *valleyApp, placed []build.Structure) {
 		for i := range placed {
-			art017LogStructure(fmt.Sprintf("%s step=%d", prefix, i), a.mapData, &placed[i])
+			art017LogStructure(fmt.Sprintf("%s step=%d", prefix, i), a.Map(), &placed[i])
 		}
 	}
 	logAll := func(prefix string, a *valleyApp) {
-		for i := range a.mapData.Structures {
-			art017LogStructure(fmt.Sprintf("%s structure=%d", prefix, i), a.mapData, &a.mapData.Structures[i])
+		for i := range a.Map().Structures {
+			art017LogStructure(fmt.Sprintf("%s structure=%d", prefix, i), a.Map(), &a.Map().Structures[i])
 		}
 	}
 	setGateCam := func(a *valleyApp) {
-		a.cam.TargetX, a.cam.TargetZ = 0, 17.25
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 24, -0.62, 0.72
-		a.cam.Clamp()
+		a.Cam().TargetX, a.Cam().TargetZ = 0, 17.25
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = 24, -0.62, 0.72
+		a.Cam().Clamp()
 	}
 
 	switch group {
@@ -195,7 +195,7 @@ func TestArt017MotionRenders(t *testing.T) {
 		// house was built first, the door must not rotate; the seam appears on
 		// the new road cell only.
 		appA, aA := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if aA.mapData == nil {
+		if aA.Map() == nil {
 			t.Fatal("gate motion map missing")
 		}
 		artCheckTerrain(t, aA)
@@ -212,7 +212,7 @@ func TestArt017MotionRenders(t *testing.T) {
 		// separate process session because a built cottage never rotates later;
 		// the new cottage faces the existing road (door rotates).
 		appB, aB := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if aB.mapData == nil {
+		if aB.Map() == nil {
 			t.Fatal("gate motion road-first map missing")
 		}
 		artCheckTerrain(t, aB)
@@ -227,34 +227,34 @@ func TestArt017MotionRenders(t *testing.T) {
 
 	case "zoom":
 		app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if a.mapData == nil {
+		if a.Map() == nil {
 			t.Fatal("zoom motion map missing")
 		}
 		artCheckTerrain(t, a)
 		art017PlaceSpecs(t, app, a, []artStructureSpec{
 			{kind: build.StructureCottage, cells: art017GateCells},
 		})
-		a.cam.TargetX, a.cam.TargetZ = 0, 17.25
-		a.cam.Yaw, a.cam.Pitch = -0.62, 0.72
+		a.Cam().TargetX, a.Cam().TargetZ = 0, 17.25
+		a.Cam().Yaw, a.Cam().Pitch = -0.62, 0.72
 		// Continuous in/out across the building LOD band; the renderer logs
 		// building lod updates so the frames can be matched to the switch.
 		for i, dist := range []float32{72, 56, 44, 36, 30, 36, 44, 56} {
-			a.cam.Dist = dist
-			a.cam.Clamp()
+			a.Cam().Dist = dist
+			a.Cam().Clamp()
 			app.Advance(20 * time.Millisecond)
 			save(fmt.Sprintf("zoom-%02d.png", i+1), app, a, fmt.Sprintf("dist=%.0f", dist))
 		}
 
 	case "seasons":
 		app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if a.mapData == nil {
+		if a.Map() == nil {
 			t.Fatal("seasons motion map missing")
 		}
 		artCheckTerrain(t, a)
 		art017PlaceSpecs(t, app, a, art017FixtureSpecs("village"))
-		a.cam.TargetX, a.cam.TargetZ = 3.75, 18.0
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 28, -0.62, 0.74
-		a.cam.Clamp()
+		a.Cam().TargetX, a.Cam().TargetZ = 3.75, 18.0
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = 28, -0.62, 0.74
+		a.Cam().Clamp()
 		seasons := []struct {
 			value int
 			name  string
@@ -268,20 +268,20 @@ func TestArt017MotionRenders(t *testing.T) {
 		}
 		var prevWorld *image.RGBA
 		for i, s := range seasons {
-			if a.params.Season != s.value {
-				app.Post(func() { a.switchSeason(s.value) })
+			if a.Params().Season != s.value {
+				app.Post(func() { a.SwitchSeason(s.value) })
 				app.Advance(16 * time.Millisecond)
 				// Let the real 750 ms season crossfade complete; this logs a
 				// real transition duration instead of cancelling it at 0 s.
-				for k := 0; k < 12 && a.transitioning; k++ {
+				for k := 0; k < 12 && a.Transitioning(); k++ {
 					app.Advance(100 * time.Millisecond)
 				}
-				if a.transitioning {
+				if a.Transitioning() {
 					t.Fatalf("season transition to %s did not finish", s.name)
 				}
 			}
-			if a.params.Season != s.value || a.mapData == nil || a.mapData.Params.Season != s.value {
-				t.Fatalf("season switch to %s failed: params=%d map=%v", s.name, a.params.Season, a.mapData != nil)
+			if a.Params().Season != s.value || a.Map() == nil || a.Map().Params.Season != s.value {
+				t.Fatalf("season switch to %s failed: params=%d map=%v", s.name, a.Params().Season, a.Map() != nil)
 			}
 			img := save(fmt.Sprintf("season-%02d-%s.png", i+1, s.name), app, a, fmt.Sprintf("season=%d name=%s", s.value, s.name))
 			if prevWorld != nil {
@@ -296,13 +296,13 @@ func TestArt017MotionRenders(t *testing.T) {
 
 	case "clearance":
 		app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if a.mapData == nil {
+		if a.Map() == nil {
 			t.Fatal("clearance motion map missing")
 		}
 		artCheckTerrain(t, a)
-		a.cam.TargetX, a.cam.TargetZ = -5.5, 19.5
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 30, -0.62, 0.72
-		a.cam.Clamp()
+		a.Cam().TargetX, a.Cam().TargetZ = -5.5, 19.5
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = 30, -0.62, 0.72
+		a.Cam().Clamp()
 		save("clear-01-before.png", app, a, "empty natural village view")
 		specs := art017FixtureSpecs("village")
 		names := []string{"clear-02-cottage.png", "clear-03-road.png", "clear-04-village.png", "clear-05-final.png"}

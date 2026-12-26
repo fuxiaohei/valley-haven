@@ -1,4 +1,4 @@
-package app
+package perfcheck
 
 import (
 	"log"
@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	vapp "valleyhaven/internal/app"
+	arreview "valleyhaven/internal/artreview"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
@@ -34,13 +36,13 @@ func TestPerfRoute(t *testing.T) {
 	if round == "" {
 		round = "1"
 	}
-	artLockEnv(t, os.TempDir()+"/valley-perf.png")
-	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH), nsgotest.Measure())
-	defer stopFrameTimes()
-	if a.mapData == nil {
+	arreview.LockEnv(t, os.TempDir()+"/valley-perf.png")
+	app, a := arreview.StartValley(t, nsgotest.Size(arreview.WindowW, arreview.WindowH), nsgotest.Measure())
+	defer vapp.TestStopFrameTimes()
+	if a.Map() == nil {
 		t.Fatal("perf scene has no generated map")
 	}
-	artCheckTerrain(t, a)
+	arreview.CheckTerrain(t, a)
 	// Measure mode drains posts asynchronously as the app runs; nudge the
 	// engine with short advances until the posted work reports done.
 	waitPost := func(what string, work func()) {
@@ -61,44 +63,44 @@ func TestPerfRoute(t *testing.T) {
 	}
 	if scene == "village" {
 		waitPost("village placement", func() {
-			for _, spec := range artVillageSpecs() {
-				site, ok := build.NewStructureSite(spec.kind, spec.cells)
+			for _, spec := range arreview.VillageSpecs() {
+				site, ok := build.NewStructureSite(spec.Kind(), spec.Cells())
 				if !ok {
 					continue
 				}
-				_ = a.placeStructureSite(site)
+				_ = a.PlaceStructureSite(site)
 			}
 		})
-		if n := len(structuresOf(a.mapData, build.StructureCottage)); n < 3 {
+		if n := countStructures(a.Map(), build.StructureCottage); n < 3 {
 			t.Fatalf("perf village fixture incomplete: cottages=%d", n)
 		}
 	}
-	target := artScenes[map[string]string{"forest": "forest", "village": "village"}[scene]]
-	a.cam.TargetX, a.cam.TargetZ = target.targetX, target.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = target.dist, target.yaw, target.pitch
-	a.cam.Clamp()
+	target := arreview.SceneByKey(scene)
+	a.Cam().TargetX, a.Cam().TargetZ = target.TargetX(), target.TargetZ()
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = target.Dist(), target.Yaw(), target.Pitch()
+	a.Cam().Clamp()
 	app.Advance(3 * time.Second) // warmup: let LOD buckets and the compositor settle
 
 	var intervals []time.Duration
 	// Sampling is explicitly started only after warmup; normal gameplay never
 	// turns it on, and the deferred stop cleans up on failure.
-	waitPost("frame recorder start", func() { startFrameTimes() })
+	waitPost("frame recorder start", func() { vapp.TestStartFrameTimes() })
 	// Fixed 6 s route: slow dolly in and back out around the scene camera,
 	// the same path for every scene, layer set and round.
 	steps := 12
 	for i := 0; i < steps; i++ {
 		tPhase := float32(i) / float32(steps-1)
-		a.cam.Dist = target.dist * (1 - 0.22*float32(math.Sin(float64(tPhase*math.Pi))))
-		a.cam.Clamp()
+		a.Cam().Dist = target.Dist() * (1 - 0.22*float32(math.Sin(float64(tPhase*math.Pi))))
+		a.Cam().Clamp()
 		app.Advance(500 * time.Millisecond)
 	}
-	waitPost("frame recorder stop", func() { intervals = stopFrameTimes() })
+	waitPost("frame recorder stop", func() { intervals = vapp.TestStopFrameTimes() })
 
 	// CPU side: map generation and one full village placement.
 	var genMs []float64
 	for i := 0; i < 3; i++ {
 		start := time.Now()
-		_ = mapgen.Generate(a.mapData.Params)
+		_ = mapgen.Generate(a.Map().Params)
 		genMs = append(genMs, float64(time.Since(start).Microseconds())/1000)
 	}
 	sort.Float64s(genMs)
@@ -125,4 +127,14 @@ func parseLayersEnv() (string, error) {
 		return "all", nil
 	}
 	return v, nil
+}
+
+func countStructures(m *mapgen.Map, kind build.StructureKind) int {
+	n := 0
+	for i := range m.Structures {
+		if m.Structures[i].Kind == kind {
+			n++
+		}
+	}
+	return n
 }

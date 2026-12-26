@@ -34,11 +34,16 @@ internal/ui/        reusable UI tokens/widgets/glyphs/artwork (paper theme, butt
                     new-game ValleyCrest, preset landscape and ridge illustrations); must stay
                     free of app/render/mapgen dependencies
 internal/app/       application wiring: NSGo view, loop, input, seed/slider flow,
-                    placement tool UI, HUD/panel, settings, strings (embedded under strings/)
+                    placement tool UI, HUD/panel, settings, strings (embedded under strings/);
+                    testbridge.go exposes the narrow internal TestApp bridge for external test packages
 internal/app/launch/ pure standard-library CLI flag parser (Parse(args) Options, Title/
                     Sandbox/Game modes) + table tests; no NSGo/app imports
 internal/app/worldname/ pure valley name value/validation/40-key preset pool, Keys()
                     copy, Fallback(seed) and Pick(seed, excludeKey); no NSGo/app imports
+internal/artreview/ optional art-review scenes, screenshot/motion fixtures and TestValleyRenders;
+                    owns shared fixtures.go harness; imports app only through testbridge.go
+internal/perfcheck/ optional perf route/suite and incrementality benchmarks; imports app through
+                    testbridge.go and artreview fixture facades
 docs/               PLAN.md, refs/ (mood-board images, never shipped), screenshots/
 ```
 
@@ -60,8 +65,8 @@ Rules:
 
 - Run dev: `go tool nsgo dev` (or `-target web`).
 - Check: `go tool nsgo check`, `go tool game check`, `go tool game project check`.
-- Tests: `go tool nsgo test ./...` (headless `TestValleyRenders` uses the software rasterizer and runs ~10s; logic tests disable the GPU view via `disableRenderForTest`).
-- Reproducible screenshot: `VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/out.png go tool nsgo test -target macos -run TestValleyRenders ./internal/app`
+- Tests: `go tool nsgo test ./...`; ordinary logic tests (`internal/app`, pure subpackages, `mapgen`, `render`) are separate from heavy optional art/perf packages. `internal/artreview` hosts `TestValleyRenders` (software rasterizer/host screenshot fixtures) and art-review scenarios, with asset/perf scenario tests keeping their env gating; `internal/perfcheck` hosts perf route/suite/incrementality scenarios. Logic tests use `disableRenderForTest` via the narrow `internal/app/testbridge.go` bridge when run outside `app`.
+- Reproducible screenshot: `VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/out.png go tool nsgo test -target macos -run TestValleyRenders ./internal/artreview`
 - Environment overrides: `VALLEYHAVEN_SEED`, `VALLEYHAVEN_SEASON` (1 summer, 2 early autumn, 3 deep autumn).
 - Screenshots: `scripts/shots.sh [name ...]` renders demo captures into the git-ignored `.shots/` directory. Keep `docs/screenshots/` to the curated core set (currently 6 hero images) and refresh it only for intentional visual/UI changes—do not commit throwaway screenshots on every change.
 - Commit messages: `type: 一句话描述`; do not push unless asked.

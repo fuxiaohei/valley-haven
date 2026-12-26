@@ -36,7 +36,7 @@ go tool game check
 go tool nsgo test ./...
 ```
 
-headless 的 `TestValleyRenders` 会用软件光栅器画一帧（可能需要几十秒），其余逻辑测试不渲染 GPU。
+headless 的 `TestValleyRenders` 位于 `internal/artreview`，会用软件光栅器画一帧（可能需要几十秒）；美术评审场景与性能场景分别在 `internal/artreview`、`internal/perfcheck`，其余逻辑测试不渲染 GPU。
 
 ## 操作
 
@@ -95,8 +95,13 @@ internal/assets/                     程序化低多边形自然素材（植被/
 internal/buildmesh/                  程序化建筑素材（茅草屋、木板细节、围栏、院落）
 internal/environment/                日夜与季节光照模型、时钟与时间解析
 internal/render/                     GPU 渲染器、WGSL 着色器、地形/水面网格、相机与屏幕拾取
+  camera/                            纯 CPU 镜头控制、取景与水面可见度
 internal/ui/                         纸质主题 tokens、按钮/切换/滑杆等可复用控件
 internal/app/                        应用装配：循环、输入、种子/滑杆流程、铺设工具、HUD、设置、文案
+  launch/                            纯标准库启动参数解析
+  worldname/                         山谷名值与校验、预设池与按种子选择
+internal/artreview/                  可选美术评审场景、动作/截图测试（含 TestValleyRenders）与公共夹具
+internal/perfcheck/                  可选性能路线/场景与增量性能测试
   strings/                           中英文 UI 文案（嵌入 app）
   title-logo.svg                     首页透明矢量徽标（由 assets/Icon.svg 图案去底并加奶油/浅鼠尾草贴纸描边优化）
   wordmark*.svg                      手绘 Valleyhaven 品牌美术字（首页重绘大字标含两侧叶穗 + 浅色/深色小字标）
@@ -116,7 +121,7 @@ game.yaml / nsgo.yaml                项目配置（NSGo v0.7.0）
 ```sh
 go tool nsgo test -target macos -run TestValleyRenders \
   -env VALLEYHAVEN_SEED=427 -env VALLEYHAVEN_SEASON=3 \
-  -env VALLEYHAVEN_SHOT=/tmp/out.png ./internal/app
+  -env VALLEYHAVEN_SHOT=/tmp/out.png ./internal/artreview
 ```
 
 - `VALLEYHAVEN_TITLE=1`：测试截图时显示标题首页（否则测试默认用 `--sandbox` 直接进山谷）；配合 `VALLEYHAVEN_NEW_GAME=1` 打开新游戏世界设置页，再配合 `VALLEYHAVEN_LOADING=1` 展示入场加载层。

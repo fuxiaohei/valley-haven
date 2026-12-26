@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"fmt"
@@ -10,44 +10,10 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	"valleyhaven/internal/render"
 )
 
 // 0.1.9-2 light-review style fixtures. No player UI or save field is added;
 // the tuning environment variables below are read only inside app tests.
-
-func applySdanTuningForTest(t *testing.T, a *valleyApp) {
-	t.Helper()
-	tune := render.DefaultSdanTuning()
-	switch strings.ToUpper(strings.TrimSpace(os.Getenv("VALLEYHAVEN_SDAN_LIGHT"))) {
-	case "", "B":
-		// Production: balanced B (noted values are baked into environment).
-	case "A":
-		tune.AmbientScale, tune.SunScale = 1.32, 0.873
-	case "C":
-		tune.AmbientScale, tune.SunScale = 0.79, 1.115
-	default:
-		t.Fatalf("VALLEYHAVEN_SDAN_LIGHT must be A, B or C, got %q", os.Getenv("VALLEYHAVEN_SDAN_LIGHT"))
-	}
-	parse := func(env string, dst *float32) {
-		v := strings.TrimSpace(os.Getenv(env))
-		if v == "" {
-			return
-		}
-		f, err := strconv.ParseFloat(v, 32)
-		if err != nil {
-			t.Fatalf("%s: %v", env, err)
-		}
-		*dst = float32(f)
-	}
-	parse("VALLEYHAVEN_SDAN_AMBIENT", &tune.AmbientScale)
-	parse("VALLEYHAVEN_SDAN_SUN", &tune.SunScale)
-	parse("VALLEYHAVEN_SDAN_SHADE", &tune.ShadeStrength)
-	a.render.SetSdanTuning(tune)
-	if strings.TrimSpace(os.Getenv("VALLEYHAVEN_SDAN_POST")) == "0" {
-		a.render.SetPostGradeEnabled(false)
-	}
-}
 
 type sdan0192Scene struct {
 	name        string
@@ -95,33 +61,33 @@ func TestSdanCompareRenders(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_ART_SEASON", fmt.Sprint(artSeason))
 
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("sdan scene has no generated map")
 	}
 	terrain := artCheckTerrain(t, a)
-	if math.Abs(float64(a.timeOfDay-artTime)) > 0.002 {
-		t.Fatalf("sdan clock = %v, want 10:05 (%v)", a.timeOfDay, artTime)
+	if math.Abs(float64(a.TimeOfDay()-artTime)) > 0.002 {
+		t.Fatalf("sdan clock = %v, want 10:05 (%v)", a.TimeOfDay(), artTime)
 	}
-	if a.timePlayingDefault {
+	if a.TimePlayingDefault() {
 		t.Fatal("sdan scenes must start paused")
 	}
 	if scene.withVillage {
 		artPlaceVillage(t, app, a)
 	}
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
 	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_SDAN_PITCH")); v != "" {
 		f, err := strconv.ParseFloat(v, 32)
 		if err != nil {
 			t.Fatalf("VALLEYHAVEN_SDAN_PITCH: %v", err)
 		}
-		a.cam.Pitch = float32(f)
+		a.Cam().Pitch = float32(f)
 	}
-	a.cam.Clamp()
+	a.Cam().Clamp()
 	art017Settle(app, a)
 
 	px, py, vis := artScreen(a, scene.targetX, scene.targetZ)
-	if !vis || px < a.viewW*0.15 || px > a.viewW*0.85 || py < a.viewH*0.15 || py > a.viewH*0.85 {
+	if !vis || px < a.ViewW()*0.15 || px > a.ViewW()*0.85 || py < a.ViewH()*0.15 || py > a.ViewH()*0.85 {
 		t.Fatalf("%s target out of central 70%% frame at (%.0f,%.0f) visible=%v", scene.name, px, py, vis)
 	}
 	if scene.withVillage {
@@ -129,17 +95,17 @@ func TestSdanCompareRenders(t *testing.T) {
 	}
 	img, captureMode := art017Capture(t, app, a)
 	art017WritePNG(t, shotPath, img)
-	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers := a.render.ShadowLayers()
-	degrade := a.render.DegradeReason()
+	sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+	layers := a.Render().ShadowLayers()
+	degrade := a.Render().DegradeReason()
 	if degrade == "" {
 		degrade = "none"
 	}
-	tune := a.render.SdanTuning()
+	tune := a.Render().SdanTuning()
 	log.Printf("sdan0192 shot: name=%s capture=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) cam=(%.2f,%.2f,%.2f,%.2f,%.2f) tuning=(amb=%.3f sun=%.3f shade=%.3f) elapsed=%.4fs window=%dx%d pixels=%dx%d shot=%s",
-		scene.name, captureMode, terrain.Seed, terrain.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
+		scene.name, captureMode, terrain.Seed, terrain.Season, a.TimeOfDay(), a.TimePlayingDefault(), sunAz, sunEl, layers, degrade,
 		terrain.ValleySize, terrain.MountainHeight, terrain.WaterLevel, terrain.ValleyRelief, terrain.ForestDensity,
-		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch,
+		a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch,
 		tune.AmbientScale, tune.SunScale, tune.ShadeStrength,
-		a.elapsed.Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(), shotPath)
+		a.Elapsed().Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(), shotPath)
 }

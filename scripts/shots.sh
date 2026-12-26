@@ -24,7 +24,7 @@ render() {
   shift
   local png="$out/$name.png"
   env VALLEYHAVEN_SEED="$seed" VALLEYHAVEN_SHOT="$png" "$@" \
-    go tool nsgo test -target macos -run TestValleyRenders ./internal/app >/dev/null
+    go tool nsgo test -target macos -run TestValleyRenders ./internal/artreview >/dev/null
   if command -v cwebp >/dev/null 2>&1; then
     cwebp -quiet -q 86 "$png" -o "$out/$name.webp"
     rm -f "$png"
@@ -48,7 +48,7 @@ art_render() {
   local png="$out/$name.png"
   local log="$out/.$name.log"
   if ! env VALLEYHAVEN_ART="$scene" VALLEYHAVEN_SHOT="$png" \
-    go tool nsgo test -target macos -v -run TestArtRenders ./internal/app >"$log" 2>&1; then
+    go tool nsgo test -target macos -v -run TestArtRenders ./internal/artreview >"$log" 2>&1; then
     cat "$log" >&2
     exit 1
   fi

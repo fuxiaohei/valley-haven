@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"bytes"
@@ -31,15 +31,6 @@ import (
 // here: before shots exercise the existing 0.1.6 path, while the proposal
 // variants only modify the in-memory map inside this test process (pixels and
 // a filtered copy of surviving yard tufts) so the reviewer can choose A/B/C.
-
-const (
-	art017SeasonSpring      = mapgen.SeasonSpring
-	art017SeasonSummer      = mapgen.SeasonSummer
-	art017SeasonEarlyAutumn = mapgen.SeasonEarly
-	art017SeasonLateAutumn  = mapgen.SeasonLate
-	art017SeasonEarlyWinter = mapgen.SeasonEarlyWinter
-	art017SeasonDeepWinter  = mapgen.SeasonDeepWinter
-)
 
 type art017Scene struct {
 	name    string
@@ -149,16 +140,6 @@ func art017FixtureSpecs(fixture string) []artStructureSpec {
 	return nil
 }
 
-func art017Params(season int) mapgen.Params {
-	if season <= 0 {
-		season = art017SeasonSpring
-	}
-	return mapgen.Params{
-		Seed: artSeed, ValleySize: 1.0, MountainHeight: 28.0, WaterLevel: 0.5,
-		ValleyRelief: 1.0, ForestDensity: 0.5, Season: season,
-	}.Normalize()
-}
-
 func art017Sites(specs []artStructureSpec) *build.Sites {
 	var sites *build.Sites
 	for _, spec := range specs {
@@ -172,7 +153,7 @@ func art017Sites(specs []artStructureSpec) *build.Sites {
 }
 
 func art017SurfaceDevice(a *valleyApp) *gpu.Device {
-	v := reflect.ValueOf(&a.render).Elem().FieldByName("dev")
+	v := reflect.ValueOf(a.Render()).Elem().FieldByName("dev")
 	if !v.IsValid() || v.IsNil() {
 		return nil
 	}
@@ -215,7 +196,7 @@ func art017ReadSurface(t *testing.T, app *nsgotest.App, a *valleyApp) (*image.RG
 			return nil, errors.New("art017: GPU surface readback timed out")
 		}
 		// Keep the animation phase pinned while pumping engine events.
-		a.elapsed = artFixedElapsed - 16*time.Millisecond
+		a.SetElapsed(artFixedElapsed - 16*time.Millisecond)
 		app.Advance(16 * time.Millisecond)
 	}
 	if readErr != nil {
@@ -285,34 +266,9 @@ func art017WritePNG(t *testing.T, path string, img image.Image) {
 
 func art017Settle(app *nsgotest.App, a *valleyApp) {
 	for i := 0; i < 20; i++ {
-		a.elapsed = artFixedElapsed - 10*time.Millisecond
+		a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 		app.Advance(10 * time.Millisecond)
 	}
-}
-
-func art017PlaceSpecs(t *testing.T, app *nsgotest.App, a *valleyApp, specs []artStructureSpec) []build.Structure {
-	t.Helper()
-	var placed []build.Structure
-	var placeErr error
-	app.Post(func() {
-		for i, spec := range specs {
-			site, ok := build.NewStructureSite(spec.kind, spec.cells)
-			if !ok {
-				placeErr = fmt.Errorf("art017 site %d invalid for kind %v", i, spec.kind)
-				return
-			}
-			if !a.placeStructureSite(site) {
-				placeErr = fmt.Errorf("art017 site %d rejected for kind %v cells=%v", i, spec.kind, spec.cells)
-				return
-			}
-			placed = append(placed, a.mapData.Structures[len(a.mapData.Structures)-1])
-		}
-	})
-	app.Advance(16 * time.Millisecond)
-	if placeErr != nil {
-		t.Fatal(placeErr)
-	}
-	return placed
 }
 
 // art017LogGateHook is installed by candidate-only test files to record the
@@ -372,11 +328,11 @@ func TestArt017Scenes(t *testing.T) {
 	artLockEnv(t, shotPath)
 
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("art017 scene has no generated map")
 	}
 	terrain := artCheckTerrain(t, a)
-	if a.timePlayingDefault {
+	if a.TimePlayingDefault() {
 		t.Fatal("art017 scenes must start paused")
 	}
 	fixture := scene.fixture
@@ -384,7 +340,7 @@ func TestArt017Scenes(t *testing.T) {
 	var placed []build.Structure
 	switch fixture {
 	case "order-full":
-		p := a.params
+		p := a.Params()
 		p.Season = art017SeasonSpring
 		p.Sites = art017Sites(specs)
 		m := mapgen.Generate(p)
@@ -398,13 +354,11 @@ func TestArt017Scenes(t *testing.T) {
 				genErr = errors.New("full-generation fixture failed")
 				return
 			}
-			a.params = m.Params
-			a.mapData = m
-			a.mapDuration = m.Stats.Duration
-			a.mapRev++
-			if a.mapTick != nil {
-				a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
-			}
+			a.SetParams(m.Params)
+			a.SetMap(m)
+			a.SetMapDuration(m.Stats.Duration)
+			a.BumpMapRev()
+			a.BumpMapTick()
 		})
 		app.Advance(16 * time.Millisecond)
 		if genErr != nil {
@@ -414,19 +368,19 @@ func TestArt017Scenes(t *testing.T) {
 		for i := range allTiles {
 			allTiles[i] = i
 		}
-		app.Post(func() { a.render.UpdateAlbedoTiles(a.mapData, allTiles) })
+		app.Post(func() { a.Render().UpdateAlbedoTiles(a.Map(), allTiles) })
 		app.Advance(16 * time.Millisecond)
-		placed = append([]build.Structure(nil), a.mapData.Structures...)
+		placed = append([]build.Structure(nil), a.Map().Structures...)
 	case "order-load":
 		art017PlaceSpecs(t, app, a, specs)
 		var saveErr error
 		app.Post(func() {
-			a.saveSlot = "art017-order"
-			if err := a.saveSession(); err != nil {
+			a.SetSaveSlot("art017-order")
+			if err := a.SaveSession(); err != nil {
 				saveErr = err
 				return
 			}
-			if err := a.loadSave("art017-order"); err != nil {
+			if err := a.LoadSave("art017-order"); err != nil {
 				saveErr = err
 			}
 		})
@@ -434,7 +388,7 @@ func TestArt017Scenes(t *testing.T) {
 		if saveErr != nil {
 			t.Fatalf("art017 save/load fixture: %v", saveErr)
 		}
-		placed = append([]build.Structure(nil), a.mapData.Structures...)
+		placed = append([]build.Structure(nil), a.Map().Structures...)
 	case "order-incremental":
 		placed = art017PlaceSpecs(t, app, a, specs)
 	default:
@@ -444,19 +398,19 @@ func TestArt017Scenes(t *testing.T) {
 		t.Fatal("art017 fixture placed no structures")
 	}
 	for i := range placed {
-		art017LogStructure(fmt.Sprintf("SHOT %s step=%d", scene.name, i), a.mapData, &placed[i])
+		art017LogStructure(fmt.Sprintf("SHOT %s step=%d", scene.name, i), a.Map(), &placed[i])
 	}
 
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().Clamp()
 	art017Settle(app, a)
 	// Verify the relevant structure centres are on screen with a guard band.
 	// The farm close-up intentionally frames the farm, so the big cottage may
 	// be outside the tighter frame there.
-	cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
-	for i := range a.mapData.Structures {
-		st := &a.mapData.Structures[i]
+	cam := a.Cam().Frame(a.ViewAspect(), a.ViewW(), a.ViewH())
+	for i := range a.Map().Structures {
+		st := &a.Map().Structures[i]
 		if strings.HasPrefix(key, "farm-") && st.Kind != build.StructureFarm {
 			continue
 		}
@@ -464,17 +418,17 @@ func TestArt017Scenes(t *testing.T) {
 		if st.Kind == build.StructureRoad && len(st.Cells) > 0 {
 			x, z = build.BuildingCellCenter(st.Cells[len(st.Cells)/2])
 		}
-		y := a.mapData.HeightAt(x, z)
-		p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.viewW, a.viewH)
-		if !vis || p.X < 28 || p.X > a.viewW-28 || p.Y < 60 || p.Y > a.viewH-84 {
+		y := a.Map().HeightAt(x, z)
+		p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.ViewW(), a.ViewH())
+		if !vis || p.X < 28 || p.X > a.ViewW()-28 || p.Y < 60 || p.Y > a.ViewH()-84 {
 			t.Fatalf("art017 %s structure %d centre out of frame at (%.0f,%.0f) vis=%v", key, i, p.X, p.Y, vis)
 		}
 	}
 	img, captureMode := art017Capture(t, app, a)
 	art017WritePNG(t, shotPath, img)
-	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers := a.render.ShadowLayers()
-	degrade := a.render.DegradeReason()
+	sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+	layers := a.Render().ShadowLayers()
+	degrade := a.Render().DegradeReason()
 	if degrade == "" {
 		degrade = "none"
 	}
@@ -483,9 +437,9 @@ func TestArt017Scenes(t *testing.T) {
 		names = append(names, fmt.Sprintf("%s:cells=%d:pos=(%.2f,%.2f)", st.Kind, len(st.Cells), st.Pos.X, st.Pos.Z))
 	}
 	log.Printf("art017 shot: name=%s fixture=%s capture=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs window=%dx%d pixels=%dx%d sites=[%s] shot=%s",
-		scene.name, fixture, captureMode, terrain.Seed, terrain.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
+		scene.name, fixture, captureMode, terrain.Seed, terrain.Season, a.TimeOfDay(), a.TimePlayingDefault(), sunAz, sunEl, layers, degrade,
 		terrain.ValleySize, terrain.MountainHeight, terrain.WaterLevel, terrain.ValleyRelief, terrain.ForestDensity,
-		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, a.elapsed.Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(),
+		a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, a.Elapsed().Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(),
 		strings.Join(names, ";"), shotPath)
 }
 
@@ -647,8 +601,8 @@ func TestArt017Metrics(t *testing.T) {
 }
 
 func TestArt017OrderConsistency(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	testSetDisableRender(true)
+	defer testSetDisableRender(false)
 	artLockEnv(t, filepath.Join(t.TempDir(), "art017-order.png"))
 	// Incremental path in the live app (same deterministic order). The 0.1.11
 	// expanded layout has a different lake/valley floor, so translate the
@@ -675,7 +629,7 @@ func TestArt017OrderConsistency(t *testing.T) {
 					break
 				}
 				site, ok := build.NewStructureSite(spec.kind, cells)
-				if !ok || !a.mapData.CanPlaceStructure(site) {
+				if !ok || !a.Map().CanPlaceStructure(site) {
 					okAll = false
 					break
 				}
@@ -696,7 +650,7 @@ func TestArt017OrderConsistency(t *testing.T) {
 		t.Fatal("no dry buildable area found for village fixture on expanded map")
 	}
 	sites := art017Sites(specs)
-	p := a.params
+	p := a.Params()
 	p.Sites = sites
 	full := mapgen.Generate(p)
 	if full == nil {
@@ -705,22 +659,22 @@ func TestArt017OrderConsistency(t *testing.T) {
 	app.Post(func() {
 		for i, spec := range specs {
 			site, ok := build.NewStructureSite(spec.kind, spec.cells)
-			if !ok || !a.placeStructureSite(site) {
+			if !ok || !a.PlaceStructureSite(site) {
 				t.Fatalf("incremental fixture step %d failed", i)
 			}
 		}
 	})
 	app.Advance(16 * time.Millisecond)
-	inc := a.mapData
+	inc := a.Map()
 	// Save/load rebuild through the real persistence path.
 	var ioErr error
 	app.Post(func() {
-		a.saveSlot = "art017-order"
-		if err := a.saveSession(); err != nil {
+		a.SetSaveSlot("art017-order")
+		if err := a.SaveSession(); err != nil {
 			ioErr = err
 			return
 		}
-		if err := a.loadSave("art017-order"); err != nil {
+		if err := a.LoadSave("art017-order"); err != nil {
 			ioErr = err
 		}
 	})
@@ -728,7 +682,7 @@ func TestArt017OrderConsistency(t *testing.T) {
 	if ioErr != nil {
 		t.Fatalf("save/load order fixture: %v", ioErr)
 	}
-	loaded := a.mapData
+	loaded := a.Map()
 	incD, fullD, loadD := art017Digest(inc), art017Digest(full), art017Digest(loaded)
 	log.Printf("ORDER incremental=%x full=%x load=%x incEqFull=%v incEqLoad=%v fullEqLoad=%v structures=(%d,%d,%d)",
 		incD[:8], fullD[:8], loadD[:8], incD == fullD, incD == loadD, fullD == loadD, len(inc.Structures), len(full.Structures), len(loaded.Structures))

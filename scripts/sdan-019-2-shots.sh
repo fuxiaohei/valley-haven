@@ -23,7 +23,7 @@ run_art() {
   rm -f "$dest" "$tmp"
   env VALLEYHAVEN_ART="$scene" VALLEYHAVEN_SHOT="$tmp" \
     VALLEYHAVEN_ART_SEASON="${season:-4}" \
-    go tool nsgo test -target macos -v -run '^TestArtRenders$' ./internal/app >>"$log" 2>&1
+    go tool nsgo test -target macos -v -run '^TestArtRenders$' ./internal/artreview >>"$log" 2>&1
   mv "$tmp" "$dest"
   echo "ok $file"
 }
@@ -33,7 +33,7 @@ run_sdan() {
   local dest="$out/$file"
   rm -f "$dest"
   env VALLEYHAVEN_SDAN_SCENE="$scene" VALLEYHAVEN_SHOT="$dest" \
-    go tool nsgo test -target macos -v -run '^TestSdanCompareRenders$' ./internal/app >>"$log" 2>&1
+    go tool nsgo test -target macos -v -run '^TestSdanCompareRenders$' ./internal/artreview >>"$log" 2>&1
   echo "ok $file"
 }
 

@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"image"
@@ -362,26 +362,26 @@ func TestArt017YardProposal(t *testing.T) {
 	}
 	artLockEnv(t, filepath.Join(dir, "yard-A.png"))
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("proposal scene has no generated map")
 	}
 	terrain := artCheckTerrain(t, a)
 	artPlaceVillage(t, app, a)
-	cottages := structuresOf(a.mapData, build.StructureCottage)
+	cottages := structuresOf(a.Map(), build.StructureCottage)
 	if len(cottages) < 1 || len(cottages[0].Huts) < 1 {
 		t.Fatal("proposal main cottage missing")
 	}
 	mainYard := cottages[0]
 	scene := artScenes["yard"]
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().Clamp()
 	art017Settle(app, a)
 
-	origAlbedo := append([]byte(nil), a.mapData.Albedo...)
-	origTufts := append([]mapgen.Tuft(nil), a.mapData.Tufts...)
-	origSites := a.mapData.Params.Sites
-	origDensity := a.mapData.Params.ForestDensity
+	origAlbedo := append([]byte(nil), a.Map().Albedo...)
+	origTufts := append([]mapgen.Tuft(nil), a.Map().Tufts...)
+	origSites := a.Map().Params.Sites
+	origDensity := a.Map().Params.ForestDensity
 	allTiles := make([]int, mapgen.AlbedoTileGrid*mapgen.AlbedoTileGrid)
 	for i := range allTiles {
 		allTiles[i] = i
@@ -394,29 +394,29 @@ func TestArt017YardProposal(t *testing.T) {
 	var cropFiles = []string{"door", "wall", "fence", "gate"}
 
 	upload := func(mode string, rebuildProps bool) {
-		a.render.UpdateAlbedoTiles(a.mapData, allTiles)
+		a.Render().UpdateAlbedoTiles(a.Map(), allTiles)
 		if rebuildProps {
 			// Force only the prop/shadow batch to rebuild (PropKey includes
 			// ForestDensity) so the filtered C tufts actually disappear.
-			a.mapData.Params.ForestDensity = origDensity + 0.0001*float32(len(mode))
+			a.Map().Params.ForestDensity = origDensity + 0.0001*float32(len(mode))
 		}
-		a.mapRev++
+		a.BumpMapRev()
 	}
 	restore := func() {
-		copy(a.mapData.Albedo, origAlbedo)
-		a.mapData.Tufts = append([]mapgen.Tuft(nil), origTufts...)
-		a.mapData.Params.Sites = origSites
-		a.mapData.Params.ForestDensity = origDensity
+		copy(a.Map().Albedo, origAlbedo)
+		a.Map().Tufts = append([]mapgen.Tuft(nil), origTufts...)
+		a.Map().Params.Sites = origSites
+		a.Map().Params.ForestDensity = origDensity
 	}
 
 	for _, mode := range []string{"A", "B", "C"} {
 		restore()
 		if mode != "A" {
-			stats[mode] = art017ApplyProposal(a.mapData, mainYard, mode)
+			stats[mode] = art017ApplyProposal(a.Map(), mainYard, mode)
 		} else {
-			stats[mode] = art017ApplyProposal(a.mapData, mainYard, "A")
+			stats[mode] = art017ApplyProposal(a.Map(), mainYard, "A")
 		}
-		marker := albedoPixel(a.mapData, stats[mode].MarkerX.X, stats[mode].MarkerX.Z)
+		marker := albedoPixel(a.Map(), stats[mode].MarkerX.X, stats[mode].MarkerX.Z)
 		stTmp := stats[mode]
 		stTmp.Marker = marker
 		stats[mode] = stTmp
@@ -451,15 +451,15 @@ func TestArt017YardProposal(t *testing.T) {
 			art017WritePNG(t, filepath.Join(dir, "crops", "yard-"+mode+"-"+region+".png"), sub)
 		}
 
-		sunAz, sunEl := artSunAzEl(a.timeOfDay)
-		layers := a.render.ShadowLayers()
-		degrade := a.render.DegradeReason()
+		sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+		layers := a.Render().ShadowLayers()
+		degrade := a.Render().DegradeReason()
 		if degrade == "" {
 			degrade = "none"
 		}
 		st := stats[mode]
 		log.Printf("PROPOSAL mode=%s capture=%s seed=%d season=%d time=%.4f cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs sun=(az=%.1f,el=%.1f) layers=%s degrade=%s yardArea=%.2f weedsA=%d weedsC=%d tallA=%d tallC=%d pathValid=%v pathPoints=%d gateOK=%v gate=(%.3f,%.3f) marker=(%.3f,%.3f) markerRGB=(%d,%d,%d) markerAlpha=%d cropDoor=%v cropWall=%v cropFence=%v cropGate=%v shot=%s",
-			mode, captureMode, terrain.Seed, terrain.Season, a.timeOfDay, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, a.elapsed.Seconds(), sunAz, sunEl, layers, degrade,
+			mode, captureMode, terrain.Seed, terrain.Season, a.TimeOfDay(), a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, a.Elapsed().Seconds(), sunAz, sunEl, layers, degrade,
 			st.YardArea, st.WeedsA, st.WeedsC, st.TallA, st.TallC, st.PathValid, st.PathPoints, st.GateOK, st.GateCenter.X, st.GateCenter.Z,
 			stats[mode].MarkerX.X, stats[mode].MarkerX.Z, stats[mode].Marker[0], stats[mode].Marker[1], stats[mode].Marker[2], stats[mode].ProposalAlpha,
 			cropRects["door"], cropRects["wall"], cropRects["fence"], cropRects["gate"], filepath.Join(dir, "yard-"+mode+".png"))
@@ -480,15 +480,15 @@ func TestArt017YardProposal(t *testing.T) {
 
 func art017ProposalCrops(t *testing.T, app *nsgotest.App, a *valleyApp, img *image.RGBA, st *build.Structure, stats art017ProposalStats, regions []string) map[string]image.Rectangle {
 	t.Helper()
-	cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
+	cam := a.Cam().Frame(a.ViewAspect(), a.ViewW(), a.ViewH())
 	physW, physH := img.Bounds().Dx(), img.Bounds().Dy()
 	project := func(x, z float32) (int, int, bool) {
-		y := a.mapData.HeightAt(x, z)
-		p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.viewW, a.viewH)
+		y := a.Map().HeightAt(x, z)
+		p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.ViewW(), a.ViewH())
 		if !vis {
 			return 0, 0, false
 		}
-		return int(p.X / a.viewW * float32(physW)), int(p.Y / a.viewH * float32(physH)), true
+		return int(p.X / a.ViewW() * float32(physW)), int(p.Y / a.ViewH() * float32(physH)), true
 	}
 	hg := art017Hut(st.Huts[0])
 	wise := geom.Vec2{X: hg.h.Right.X, Z: hg.h.Right.Z}

@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"fmt"
@@ -125,7 +125,7 @@ func art018FixtureSpecs(fixture string) []artStructureSpec {
 // art018LockStyle sets the renderer review style before any structure is
 // placed. Production keeps the zero value (the shipped 0.1.8 presentation).
 func art018LockStyle(a *valleyApp, style buildmesh.YardStyle) {
-	a.render.SetYardStyle(style)
+	a.Render().SetYardStyle(style)
 }
 
 func art018Capture(t *testing.T, app *nsgotest.App, a *valleyApp) (*image.RGBA, string) {
@@ -161,11 +161,11 @@ func TestArt018Scenes(t *testing.T) {
 	artLockEnv(t, shotPath)
 
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("art018 scene has no generated map")
 	}
 	terrain := artCheckTerrain(t, a)
-	if a.timePlayingDefault {
+	if a.TimePlayingDefault() {
 		t.Fatal("art018 scenes must start paused")
 	}
 	art018LockStyle(a, scene.style)
@@ -175,27 +175,27 @@ func TestArt018Scenes(t *testing.T) {
 		t.Fatal("art018 fixture placed no structures")
 	}
 	for i := range placed {
-		art017LogStructure(fmt.Sprintf("SHOT %s step=%d", scene.name, i), a.mapData, &placed[i])
+		art017LogStructure(fmt.Sprintf("SHOT %s step=%d", scene.name, i), a.Map(), &placed[i])
 	}
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().Clamp()
 	art017Settle(app, a)
-	cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
+	cam := a.Cam().Frame(a.ViewAspect(), a.ViewW(), a.ViewH())
 	for i := range placed {
 		st := &placed[i]
 		x, z := st.Pos.X, st.Pos.Z
-		y := a.mapData.HeightAt(x, z)
-		p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.viewW, a.viewH)
-		if !vis || p.X < 28 || p.X > a.viewW-28 || p.Y < 60 || p.Y > a.viewH-84 {
+		y := a.Map().HeightAt(x, z)
+		p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.ViewW(), a.ViewH())
+		if !vis || p.X < 28 || p.X > a.ViewW()-28 || p.Y < 60 || p.Y > a.ViewH()-84 {
 			t.Fatalf("art018 %s structure %d centre out of frame at (%.0f,%.0f) vis=%v", key, i, p.X, p.Y, vis)
 		}
 	}
 	img, captureMode := art018Capture(t, app, a)
 	art017WritePNG(t, shotPath, img)
-	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers := a.render.ShadowLayers()
-	degrade := a.render.DegradeReason()
+	sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+	layers := a.Render().ShadowLayers()
+	degrade := a.Render().DegradeReason()
 	if degrade == "" {
 		degrade = "none"
 	}
@@ -204,9 +204,9 @@ func TestArt018Scenes(t *testing.T) {
 		names = append(names, fmt.Sprintf("%s:cells=%d:pos=(%.2f,%.2f)", st.Kind, len(st.Cells), st.Pos.X, st.Pos.Z))
 	}
 	log.Printf("art018 shot: name=%s fixture=%s style=(%s) capture=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs window=%dx%d pixels=%dx%d sites=[%s] shot=%s",
-		scene.name, scene.fixture, art018StyleLabel(scene.style), captureMode, terrain.Seed, terrain.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
+		scene.name, scene.fixture, art018StyleLabel(scene.style), captureMode, terrain.Seed, terrain.Season, a.TimeOfDay(), a.TimePlayingDefault(), sunAz, sunEl, layers, degrade,
 		terrain.ValleySize, terrain.MountainHeight, terrain.WaterLevel, terrain.ValleyRelief, terrain.ForestDensity,
-		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, a.elapsed.Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(),
+		a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, a.Elapsed().Seconds(), artWindowW, artWindowH, img.Bounds().Dx(), img.Bounds().Dy(),
 		strings.Join(names, ";"), shotPath)
 }
 

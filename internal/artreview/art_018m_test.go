@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"fmt"
@@ -48,14 +48,14 @@ func TestArt018MotionRenders(t *testing.T) {
 		prevWorld = img
 		art017WritePNG(t, filepath.Join(outDir, name), img)
 		files = append(files, name)
-		degrade := a.render.DegradeReason()
+		degrade := a.Render().DegradeReason()
 		if degrade == "" {
 			degrade = "none"
 		}
 		log.Printf("ART018_MOTION group=%s frame=%d file=%s capture=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f) near_yards=%d style=(%s) layers=%s degrade=%s elapsed=%.4fs rejects=%d note=%s",
-			group, len(files), name, mode, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch,
-			a.render.BuildingLODNearCount(), art018StyleLabel(a.render.YardStyle()), a.render.ShadowLayers(), degrade,
-			a.elapsed.Seconds(), rejects, note)
+			group, len(files), name, mode, a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch,
+			a.Render().BuildingLODNearCount(), art018StyleLabel(a.Render().YardStyle()), a.Render().ShadowLayers(), degrade,
+			a.Elapsed().Seconds(), rejects, note)
 		return img
 	}
 	_ = prevWorld
@@ -65,24 +65,24 @@ func TestArt018MotionRenders(t *testing.T) {
 			t.Setenv("VALLEYHAVEN_SEASON", fmt.Sprint(season))
 		}
 		app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if a.mapData == nil {
+		if a.Map() == nil {
 			t.Fatal("art018 motion map missing")
 		}
 		artCheckTerrain(t, a)
 		return app, a
 	}
 	setCam := func(a *valleyApp, tx, tz, d, yaw, pitch float32) {
-		a.cam.TargetX, a.cam.TargetZ = tx, tz
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = d, yaw, pitch
-		a.cam.Clamp()
+		a.Cam().TargetX, a.Cam().TargetZ = tx, tz
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = d, yaw, pitch
+		a.Cam().Clamp()
 	}
 	place := func(app *nsgotest.App, a *valleyApp, specs []artStructureSpec) {
 		placed := art017PlaceSpecs(t, app, a, specs)
 		for i := range placed {
-			art017LogStructure(fmt.Sprintf("MOTION018 %s step=%d", group, i), a.mapData, &placed[i])
+			art017LogStructure(fmt.Sprintf("MOTION018 %s step=%d", group, i), a.Map(), &placed[i])
 		}
 	}
-	logLOD := func(a *valleyApp) int { return a.render.BuildingLODNearCount() }
+	logLOD := func(a *valleyApp) int { return a.Render().BuildingLODNearCount() }
 
 	switch group {
 	case "zoom":
@@ -91,8 +91,8 @@ func TestArt018MotionRenders(t *testing.T) {
 		place(app, a, []artStructureSpec{{kind: build.StructureCottage, cells: art017GateCells}})
 		setCam(a, 0, 16.5, 72, -0.62, 0.72)
 		for i, dist := range []float32{72, 58, 48, 42, 36, 30, 40, 54, 66} {
-			a.cam.Dist = dist
-			a.cam.Clamp()
+			a.Cam().Dist = dist
+			a.Cam().Clamp()
 			before := logLOD(a)
 			t0 := time.Now()
 			app.Advance(20 * time.Millisecond)
@@ -106,8 +106,8 @@ func TestArt018MotionRenders(t *testing.T) {
 		place(appV, aV, art017FixtureSpecs("village"))
 		setCam(aV, -2.0, 19.0, 70, -0.62, 0.78)
 		for i, dist := range []float32{70, 48, 34, 28} {
-			aV.cam.Dist = dist
-			aV.cam.Clamp()
+			aV.Cam().Dist = dist
+			aV.Cam().Clamp()
 			before := logLOD(aV)
 			t0 := time.Now()
 			appV.Advance(20 * time.Millisecond)
@@ -126,9 +126,9 @@ func TestArt018MotionRenders(t *testing.T) {
 		yaws := []float32{0.2, 0.65, 1.1, 1.55, 1.1, 0.65, 0.2}
 		dists := []float32{18, 22, 28, 36, 44, 52, 34}
 		for i := range yaws {
-			a.cam.Yaw = yaws[i]
-			a.cam.Dist = dists[i]
-			a.cam.Clamp()
+			a.Cam().Yaw = yaws[i]
+			a.Cam().Dist = dists[i]
+			a.Cam().Clamp()
 			before := logLOD(a)
 			t0 := time.Now()
 			app.Advance(20 * time.Millisecond)
@@ -143,16 +143,16 @@ func TestArt018MotionRenders(t *testing.T) {
 		place(app, a, art017FixtureSpecs("village"))
 		setCam(a, -5.5, 19.5, 30, -0.62, 0.72)
 		switchTo := func(season int, name string) {
-			app.Post(func() { a.switchSeason(season) })
+			app.Post(func() { a.SwitchSeason(season) })
 			app.Advance(16 * time.Millisecond)
 			t0 := time.Now()
-			for k := 0; k < 15 && a.transitioning; k++ {
+			for k := 0; k < 15 && a.Transitioning(); k++ {
 				app.Advance(100 * time.Millisecond)
 			}
-			if a.transitioning {
+			if a.Transitioning() {
 				t.Fatalf("season transition to %s did not finish", name)
 			}
-			log.Printf("MOTION018 winter transition season=%s took_ms=%.1f map_season=%d", name, float64(time.Since(t0).Milliseconds()), a.mapData.Params.Season)
+			log.Printf("MOTION018 winter transition season=%s took_ms=%.1f map_season=%d", name, float64(time.Since(t0).Milliseconds()), a.Map().Params.Season)
 		}
 		switchTo(mapgen.SeasonEarlyWinter, "early-winter")
 		early := saveFrame("winter-01-early-yard.png", app, a, "early winter yard")

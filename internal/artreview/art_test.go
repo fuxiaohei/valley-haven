@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"bytes"
@@ -10,7 +10,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,190 +19,8 @@ import (
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
-	"valleyhaven/internal/render"
 )
 
-// Fixed 0.1.4 art review framing. These scenes are deliberately small and
-// deterministic: the same seed, season, clock, placement order, camera and
-// animation phase must produce identical PNGs across color passes.
-const (
-	artSeed          = 427
-	artSeason        = mapgen.SeasonSpring
-	artTime          = 0.4201389 // 10:05 on the 24h clock
-	artFixedElapsed  = 12 * time.Second
-	artWindowW       = 1440
-	artWindowH       = 900
-	artVillageAnchor = -1
-)
-
-type artScene struct {
-	name        string
-	targetX     float32
-	targetZ     float32
-	dist        float32
-	yaw         float32
-	pitch       float32
-	withVillage bool
-}
-
-var artScenes = map[string]artScene{
-	"village": {name: "art-village", targetX: -2.0, targetZ: 19.0, dist: 56, yaw: -0.62, pitch: 0.78, withVillage: true},
-	"wide":    {name: "art-wide", targetX: -2.0, targetZ: 19.0, dist: 84, yaw: -0.62, pitch: 0.78, withVillage: true},
-	"yard":    {name: "art-yard", targetX: -5.5, targetZ: 19.5, dist: 30, yaw: -0.62, pitch: 0.72, withVillage: true},
-	"forest":  {name: "art-forest", targetX: -48, targetZ: 22, dist: 44, yaw: -0.62, pitch: 0.86},
-	"bank":    {name: "art-bank", targetX: -4, targetZ: -14, dist: 78, yaw: -0.62, pitch: 1.12},
-}
-
-// artPresetScenes are fixed cameras for real terrain preset spot checks
-// (seed 512). They are separate from the five 0.1.4 art-* entries.
-var artPresetScenes = map[string]artScene{
-	"forest": {name: "preset-forest", targetX: -48, targetZ: 22, dist: 44, yaw: -0.62, pitch: 0.86},
-	"open":   {name: "preset-open", targetX: -4, targetZ: 8, dist: 64, yaw: -0.62, pitch: 0.92},
-}
-
-// Fixed ordered structure sites for the 0.1.4 village scenes. They are the
-// exact cells found on seed 427 spring during framing; the fixture never
-// searches for alternatives. A changed map that invalidates a site fails the
-// shot instead of silently reframing.
-func artBrushCells(anchors []build.GridCell, ax, az int) []build.GridCell {
-	var cells []build.GridCell
-	for _, an := range anchors {
-		for _, c := range build.BrushCells(an) {
-			cells = append(cells, build.GridCell{X: ax + c.X, Z: az + c.Z})
-		}
-	}
-	return cells
-}
-
-func artBigCottageAnchors() []build.GridCell {
-	var anchors []build.GridCell
-	for z := 0; z < 4; z++ {
-		for x := 0; x < 7; x++ {
-			if z < 2 || x < 3 || x > 4 {
-				anchors = append(anchors, build.GridCell{X: x, Z: z})
-			}
-		}
-	}
-	return anchors
-}
-
-func artSmallCottageAnchors() []build.GridCell {
-	return []build.GridCell{{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 0, Z: 1}}
-}
-
-func artFarmAnchors() []build.GridCell {
-	return []build.GridCell{
-		{X: 0, Z: 0}, {X: 1, Z: 0}, {X: 2, Z: 0}, {X: 3, Z: 0},
-		{X: 0, Z: 1}, {X: 1, Z: 1}, {X: 2, Z: 1}, {X: 3, Z: 1},
-		{X: 0, Z: 2}, {X: 1, Z: 2}, {X: 2, Z: 2},
-	}
-}
-
-// artRoadCells is the fixed winding lane: from the south meadow up past the
-// south-west cottage, east between the big cottage and the farm, then north
-// past the farm to the east cottage.
-var artRoadCells = []build.GridCell{
-	{X: -9, Z: 21}, {X: -9, Z: 20}, {X: -9, Z: 19}, {X: -9, Z: 18}, {X: -9, Z: 17}, {X: -9, Z: 16}, {X: -9, Z: 15},
-	{X: -8, Z: 15}, {X: -7, Z: 15}, {X: -6, Z: 15}, {X: -5, Z: 15}, {X: -4, Z: 15}, {X: -3, Z: 15}, {X: -2, Z: 15},
-	{X: -1, Z: 15}, {X: 0, Z: 15}, {X: 1, Z: 15}, {X: 2, Z: 15}, {X: 3, Z: 15}, {X: 4, Z: 15}, {X: 5, Z: 15},
-	{X: 5, Z: 14}, {X: 5, Z: 13}, {X: 5, Z: 12}, {X: 5, Z: 11}, {X: 5, Z: 10}, {X: 5, Z: 9}, {X: 4, Z: 9}, {X: 3, Z: 9}, {X: 2, Z: 9},
-}
-
-type artStructureSpec struct {
-	kind  build.StructureKind
-	cells []build.GridCell
-}
-
-func artVillageSpecs() []artStructureSpec {
-	return []artStructureSpec{
-		{build.StructureCottage, artBrushCells(artBigCottageAnchors(), -10, 10)},
-		{build.StructureFarm, artBrushCells(artFarmAnchors(), 0, 10)},
-		{build.StructureCottage, artBrushCells(artSmallCottageAnchors(), 2, 6)},
-		{build.StructureCottage, artBrushCells(irregularBuildingCells(), -7, 16)},
-		{build.StructureRoad, artRoadCells},
-	}
-}
-
-// artEnvCleared lists every environment override that can alter startup,
-// loading, terrain, site placement or shell framing. Art fixtures neutralize
-// them with test-scoped t.Setenv instead of mutating bare process state.
-var artEnvCleared = []string{
-	"VALLEYHAVEN_TITLE", "VALLEYHAVEN_NEW_GAME", "VALLEYHAVEN_LOADING", "VALLEYHAVEN_SETTINGS",
-	"VALLEYHAVEN_SETTINGS_TAB", "VALLEYHAVEN_PANEL", "VALLEYHAVEN_BUILD_MENU", "VALLEYHAVEN_BUILD_TOOL",
-	"VALLEYHAVEN_DEMO_SITES", "VALLEYHAVEN_DEMO_ROAD", "VALLEYHAVEN_DEMO_HOVER", "VALLEYHAVEN_CAM",
-	"VALLEYHAVEN_RELIEF", "VALLEYHAVEN_LOADING_PREVIEW",
-}
-
-// artLockEnv pins the fixed scene inputs (seed, season, the 10:05 clock,
-// pause and output path) and blanks every other host override for this test's
-// lifetime.
-func artLockEnv(t *testing.T, shotPath string) {
-	t.Helper()
-	artLockEnvAt(t, shotPath, "10:05")
-}
-
-// artLockEnvAt pins the same inputs at another clock time for the 0.1.6
-// five-time shadow matrix. VALLEYHAVEN_SHADOW_LAYERS passes through (default
-// all layers) but is validated here so a mistyped layer list fails the run
-// before any capture, and the shot log records the selection.
-func artLockEnvAt(t *testing.T, shotPath, timeHHMM string) {
-	t.Helper()
-	if _, err := environment.ParseTimeOfDay(timeHHMM); err != nil {
-		t.Fatalf("art time %q: %v", timeHHMM, err)
-	}
-	if _, err := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS")); err != nil {
-		t.Fatalf("VALLEYHAVEN_SHADOW_LAYERS: %v", err)
-	}
-	// Season spot-checks (plan: 初秋/深冬抽查) pass through explicitly; the
-	// 0.1.4/0.1.5 art baseline stays spring unless the runner asks otherwise.
-	season := fmt.Sprint(artSeason)
-	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART_SEASON")); v != "" {
-		switch v {
-		case "1", "2", "3", "4", "5", "6":
-			season = v
-		default:
-			t.Fatalf("VALLEYHAVEN_ART_SEASON must be 1..6, got %q", v)
-		}
-	}
-	for _, k := range artEnvCleared {
-		t.Setenv(k, "")
-	}
-	t.Setenv("VALLEYHAVEN_SEED", fmt.Sprint(artSeed))
-	t.Setenv("VALLEYHAVEN_SEASON", season)
-	t.Setenv("VALLEYHAVEN_TIME", timeHHMM)
-	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
-	t.Setenv("VALLEYHAVEN_SHOT", shotPath)
-}
-
-// artTerrainError reports whether generated params deviate from the fixed
-// 0.1.4 art fixture (seed, season and the five terrain sliders).
-// artSeasonRequest returns the season a run renders: the art baseline's
-// spring, or the explicit VALLEYHAVEN_ART_SEASON spot-check override (plan:
-// 初秋/深冬抽查).
-func artSeasonRequest() int {
-	if v := strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART_SEASON")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 6 {
-			return n
-		}
-	}
-	return artSeason
-}
-
-func artTerrainError(p mapgen.Params) error {
-	if p.Seed != artSeed || p.Season != artSeasonRequest() ||
-		math.Abs(float64(p.ValleySize-1.0)) > 1e-4 ||
-		math.Abs(float64(p.MountainHeight-28.0)) > 1e-4 ||
-		math.Abs(float64(p.WaterLevel-0.5)) > 1e-4 ||
-		math.Abs(float64(p.ValleyRelief-1.0)) > 1e-4 ||
-		math.Abs(float64(p.ForestDensity-0.5)) > 1e-4 {
-		return fmt.Errorf("art terrain lock failed: seed=%d season=%d size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f",
-			p.Seed, p.Season, p.ValleySize, p.MountainHeight, p.WaterLevel, p.ValleyRelief, p.ForestDensity)
-	}
-	return nil
-}
-
-// artCheckTerrain verifies the five generated terrain parameters actually used
-// by the map, independent of how the host environment was configured.
 // artCheckFrameEdges rejects window-capture shifts: a mis-composited readback
 // lands the frame a few pixels off and fills the emptied border with pure
 // black. The rendered world never produces pure black (the clear colour is
@@ -241,15 +58,6 @@ func artCheckFrameEdges(img *image.RGBA) error {
 	return nil
 }
 
-func artCheckTerrain(t *testing.T, a *valleyApp) mapgen.Params {
-	t.Helper()
-	p := a.mapData.Params
-	if err := artTerrainError(p); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
 func artCountWithin(m *mapgen.Map, x0, z0, x1, z1 float32) (trees, bushes, rocks, tufts int) {
 	for i := range m.Trees {
 		p := m.Trees[i].Pos
@@ -284,7 +92,7 @@ func artCountWithin(m *mapgen.Map, x0, z0, x1, z1 float32) (trees, bushes, rocks
 // or reframing that richer colour statistics alone would not catch.
 func artCheckSceneAnchors(t *testing.T, a *valleyApp, scene artScene) {
 	t.Helper()
-	m := a.mapData
+	m := a.Map()
 	switch scene.name {
 	case "art-forest":
 		const x, z = -48.0, 22.0
@@ -294,7 +102,7 @@ func artCheckSceneAnchors(t *testing.T, a *valleyApp, scene artScene) {
 		}
 		for _, pt := range [][2]float32{{-60, 22}, {-35, 22}, {-48, 5}} {
 			px, py, vis := artScreen(a, pt[0], pt[1])
-			if !vis || px < 24 || px > a.viewW-24 || py < 70 || py > a.viewH-90 {
+			if !vis || px < 24 || px > a.ViewW()-24 || py < 70 || py > a.ViewH()-90 {
 				t.Fatalf("art-forest anchor (%.0f,%.0f) out of frame at (%.0f,%.0f) visible=%v", pt[0], pt[1], px, py, vis)
 			}
 		}
@@ -317,7 +125,7 @@ func artCheckSceneAnchors(t *testing.T, a *valleyApp, scene artScene) {
 		}
 		for _, pt := range [][2]float32{{-4, -14}, {-20, -14}} {
 			px, py, vis := artScreen(a, pt[0], pt[1])
-			if !vis || px < 24 || px > a.viewW-24 || py < 70 || py > a.viewH-90 {
+			if !vis || px < 24 || px > a.ViewW()-24 || py < 70 || py > a.ViewH()-90 {
 				t.Fatalf("art-bank anchor (%.0f,%.0f) out of frame at (%.0f,%.0f) visible=%v", pt[0], pt[1], px, py, vis)
 			}
 		}
@@ -411,20 +219,20 @@ func artPlaceVillage(t *testing.T, app *nsgotest.App, a *valleyApp) []build.Stru
 				placeErr = fmt.Errorf("art site %d invalid for kind %v", i, spec.kind)
 				return
 			}
-			if !a.placeStructureSite(site) {
+			if !a.PlaceStructureSite(site) {
 				placeErr = fmt.Errorf("art site %d rejected for kind %v (target=%+v)", i, spec.kind, site)
 				return
 			}
-			placed = append(placed, a.mapData.Structures[len(a.mapData.Structures)-1])
+			placed = append(placed, a.Map().Structures[len(a.Map().Structures)-1])
 		}
 	})
 	app.Advance(16 * time.Millisecond)
 	if placeErr != nil {
 		t.Fatal(placeErr)
 	}
-	cottages := structuresOf(a.mapData, build.StructureCottage)
-	farms := structuresOf(a.mapData, build.StructureFarm)
-	roads := structuresOf(a.mapData, build.StructureRoad)
+	cottages := structuresOf(a.Map(), build.StructureCottage)
+	farms := structuresOf(a.Map(), build.StructureFarm)
+	roads := structuresOf(a.Map(), build.StructureRoad)
 	if len(cottages) < 3 || len(farms) != 1 || len(roads) != 1 {
 		t.Fatalf("art village fixture incomplete: cottages=%d farms=%d roads=%d", len(cottages), len(farms), len(roads))
 	}
@@ -443,14 +251,14 @@ func TestArtRenders(t *testing.T) {
 	artLockEnvAt(t, shotPath, req.timeHHMM)
 
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("art scene has no generated map")
 	}
 	terrain := artCheckTerrain(t, a)
-	if math.Abs(float64(a.timeOfDay-req.tod)) > 0.002 {
-		t.Fatalf("art clock = %v, want ~%s (%v)", a.timeOfDay, req.timeHHMM, req.tod)
+	if math.Abs(float64(a.TimeOfDay()-req.tod)) > 0.002 {
+		t.Fatalf("art clock = %v, want ~%s (%v)", a.TimeOfDay(), req.timeHHMM, req.tod)
 	}
-	if a.timePlayingDefault {
+	if a.TimePlayingDefault() {
 		t.Fatal("art scenes must start paused")
 	}
 
@@ -459,9 +267,9 @@ func TestArtRenders(t *testing.T) {
 		placed = artPlaceVillage(t, app, a)
 	}
 
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().Clamp()
 	// Commit the camera/LOD change across real display frames with the
 	// wind/water animation phase pinned: the clock is re-locked before every
 	// settle step so no presented frame drifts more than one step's real time
@@ -470,7 +278,7 @@ func TestArtRenders(t *testing.T) {
 	// phases out of the settle window (the 0.1.6 L0 two-pass check caught up
 	// to 12% differing pixels in water-heavy frames that way).
 	for i := 0; i < 20; i++ {
-		a.elapsed = artFixedElapsed - 10*time.Millisecond
+		a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 		app.Advance(10 * time.Millisecond)
 	}
 	if scene.withVillage {
@@ -518,37 +326,37 @@ func TestArtRenders(t *testing.T) {
 		}
 		structDesc = b.String()
 	}
-	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers := a.render.ShadowLayers()
-	degrade := a.render.DegradeReason()
+	sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+	layers := a.Render().ShadowLayers()
+	degrade := a.Render().DegradeReason()
 	if degrade == "" {
 		degrade = "none"
 	}
 	log.Printf("art shot: name=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) features=(trees=%d bushes=%d rocks=%d tufts=%d) window=%dx%d pixels=%dx%d cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs structures=[%s] shot=%s",
-		scene.name, terrain.Seed, terrain.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
+		scene.name, terrain.Seed, terrain.Season, a.TimeOfDay(), a.TimePlayingDefault(), sunAz, sunEl, layers, degrade,
 		terrain.ValleySize, terrain.MountainHeight, terrain.WaterLevel, terrain.ValleyRelief, terrain.ForestDensity,
-		len(a.mapData.Trees), len(a.mapData.Bushes), len(a.mapData.Rocks), len(a.mapData.Tufts),
+		len(a.Map().Trees), len(a.Map().Bushes), len(a.Map().Rocks), len(a.Map().Tufts),
 		artWindowW, artWindowH, w, h,
-		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, a.elapsed.Seconds(), structDesc, shotPath)
+		a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, a.Elapsed().Seconds(), structDesc, shotPath)
 	t.Logf("art shot %s: window=%dx%d pixels=%dx%d cam=(%.2f,%.2f,%.2f,%.2f,%.2f) elapsed=%.4fs structures=[%s]",
-		scene.name, artWindowW, artWindowH, w, h, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, a.elapsed.Seconds(), structDesc)
+		scene.name, artWindowW, artWindowH, w, h, a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, a.Elapsed().Seconds(), structDesc)
 }
 
 func artScreen(a *valleyApp, x, z float32) (float32, float32, bool) {
-	cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
-	y := a.mapData.HeightAt(x, z)
-	if w := a.mapData.WaterAt(x, z); w > y {
+	cam := a.Cam().Frame(a.ViewAspect(), a.ViewW(), a.ViewH())
+	y := a.Map().HeightAt(x, z)
+	if w := a.Map().WaterAt(x, z); w > y {
 		y = w
 	}
-	p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.viewW, a.viewH)
+	p, _, vis := cam.WorldToScreen(math3d.Vec3{X: x, Y: y, Z: z}, a.ViewW(), a.ViewH())
 	return p.X, p.Y, vis
 }
 
 func artCheckFraming(t *testing.T, a *valleyApp, scene artScene) {
 	t.Helper()
-	cottages := structuresOf(a.mapData, build.StructureCottage)
-	farms := structuresOf(a.mapData, build.StructureFarm)
-	roads := structuresOf(a.mapData, build.StructureRoad)
+	cottages := structuresOf(a.Map(), build.StructureCottage)
+	farms := structuresOf(a.Map(), build.StructureFarm)
+	roads := structuresOf(a.Map(), build.StructureRoad)
 	if len(cottages) < 3 || len(farms) < 1 || len(roads) < 1 {
 		t.Fatalf("art framing incomplete: cottages=%d farms=%d roads=%d", len(cottages), len(farms), len(roads))
 	}
@@ -564,7 +372,7 @@ func artCheckFraming(t *testing.T, a *valleyApp, scene artScene) {
 			x, z = (float32(c.X)+0.5)*build.BuildingModule, (float32(c.Z)+0.5)*build.BuildingModule
 		}
 		px, py, vis := artScreen(a, x, z)
-		if !vis || px < 40 || px > a.viewW-40 || py < 70 || py > a.viewH-90 {
+		if !vis || px < 40 || px > a.ViewW()-40 || py < 70 || py > a.ViewH()-90 {
 			t.Fatalf("%s %s center out of usable frame at (%.0f,%.0f) visible=%v", scene.name, item.name, px, py, vis)
 		}
 	}
@@ -585,7 +393,7 @@ func artCheckFraming(t *testing.T, a *valleyApp, scene artScene) {
 		}
 		// Project the whole roof footprint (width along Right, depth across)
 		// to measure the on-screen silhouette width, not one roof edge.
-		cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
+		cam := a.Cam().Frame(a.ViewAspect(), a.ViewW(), a.ViewH())
 		const overhang = 0.0
 		hw, hd := main.Width*0.5+overhang, main.Depth*0.5+overhang
 		rx, rz := main.Right.X, main.Right.Z
@@ -599,7 +407,7 @@ func artCheckFraming(t *testing.T, a *valleyApp, scene artScene) {
 					Y: main.Pos.Y + 1.0,
 					Z: main.Pos.Z + rz*hw*su + fz*hd*sv,
 				}
-				p, _, vis := cam.WorldToScreen(pt, a.viewW, a.viewH)
+				p, _, vis := cam.WorldToScreen(pt, a.ViewW(), a.ViewH())
 				if !vis {
 					okCorners = false
 					continue
@@ -615,7 +423,7 @@ func artCheckFraming(t *testing.T, a *valleyApp, scene artScene) {
 		if !okCorners {
 			t.Fatal("art-village main house roof not fully visible")
 		}
-		pct := float32(math.Abs(float64(maxX-minX))) / a.viewW * 100
+		pct := float32(math.Abs(float64(maxX-minX))) / a.ViewW() * 100
 		t.Logf("art-village main house width = %.2f%% of frame", pct)
 		if pct < 8 || pct > 11 {
 			t.Fatalf("art-village main house width = %.2f%% of frame, target 8-11%%", pct)
@@ -724,8 +532,8 @@ func TestArtPresetRenders(t *testing.T) {
 		t.Skip("set VALLEYHAVEN_ART_PRESET=forest and VALLEYHAVEN_SHOT to render a preset frame")
 	}
 	idx := -1
-	for i, p := range terrainPresets {
-		if strings.TrimSpace(preset) == strings.TrimPrefix(p.id, "new-game-preset-") {
+	for i, id := range presetIDs() {
+		if strings.TrimSpace(preset) == strings.TrimPrefix(id, "new-game-preset-") {
 			idx = i
 			break
 		}
@@ -745,35 +553,33 @@ func TestArtPresetRenders(t *testing.T) {
 	const presetSeed = 512
 	t.Setenv("VALLEYHAVEN_SEED", fmt.Sprint(presetSeed))
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("preset scene has no generated map")
 	}
 	var want mapgen.Params
 	var genErr error
 	app.Post(func() {
-		want = a.newGameParams(presetSeed, terrainPresets[idx].levels)
+		want = newGamePresetParams(presetSeed, idx)
 		m := mapgen.Generate(want)
 		if m == nil {
 			genErr = errors.New("preset map generation failed")
 			return
 		}
-		a.params = want
-		a.mapData = m
-		a.mapDuration = m.Stats.Duration
-		a.mapRev++
+		a.SetParams(want)
+		a.SetMap(m)
+		a.SetMapDuration(m.Stats.Duration)
+		a.BumpMapRev()
 		// Test-only map swap must notify the same reactive tick HUD stats use.
-		if a.mapTick != nil {
-			a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
-		}
+		a.BumpMapTick()
 	})
 	app.Advance(240 * time.Millisecond)
 	if genErr != nil {
 		t.Fatal(genErr)
 	}
-	if got, want := app.Find("id:stat-trees").Text, fmt.Sprint(len(a.mapData.Trees)); got != want {
+	if got, want := app.Find("id:stat-trees").Text, fmt.Sprint(len(a.Map().Trees)); got != want {
 		t.Fatalf("preset HUD stat-trees = %q, want %q after map swap", got, want)
 	}
-	got := a.mapData.Params
+	got := a.Map().Params
 	if got.Seed != want.Seed || got.Season != want.Season ||
 		math.Abs(float64(got.ValleySize-want.ValleySize)) > 1e-4 ||
 		math.Abs(float64(got.MountainHeight-want.MountainHeight)) > 1e-4 ||
@@ -782,11 +588,11 @@ func TestArtPresetRenders(t *testing.T) {
 		math.Abs(float64(got.ForestDensity-want.ForestDensity)) > 1e-4 {
 		t.Fatalf("preset params mismatch: got %+v want %+v", got, want)
 	}
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().Clamp()
 	for i := 0; i < 20; i++ {
-		a.elapsed = artFixedElapsed - 10*time.Millisecond
+		a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 		app.Advance(10 * time.Millisecond)
 	}
 	img, err := app.GPUReadPixels("id:valley-gpu")
@@ -814,16 +620,16 @@ func TestArtPresetRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	sunAz, sunEl := artSunAzEl(a.timeOfDay)
-	layers := a.render.ShadowLayers()
-	degrade := a.render.DegradeReason()
+	sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+	layers := a.Render().ShadowLayers()
+	degrade := a.Render().DegradeReason()
 	if degrade == "" {
 		degrade = "none"
 	}
 	log.Printf("art preset shot: preset=%s seed=%d season=%d time=%.4f playing=%v sun=(az=%.1f,el=%.1f) layers=%s degrade=%s terrain=(size=%.3f height=%.3f water=%.3f relief=%.3f forest=%.3f) window=%dx%d pixels=%dx%d trees=%d shot=%s",
-		preset, got.Seed, got.Season, a.timeOfDay, a.timePlayingDefault, sunAz, sunEl, layers, degrade,
+		preset, got.Seed, got.Season, a.TimeOfDay(), a.TimePlayingDefault(), sunAz, sunEl, layers, degrade,
 		got.ValleySize, got.MountainHeight, got.WaterLevel, got.ValleyRelief, got.ForestDensity,
-		artWindowW, artWindowH, w, h, len(a.mapData.Trees), shotPath)
+		artWindowW, artWindowH, w, h, len(a.Map().Trees), shotPath)
 }
 
 func TestArtTerrainLockRejectsOverrides(t *testing.T) {
@@ -933,20 +739,20 @@ func TestArtMotionRenders(t *testing.T) {
 	}
 	artLockEnv(t, dir+"/motion.png")
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("motion scene has no generated map")
 	}
 	artCheckTerrain(t, a)
 	const probeIndex = 794
-	if len(a.mapData.Trees) <= probeIndex {
-		t.Fatalf("motion probe tree %d missing: trees=%d", probeIndex, len(a.mapData.Trees))
+	if len(a.Map().Trees) <= probeIndex {
+		t.Fatalf("motion probe tree %d missing: trees=%d", probeIndex, len(a.Map().Trees))
 	}
-	probeTree := a.mapData.Trees[probeIndex]
+	probeTree := a.Map().Trees[probeIndex]
 	forest := artScenes["forest"]
-	a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
-	a.cam.Yaw, a.cam.Pitch = forest.yaw, forest.pitch
-	a.cam.Dist = 160
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = forest.targetX, forest.targetZ
+	a.Cam().Yaw, a.Cam().Pitch = forest.yaw, forest.pitch
+	a.Cam().Dist = 160
+	a.Cam().Clamp()
 	app.Advance(120 * time.Millisecond)
 
 	// Exact projection mirrored from internal/render/lod.go selectNaturalLOD:
@@ -995,7 +801,7 @@ func TestArtMotionRenders(t *testing.T) {
 		// Commit the camera/LOD change with the animation phase pinned (see the
 		// shot settle in TestArtRenders) before taking the readback.
 		for i := 0; i < 20; i++ {
-			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 			app.Advance(10 * time.Millisecond)
 		}
 		img := motionReadback(fmt.Sprintf("frame %03d %s", frame, label), recents)
@@ -1007,7 +813,7 @@ func TestArtMotionRenders(t *testing.T) {
 		savePNG(filepath.Join(dir, name), img)
 
 		physH = float32(img.Bounds().Dy())
-		cam := a.cam.Frame(a.viewAspect(), a.viewW, a.viewH)
+		cam := a.Cam().Frame(a.ViewAspect(), a.ViewW(), a.ViewH())
 		span := float32(8.5) * probeTree.Scale
 		if probeTree.Kind == mapgen.TreeConifer {
 			span = float32(10.5) * probeTree.Scale
@@ -1035,28 +841,28 @@ func TestArtMotionRenders(t *testing.T) {
 				flip = "EXIT"
 			}
 		}
-		screen, _, visible := cam.WorldToScreen(center, a.viewW, a.viewH)
-		sunAz, sunEl := artSunAzEl(a.timeOfDay)
-		layers := a.render.ShadowLayers()
-		degrade := a.render.DegradeReason()
+		screen, _, visible := cam.WorldToScreen(center, a.ViewW(), a.ViewH())
+		sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+		layers := a.Render().ShadowLayers()
+		degrade := a.Render().DegradeReason()
 		if degrade == "" {
 			degrade = "none"
 		}
-		log.Printf("MOTION frame=%03d label=%s dist=%.2f target=(%.2f,%.2f) yaw=%.3f pitch=%.3f view_px=%dx%d sun=(az=%.1f,el=%.1f) layers=%s degrade=%s", frame, label, a.cam.Dist, a.cam.TargetX, a.cam.TargetZ, a.cam.Yaw, a.cam.Pitch, img.Bounds().Dx(), img.Bounds().Dy(), sunAz, sunEl, layers, degrade)
+		log.Printf("MOTION frame=%03d label=%s dist=%.2f target=(%.2f,%.2f) yaw=%.3f pitch=%.3f view_px=%dx%d sun=(az=%.1f,el=%.1f) layers=%s degrade=%s", frame, label, a.Cam().Dist, a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Yaw, a.Cam().Pitch, img.Bounds().Dx(), img.Bounds().Dy(), sunAz, sunEl, layers, degrade)
 		if !strings.HasPrefix(label, "village-pan") {
 			log.Printf("PROBE frame=%03d tree=%d pos=(%.4f,%.4f,%.4f) scale=%.4f span=%.3f eye_dist=%.3f px=%.3f was=%v near=%v flip=%s screen=(%.1f,%.1f) visible=%v", frame, probeIndex, probeTree.Pos.X, probeTree.Pos.Y, probeTree.Pos.Z, probeTree.Scale, span, eyeDist, probePx, was, probeNear, flip, screen.X, screen.Y, visible)
 		}
 		if cropProbe && visible {
 			// Crop around the projected tree at physical pixel scale. The same
 			// frame's full PNG stays next to it for unclipped comparison.
-			sx := int(screen.X / a.viewW * float32(img.Bounds().Dx()))
-			sy := int(screen.Y / a.viewH * float32(img.Bounds().Dy()))
+			sx := int(screen.X / a.ViewW() * float32(img.Bounds().Dx()))
+			sy := int(screen.Y / a.ViewH() * float32(img.Bounds().Dy()))
 			const half = 320
 			r := image.Rect(sx-half, sy-half, sx+half, sy+half).Intersect(img.Bounds())
 			if !r.Empty() {
 				sub, ok := img.SubImage(r).(*image.RGBA)
 				if ok {
-					savePNG(filepath.Join(probeDir, fmt.Sprintf("crop-%03d-d%.2f-near%v.png", frame, a.cam.Dist, probeNear)), sub)
+					savePNG(filepath.Join(probeDir, fmt.Sprintf("crop-%03d-d%.2f-near%v.png", frame, a.Cam().Dist, probeNear)), sub)
 				}
 			}
 		}
@@ -1064,8 +870,8 @@ func TestArtMotionRenders(t *testing.T) {
 	// 1) Normal same-session push-in / pull-out.
 	zoom := []float32{160, 140, 120, 100, 85, 75, 68, 64, 60, 56, 52, 50, 48, 46, 44, 46, 48, 50, 52, 56, 60, 64, 68, 72, 76, 85, 100, 120, 140, 160}
 	for _, d := range zoom {
-		a.cam.Dist = d
-		a.cam.Clamp()
+		a.Cam().Dist = d
+		a.Cam().Clamp()
 		capture(fmt.Sprintf("forest-d%03.0f", d), false)
 	}
 	// 2) Fine bidirectional probe around Trees[794]; actual pixel thresholds
@@ -1086,8 +892,8 @@ func TestArtMotionRenders(t *testing.T) {
 	}
 	log.Printf("TREE_PROBE index=%d pos=(%.4f,%.4f,%.4f) scale=%.4f kind=%v enter_px=%.0f exit_px=%.0f view_physical_h=%.0f route=%v", probeIndex, probeTree.Pos.X, probeTree.Pos.Y, probeTree.Pos.Z, probeTree.Scale, probeTree.Kind, artTreeEnterPx, artTreeExitPx, physH, probeRoute)
 	for _, d := range probeRoute {
-		a.cam.Dist = d
-		a.cam.Clamp()
+		a.Cam().Dist = d
+		a.Cam().Clamp()
 		capture(fmt.Sprintf("probe794-d%05.2f", d), true)
 	}
 	if probeFlips < 2 {
@@ -1096,10 +902,10 @@ func TestArtMotionRenders(t *testing.T) {
 	// 3) Operating-distance slow pan across the art-village A region.
 	artPlaceVillage(t, app, a)
 	village := artScenes["village"]
-	a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch = village.targetZ, village.dist, village.yaw, village.pitch
+	a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = village.targetZ, village.dist, village.yaw, village.pitch
 	for i := 0; i < 12; i++ {
-		a.cam.TargetX = village.targetX - 4 + float32(i)*0.9
-		a.cam.Clamp()
+		a.Cam().TargetX = village.targetX - 4 + float32(i)*0.9
+		a.Cam().Clamp()
 		capture(fmt.Sprintf("village-pan-%02d", i), false)
 	}
 	log.Printf("motion readback: %d rejected reads while settling %d frames", motionRejects, frame)
@@ -1120,19 +926,19 @@ func TestShadowLODRenders(t *testing.T) {
 	}
 	artLockEnv(t, filepath.Join(dir, "lod0.png"))
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("lod scene has no generated map")
 	}
 	artCheckTerrain(t, a)
 	artPlaceVillage(t, app, a)
 	scene := artScenes["village"]
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Yaw, a.cam.Pitch = scene.yaw, scene.pitch
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Yaw, a.Cam().Pitch = scene.yaw, scene.pitch
 	save := func(name string, dist float32) {
-		a.cam.Dist = dist
-		a.cam.Clamp()
+		a.Cam().Dist = dist
+		a.Cam().Clamp()
 		for i := 0; i < 20; i++ {
-			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 			app.Advance(10 * time.Millisecond)
 		}
 		rejects := 0
@@ -1151,9 +957,9 @@ func TestShadowLODRenders(t *testing.T) {
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		sunAz, sunEl := artSunAzEl(a.TimeOfDay())
 		log.Printf("shadow lod shot: name=%s dist=%.2f pixels=%dx%d sun=(az=%.1f,el=%.1f) layers=%s degrade=%s rejects=%d",
-			name, dist, img.Bounds().Dx(), img.Bounds().Dy(), sunAz, sunEl, a.render.ShadowLayers(), degradeOrNone(a), rejects)
+			name, dist, img.Bounds().Dx(), img.Bounds().Dy(), sunAz, sunEl, a.Render().ShadowLayers(), degradeOrNone(a), rejects)
 	}
 	// LOD0: close enough that all three cottage yards use detailed fences.
 	save("lod0", scene.dist)
@@ -1161,7 +967,7 @@ func TestShadowLODRenders(t *testing.T) {
 	save("lod1", 240)
 	// Mixed state: some yards near, some far; rotate yaw so the transition is
 	// actually exercised between the two above.
-	a.cam.Yaw = scene.yaw + 0.55
+	a.Cam().Yaw = scene.yaw + 0.55
 	save("lod-mixed", 126)
 }
 
@@ -1182,21 +988,21 @@ func TestShadowYardClosingRenders(t *testing.T) {
 	}
 	artLockEnvAt(t, filepath.Join(dir, "yard-1620.png"), "16:20")
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("yard closing scene has no generated map")
 	}
 	artCheckTerrain(t, a)
 	artPlaceVillage(t, app, a)
 	scene := artScenes["yard"]
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Dist, a.cam.Yaw, a.cam.Pitch = scene.dist, scene.yaw, scene.pitch
-	a.cam.Clamp()
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
+	a.Cam().Clamp()
 	rejects := 0
 	for minute := 0; minute <= 20; minute++ {
 		clock := 16*60 + 20 + minute
-		a.timeOfDay = float32(clock) / 1440
+		a.SetTimeOfDay(float32(clock) / 1440)
 		for i := 0; i < 20; i++ {
-			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 			app.Advance(10 * time.Millisecond)
 		}
 		label := fmt.Sprintf("yard-%02d%02d", clock/60, clock%60)
@@ -1215,16 +1021,16 @@ func TestShadowYardClosingRenders(t *testing.T) {
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		sunAz, sunEl := artSunAzEl(a.TimeOfDay())
 		log.Printf("YARDCLOSE frame=%s time=%.4f sun=(az=%.1f,el=%.1f) layers=%s degrade=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f) rejects=%d",
-			label, a.timeOfDay, sunAz, sunEl, a.render.ShadowLayers(), degradeOrNone(a),
-			a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, rejects)
+			label, a.TimeOfDay(), sunAz, sunEl, a.Render().ShadowLayers(), degradeOrNone(a),
+			a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, rejects)
 	}
 	log.Printf("yard closing: %d rejected reads across 21 frames", rejects)
 }
 
 func degradeOrNone(a *valleyApp) string {
-	if d := a.render.DegradeReason(); d != "" {
+	if d := a.Render().DegradeReason(); d != "" {
 		return d
 	}
 	return "none"
@@ -1286,29 +1092,29 @@ func TestShadowZoomRenders(t *testing.T) {
 	}
 	artLockEnv(t, filepath.Join(dir, prefix+"-setup.png"))
 	app, a := startValley(t, sizeOpt)
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("zoom scene has no generated map")
 	}
 	artCheckTerrain(t, a)
 	artPlaceVillage(t, app, a)
 	scene := artScenes["village"]
-	a.cam.TargetX, a.cam.TargetZ = scene.targetX, scene.targetZ
-	a.cam.Yaw, a.cam.Pitch = scene.yaw, scene.pitch
-	a.cam.Dist = 56
-	a.cam.Clamp()
-	a.timeOfDay = artTime
+	a.Cam().TargetX, a.Cam().TargetZ = scene.targetX, scene.targetZ
+	a.Cam().Yaw, a.Cam().Pitch = scene.yaw, scene.pitch
+	a.Cam().Dist = 56
+	a.Cam().Clamp()
+	a.SetTimeOfDay(artTime)
 	rejects := 0
 	var prev [][]byte
 	seenCams := map[[5]float32]bool{}
 	capture := func(label string, dist, tx, tz, yaw, pitch float32) {
-		a.cam.TargetX, a.cam.TargetZ = tx, tz
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = dist, yaw, pitch
-		a.cam.Clamp()
+		a.Cam().TargetX, a.Cam().TargetZ = tx, tz
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = dist, yaw, pitch
+		a.Cam().Clamp()
 		for i := 0; i < 20; i++ {
-			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 			app.Advance(10 * time.Millisecond)
 		}
-		camState := [5]float32{a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch}
+		camState := [5]float32{a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch}
 		repeatCam := seenCams[camState]
 		var img *image.RGBA
 		start := time.Now()
@@ -1357,9 +1163,9 @@ func TestShadowZoomRenders(t *testing.T) {
 			prev = prev[len(prev)-2:]
 		}
 		seenCams[camState] = true
-		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		sunAz, sunEl := artSunAzEl(a.TimeOfDay())
 		log.Printf("ZOOM frame=%s mode=%s mode_size=%dx%d pixels=%dx%d dist=%.0f target=(%.1f,%.1f) yaw=%.2f pitch=%.2f sun=(az=%.1f,el=%.1f) layers=%s degrade=%s rejects=%d",
-			label, mode, winW, winH, img.Bounds().Dx(), img.Bounds().Dy(), a.cam.Dist, a.cam.TargetX, a.cam.TargetZ, a.cam.Yaw, a.cam.Pitch, sunAz, sunEl, a.render.ShadowLayers(), degradeOrNone(a), rejects)
+			label, mode, winW, winH, img.Bounds().Dx(), img.Bounds().Dy(), a.Cam().Dist, a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Yaw, a.Cam().Pitch, sunAz, sunEl, a.Render().ShadowLayers(), degradeOrNone(a), rejects)
 	}
 	baseTX, baseTZ, baseYaw, basePitch := scene.targetX, scene.targetZ, scene.yaw, scene.pitch
 	if mode == "aspect" {
@@ -1423,7 +1229,7 @@ func TestShadowMotionRenders(t *testing.T) {
 	}
 	artLockEnv(t, dir+"/shadow.png")
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-	if a.mapData == nil {
+	if a.Map() == nil {
 		t.Fatal("shadow motion scene has no generated map")
 	}
 	artCheckTerrain(t, a)
@@ -1445,7 +1251,7 @@ func TestShadowMotionRenders(t *testing.T) {
 	capture := func(group, label string) {
 		frames++
 		for i := 0; i < 20; i++ {
-			a.elapsed = artFixedElapsed - 10*time.Millisecond
+			a.SetElapsed(artFixedElapsed - 10*time.Millisecond)
 			app.Advance(10 * time.Millisecond)
 		}
 		img := artStableReadback(t, app, group+"/"+label, &rejects, recents...)
@@ -1454,14 +1260,14 @@ func TestShadowMotionRenders(t *testing.T) {
 			recents = recents[len(recents)-2:]
 		}
 		save(filepath.Join(dir, group, label+".png"), img)
-		sunAz, sunEl := artSunAzEl(a.timeOfDay)
-		layers := a.render.ShadowLayers()
-		degrade := a.render.DegradeReason()
+		sunAz, sunEl := artSunAzEl(a.TimeOfDay())
+		layers := a.Render().ShadowLayers()
+		degrade := a.Render().DegradeReason()
 		if degrade == "" {
 			degrade = "none"
 		}
 		log.Printf("SHADOW group=%s frame=%s time=%.4f sun=(az=%.1f,el=%.1f) layers=%s degrade=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f)",
-			group, label, a.timeOfDay, sunAz, sunEl, layers, degrade, a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch)
+			group, label, a.TimeOfDay(), sunAz, sunEl, layers, degrade, a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch)
 	}
 	placeBigCottage := func() {
 		site, ok := build.NewStructureSite(build.StructureCottage, artBrushCells(artBigCottageAnchors(), -10, 10))
@@ -1469,7 +1275,7 @@ func TestShadowMotionRenders(t *testing.T) {
 			t.Fatal("big cottage site is invalid")
 		}
 		placedOK := false
-		app.Post(func() { placedOK = a.placeStructureSite(site) })
+		app.Post(func() { placedOK = a.PlaceStructureSite(site) })
 		app.Advance(16 * time.Millisecond)
 		if !placedOK {
 			t.Fatal("big cottage placement was rejected")
@@ -1480,7 +1286,7 @@ func TestShadowMotionRenders(t *testing.T) {
 		app.Post(func() {
 			for _, spec := range artVillageSpecs()[1:] {
 				site, ok := build.NewStructureSite(spec.kind, spec.cells)
-				if !ok || !a.placeStructureSite(site) {
+				if !ok || !a.PlaceStructureSite(site) {
 					villErr = fmt.Sprintf("village site %v placement failed", spec.kind)
 					return
 				}
@@ -1501,9 +1307,9 @@ func TestShadowMotionRenders(t *testing.T) {
 	runClear := func() {
 		// 1) Clear trees and build over them: shadows leave with their casters
 		// and appear with new ones, no residue from the incremental repaint.
-		a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 56, baseYaw, yard.pitch
-		a.timeOfDay = artTime
+		a.Cam().TargetX, a.Cam().TargetZ = yard.targetX, yard.targetZ
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = 56, baseYaw, yard.pitch
+		a.SetTimeOfDay(artTime)
 		capture("clear", "01-before")
 		placeBigCottage()
 		capture("clear", "02-cottage")
@@ -1513,12 +1319,12 @@ func TestShadowMotionRenders(t *testing.T) {
 	runOrbit := func() {
 		// 2) Orbit the placed main cottage: the shadow must not follow the camera.
 		placeWholeVillage()
-		a.timeOfDay = artTime
-		a.cam.TargetX, a.cam.TargetZ = yard.targetX, yard.targetZ
-		a.cam.Dist, a.cam.Pitch = 56, yard.pitch
+		a.SetTimeOfDay(artTime)
+		a.Cam().TargetX, a.Cam().TargetZ = yard.targetX, yard.targetZ
+		a.Cam().Dist, a.Cam().Pitch = 56, yard.pitch
 		for i := 0; i < 13; i++ {
-			a.cam.Yaw = baseYaw - 25*math.Pi/180 + float32(i)*50*math.Pi/180/12
-			a.cam.Clamp()
+			a.Cam().Yaw = baseYaw - 25*math.Pi/180 + float32(i)*50*math.Pi/180/12
+			a.Cam().Clamp()
 			capture("orbit", fmt.Sprintf("orbit-%02d", i))
 		}
 	}
@@ -1527,11 +1333,11 @@ func TestShadowMotionRenders(t *testing.T) {
 		// the sun, smoothly, without edge crawl.
 		placeWholeVillage()
 		forest := artScenes["forest"]
-		a.cam.TargetX, a.cam.TargetZ = forest.targetX, forest.targetZ
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = forest.dist, forest.yaw, forest.pitch
+		a.Cam().TargetX, a.Cam().TargetZ = forest.targetX, forest.targetZ
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = forest.dist, forest.yaw, forest.pitch
 		for i := 0; i < 21; i++ {
-			a.timeOfDay = float32(8*60+i*30) / 1440
-			a.cam.Clamp()
+			a.SetTimeOfDay(float32(8*60+i*30) / 1440)
+			a.Cam().Clamp()
 			capture("clock", fmt.Sprintf("clock-%02d-%02d%02d", i, 8+i/2, (i%2)*30))
 		}
 	}

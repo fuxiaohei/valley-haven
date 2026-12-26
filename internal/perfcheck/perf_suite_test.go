@@ -1,4 +1,4 @@
-package app
+package perfcheck
 
 import (
 	"log"
@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	vapp "valleyhaven/internal/app"
+	arreview "valleyhaven/internal/artreview"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
@@ -78,13 +80,13 @@ const (
 
 func runPerfSuiteScene(t *testing.T, scene, round string) {
 	t.Helper()
-	artLockEnv(t, filepath.Join(t.TempDir(), "perf-suite.png"))
-	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH), nsgotest.Measure())
-	defer stopFrameTimes()
-	if a.mapData == nil {
+	arreview.LockEnv(t, filepath.Join(t.TempDir(), "perf-suite.png"))
+	app, a := arreview.StartValley(t, nsgotest.Size(arreview.WindowW, arreview.WindowH), nsgotest.Measure())
+	defer vapp.TestStopFrameTimes()
+	if a.Map() == nil {
 		t.Fatal("perf suite scene has no generated map")
 	}
-	artCheckTerrain(t, a)
+	arreview.CheckTerrain(t, a)
 
 	waitPost := func(what string, work func()) {
 		done := make(chan struct{})
@@ -109,7 +111,7 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	withVillage := scene == "village_dense" || scene == "orbit" || scene == "building_zoom" || scene == "build" || scene == "time_flow" || scene == "season_switch" || scene == "paused_static"
 	extraVillage := 0
 	if withVillage {
-		art017PlaceSpecs(t, app, a, artVillageSpecs())
+		arreview.PlaceSpecs(t, app, a, arreview.VillageSpecs())
 		waitPost("dense village", func() {
 			// Add a few more small cottages on free cells around the main
 			// village so the scene exercises dense structure batches.
@@ -117,12 +119,12 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 				if extraVillage >= 3 {
 					break
 				}
-				cells := artBrushCells(artSmallCottageAnchors(), off[0], off[1])
+				cells := arreview.BrushCells(arreview.SmallCottageAnchors(), off[0], off[1])
 				site, ok := build.NewStructureSite(build.StructureCottage, cells)
-				if !ok || !a.mapData.CanPlaceStructure(site) {
+				if !ok || !a.Map().CanPlaceStructure(site) {
 					continue
 				}
-				if a.placeStructureSite(site) {
+				if a.PlaceStructureSite(site) {
 					extraVillage++
 				}
 			}
@@ -132,22 +134,22 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	}
 
 	setCam := func(tx, tz, dist, yaw, pitch float32) {
-		a.cam.TargetX, a.cam.TargetZ = tx, tz
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = dist, yaw, pitch
-		a.cam.Clamp()
+		a.Cam().TargetX, a.Cam().TargetZ = tx, tz
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = dist, yaw, pitch
+		a.Cam().Clamp()
 	}
 
 	// Road cells / extra cottage sites for the continuous build scenario are
 	// chosen from the settled map before sampling starts.
 	var buildActions []build.StructureSite
 	if scene == "build" {
-		view := artScenes["village"]
+		view := arreview.SceneByKey("village")
 		// Prefer two extra cottage footprints near the view first, then a long
 		// list of single-cell road stamps.
 		for _, off := range [][2]int{{2, 20}, {-14, 2}, {-18, 18}} {
-			cells := artBrushCells(artSmallCottageAnchors(), off[0], off[1])
+			cells := arreview.BrushCells(arreview.SmallCottageAnchors(), off[0], off[1])
 			site, ok := build.NewStructureSite(build.StructureCottage, cells)
-			if ok && a.mapData.CanPlaceStructure(site) {
+			if ok && a.Map().CanPlaceStructure(site) {
 				buildActions = append(buildActions, site)
 				if len(buildActions) >= 2 {
 					break
@@ -157,13 +159,13 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		seen := map[build.GridCell]bool{}
 		for r := float32(0); r <= 42 && len(buildActions) < 30; r += 3 {
 			for ang := 0.0; ang < 2*math.Pi && len(buildActions) < 30; ang += math.Pi / 8 {
-				c := build.BuildingCellAt(view.targetX+r*float32(math.Cos(ang)), view.targetZ+r*float32(math.Sin(ang)))
+				c := build.BuildingCellAt(view.TargetX()+r*float32(math.Cos(ang)), view.TargetZ()+r*float32(math.Sin(ang)))
 				if seen[c] {
 					continue
 				}
 				seen[c] = true
 				site, ok := build.NewStructureSite(build.StructureRoad, []build.GridCell{c})
-				if ok && a.mapData.CanPlaceStructure(site) {
+				if ok && a.Map().CanPlaceStructure(site) {
 					buildActions = append(buildActions, site)
 				}
 			}
@@ -198,8 +200,8 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	}
 	if startTimePlaying {
 		waitPost("time play", func() {
-			if !a.isTimePlaying() {
-				a.toggleTimePlay()
+			if !a.IsTimePlaying() {
+				a.ToggleTimePlay()
 			}
 		})
 	}
@@ -208,40 +210,40 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	app.Advance(perfSuiteWarmup)
 
 	waitPost("perf counters reset", func() {
-		a.render.ResetPerfCounters()
+		a.Render().ResetPerfCounters()
 	})
 	var timeBefore float32
-	waitPost("read clock start", func() { timeBefore = a.timeOfDay })
-	perfBefore := a.render.PerfStats()
+	waitPost("read clock start", func() { timeBefore = a.TimeOfDay() })
+	perfBefore := a.Render().PerfStats()
 	var memBefore runtime.MemStats
 	runtime.ReadMemStats(&memBefore)
 
-	startFrameTimes()
+	vapp.TestStartFrameTimes()
 
 	switch scene {
 	case "orbit":
-		base := artScenes["village"]
+		base := arreview.SceneByKey("village")
 		start := time.Now()
 		for time.Since(start) < perfSuiteSample {
 			phase := float32(time.Since(start).Seconds() / perfSuiteSample.Seconds())
-			a.cam.Dist = base.dist * (0.72 + 0.34*float32(math.Sin(float64(phase*2*math.Pi*0.75))))
-			a.cam.Yaw = base.yaw + 0.62*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
-			a.cam.TargetX = base.targetX + 4.0*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
-			a.cam.TargetZ = base.targetZ + 3.0*float32(math.Cos(float64(phase*2*math.Pi*0.5)))
-			a.cam.Clamp()
+			a.Cam().Dist = base.Dist() * (0.72 + 0.34*float32(math.Sin(float64(phase*2*math.Pi*0.75))))
+			a.Cam().Yaw = base.Yaw() + 0.62*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
+			a.Cam().TargetX = base.TargetX() + 4.0*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
+			a.Cam().TargetZ = base.TargetZ() + 3.0*float32(math.Cos(float64(phase*2*math.Pi*0.5)))
+			a.Cam().Clamp()
 			app.Advance(16 * time.Millisecond)
 		}
 	case "building_zoom":
-		base := artScenes["village"]
+		base := arreview.SceneByKey("village")
 		start := time.Now()
 		for time.Since(start) < perfSuiteSample {
 			phase := float32(time.Since(start).Seconds() / perfSuiteSample.Seconds())
 			// Oscillate across the building LOD enter/exit band (95/72 px)
 			// twice per window: 170 +/- 110 m, clamped to 28..330 m.
-			a.cam.Dist = 170 + 110*float32(math.Sin(float64(phase*2*math.Pi*2)))
-			a.cam.TargetX, a.cam.TargetZ = base.targetX, base.targetZ
-			a.cam.Yaw, a.cam.Pitch = base.yaw, base.pitch
-			a.cam.Clamp()
+			a.Cam().Dist = 170 + 110*float32(math.Sin(float64(phase*2*math.Pi*2)))
+			a.Cam().TargetX, a.Cam().TargetZ = base.TargetX(), base.TargetZ()
+			a.Cam().Yaw, a.Cam().Pitch = base.Yaw(), base.Pitch()
+			a.Cam().Clamp()
 			app.Advance(16 * time.Millisecond)
 		}
 	case "build":
@@ -253,7 +255,7 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 				site := buildActions[step]
 				step++
 				app.Post(func() {
-					a.placeStructureSite(site)
+					a.PlaceStructureSite(site)
 				})
 			}
 			app.Advance(16 * time.Millisecond)
@@ -262,16 +264,16 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	case "season_switch":
 		mid := perfSuiteSample * 2 / 5
 		app.Advance(mid)
-		waitPost("season switch", func() { a.switchSeason(mapgen.SeasonSummer) })
+		waitPost("season switch", func() { a.SwitchSeason(mapgen.SeasonSummer) })
 		app.Advance(perfSuiteSample - mid)
 	default:
 		app.Advance(perfSuiteSample)
 	}
 
-	report := stopFrameReport()
+	report := vapp.TestStopFrameReport()
 	var timeAfter float32
-	waitPost("read clock end", func() { timeAfter = a.timeOfDay })
-	perfAfter := a.render.PerfStats()
+	waitPost("read clock end", func() { timeAfter = a.TimeOfDay() })
+	perfAfter := a.Render().PerfStats()
 	var memAfter runtime.MemStats
 	runtime.ReadMemStats(&memAfter)
 

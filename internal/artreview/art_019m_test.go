@@ -1,4 +1,4 @@
-package app
+package artreview
 
 import (
 	"fmt"
@@ -54,33 +54,33 @@ func TestArt019MotionRenders(t *testing.T) {
 		}
 		art017WritePNG(t, filepath.Join(outDir, name), img)
 		files = append(files, name)
-		degrade := a.render.DegradeReason()
+		degrade := a.Render().DegradeReason()
 		if degrade == "" {
 			degrade = "none"
 		}
-		sunAz, sunEl := artSunAzEl(a.timeOfDay)
+		sunAz, sunEl := artSunAzEl(a.TimeOfDay())
 		log.Printf("ART019_MOTION group=%s frame=%d file=%s capture=%s time=%.4f sun=(az=%.1f,el=%.1f) cam=(%.2f,%.2f,%.2f,%.2f,%.2f) post=%v degrade=%s elapsed=%.4fs rejects=%d note=%s",
-			group, len(files), name, mode, a.timeOfDay, sunAz, sunEl,
-			a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch,
-			a.render.PostGradeEnabled(), degrade, a.elapsed.Seconds(), rejects, note)
+			group, len(files), name, mode, a.TimeOfDay(), sunAz, sunEl,
+			a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch,
+			a.Render().PostGradeEnabled(), degrade, a.Elapsed().Seconds(), rejects, note)
 		return img
 	}
 	setVillageCam := func(a *valleyApp) {
-		a.cam.TargetX, a.cam.TargetZ = -2, 19
-		a.cam.Dist, a.cam.Yaw, a.cam.Pitch = 56, -0.62, 0.78
-		a.cam.Clamp()
+		a.Cam().TargetX, a.Cam().TargetZ = -2, 19
+		a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = 56, -0.62, 0.78
+		a.Cam().Clamp()
 	}
 	logResources := func(tag string, a *valleyApp) render.RenderResourceStats {
-		s := a.render.ResourceStats()
+		s := a.Render().ResourceStats()
 		log.Printf("RESOURCE019 group=%s tag=%s post_created=%d post_closed=%d transition_created=%d transition_closed=%d previous_closed=%d degrade=%s",
-			group, tag, s.PostTargetCreated, s.PostTargetClosed, s.TransitionTargetCreated, s.TransitionTargetClosed, s.PreviousMapClosed, degradeText(a.render.DegradeReason()))
+			group, tag, s.PostTargetCreated, s.PostTargetClosed, s.TransitionTargetCreated, s.TransitionTargetClosed, s.PreviousMapClosed, degradeText(a.Render().DegradeReason()))
 		return s
 	}
 
 	switch group {
 	case "day":
 		app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if a.mapData == nil {
+		if a.Map() == nil {
 			t.Fatal("day motion map missing")
 		}
 		artCheckTerrain(t, a)
@@ -99,18 +99,16 @@ func TestArt019MotionRenders(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.timeOfDay = tod
+			a.SetTimeOfDay(tod)
 			app.Post(func() {
-				if a.timeTick != nil {
-					a.timeTick.Update(func(n uint64) uint64 { return n + 1 })
-				}
+				a.BumpTimeTick()
 			})
 			save(fmt.Sprintf("day-%02d-%s.png", i+1, item.label), app, a, "full-day frame "+item.hhmm)
 		}
 
 	case "seasons":
 		app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if a.mapData == nil {
+		if a.Map() == nil {
 			t.Fatal("seasons motion map missing")
 		}
 		artCheckTerrain(t, a)
@@ -133,16 +131,16 @@ func TestArt019MotionRenders(t *testing.T) {
 		for i, s := range seasons {
 			start := time.Now()
 			if i > 0 {
-				app.Post(func() { a.switchSeason(s.value) })
+				app.Post(func() { a.SwitchSeason(s.value) })
 				app.Advance(16 * time.Millisecond)
-				for k := 0; k < 20 && a.transitioning; k++ {
+				for k := 0; k < 20 && a.Transitioning(); k++ {
 					app.Advance(100 * time.Millisecond)
 				}
-				if a.transitioning {
+				if a.Transitioning() {
 					t.Fatalf("season transition to %s did not finish", s.name)
 				}
-				if a.params.Season != s.value || a.mapData == nil || a.mapData.Params.Season != s.value {
-					t.Fatalf("season switch to %s failed: params=%d", s.name, a.params.Season)
+				if a.Params().Season != s.value || a.Map() == nil || a.Map().Params.Season != s.value {
+					t.Fatalf("season switch to %s failed: params=%d", s.name, a.Params().Season)
 				}
 			}
 			dur := time.Since(start)
@@ -164,7 +162,7 @@ func TestArt019MotionRenders(t *testing.T) {
 
 	case "resize":
 		app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
-		if a.mapData == nil {
+		if a.Map() == nil {
 			t.Fatal("resize motion map missing")
 		}
 		artCheckTerrain(t, a)
@@ -173,12 +171,12 @@ func TestArt019MotionRenders(t *testing.T) {
 		// Create transition targets and close a previous map before the size
 		// sequence so resize proves both offscreen target sets get released.
 		switchSeasonWait := func(to int) {
-			app.Post(func() { a.switchSeason(to) })
+			app.Post(func() { a.SwitchSeason(to) })
 			app.Advance(16 * time.Millisecond)
-			for k := 0; k < 30 && a.transitioning; k++ {
+			for k := 0; k < 30 && a.Transitioning(); k++ {
 				app.Advance(50 * time.Millisecond)
 			}
-			if a.transitioning {
+			if a.Transitioning() {
 				t.Fatalf("resize fixture season switch to %d did not finish", to)
 			}
 		}
@@ -200,7 +198,7 @@ func TestArt019MotionRenders(t *testing.T) {
 			{"1440x900-return", 1440, 900},
 		}
 		for i, s := range sizes {
-			beforeResize := a.render.ResourceStats()
+			beforeResize := a.Render().ResourceStats()
 			if i > 0 {
 				app.Resize(core.Points(s.w), core.Points(s.h))
 				app.Advance(120 * time.Millisecond)
@@ -213,7 +211,7 @@ func TestArt019MotionRenders(t *testing.T) {
 				}
 			}
 		}
-		afterSizes := a.render.ResourceStats()
+		afterSizes := a.Render().ResourceStats()
 		if afterSizes.TransitionTargetClosed <= transitionClosedAtStart {
 			t.Fatalf("resize did not close old transition targets: start=%+v end=%+v", beforeSizes, afterSizes)
 		}
@@ -243,21 +241,21 @@ func TestArt019MotionRenders(t *testing.T) {
 		app.Press("id:new-game-start")
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
-			if !app.Exists("id:loading-screen") && !app.Exists("id:title-screen") && a.mode == modeGame {
+			if !app.Exists("id:loading-screen") && !app.Exists("id:title-screen") && a.IsGameMode() {
 				break
 			}
 			app.Advance(16 * time.Millisecond)
 			time.Sleep(2 * time.Millisecond)
 		}
-		if a.mode != modeGame || app.Exists("id:title-screen") {
-			t.Fatalf("practice new game failed: mode=%v title_exists=%v", a.mode, app.Exists("id:title-screen"))
+		if !a.IsGameMode() || app.Exists("id:title-screen") {
+			t.Fatalf("practice new game failed: mode=%v title_exists=%v", a.ModeString(), app.Exists("id:title-screen"))
 		}
-		if a.params.Seed != 427 {
-			t.Fatalf("practice new game seed = %d, want 427", a.params.Seed)
+		if a.Params().Seed != 427 {
+			t.Fatalf("practice new game seed = %d, want 427", a.Params().Seed)
 		}
-		tx, tz := camera.GameCameraTarget(a.mapData)
+		tx, tz := camera.GameCameraTarget(a.Map())
 		log.Printf("PRACTICE019 new_game cam=(%.2f,%.2f,%.2f,%.2f,%.2f) target=(%.2f,%.2f) seed=%d mode=%s",
-			a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, tx, tz, a.params.Seed, a.mode)
+			a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch, tx, tz, a.Params().Seed, a.ModeString())
 		save("practice-03-new-game.png", app, a, "formal new game, operating camera")
 		bSite, fSite, ok := findValidSites(a, false)
 		if !ok {
@@ -281,7 +279,7 @@ func TestArt019MotionRenders(t *testing.T) {
 						continue
 					}
 					site, ok := build.NewStructureSite(build.StructureRoad, []build.GridCell{c})
-					if ok && a.mapData.CanPlaceStructure(site) {
+					if ok && a.Map().CanPlaceStructure(site) {
 						roadCell, foundRoad = c, true
 					}
 				}
@@ -335,10 +333,10 @@ func TestArt019MotionRenders(t *testing.T) {
 		save("practice-10-pan-zoom.png", app, a, "real mouse drag pan + wheel zoom before reset")
 		keyStep(app, "f")
 		app.Advance(32 * time.Millisecond)
-		tx2, tz2 := camera.GameCameraTarget(a.mapData)
-		if a.cam.TargetX != tx2 || a.cam.TargetZ != tz2 || a.cam.Dist != camera.GameCameraDistance {
+		tx2, tz2 := camera.GameCameraTarget(a.Map())
+		if a.Cam().TargetX != tx2 || a.Cam().TargetZ != tz2 || a.Cam().Dist != camera.GameCameraDistance {
 			t.Fatalf("practice reset camera = (%.2f,%.2f,%.0f), want operating (%.2f,%.2f,%.0f)",
-				a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, tx2, tz2, camera.GameCameraDistance)
+				a.Cam().TargetX, a.Cam().TargetZ, a.Cam().Dist, tx2, tz2, camera.GameCameraDistance)
 		}
 		save("practice-11-reset.png", app, a, "F reset to operating camera")
 		app.Press("id:toggle-time-play")
@@ -346,17 +344,17 @@ func TestArt019MotionRenders(t *testing.T) {
 		save("practice-12-paused.png", app, a, "paused via HUD time button")
 		app.Press("id:toggle-time-play")
 		app.Advance(32 * time.Millisecond)
-		app.Post(func() { a.returnToTitle() })
+		app.Post(func() { a.ReturnToTitle() })
 		app.Advance(32 * time.Millisecond)
 		save("practice-13-title-return.png", app, a, "returned to title (autosaved)")
 		app.Press("id:title-continue")
 		app.Advance(64 * time.Millisecond)
-		if app.Exists("id:title-screen") || a.mode != modeGame {
-			t.Fatalf("practice continue failed: title_exists=%v mode=%v", app.Exists("id:title-screen"), a.mode)
+		if app.Exists("id:title-screen") || !a.IsGameMode() {
+			t.Fatalf("practice continue failed: title_exists=%v mode=%v", app.Exists("id:title-screen"), a.ModeString())
 		}
-		if len(structuresOf(a.mapData, build.StructureCottage)) != 1 ||
-			len(structuresOf(a.mapData, build.StructureFarm)) != 1 ||
-			len(structuresOf(a.mapData, build.StructureRoad)) < 1 {
+		if len(structuresOf(a.Map(), build.StructureCottage)) != 1 ||
+			len(structuresOf(a.Map(), build.StructureFarm)) != 1 ||
+			len(structuresOf(a.Map(), build.StructureRoad)) < 1 {
 			t.Fatal("practice continue did not restore structures")
 		}
 		save("practice-14-continued.png", app, a, "continued save with restored structures/camera")
