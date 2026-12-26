@@ -12,6 +12,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo-game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
+	"valleyhaven/internal/app/launch"
+	"valleyhaven/internal/app/worldname"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
@@ -112,7 +114,7 @@ func (a *valleyApp) bootstrapLaunch(cx *core.Scope) {
 	case opts.Save != "":
 		// --save alone loads an existing slot; with --game/--sandbox it creates
 		// that named slot when missing.
-		if opts.Mode == launchTitle {
+		if opts.Mode == launch.Title {
 			a.ensureBackdropMap()
 			a.setTitle(true, a.t("title.saveMissing", l10n.Param("slot", opts.Save)))
 			return
@@ -120,7 +122,7 @@ func (a *valleyApp) bootstrapLaunch(cx *core.Scope) {
 		a.startNewSession(a.launchGameMode(), a.sessionSeed(true), opts.Save, true)
 		a.setTitle(false, "")
 		return
-	case opts.Mode == launchTitle:
+	case opts.Mode == launch.Title:
 		a.ensureBackdropMap()
 		a.setTitle(true, "")
 		return
@@ -138,14 +140,14 @@ func (a *valleyApp) bootstrapLaunch(cx *core.Scope) {
 }
 
 func (a *valleyApp) launchGameMode() gameMode {
-	if a.launch.Mode == launchGame {
+	if a.launch.Mode == launch.Game {
 		return modeGame
 	}
 	return modeSandbox
 }
 
 func (a *valleyApp) defaultSlot() string {
-	if a.launch.Mode == launchGame {
+	if a.launch.Mode == launch.Game {
 		return defaultSaveSlot
 	}
 	return ""
@@ -158,7 +160,7 @@ func (a *valleyApp) sessionSeed(allowRandom bool) uint64 {
 	if a.launch.SeedSet {
 		return a.launch.Seed
 	}
-	if allowRandom && a.launch.Mode == launchGame {
+	if allowRandom && a.launch.Mode == launch.Game {
 		return freshSeed()
 	}
 	return a.baseParams.Seed
@@ -225,9 +227,9 @@ func (a *valleyApp) startNewSession(mode gameMode, seed uint64, slot string, sav
 	p := a.baseParams
 	p.Seed = seed
 	p.Sites = nil
-	var name worldName
+	var name worldname.Name
 	if mode == modeGame {
-		name = fallbackWorldName(seed)
+		name = worldname.Fallback(seed)
 	}
 	a.startSessionWithParams(mode, p, slot, saveNow, name)
 }
@@ -236,7 +238,7 @@ func (a *valleyApp) startNewSession(mode gameMode, seed uint64, slot string, sav
 // snapshot. New Game uses this to apply the world setup choices; CLI launches
 // use startNewSession's defaults. A regular game always opens in spring with
 // the clock running, while sandbox keeps the debug/season overrides.
-func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot string, saveNow bool, name worldName) {
+func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot string, saveNow bool, name worldname.Name) {
 	a.cancelAsyncGeneration()
 	a.cancelPlaceTool()
 	a.showPanel(panelNone)
@@ -256,14 +258,14 @@ func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot 
 // installSessionMap adopts an already generated map as the active session,
 // resets camera/time state and persists the initial autosave when requested.
 // New-game loading calls it after background generation and the 1s minimum.
-func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time.Duration, slot string, saveNow bool, name worldName) {
+func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time.Duration, slot string, saveNow bool, name worldname.Name) {
 	a.mode = mode
-	name = name.normalized()
-	if mode == modeGame && name.isZero() {
-		name = fallbackWorldName(m.Params.Seed)
+	name = name.Normalized()
+	if mode == modeGame && name.IsZero() {
+		name = worldname.Fallback(m.Params.Seed)
 	}
 	if mode != modeGame {
-		name = worldName{}
+		name = worldname.Name{}
 	}
 	a.worldName = name
 	a.saveSlot = slot
@@ -354,10 +356,10 @@ func (a *valleyApp) loadSave(slot string) error {
 	if params.Sites == nil {
 		params.Sites = nil
 	}
-	name := worldName{Key: data.NameKey, Custom: data.NameCustom}.normalized()
+	name := worldname.Name{Key: data.NameKey, Custom: data.NameCustom}.Normalized()
 	migratedName := false
-	if a.mode == modeGame && name.isZero() {
-		name = fallbackWorldName(params.Seed)
+	if a.mode == modeGame && name.IsZero() {
+		name = worldname.Fallback(params.Seed)
 		migratedName = true
 	}
 	a.worldName = name
@@ -436,10 +438,10 @@ func (a *valleyApp) returnToTitle() {
 	a.setTitle(true, "")
 }
 
-func (a *valleyApp) savedWorldName() worldName {
-	name := a.worldName.normalized()
-	if a.mode == modeGame && name.isZero() {
-		name = fallbackWorldName(a.params.Seed)
+func (a *valleyApp) savedWorldName() worldname.Name {
+	name := a.worldName.Normalized()
+	if a.mode == modeGame && name.IsZero() {
+		name = worldname.Fallback(a.params.Seed)
 	}
 	return name
 }
@@ -582,10 +584,10 @@ func (a *valleyApp) continueSlot() (string, saveHeader, bool) {
 	return "", saveHeader{}, false
 }
 
-func headerWorldName(h saveHeader) worldName {
-	name := worldName{Key: h.NameKey, Custom: h.NameCustom}.normalized()
-	if name.isZero() && parseGameMode(h.Mode) == modeGame {
-		name = fallbackWorldName(h.Seed)
+func headerWorldName(h saveHeader) worldname.Name {
+	name := worldname.Name{Key: h.NameKey, Custom: h.NameCustom}.Normalized()
+	if name.IsZero() && parseGameMode(h.Mode) == modeGame {
+		name = worldname.Fallback(h.Seed)
 	}
 	return name
 }

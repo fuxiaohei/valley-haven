@@ -28,6 +28,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/gamepad"
+	"valleyhaven/internal/app/launch"
+	"valleyhaven/internal/app/worldname"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/geom"
@@ -228,8 +230,8 @@ type valleyApp struct {
 	mapRev      uint64
 	mapDuration time.Duration
 	mode        gameMode
-	worldName   worldName
-	launch      launchOptions
+	worldName   worldname.Name
+	launch      launch.Options
 	saveSlot    string
 	saveStore   *save.Store
 	storage     core.Storage
@@ -328,7 +330,7 @@ type valleyApp struct {
 	newGameSeedFocused *core.Signal[bool]
 	newGameSeedReplace bool
 	newGameSeed        uint64
-	newGameName        worldName
+	newGameName        worldname.Name
 	newGameNameText    *core.Signal[string]
 	newGamePreset      int
 	newGameLevels      [terrainLevelCount]int
@@ -346,7 +348,7 @@ type valleyApp struct {
 	loadingStage          int
 	loadingProgress       float32
 	loadingSeed           uint64
-	loadingName           worldName
+	loadingName           worldname.Name
 	loadingPreset         int
 	loadingParams         mapgen.Params
 	loadingPreview        time.Duration
@@ -407,7 +409,7 @@ func newValleyApp(cfg Config) *valleyApp {
 			params.ValleyRelief = float32(f)
 		}
 	}
-	opts := parseLaunchArgs(cfg.Args)
+	opts := launch.Parse(cfg.Args)
 	a := &valleyApp{
 		cfg:                cfg,
 		launch:             opts,
@@ -439,20 +441,20 @@ func newValleyApp(cfg Config) *valleyApp {
 	// a fresh valley seed, while the title/sandbox keep the default seed.
 	if opts.SeedSet {
 		params.Seed = opts.Seed
-	} else if opts.Mode == launchGame && !envSeed && opts.Save == "" {
+	} else if opts.Mode == launch.Game && !envSeed && opts.Save == "" {
 		params.Seed = freshSeed()
 	}
-	if opts.Mode == launchGame {
+	if opts.Mode == launch.Game {
 		// A regular game always opens in spring with the clock running.
 		params.Season = mapgen.SeasonSpring
 		a.timePlayingDefault = true
 	}
 	a.baseParams = params
 	a.mode = modeSandbox
-	if opts.Mode == launchGame {
+	if opts.Mode == launch.Game {
 		a.mode = modeGame
 		a.saveSlot = defaultSaveSlot
-		a.worldName = fallbackWorldName(params.Seed)
+		a.worldName = worldname.Fallback(params.Seed)
 	}
 	if opts.Save != "" {
 		// A save slot supplies its own params; bootstrap loads it after the

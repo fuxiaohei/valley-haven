@@ -1,31 +1,34 @@
-package app
+// Package launch parses Valleyhaven's command-line launch switches. It is pure
+// standard-library code: the app maps these startup intents onto title,
+// sandbox or saved-game sessions.
+package launch
 
 import (
 	"strconv"
 	"strings"
 )
 
-// launchMode is the entry point chosen on the command line. The default is the
-// title screen; --sandbox and --game skip it for development, screenshots and
-// direct session launches.
-type launchMode uint8
+// Mode is the entry point chosen on the command line. The zero value Title
+// shows the title screen; Sandbox and Game skip it for development,
+// screenshots and direct session launches.
+type Mode uint8
 
 const (
-	launchTitle launchMode = iota
-	launchSandbox
-	launchGame
+	Title Mode = iota
+	Sandbox
+	Game
 )
 
-// launchOptions are the command-line switches Valleyhaven understands. Unknown
+// Options are the command-line switches Valleyhaven understands. Unknown
 // arguments are ignored so engine/test flags can sit beside them.
-type launchOptions struct {
-	Mode    launchMode
+type Options struct {
+	Mode    Mode
 	Seed    uint64
 	SeedSet bool
 	Save    string
 }
 
-// parseLaunchArgs parses the supported command-line launch switches:
+// Parse parses the supported command-line launch switches:
 //
 //	--sandbox[=SEED]   enter sandbox directly (ephemeral unless --save is given)
 //	--game[=SEED]      start a new game directly (autosaves to "autosave")
@@ -33,8 +36,8 @@ type launchOptions struct {
 //	--save=SLOT        load SLOT directly, or create it when combined with a mode
 //
 // Both --flag=value and "--flag value" forms are accepted.
-func parseLaunchArgs(args []string) launchOptions {
-	var opts launchOptions
+func Parse(args []string) Options {
+	var opts Options
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "--") {
@@ -62,7 +65,7 @@ func parseLaunchArgs(args []string) launchOptions {
 		}
 		switch name {
 		case "sandbox":
-			opts.Mode = launchSandbox
+			opts.Mode = Sandbox
 			if hasValue {
 				setSeed(value)
 			} else if i+1 < len(args) {
@@ -73,7 +76,7 @@ func parseLaunchArgs(args []string) launchOptions {
 				}
 			}
 		case "game":
-			opts.Mode = launchGame
+			opts.Mode = Game
 			if hasValue {
 				setSeed(value)
 			} else if i+1 < len(args) {

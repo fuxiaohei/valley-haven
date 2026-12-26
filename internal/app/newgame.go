@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"valleyhaven/internal/app/worldname"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/ui"
 )
@@ -104,7 +105,7 @@ func (a *valleyApp) openNewGame() {
 	a.newGamePreset = 0
 	a.newGameLevels = defaultNewGameLevels()
 	a.setNewGameError("")
-	name := randomWorldName(a.newGameName.Key)
+	name := worldname.Pick(freshSeed(), a.newGameName.Key)
 	a.newGameName = name
 	if a.newGameNameText != nil {
 		a.newGameNameText.Set(a.displayWorldName(name))
@@ -406,7 +407,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 		TestID: "new-game-name-input",
 		Value: func() string {
 			_ = a.newGameNameText.Get()
-			if a.newGameName.Key != "" && presetWorldNameKey(a.newGameName.Key) {
+			if a.newGameName.Key != "" && worldname.IsPresetKey(a.newGameName.Key) {
 				return a.displayWorldName(a.newGameName)
 			}
 			return a.newGameNameText.Get()

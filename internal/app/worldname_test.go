@@ -8,20 +8,13 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"valleyhaven/internal/app/worldname"
 )
 
-func TestWorldNamePoolBilingual(t *testing.T) {
-	if len(worldNamePool) != 40 {
-		t.Fatalf("world name pool has %d entries, want 40", len(worldNamePool))
-	}
-	seenKey := map[string]bool{}
+func TestWorldNameTranslationsBilingual(t *testing.T) {
 	seenZh := map[string]bool{}
 	seenEn := map[string]bool{}
-	for _, key := range worldNamePool {
-		if key == "" || seenKey[key] {
-			t.Fatalf("duplicate or empty world name key %q", key)
-		}
-		seenKey[key] = true
+	for _, key := range worldname.Keys() {
 		zh := valleyCatalog.T("zh-Hans", "worldNames."+key)
 		en := valleyCatalog.T("en", "worldNames."+key)
 		if zh == "" || zh == "worldNames."+key || en == "" || en == "worldNames."+key {
@@ -47,45 +40,6 @@ func TestWorldNamePoolBilingual(t *testing.T) {
 	}
 }
 
-func TestWorldNameValidationAndFallback(t *testing.T) {
-	if got, errKey := validateWorldNameText("  晨雾小筑  "); errKey != "" || got != "晨雾小筑" {
-		t.Fatalf("trimmed name = %q err=%q", got, errKey)
-	}
-	if _, errKey := validateWorldNameText("   "); errKey != "newGame.nameEmpty" {
-		t.Fatalf("blank name error = %q, want newGame.nameEmpty", errKey)
-	}
-	if got, errKey := validateWorldNameText(strings.Repeat("谷", maxWorldNameRunes)); errKey != "" || got == "" {
-		t.Fatalf("20-character name rejected: err=%q", errKey)
-	}
-	if _, errKey := validateWorldNameText(strings.Repeat("谷", maxWorldNameRunes+1)); errKey != "newGame.nameTooLong" {
-		t.Fatalf("21-character name error = %q, want newGame.nameTooLong", errKey)
-	}
-	for _, raw := range []string{"bad\nname", "bad\tname", "bad\x00name"} {
-		if _, errKey := validateWorldNameText(raw); errKey != "newGame.nameInvalid" {
-			t.Fatalf("control name %q error = %q, want newGame.nameInvalid", raw, errKey)
-		}
-	}
-
-	a1 := fallbackWorldName(427)
-	a2 := fallbackWorldName(427)
-	if a1.Key == "" || a1 != a2 || !presetWorldNameKey(a1.Key) {
-		t.Fatalf("fallback name for seed 427 = %+v / %+v", a1, a2)
-	}
-	seen := map[string]bool{}
-	for i := 0; i < len(worldNamePool); i++ {
-		seen[randomWorldName("").Key] = true
-	}
-	if len(seen) < 2 {
-		t.Fatalf("random world names did not vary: %v", seen)
-	}
-	base := randomWorldName("")
-	for i := 0; i < 80; i++ {
-		if got := randomWorldName(base.Key); got.Key == base.Key {
-			t.Fatalf("random name repeated excluded key %q", base.Key)
-		}
-	}
-}
-
 func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()
@@ -95,7 +49,7 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	app.Find("id:new-game-name-row")
 	app.Find("id:new-game-name-input")
 	app.Find("id:new-game-random-name")
-	if a.newGameName.Key == "" || !presetWorldNameKey(a.newGameName.Key) {
+	if a.newGameName.Key == "" || !worldname.IsPresetKey(a.newGameName.Key) {
 		t.Fatalf("setup did not pick a preset world name: %+v", a.newGameName)
 	}
 	firstName := a.newGameName.Key
@@ -154,7 +108,7 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	}
 
 	// Overlong and control-character names are rejected too.
-	app.Type("id:new-game-name-input", strings.Repeat("谷", maxWorldNameRunes+1))
+	app.Type("id:new-game-name-input", strings.Repeat("谷", worldname.MaxRunes+1))
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:new-game-start")
 	app.Advance(16 * time.Millisecond)
@@ -274,7 +228,7 @@ func TestNewGamePresetNameLocalizesInHUDAndSandboxLabel(t *testing.T) {
 func TestWorldNameErrorSaveSummaryAndLongHUDFit(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()
-	long := strings.Repeat("长", maxWorldNameRunes)
+	long := strings.Repeat("长", worldname.MaxRunes)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1000, 700))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
@@ -354,7 +308,7 @@ func TestOldSaveWithoutWorldNameGetsSeedFallback(t *testing.T) {
 	}
 	// Old-style header without a name still summarizes with the seed fallback.
 	_, old := startValleyWithArgs(t, []string{"--save=autosave"}, nsgotest.Storage(mutated), nsgotest.Size(900, 640))
-	wantName := fallbackWorldName(427).Key
+	wantName := worldname.Fallback(427).Key
 	if old.mode != modeGame || old.worldName.Key != wantName || old.worldName.Custom != "" {
 		t.Fatalf("migrated name = %+v (key), want %q", old.worldName, wantName)
 	}

@@ -34,33 +34,6 @@ func startValleyWithArgs(t *testing.T, args []string, opts ...nsgotest.Option) (
 	return app, a
 }
 
-func TestParseLaunchArgs(t *testing.T) {
-	cases := []struct {
-		name string
-		args []string
-		want launchOptions
-	}{
-		{"none", nil, launchOptions{}},
-		{"sandbox", []string{"--sandbox"}, launchOptions{Mode: launchSandbox}},
-		{"sandbox seed eq", []string{"--sandbox=427"}, launchOptions{Mode: launchSandbox, Seed: 427, SeedSet: true}},
-		{"sandbox seed space", []string{"--sandbox", "427"}, launchOptions{Mode: launchSandbox, Seed: 427, SeedSet: true}},
-		{"game", []string{"--game"}, launchOptions{Mode: launchGame}},
-		{"game seed", []string{"--game=12345"}, launchOptions{Mode: launchGame, Seed: 12345, SeedSet: true}},
-		{"game seed space", []string{"--game", "12345"}, launchOptions{Mode: launchGame, Seed: 12345, SeedSet: true}},
-		{"separate seed", []string{"--seed", "99", "--sandbox"}, launchOptions{Mode: launchSandbox, Seed: 99, SeedSet: true}},
-		{"save", []string{"--save=my-slot"}, launchOptions{Save: "my-slot"}},
-		{"save and game", []string{"--game=5", "--save", "my-slot"}, launchOptions{Mode: launchGame, Seed: 5, SeedSet: true, Save: "my-slot"}},
-		{"ignores engine flags", []string{"-test.run", "TestX", "--unknown", "--sandbox"}, launchOptions{Mode: launchSandbox}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := parseLaunchArgs(tc.args); got != tc.want {
-				t.Fatalf("parseLaunchArgs(%v) = %+v, want %+v", tc.args, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestTitleScreenAndSessionFlow(t *testing.T) {
 	disableRenderForTest = true
 	defer func() { disableRenderForTest = false }()

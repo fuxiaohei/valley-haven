@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"valleyhaven/internal/app/worldname"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/ui"
 )
@@ -73,7 +74,7 @@ func (a *valleyApp) isLoading() bool { return a.loadingActive }
 // shows the logo loading overlay. The session is only installed (and the
 // autosave written) after generation finishes and the minimum display time has
 // elapsed, so cancel/failure leaves any existing save untouched.
-func (a *valleyApp) startNewGameLoading(params mapgen.Params, name worldName) {
+func (a *valleyApp) startNewGameLoading(params mapgen.Params, name worldname.Name) {
 	if a.loadingActive {
 		return
 	}
@@ -290,7 +291,7 @@ func (a *valleyApp) finishLoading() {
 	a.loadingProgress = 0
 	a.loadingStage = 0
 	a.loadingPreview = 0
-	a.loadingName = worldName{}
+	a.loadingName = worldname.Name{}
 	log.Printf("new game loading finished: seed=%d name=%q", a.params.Seed, a.displayWorldName(a.worldName))
 }
 
@@ -311,7 +312,7 @@ func (a *valleyApp) cancelLoading() {
 	a.loadingProgress = 0
 	a.loadingStage = 0
 	a.loadingPreview = 0
-	a.loadingName = worldName{}
+	a.loadingName = worldname.Name{}
 	a.clearUIHover()
 	a.bumpLoadingTick()
 	log.Printf("new game loading cancelled")
@@ -333,7 +334,7 @@ func (a *valleyApp) failLoading(err error) {
 	a.loadingStage = 0
 	a.loadingPreview = 0
 	name := a.loadingName
-	a.loadingName = worldName{}
+	a.loadingName = worldname.Name{}
 	a.setNewGameError(a.t("loading.failed"))
 	a.bumpNewGame()
 	a.bumpLoadingTick()

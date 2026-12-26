@@ -1080,7 +1080,7 @@ func (g *valleyApp) settingsOtherTab(s save.Settings, compact bool) []core.Node 
 	}
 	world := g.t("settings.other.noWorld")
 	if g.mode == modeGame {
-		if name := g.displayWorldName(g.worldName.normalized()); name != "" {
+		if name := g.displayWorldName(g.worldName.Normalized()); name != "" {
 			world = name
 		}
 	}

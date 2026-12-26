@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"valleyhaven/internal/app/worldname"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/ui"
 )
@@ -195,9 +196,9 @@ func (a *valleyApp) hudWorldTitle() string {
 	if a.mode != modeGame {
 		return a.t("subtitle")
 	}
-	name := a.worldName.normalized()
-	if name.isZero() {
-		name = fallbackWorldName(a.params.Seed)
+	name := a.worldName.Normalized()
+	if name.IsZero() {
+		name = worldname.Fallback(a.params.Seed)
 	}
 	if text := a.displayWorldName(name); text != "" {
 		return text
