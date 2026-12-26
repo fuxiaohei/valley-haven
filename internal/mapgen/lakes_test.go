@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+// landformForTest runs only the landform stage (lake basins, traced streams,
+// water surface and slope). It returns an independent map with normalized
+// params and no props, bank distance or painted textures, so terrain-only
+// assertions avoid paying for the full preview generation pipeline.
+func landformForTest(params Params) *Map {
+	p := params.Normalize()
+	m := &Map{
+		Params: p,
+		WaterY: p.WaterWorldY(),
+	}
+	m.buildLandform()
+	return m
+}
+
 func surfaceSampleLayout(g []float32, p Vec2, l Layout) float32 {
 	x, z := (p.X+l.Half)/l.Step(), (p.Z+l.Half)/l.Step()
 	stride := l.Stride()
@@ -70,7 +84,7 @@ func TestExpandedMapHasTwoLakesAndTwoStreams(t *testing.T) {
 			p := NewWorldParams()
 			p.Seed = seed
 			p.WaterLevel = wl
-			m := GeneratePreview(p)
+			m := landformForTest(p)
 			if m.WaterFallback != "" {
 				t.Fatalf("seed %d water %.1f unexpectedly fell back: %s", seed, wl, m.WaterFallback)
 			}
@@ -133,7 +147,7 @@ func TestExpandedMapHasTwoLakesAndTwoStreams(t *testing.T) {
 
 func TestLegacyLayoutKeepsSingleLakeAndRiver(t *testing.T) {
 	p := DefaultParams()
-	m := GeneratePreview(p)
+	m := landformForTest(p)
 	if len(m.AllRivers()) != 1 || m.WaterFallback != "" {
 		t.Fatalf("legacy rivers=%d fallback=%q", len(m.AllRivers()), m.WaterFallback)
 	}
@@ -190,7 +204,7 @@ func TestExpandedWaterDoesNotMoveAcrossSeasons(t *testing.T) {
 func TestExpandedLakesShareBaseWaterLevel(t *testing.T) {
 	p := NewWorldParams()
 	p.Seed = 427
-	m := GeneratePreview(p)
+	m := landformForTest(p)
 	checked := 0
 	for i, mask := range m.Lake {
 		if mask < 0.85 {
