@@ -14,9 +14,11 @@ import (
 	"valleyhaven/internal/mesh"
 )
 
-// TestShadowPatchBuffersMatchTerrainTriangulation checks the cheap mask-pass
-// receiver patch keeps the original 14x6 grid and the terrain's diagonal
-// winding (the actual slope matching now comes from the terrain-mesh receiver
+// TestShadowPatchBuffersMatchTerrainTriangulation checks the mask-pass
+// receiver patch is the minimal single quad (the vertex shader is affine in
+// the corner coordinate, so a subdivided grid interpolates identical values
+// while multiplying the submitted triangles) and keeps the terrain's diagonal
+// winding (the actual slope matching comes from the terrain-mesh receiver
 // sampling the world-space mask).
 func TestShadowPatchBuffersMatchTerrainTriangulation(t *testing.T) {
 	verts, idx, count := buildShadowPatchBuffers()
@@ -24,8 +26,8 @@ func TestShadowPatchBuffersMatchTerrainTriangulation(t *testing.T) {
 	if len(verts) != gx*(shadowPatchZ+1)*8 {
 		t.Fatalf("shadow patch vertex bytes = %d, want %d", len(verts), gx*(shadowPatchZ+1)*8)
 	}
-	if count != shadowPatchX*shadowPatchZ*6 || int(count)*4 != len(idx) {
-		t.Fatalf("shadow patch indices = %d (bytes %d), want %d", count, len(idx), shadowPatchX*shadowPatchZ*6)
+	if len(verts) != 4*8 || count != 6 || int(count)*4 != len(idx) {
+		t.Fatalf("shadow patch must be one quad: verts=%d indices=%d (bytes %d)", len(verts), count, len(idx))
 	}
 	read := func(i int) uint32 {
 		return uint32(idx[i*4]) | uint32(idx[i*4+1])<<8 | uint32(idx[i*4+2])<<16 | uint32(idx[i*4+3])<<24

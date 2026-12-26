@@ -18,16 +18,23 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 	// Raw key presses for seed editing and shortcuts that do not pass through
 	// the action map while a text field is focused.
 	keys := core.KeysDown(a.cx)
-	pressed := make([]string, 0, 4)
+	a.pressedKeys = a.pressedKeys[:0]
 	for _, k := range keys {
 		if !a.prevKeys[k] {
-			pressed = append(pressed, k)
+			a.pressedKeys = append(a.pressedKeys, k)
 		}
 	}
-	nextHeld := make(map[string]bool, len(keys))
+	pressed := a.pressedKeys
+	nextHeld := a.heldKeys
+	if nextHeld == nil {
+		nextHeld = make(map[string]bool, len(keys))
+	} else {
+		clear(nextHeld)
+	}
 	for _, k := range keys {
 		nextHeld[k] = true
 	}
+	a.heldKeys = a.prevKeys
 	a.prevKeys = nextHeld
 	if a.loadingActive {
 		if !a.loadingFading && slices.Contains(pressed, "escape") {

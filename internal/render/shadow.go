@@ -25,13 +25,15 @@ import (
 // mesh itself is then drawn again as a depth-equal coverage receiver that
 // samples that texture at the exact world xz of each visible terrain
 // triangle. The receiver is the real terrain geometry, so it can never dip
-// below itself on a slope, and the per-caster patch stays at the cheap 14x6
-// grid used in r01. Coverage still accumulates with MAX blending (in the
-// mask texture and in the scene alpha channel together with the contact
-// layer), so overlapping shadows keep the single-tint behaviour.
+// below itself on a slope. The per-caster patch is a single quad: the vertex
+// shader maps the corner coordinates affinely into world xz and clip space,
+// so a subdivided grid would interpolate exactly the same fragment values
+// while submitting 84x the triangles. Coverage still accumulates with MAX
+// blending (in the mask texture and in the scene alpha channel together with
+// the contact layer), so overlapping shadows keep the single-tint behaviour.
 const (
-	shadowPatchX       = 14
-	shadowPatchZ       = 6
+	shadowPatchX       = 1
+	shadowPatchZ       = 1
 	shadowMaskRes      = 768
 	shadowPostMaskRes  = 2048
 	shadowMaskMinHalf  = float32(8)
@@ -77,14 +79,13 @@ func shadowMaskBoundsFor(cam *scene3d.Camera, w, h float32) shadowMaskMapping {
 		{Normal: math3d.Vec3{Z: -1}, D: worldHalf}, // z <= worldHalf
 	}
 	fr := cam.Frustum()
-	planes := make([]math3d.Plane, 0, len(boxPlanes)+len(fr.Planes))
-	planes = append(planes, boxPlanes[:]...)
-	planes = append(planes, fr.Planes[:]...)
+	var planes [len(boxPlanes) + len(fr.Planes)]math3d.Plane
+	copy(planes[:], boxPlanes[:])
+	n := len(boxPlanes) + copy(planes[len(boxPlanes):], fr.Planes[:])
 	minX, minZ := float32(math.MaxFloat32), float32(math.MaxFloat32)
 	maxX, maxZ := float32(-math.MaxFloat32), float32(-math.MaxFloat32)
 	got := false
 	const insideTol = float32(0.05)
-	n := len(planes)
 	for i := 0; i < n; i++ {
 		n0 := planes[i].Normal
 		for j := i + 1; j < n; j++ {
@@ -104,8 +105,8 @@ func shadowMaskBoundsFor(cam *scene3d.Camera, w, h float32) shadowMaskMapping {
 				pz := (c12.Z*b0 + c20.Z*b1 + c01.Z*b2) / det
 				p := math3d.Vec3{X: px, Y: py, Z: pz}
 				inside := true
-				for _, pl := range planes {
-					if pl.SignedDist(p) < -insideTol {
+				for pi := 0; pi < n; pi++ {
+					if planes[pi].SignedDist(p) < -insideTol {
 						inside = false
 						break
 					}
@@ -143,8 +144,42 @@ func shadowMaskBoundsFor(cam *scene3d.Camera, w, h float32) shadowMaskMapping {
 	return shadowMaskMapping{CenterX: cx, CenterZ: cz, Half: half}
 }
 
-// buildShadowPatchBuffers returns the cheap rotated receiver patch grid used
-// by the mask pass: corner coordinates -1..1, 14 x 6 cells, same diagonal.
+// shadowBoundsCacheKey identifies one view-fitted shadow mask rectangle. The
+// bounds depend only on the camera frustum (pos, rot, projection) and the
+// viewport size, so an unchanged camera reuses the previous result instead of
+// re-running the 12-plane convex intersection every frame.
+type shadowBoundsCacheKey struct {
+	pos        math3d.Vec3
+	rot        math3d.Quat
+	projection scene3d.Projection
+	w, h       float32
+}
+
+type shadowBoundsCache struct {
+	valid bool
+	key   shadowBoundsCacheKey
+	value shadowMaskMapping
+}
+
+// shadowMaskMappingFor returns the cached mask rectangle for cam and the given
+// viewport, recomputing only when the camera frustum or size changed.
+func (r *Renderer) shadowMaskMappingFor(cam *scene3d.Camera, w, h float32) shadowMaskMapping {
+	if cam == nil || w <= 0 || h <= 0 {
+		return shadowMaskBoundsFor(cam, w, h)
+	}
+	key := shadowBoundsCacheKey{pos: cam.Pos, rot: cam.Rot, projection: cam.Projection, w: w, h: h}
+	if r.shadowBounds.valid && r.shadowBounds.key == key {
+		return r.shadowBounds.value
+	}
+	m := shadowMaskBoundsFor(cam, w, h)
+	r.shadowBounds = shadowBoundsCache{valid: true, key: key, value: m}
+	return m
+}
+
+// buildShadowPatchBuffers returns the minimal receiver patch used by the mask
+// pass: corner coordinates -1..1 on a single cell. The mask vertex shader is
+// affine in the corner coordinate, so one quad produces the same interpolated
+// world position and clip coordinates as any finer grid.
 func buildShadowPatchBuffers() (vertexData, indexData []byte, indexCount uint32) {
 	const gx, gz = shadowPatchX + 1, shadowPatchZ + 1
 	verts := make([]byte, gx*gz*8)

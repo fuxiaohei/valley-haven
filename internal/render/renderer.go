@@ -184,6 +184,8 @@ type Renderer struct {
 	postH         int
 	resourceStats renderResourceCounters
 	perf          renderPerfCounters
+	shadowBounds  shadowBoundsCache
+	lod           lodCache
 
 	// Streaming albedo texture accumulated from background generator tiles.
 	stream            *albedoStream
@@ -620,8 +622,9 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return fmt.Errorf("props pipeline: %w", err)
 	}
 
-	// 0.1.6 r02 dir layer: cheap 14x6 swept patch grid for the world-space
-	// mask pass; the terrain mesh receiver does the depth-exact sampling.
+	// 0.1.6 r02 dir layer: single-quad swept patch for the world-space mask
+	// pass (the shader is affine in the corner coordinate); the terrain mesh
+	// receiver does the depth-exact sampling.
 	patchVerts, patchIdx, patchIndices := buildShadowPatchBuffers()
 	if r.shadowPatchVB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    "valley.shadow_patch.vb",

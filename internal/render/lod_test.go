@@ -118,3 +118,66 @@ func TestTreeInstanceScaleVariesTreeShape(t *testing.T) {
 		t.Fatalf("tree shape jitter not varied enough: widths=%d heights=%d", len(widths), len(heights))
 	}
 }
+
+// TestNaturalLODSliceReuseMatchesFresh checks that reusing scratch slices
+// across map/camera changes produces exactly the same near/far flags as a
+// fresh allocation and that an unchanged input reports no change.
+func TestNaturalLODSliceReuseMatchesFresh(t *testing.T) {
+	p := mapgen.DefaultParams()
+	p.Seed = 427
+	p.Season = mapgen.SeasonSpring
+	m := mapgen.Generate(p)
+	if m == nil || len(m.Trees) == 0 {
+		t.Fatal("map generation failed")
+	}
+	cam := &scene3d.Camera{Pos: math3d.Vec3{X: -10, Y: 40, Z: 20}}
+	var scratch naturalLODState
+	prev := naturalLODState{
+		ready:  true,
+		trees:  make([]bool, len(m.Trees)),
+		bushes: make([]bool, len(m.Bushes)),
+		rocks:  make([]bool, len(m.Rocks)),
+		tufts:  make([]bool, len(m.Tufts)),
+	}
+	for step := 0; step < 4; step++ {
+		cam.Pos.Z += 14
+		cam.Pos.X -= 6
+		fresh, wantChanged := selectNaturalLOD(m, cam, 900, prev)
+		gotChanged := selectNaturalLODInto(m, cam, 900, prev, &scratch)
+		if gotChanged != wantChanged {
+			t.Fatalf("step %d changed = %v, want %v", step, gotChanged, wantChanged)
+		}
+		if len(scratch.trees) != len(fresh.trees) || len(scratch.bushes) != len(fresh.bushes) ||
+			len(scratch.rocks) != len(fresh.rocks) || len(scratch.tufts) != len(fresh.tufts) {
+			t.Fatalf("step %d slice lengths differ from fresh selection", step)
+		}
+		for i := range fresh.trees {
+			if scratch.trees[i] != fresh.trees[i] {
+				t.Fatalf("step %d tree %d = %v, want %v", step, i, scratch.trees[i], fresh.trees[i])
+			}
+		}
+		for i := range fresh.bushes {
+			if scratch.bushes[i] != fresh.bushes[i] {
+				t.Fatalf("step %d bush %d = %v, want %v", step, i, scratch.bushes[i], fresh.bushes[i])
+			}
+		}
+		for i := range fresh.rocks {
+			if scratch.rocks[i] != fresh.rocks[i] {
+				t.Fatalf("step %d rock %d = %v, want %v", step, i, scratch.rocks[i], fresh.rocks[i])
+			}
+		}
+		for i := range fresh.tufts {
+			if scratch.tufts[i] != fresh.tufts[i] {
+				t.Fatalf("step %d tuft %d = %v, want %v", step, i, scratch.tufts[i], fresh.tufts[i])
+			}
+		}
+		// Reused state becomes the next previous state, exactly like the
+		// renderer's swap; the fresh state stays independent.
+		old := prev
+		prev = scratch
+		scratch = old
+		if selectNaturalLODInto(m, cam, 900, prev, &scratch) {
+			t.Fatalf("step %d unchanged camera reported a change", step)
+		}
+	}
+}

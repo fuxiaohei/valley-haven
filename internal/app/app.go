@@ -292,24 +292,26 @@ type valleyApp struct {
 	wheelPending  float32
 	wheelLast     time.Duration
 	prevKeys      map[string]bool
+	heldKeys      map[string]bool
+	pressedKeys   []string
 	uiHover       map[string]bool
 
 	// Render / UI signals.
-	elapsed     time.Duration
-	alpha       float64
-	frame       *core.Signal[uint64]
-	hudVisible  *core.Signal[bool]
-	panel       *core.Signal[hudPanel]
-	buildMenu   *core.Signal[bool]
-	locale      *core.Signal[string]
-	gpuStatus   *core.Signal[string]
-	paramsTick  *core.Signal[uint64]
-	mapTick     *core.Signal[uint64]
-	seedInput   *core.Signal[string]
-	seedFocused *core.Signal[bool]
-	seedReplace bool
-	titleOpen   *core.Signal[bool]
-	titleNotice *core.Signal[string]
+	elapsed         time.Duration
+	alpha           float64
+	frame           *core.Signal[uint64]
+	hudVisible      *core.Signal[bool]
+	panel           *core.Signal[hudPanel]
+	buildMenu       *core.Signal[bool]
+	locale          *core.Signal[string]
+	gpuStatus       *core.Signal[string]
+	paramsTick      *core.Signal[uint64]
+	mapTick         *core.Signal[uint64]
+	seedInput       *core.Signal[string]
+	seedFocused     *core.Signal[bool]
+	seedReplace     bool
+	titleOpen       *core.Signal[bool]
+	titleNotice     *core.Signal[string]
 	previewOpen     *core.Signal[bool]
 	previewCategory *core.Signal[string]
 	previewSeed     uint64

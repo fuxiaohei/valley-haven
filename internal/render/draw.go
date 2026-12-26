@@ -64,7 +64,7 @@ func (r *Renderer) writeShadowMaskMapping(dev *gpu.Device, cam *scene3d.Camera, 
 	if dev == nil || r.shadowMaskBuf == nil {
 		return
 	}
-	m := shadowMaskBoundsFor(cam, float32(w), float32(h))
+	m := r.shadowMaskMappingFor(cam, float32(w), float32(h))
 	var data [16]byte
 	binary.LittleEndian.PutUint32(data[0:], math.Float32bits(m.CenterX))
 	binary.LittleEndian.PutUint32(data[4:], math.Float32bits(m.CenterZ))
@@ -87,61 +87,62 @@ func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGr
 	if res == nil {
 		return nil
 	}
-	drawPass := func(label string, rt *gpu.RenderTarget, batches ...struct {
-		buf   *render3d.InstanceBuffer
-		count uint32
-	}) error {
-		pass := frame.BeginRenderPass(gpu.RenderPassDesc{
-			Label: label,
-			ColorAttachments: []gpu.ColorAttachment{{
-				Texture:    rt.Color,
-				LoadOp:     gpu.LoadClear,
-				StoreOp:    gpu.StoreStore,
-				ClearColor: core.RGBA(0, 0),
-			}},
-		})
-		if pass == nil {
-			return errors.New("valley: begin shadow mask pass failed")
-		}
-		pass.SetPipeline(r.shadowMaskPipe)
-		pass.SetBindGroup(0, r.camBuf.BindGroup())
-		pass.SetBindGroup(1, sceneGroup)
-		pass.SetBindGroup(2, r.shadowMaskMapBG)
-		pass.SetVertexBuffer(0, r.shadowPatchVB, 0)
-		pass.SetIndexBuffer(r.shadowPatchIB, gpu.IndexUint32, 0)
-		for _, b := range batches {
-			if b.buf == nil || !b.buf.Valid() || b.count == 0 {
-				continue
-			}
-			pass.SetVertexBuffer(1, b.buf.Buffer(), 0)
-			pass.DrawIndexedInstanced(r.shadowPatchIndices, b.count, 0, 0, 0)
-			r.countDraw(int(r.shadowPatchIndices/3)*int(b.count), int(b.count))
-		}
-		pass.End()
-		return nil
-	}
-	type batchArg = struct {
-		buf   *render3d.InstanceBuffer
-		count uint32
-	}
 	// Always clear both masks while the dir layer is on: a scene without
 	// fence posts (e.g. the title-screen backdrop or forest camera) must not
 	// leave stale or uninitialised post-mask texels sampled as full coverage.
 	r.perf.shadowMaskRenders.Add(1)
-	if err := drawPass("valley.shadow_mask",
-		r.shadowMaskTargets[slot],
-		batchArg{res.shadows, res.shadowCount},
-		batchArg{res.smallShadows, res.smallShadowCount},
-		batchArg{res.buildingShadows, res.buildingShadowCount},
-	); err != nil {
+	if err := r.drawShadowMaskPass(frame, sceneGroup, r.shadowMaskTargets[slot], "valley.shadow_mask", [3]shadowMaskBatch{
+		{res.shadows, res.shadowCount},
+		{res.smallShadows, res.smallShadowCount},
+		{res.buildingShadows, res.buildingShadowCount},
+	}); err != nil {
 		return err
 	}
-	if err := drawPass("valley.shadow_post_mask",
-		r.shadowPostMaskTargets[slot],
-		batchArg{res.postShadows, res.postShadowCount},
-	); err != nil {
+	if err := r.drawShadowMaskPass(frame, sceneGroup, r.shadowPostMaskTargets[slot], "valley.shadow_post_mask", [3]shadowMaskBatch{
+		{res.postShadows, res.postShadowCount},
+	}); err != nil {
 		return err
 	}
+	return nil
+}
+
+// shadowMaskBatch is one instance buffer drawn into a shadow mask target.
+type shadowMaskBatch struct {
+	buf   *render3d.InstanceBuffer
+	count uint32
+}
+
+// drawShadowMaskPass clears rt and rasterises up to three instance batches.
+// It takes the batch list by value so the per-frame mask path allocates
+// nothing.
+func (r *Renderer) drawShadowMaskPass(frame *gpu.Frame, sceneGroup *gpu.BindGroup, rt *gpu.RenderTarget, label string, batches [3]shadowMaskBatch) error {
+	pass := frame.BeginRenderPass(gpu.RenderPassDesc{
+		Label: label,
+		ColorAttachments: []gpu.ColorAttachment{{
+			Texture:    rt.Color,
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: core.RGBA(0, 0),
+		}},
+	})
+	if pass == nil {
+		return errors.New("valley: begin shadow mask pass failed")
+	}
+	pass.SetPipeline(r.shadowMaskPipe)
+	pass.SetBindGroup(0, r.camBuf.BindGroup())
+	pass.SetBindGroup(1, sceneGroup)
+	pass.SetBindGroup(2, r.shadowMaskMapBG)
+	pass.SetVertexBuffer(0, r.shadowPatchVB, 0)
+	pass.SetIndexBuffer(r.shadowPatchIB, gpu.IndexUint32, 0)
+	for _, b := range batches {
+		if b.buf == nil || !b.buf.Valid() || b.count == 0 {
+			continue
+		}
+		pass.SetVertexBuffer(1, b.buf.Buffer(), 0)
+		pass.DrawIndexedInstanced(r.shadowPatchIndices, b.count, 0, 0, 0)
+		r.countDraw(int(r.shadowPatchIndices/3)*int(b.count), int(b.count))
+	}
+	pass.End()
 	return nil
 }
 

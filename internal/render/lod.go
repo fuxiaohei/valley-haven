@@ -2,7 +2,6 @@ package render
 
 import (
 	"fmt"
-	"log"
 	"math"
 	"time"
 
@@ -46,6 +45,43 @@ type naturalLODState struct {
 	bushes []bool
 	rocks  []bool
 	tufts  []bool
+}
+
+// lodCacheKey captures everything the LOD selection functions read: the
+// camera position (projected pixel size depends only on camera position and
+// viewport height) and the map revision (props and structures changed).
+type lodCacheKey struct {
+	posX, posY, posZ float32
+	viewH            int
+	rev              uint64
+}
+
+// lodCache holds reusable LOD selection scratch state so camera motion and
+// steady frames do not allocate fresh bool slices or rebuild temporary maps.
+type lodCache struct {
+	naturalScratch   naturalLODState
+	buildingScratch  []bool
+	lists            []propInstanceBatch
+	naturalKey       lodCacheKey
+	naturalKeyValid  bool
+	buildingKey      lodCacheKey
+	buildingKeyValid bool
+}
+
+func makeLODCacheKey(cam *scene3d.Camera, viewH int, rev uint64) lodCacheKey {
+	return lodCacheKey{posX: cam.Pos.X, posY: cam.Pos.Y, posZ: cam.Pos.Z, viewH: viewH, rev: rev}
+}
+
+func resizeBoolSlice(s []bool, n int) []bool {
+	if cap(s) >= n {
+		s = s[:n]
+	} else {
+		s = make([]bool, n)
+	}
+	for i := range s {
+		s[i] = false
+	}
+	return s
 }
 
 type propInstanceBatch struct {
@@ -142,15 +178,24 @@ func lodNear(pixels, enter, exit float32, was bool) bool {
 // world distance so zooming and viewport size both raise or lower detail in
 // the way the player expects.
 func selectNaturalLOD(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev naturalLODState) (naturalLODState, bool) {
-	next := naturalLODState{
-		ready:  true,
-		trees:  make([]bool, len(m.Trees)),
-		bushes: make([]bool, len(m.Bushes)),
-		rocks:  make([]bool, len(m.Rocks)),
-		tufts:  make([]bool, len(m.Tufts)),
-	}
+	var next naturalLODState
+	changed := selectNaturalLODInto(m, cam, viewH, prev, &next)
+	return next, changed
+}
+
+// selectNaturalLODInto is selectNaturalLOD writing into dst, reusing dst's
+// slices when their capacity already covers the map so steady camera motion
+// allocates nothing.
+func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev naturalLODState, dst *naturalLODState) bool {
+	next := *dst
+	next.ready = true
+	next.trees = resizeBoolSlice(next.trees, len(m.Trees))
+	next.bushes = resizeBoolSlice(next.bushes, len(m.Bushes))
+	next.rocks = resizeBoolSlice(next.rocks, len(m.Rocks))
+	next.tufts = resizeBoolSlice(next.tufts, len(m.Tufts))
+	*dst = next
 	if cam == nil || viewH <= 0 {
-		return next, false
+		return false
 	}
 	pxPerMeter := float32(viewH) / (2 * float32(math.Tan(float64(camFOV)*0.5)))
 	changed := false
@@ -198,37 +243,7 @@ func selectNaturalLOD(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev natura
 		next.tufts[i] = lodNear(px, enter, exit, was)
 		changed = changed || (was != next.tufts[i])
 	}
-	return next, changed
-}
-
-func naturalLODCounts(m *mapgen.Map, lod naturalLODState) (trees, bushes, rocks, grass, flowers int) {
-	for _, near := range lod.trees {
-		if near {
-			trees++
-		}
-	}
-	for _, near := range lod.bushes {
-		if near {
-			bushes++
-		}
-	}
-	for _, near := range lod.rocks {
-		if near {
-			rocks++
-		}
-	}
-	for i, near := range lod.tufts {
-		if !near || i >= len(m.Tufts) {
-			continue
-		}
-		switch m.Tufts[i].Kind {
-		case 0:
-			grass++
-		case 1:
-			flowers++
-		}
-	}
-	return
+	return changed
 }
 
 func fillNaturalLODLists(m *mapgen.Map, l propLayouts, lod naturalLODState, lists []propInstanceBatch, shade []float32) {
@@ -317,23 +332,43 @@ func uploadInstanceBatch(cx *core.Scope, dev *gpu.Device, label string, batch pr
 
 // updateNaturalLOD re-buckets the natural prop instance buffers when the
 // near/far set changes. Ground cover and shadow buffers are never touched.
+// When the camera position, viewport height and map revision are unchanged the
+// selection scan is skipped entirely.
 func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapResources, cam *scene3d.Camera, viewH int) error {
 	if dev == nil || m == nil || res == nil || !res.lod.ready || len(res.instances) != r.layouts.total {
 		return nil
 	}
-	next, changed := selectNaturalLOD(m, cam, viewH, res.lod)
+	var key lodCacheKey
+	keyValid := cam != nil
+	if keyValid {
+		key = makeLODCacheKey(cam, viewH, res.rev)
+		if r.lod.naturalKeyValid && r.lod.naturalKey == key {
+			return nil
+		}
+	}
+	changed := selectNaturalLODInto(m, cam, viewH, res.lod, &r.lod.naturalScratch)
 	if !changed {
+		if keyValid {
+			r.lod.naturalKey, r.lod.naturalKeyValid = key, true
+		}
 		return nil
 	}
 	rebuildStart := time.Now()
-	lists := make([]propInstanceBatch, r.layouts.total)
-	fillNaturalLODLists(m, r.layouts, next, lists, res.shadeGrid)
-	lookup := map[int]propInstanceBatch{}
-	for _, slot := range r.layouts.naturalSlots() {
-		lookup[slot] = lists[slot]
+	next := r.lod.naturalScratch
+	lists := r.lod.lists
+	if len(lists) != r.layouts.total {
+		lists = make([]propInstanceBatch, r.layouts.total)
+		r.lod.lists = lists
+	} else {
+		for i := range lists {
+			lists[i].transforms = lists[i].transforms[:0]
+			lists[i].colors = lists[i].colors[:0]
+			lists[i].materials = lists[i].materials[:0]
+		}
 	}
+	fillNaturalLODLists(m, r.layouts, next, lists, res.shadeGrid)
 	for _, slot := range r.layouts.naturalSlots() {
-		batch := lookup[slot]
+		batch := &lists[slot]
 		if res.instances[slot] != nil {
 			_ = res.instances[slot].Close()
 			res.instances[slot] = nil
@@ -343,18 +378,21 @@ func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapReso
 			continue
 		}
 		r.perf.instanceBuffersCreated.Add(1)
-		buf, err := uploadInstanceBatch(r.cx, dev, fmt.Sprintf("valley.inst%d", slot), batch)
+		buf, err := uploadInstanceBatch(r.cx, dev, fmt.Sprintf("valley.inst%d", slot), *batch)
 		if err != nil {
 			return fmt.Errorf("natural lod slot %d: %w", slot, err)
 		}
 		res.instances[slot] = buf
 		res.instCounts[slot] = uint32(len(batch.transforms))
 	}
+	old := res.lod
 	res.lod = next
+	r.lod.naturalScratch = old
+	if keyValid {
+		r.lod.naturalKey, r.lod.naturalKeyValid = key, true
+	}
 	r.perf.naturalLODRebuilds.Add(1)
 	r.perf.naturalLODRebuildNanos.Add(time.Since(rebuildStart).Nanoseconds())
-	trees, bushes, rocks, grass, flowers := naturalLODCounts(m, next)
-	log.Printf("natural lod updated: lod0 trees=%d bushes=%d rocks=%d grass=%d flowers=%d", trees, bushes, rocks, grass, flowers)
 	return nil
 }
 
@@ -362,9 +400,18 @@ func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapReso
 // It projects the largest hut width at the camera and uses hysteresis so a
 // yard flicks once instead of swapping back and forth across the boundary.
 func selectBuildingLOD(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev []bool, ready bool) ([]bool, bool) {
-	next := make([]bool, len(m.Structures))
+	var next []bool
+	changed := selectBuildingLODInto(m, cam, viewH, prev, ready, &next)
+	return next, changed
+}
+
+// selectBuildingLODInto is selectBuildingLOD writing into dst, reusing its
+// slice capacity across calls.
+func selectBuildingLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev []bool, ready bool, dst *[]bool) bool {
+	next := resizeBoolSlice(*dst, len(m.Structures))
+	*dst = next
 	if cam == nil || viewH <= 0 {
-		return next, false
+		return false
 	}
 	pxPerMeter := float32(viewH) / (2 * float32(math.Tan(float64(camFOV)*0.5)))
 	changed := false
@@ -388,46 +435,55 @@ func selectBuildingLOD(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev []boo
 		next[i] = lodNear(best, buildingLODThresholds.enter, buildingLODThresholds.exit, was)
 		changed = changed || (was != next[i])
 	}
-	return next, changed
+	return changed
 }
 
 // updateBuildingLOD rebuilds cottage yard batches only when the near set
 // changes. Only the few near yards pay the LOD0 triangle cost; distant yards
-// stay on the original mesh.
+// stay on the original mesh. An unchanged camera/map skips the selection scan.
 func (r *Renderer) updateBuildingLOD(dev *gpu.Device, m *mapgen.Map, res *mapResources, cam *scene3d.Camera, viewH int) error {
 	if dev == nil || m == nil || res == nil || !res.buildingLODReady {
 		return nil
 	}
-	next, changed := selectBuildingLOD(m, cam, viewH, res.buildingLOD, res.buildingLODReady)
+	var key lodCacheKey
+	keyValid := cam != nil
+	if keyValid {
+		key = makeLODCacheKey(cam, viewH, res.rev)
+		if r.lod.buildingKeyValid && r.lod.buildingKey == key {
+			return nil
+		}
+	}
+	changed := selectBuildingLODInto(m, cam, viewH, res.buildingLOD, res.buildingLODReady, &r.lod.buildingScratch)
 	if !changed {
+		if keyValid {
+			r.lod.buildingKey, r.lod.buildingKeyValid = key, true
+		}
 		return nil
 	}
 	rebuildStart := time.Now()
+	next := r.lod.buildingScratch
 	if err := r.uploadBuildingLODBatches(dev, m, res, next); err != nil {
 		return err
 	}
+	old := res.buildingLOD
 	res.buildingLOD = next
+	r.lod.buildingScratch = old
 	// Fence post shadows and foot contacts follow the same LOD spacing as the
 	// yard mesh; otherwise a distant yard's coarse fence would still cast a
 	// dense row of LOD0 post shadows (r01 R2).
 	if err := r.uploadBuildingShadows(dev, m, res, next); err != nil {
 		return err
 	}
-	posts, err := r.uploadPostShadows(dev, m, res, next)
-	if err != nil {
+	if _, err := r.uploadPostShadows(dev, m, res, next); err != nil {
 		return err
 	}
 	if err := r.uploadContactShadows(dev, m, res); err != nil {
 		return err
 	}
-	near := 0
-	for _, v := range next {
-		if v {
-			near++
-		}
+	if keyValid {
+		r.lod.buildingKey, r.lod.buildingKeyValid = key, true
 	}
 	r.perf.buildingLODRebuilds.Add(1)
 	r.perf.buildingLODRebuildNanos.Add(time.Since(rebuildStart).Nanoseconds())
-	log.Printf("building lod updated: lod0 yards=%d fence_post_shadows=%d rebuild_ms=%.3f", near, posts, float64(time.Since(rebuildStart).Microseconds())/1000)
 	return nil
 }
