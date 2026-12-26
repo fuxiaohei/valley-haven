@@ -201,32 +201,33 @@ func TestGameCameraTargetAndReset(t *testing.T) {
 }
 
 func TestGameCameraTargetSeesWaterWithoutFlooding(t *testing.T) {
-	mk := func(seed uint64, size, h, w, relief, forest float32) *mapgen.Map {
-		p := mapgen.Params{Seed: seed, ValleySize: size, MountainHeight: h, WaterLevel: w,
-			ValleyRelief: relief, ForestDensity: forest, Season: mapgen.SeasonSpring}.Normalize()
-		m := mapgen.Generate(p)
-		if m == nil {
-			t.Fatal("map generation failed")
-		}
-		return m
-	}
 	cases := []struct {
 		name       string
-		m          *mapgen.Map
+		seed       uint64
+		size, h    float32
+		w, relief  float32
+		forest     float32
 		minWater   float32
 		maxWater   float32
 		wantTarget bool
 	}{
-		{"seed427-art", mk(427, 1.0, 28, 0.5, 1.0, 0.5), 0.03, 0.60, true},
-		{"seed512-lake", mk(512, 1.15, 22, 0.85, 0.7, 0.5), 0.08, 0.55, true},
-		{"seed513-lake", mk(513, 1.15, 22, 0.85, 0.7, 0.5), 0.08, 0.55, true},
-		{"seed512-open", mk(512, 1.3, 22, 0.5, 0.7, 0.5), 0.05, 0.55, false},
+		{"seed427-art", 427, 1.0, 28, 0.5, 1.0, 0.5, 0.03, 0.60, true},
+		{"seed512-lake", 512, 1.15, 22, 0.85, 0.7, 0.5, 0.08, 0.55, true},
+		{"seed513-lake", 513, 1.15, 22, 0.85, 0.7, 0.5, 0.08, 0.55, true},
+		{"seed512-open", 512, 1.3, 22, 0.5, 0.7, 0.5, 0.05, 0.55, false},
 	}
+	targets := make(map[string][2]float32, 2)
 	for _, tc := range cases {
-		tx, tz := GameCameraTarget(tc.m)
-		wf := visibleWaterFraction(tc.m, tx, tz)
-		if got := tc.m.HeightAt(tx, tz); got <= tc.m.WaterAt(tx, tz)+0.5 {
-			t.Fatalf("%s target is not dry/buildable: h=%.2f w=%.2f", tc.name, got, tc.m.WaterAt(tx, tz))
+		p := mapgen.Params{Seed: tc.seed, ValleySize: tc.size, MountainHeight: tc.h, WaterLevel: tc.w,
+			ValleyRelief: tc.relief, ForestDensity: tc.forest, Season: mapgen.SeasonSpring}.Normalize()
+		m := mapgen.Generate(p)
+		if m == nil {
+			t.Fatalf("%s: map generation failed", tc.name)
+		}
+		tx, tz := GameCameraTarget(m)
+		wf := visibleWaterFraction(m, tx, tz)
+		if got := m.HeightAt(tx, tz); got <= m.WaterAt(tx, tz)+0.5 {
+			t.Fatalf("%s target is not dry/buildable: h=%.2f w=%.2f", tc.name, got, m.WaterAt(tx, tz))
 		}
 		if wf < tc.minWater {
 			t.Fatalf("%s target (%.2f,%.2f) sees too little water: %.3f < %.3f", tc.name, tx, tz, wf, tc.minWater)
@@ -237,20 +238,18 @@ func TestGameCameraTargetSeesWaterWithoutFlooding(t *testing.T) {
 		if tc.wantTarget {
 			// One natural target must be selected consistently; this is the
 			// same deterministic result for every reset.
-			x2, z2 := GameCameraTarget(tc.m)
+			x2, z2 := GameCameraTarget(m)
 			if x2 != tx || z2 != tz {
 				t.Fatalf("%s target not deterministic: (%.2f,%.2f) vs (%.2f,%.2f)", tc.name, tx, tz, x2, z2)
 			}
 		}
+		targets[tc.name] = [2]float32{tx, tz}
 	}
 	// The lake preset must not fall back to the same far dry meadow as open
 	// presets when its lake is visible; seed 512/513 targets are distinct.
-	openM := mk(512, 1.3, 22, 0.5, 0.7, 0.5)
-	lakeM := mk(512, 1.15, 22, 0.85, 0.7, 0.5)
-	ox, oz := GameCameraTarget(openM)
-	lx, lz := GameCameraTarget(lakeM)
-	if ox == lx && oz == lz {
-		t.Fatalf("open and lake presets picked the same target (%.2f,%.2f)", ox, oz)
+	openTarget, lakeTarget := targets["seed512-open"], targets["seed512-lake"]
+	if openTarget[0] == lakeTarget[0] && openTarget[1] == lakeTarget[1] {
+		t.Fatalf("open and lake presets picked the same target (%.2f,%.2f)", openTarget[0], openTarget[1])
 	}
 }
 

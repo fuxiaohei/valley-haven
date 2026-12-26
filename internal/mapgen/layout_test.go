@@ -39,12 +39,37 @@ func TestDualLayoutGenerationIsDeterministicAndIndependent(t *testing.T) {
 	seed := uint64(427)
 	oldP := DefaultParams()
 	oldP.Seed = seed
+	newP := NewWorldParams()
+	newP.Seed = seed
+
+	// Sampling works at the center, both positive and negative boundaries and
+	// the last corner for each grid specification.
+	checkSamples := func(name string, m *Map, half, step float32) {
+		t.Helper()
+		for _, pt := range [][2]float32{{0, 0}, {half, 0}, {-half, half}, {half - step, half - step}, {half, half}} {
+			h := m.HeightAt(pt[0], pt[1])
+			if h != h { // NaN check
+				t.Fatalf("%s HeightAt(%v,%v) is NaN", name, pt[0], pt[1])
+			}
+			s := m.SampleGrid(m.Slope, pt[0], pt[1])
+			if s < 0 || s != s {
+				t.Fatalf("%s SampleGrid(%v,%v) = %v", name, pt[0], pt[1], s)
+			}
+			n := m.NormalAt(pt[0], pt[1])
+			if n.Y <= 0 {
+				t.Fatalf("%s NormalAt(%v,%v) = %+v", name, pt[0], pt[1], n)
+			}
+		}
+	}
+
 	old1 := Generate(oldP)
 	if len(old1.Heights) != 257*257 {
 		t.Fatalf("legacy heights = %d, want 257²", len(old1.Heights))
 	}
-	newP := NewWorldParams()
-	newP.Seed = seed
+	checkSamples("legacy", old1, 120, WorldSize/GridResolution)
+	oldDigest := digestMap(old1)
+	old1 = nil
+
 	new1 := Generate(newP)
 	if len(new1.Heights) != 513*513 {
 		t.Fatalf("new heights = %d, want 513²", len(new1.Heights))
@@ -55,50 +80,35 @@ func TestDualLayoutGenerationIsDeterministicAndIndependent(t *testing.T) {
 	if len(new1.WaterMap) != 2048*2048*4 || new1.WaterMapResolution() != 2048 {
 		t.Fatalf("new water map bytes = %d res=%d", len(new1.WaterMap), new1.WaterMapResolution())
 	}
+	checkSamples("new", new1, 240, 480.0/512)
+	newDigest := digestMap(new1)
+	new1 = nil
+
 	// Regenerating legacy after a 480 map in the same process must produce the
 	// identical legacy result (no global layout or cache leakage).
 	old2 := Generate(oldP)
-	if digestMap(old1) != digestMap(old2) {
+	if len(old2.Heights) != 257*257 {
+		t.Fatalf("regenerated legacy heights = %d, want 257²", len(old2.Heights))
+	}
+	if oldDigest != digestMap(old2) {
 		t.Fatal("legacy generation changed after a 480 map was generated")
 	}
+	old2 = nil
 	new2 := Generate(newP)
-	if digestMap(new1) != digestMap(new2) {
+	if len(new2.Heights) != 513*513 {
+		t.Fatalf("regenerated new heights = %d, want 513²", len(new2.Heights))
+	}
+	if newDigest != digestMap(new2) {
 		t.Fatal("480 generation is not deterministic")
 	}
-	if digestMap(old1) == digestMap(new1) {
+	new2 = nil
+	if oldDigest == newDigest {
 		t.Fatal("different layouts produced identical maps")
-	}
-
-	// Sampling works at the center, both positive and negative boundaries and
-	// the last corner for each grid specification.
-	for _, tc := range []struct {
-		name string
-		m    *Map
-		half float32
-		step float32
-	}{
-		{"legacy", old1, 120, WorldSize / GridResolution},
-		{"new", new1, 240, 480.0 / 512},
-	} {
-		for _, pt := range [][2]float32{{0, 0}, {tc.half, 0}, {-tc.half, tc.half}, {tc.half - tc.step, tc.half - tc.step}, {tc.half, tc.half}} {
-			h := tc.m.HeightAt(pt[0], pt[1])
-			if h != h { // NaN check
-				t.Fatalf("%s HeightAt(%v,%v) is NaN", tc.name, pt[0], pt[1])
-			}
-			s := tc.m.SampleGrid(tc.m.Slope, pt[0], pt[1])
-			if s < 0 || s != s {
-				t.Fatalf("%s SampleGrid(%v,%v) = %v", tc.name, pt[0], pt[1], s)
-			}
-			n := tc.m.NormalAt(pt[0], pt[1])
-			if n.Y <= 0 {
-				t.Fatalf("%s NormalAt(%v,%v) = %+v", tc.name, pt[0], pt[1], n)
-			}
-		}
 	}
 
 	// Preview keeps the new terrain grid but uses the 480 layout preview sizes.
 	prev := GeneratePreview(newP)
-	if len(prev.Heights) != len(new1.Heights) {
+	if len(prev.Heights) != 513*513 {
 		t.Fatal("480 preview height grid differs")
 	}
 	if prev.AlbedoResolution() != layout480.PreviewAlbedoSize || prev.WaterMapResolution() != layout480.PreviewWaterMapSize {

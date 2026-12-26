@@ -4,9 +4,25 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"math"
+	"sync"
 	"testing"
 	"valleyhaven/internal/build"
 )
+
+// readOnlyDefaultMap shares one generated default map across tests that only
+// inspect its terrain, stats or prop contents. Tests that place structures,
+// modify params or repaint must keep generating their own map.
+var (
+	readOnlyDefaultMapOnce sync.Once
+	readOnlyDefaultMap     *Map
+)
+
+func testDefaultReadOnlyMap() *Map {
+	readOnlyDefaultMapOnce.Do(func() {
+		readOnlyDefaultMap = Generate(DefaultParams())
+	})
+	return readOnlyDefaultMap
+}
 
 func digestMap(m *Map) [32]byte {
 	h := sha256.New()
@@ -65,7 +81,7 @@ func TestGenerateIsDeterministic(t *testing.T) {
 }
 
 func TestValleyIsEnclosedByMountains(t *testing.T) {
-	m := Generate(DefaultParams())
+	m := testDefaultReadOnlyMap()
 	// Center of the map is valley floor (or lake), much lower than the rim.
 	centerH := m.HeightAt(0, 0)
 	var edgeSum float32
@@ -100,7 +116,7 @@ func TestValleyIsEnclosedByMountains(t *testing.T) {
 }
 
 func TestMapHasWaterForestAndProps(t *testing.T) {
-	m := Generate(DefaultParams())
+	m := testDefaultReadOnlyMap()
 	s := m.Stats
 	if s.WaterFraction <= 0.008 {
 		t.Fatalf("water fraction %.4f is too small; map has no lake", s.WaterFraction)
@@ -161,7 +177,7 @@ func TestBankDistanceFollowsWaterline(t *testing.T) {
 }
 
 func TestGroundCoverHasAllKinds(t *testing.T) {
-	m := Generate(DefaultParams())
+	m := testDefaultReadOnlyMap()
 	var counts [3]int
 	for _, tuft := range m.Tufts {
 		counts[tuft.Kind]++
