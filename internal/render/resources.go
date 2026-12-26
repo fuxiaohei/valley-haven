@@ -208,8 +208,9 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		}
 	}
 
-	// Build instances grouped by prop mesh and cache per-prop records for
-	// incremental natural LOD moves (Phase 3).
+	// Build the cached natural-prop records and spatial chunks. GPU slot
+	// buffers are filled per visible frame by rebuildNaturalVisibility so
+	// offscreen props never reach the instance buffers or rasterizer.
 	var shade []float32
 	if strength := effectiveSdanTuning(r.sdan, r.sdanSet).ShadeStrength; r.ShadowLayers().Shade && strength > 0 {
 		shade = buildShadeMap(m)
@@ -219,45 +220,32 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 			}
 		}
 	}
+	totalProps := len(m.Trees) + len(m.Bushes) + len(m.Rocks) + len(m.Tufts)
+	nchunks := naturalChunkGrid * naturalChunkGrid
 	nc := naturalPropCache{
 		ready:        true,
-		batches:      make([]propInstanceBatch, r.layouts.total),
-		slotMembers:  make([][]int32, r.layouts.total),
+		props:        make([]naturalPropRecord, 0, totalProps),
+		records:      make([]byte, 0, totalProps*render3d.InstanceStride),
 		maxSlotCount: make([]int, r.layouts.total),
-		tuftProp:     make([]int32, len(m.Tufts)),
-		treeBase:     0,
-		bushBase:     int32(len(m.Trees)),
-		rockBase:     int32(len(m.Trees) + len(m.Bushes)),
-		dirtyFlags:   make([]bool, r.layouts.total),
+		chunkBounds:  make([]math3d.AABB, nchunks),
+		chunkProps:   make([][]int32, nchunks),
+		chunkVisible: make([]bool, nchunks),
 	}
-	for i := range nc.tuftProp {
-		nc.tuftProp[i] = -1
+	for i := range nc.chunkBounds {
+		nc.chunkBounds[i] = math3d.AABBEmpty()
 	}
-	appendBatch := func(idx int, tf math3d.Mat4, color core.Color) {
-		b := &nc.batches[idx]
-		b.transforms = append(b.transforms, tf)
-		b.colors = append(b.colors, color)
-		// x: leafy crowns and shrubs; y: flexible meadow plants; z: stone
-		// (snow-capped in deep winter). Wood and stone must not inherit leaf
-		// highlights or wind from their tint.
-		b.materials = append(b.materials, r.layouts.naturalMaterial(idx))
+	layoutBounds := func(farSlot, nearSlot int) math3d.AABB {
+		if farSlot < 0 || farSlot >= len(r.propBounds) {
+			return math3d.AABBEmpty()
+		}
+		b := r.propBounds[farSlot]
+		if nearSlot >= 0 && nearSlot < len(r.propBounds) {
+			b = b.Union(r.propBounds[nearSlot])
+		}
+		return b
 	}
-	addNatural := func(farSlot, nearSlot int, tf math3d.Mat4, color core.Color) int32 {
-		appendBatch(farSlot, tf, color)
-		id := int32(len(nc.props))
-		pos := int32(len(nc.slotMembers[farSlot]))
-		nc.slotMembers[farSlot] = append(nc.slotMembers[farSlot], id)
-		nc.props = append(nc.props, naturalPropInstance{
-			transform: tf,
-			color:     color,
-			farSlot:   int32(farSlot),
-			nearSlot:  int32(nearSlot),
-			curSlot:   int32(farSlot),
-			pos:       pos,
-		})
-		nc.maxSlotCount[farSlot]++
-		nc.maxSlotCount[nearSlot]++
-		return id
+	addNatural := func(farSlot, nearSlot int, kind uint8, lodIndex int32, tf math3d.Mat4, color core.Color) {
+		nc.addNaturalProp(r.layouts, farSlot, nearSlot, kind, lodIndex, tf, color, layoutBounds(farSlot, nearSlot))
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -277,12 +265,12 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
 			farSlot := r.layouts.coniferStart + v
 			nearSlot := r.layouts.lodConiferStart + v%r.layouts.lodConiferCount
-			addNatural(farSlot, nearSlot, makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
+			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
 		} else {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
 			farSlot := r.layouts.broadleafStart + v
 			nearSlot := r.layouts.lodBroadleafStart + v%r.layouts.lodBroadleafCount
-			addNatural(farSlot, nearSlot, makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
+			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
 		}
 	}
 	for i := range m.Bushes {
@@ -290,7 +278,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
 		farSlot := r.layouts.bushStart + v
 		nearSlot := r.layouts.lodBushStart + v%r.layouts.lodBushCount
-		addNatural(farSlot, nearSlot, makePropTransform(b.Pos, b.RotY, math3d.Vec3{X: b.Scale, Y: b.Scale, Z: b.Scale}), mesh.LinearInstanceColor(b.Color))
+		addNatural(farSlot, nearSlot, naturalLodBush, int32(i), makePropTransform(b.Pos, b.RotY, math3d.Vec3{X: b.Scale, Y: b.Scale, Z: b.Scale}), mesh.LinearInstanceColor(b.Color))
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
@@ -301,7 +289,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		farSlot := r.layouts.rockStart + v
 		nearSlot := r.layouts.lodRockStart + v%r.layouts.lodRockCount
 		pos := geom.Vec3{X: rk.Pos.X, Y: rk.Pos.Y - 0.10*rk.Scale, Z: rk.Pos.Z}
-		addNatural(farSlot, nearSlot, makePropTransform(pos, rk.RotY, math3d.Vec3{X: rk.Scale, Y: rk.Scale, Z: rk.Scale}), mesh.LinearInstanceColor(rk.Color))
+		addNatural(farSlot, nearSlot, naturalLodRock, int32(i), makePropTransform(pos, rk.RotY, math3d.Vec3{X: rk.Scale, Y: rk.Scale, Z: rk.Scale}), mesh.LinearInstanceColor(rk.Color))
 	}
 	for i := range m.Tufts {
 		tf := &m.Tufts[i]
@@ -311,42 +299,11 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		scale := math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}
 		switch tf.Kind {
 		case 0:
-			id := addNatural(r.layouts.grass, r.layouts.lodGrass, makePropTransform(tf.Pos, tf.RotY, scale), col)
-			nc.tuftProp[i] = id
+			addNatural(r.layouts.grass, r.layouts.lodGrass, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col)
 		case 1:
-			id := addNatural(r.layouts.flower, r.layouts.lodFlower, makePropTransform(tf.Pos, tf.RotY, scale), col)
-			nc.tuftProp[i] = id
+			addNatural(r.layouts.flower, r.layouts.lodFlower, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col)
 		default:
-			appendBatch(r.layouts.stalk, makePropTransform(tf.Pos, tf.RotY, scale), col)
-		}
-	}
-	// Pre-size CPU slot arrays to their maximum possible membership so
-	// drag-time LOD moves never reallocate slices.
-	for slot := range nc.batches {
-		max := nc.maxSlotCount[slot]
-		if max <= 0 {
-			continue
-		}
-		b := &nc.batches[slot]
-		if cap(b.transforms) < max {
-			next := make([]math3d.Mat4, len(b.transforms), max)
-			copy(next, b.transforms)
-			b.transforms = next
-		}
-		if cap(b.colors) < max {
-			next := make([]core.Color, len(b.colors), max)
-			copy(next, b.colors)
-			b.colors = next
-		}
-		if cap(b.materials) < max {
-			next := make([]math3d.Vec4, len(b.materials), max)
-			copy(next, b.materials)
-			b.materials = next
-		}
-		if cap(nc.slotMembers[slot]) < max {
-			next := make([]int32, len(nc.slotMembers[slot]), max)
-			copy(next, nc.slotMembers[slot])
-			nc.slotMembers[slot] = next
+			addNatural(r.layouts.stalk, -1, naturalLodNone, -1, makePropTransform(tf.Pos, tf.RotY, scale), col)
 		}
 	}
 
@@ -411,34 +368,6 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	}
 	res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
 	res.instCounts = make([]uint32, r.layouts.total)
-	for i := range nc.batches {
-		batch := &nc.batches[i]
-		n := len(batch.transforms)
-		if n == 0 {
-			continue
-		}
-		capWant := n
-		if nc.maxSlotCount[i] > capWant {
-			capWant = nc.maxSlotCount[i]
-		}
-		r.perf.instanceBuffersCreated.Add(1)
-		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
-			Label:    fmt.Sprintf("valley.inst%d", i),
-			Capacity: capWant,
-			Retained: true,
-		})
-		if err != nil {
-			setErr(err)
-			continue
-		}
-		if err := buf.Write(batch.transforms, batch.colors, batch.materials); err != nil {
-			setErr(err)
-			_ = buf.Close()
-			continue
-		}
-		res.instances[i] = buf
-		res.instCounts[i] = uint32(n)
-	}
 	res.natural = nc
 	res.lod = naturalLODState{
 		ready:  true,
@@ -890,6 +819,19 @@ func (r *Renderer) uploadCustomProp(dev *gpu.Device, label string, mesh *mesh.Pr
 		_ = inst.Close()
 		return nil, fmt.Errorf("%s instance data: %w", label, err)
 	}
+	local := math3d.AABBEmpty()
+	for _, v := range mesh.Vertices {
+		local = local.ExpandPoint(math3d.Vec3{X: v.Pos.X, Y: v.Pos.Y, Z: v.Pos.Z})
+	}
+	bounds := math3d.AABBEmpty()
+	if !local.Empty() {
+		margin := math3d.Vec3{X: 0.6, Y: 0.6, Z: 0.6}
+		for _, tf := range transforms {
+			b := local.Transform(tf)
+			b = math3d.AABB{Min: b.Min.Sub(margin), Max: b.Max.Add(margin)}
+			bounds = bounds.Union(b)
+		}
+	}
 	return &customProp{
 		label:      label,
 		vb:         vb,
@@ -897,6 +839,7 @@ func (r *Renderer) uploadCustomProp(dev *gpu.Device, label string, mesh *mesh.Pr
 		indexCount: uint32(len(mesh.Indices)),
 		instances:  inst,
 		count:      uint32(len(transforms)),
+		bounds:     bounds,
 	}, nil
 }
 

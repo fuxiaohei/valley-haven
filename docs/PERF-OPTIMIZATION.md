@@ -1,4 +1,4 @@
-# 渲染性能优化记录（Phase 0–1）
+# 渲染性能优化记录（Phase 0–5）
 
 基线提交：`1497992`（优化前）。所有阶段在保持现有画质的前提下推进：分辨率、4x MSAA、阴影贴图 768²/2048²、LOD 阈值、素材精度、植被密度、地图生成结果、光照/季节/天气效果与玩法规则不变。
 
@@ -134,3 +134,40 @@ Phase 1 定向证据：
 - 调试期间用 `fract(world_x*0.1)` 探针验证：新地形 alpha 覆盖与原 `shadowReceive` 采样坐标一致；发现 terrain pass 的 alpha Max blend 与旧 receiver 合成不等价后改为 alpha replace，`VALLEYHAVEN_SHADOW_LAYERS=dir` 探针图逐像素一致，正式 dir 层仅 10 像素差 >2/255。
 
 定向验证：`go tool nsgo test ./internal/render` 35 passed；`TestValleyRenders`、`nsgo check`、`game check`、`game project check` 通过。
+
+
+## Phase 5 — 空间分块与视锥裁剪
+
+问题：Phase 4 后每帧仍全量提交所有自然物实例（约 3.9 万实例、8–12M 三角形）与全部院落/农场地块；即使大量植被和建筑在镜头外，顶点/光栅化成本照付。`forest_far` 8.22M、`forest_near` 10.45M、`pause_static` 10.97M、`orbit` 12.02M 三角形/帧。
+
+实现（新增 `internal/render/chunks.go`，配套 `lod.go`、`resources.go`、`renderer.go`、`draw.go`、`perf_stats.go`）：
+
+1. **12×12 世界分块（20m 格）**：地图上传时为每个自然物（树/灌木/岩石/草丛/花/高草）在 `naturalPropCache` 中建立不可变记录：84 字节预打包实例数据（矩阵/颜色/material，布局与 `render3d.AppendInstanceData` 一致并由测试保证）、far/near slot、LOD 类别/索引，以及所属 chunk 的 prop ID 列表。每个 chunk 的世界 AABB 由所有 prop 的**网格局部包围盒 × 实例变换 AABB**（far/near 网格取并集）累积，并加 0.75m 余量覆盖风摆，保证不会裁掉视锥边缘仍可见的几何。
+2. **按相机视锥做块级裁剪并打包可见实例**：`updateNaturalLOD` 保留原 95/72 等 LOD 阈值与滞回逻辑；每次相机 `ViewProj` 变化时对 144 个 chunk 做 `Frustum.IntersectsAABB`，只遍历可见 chunk 的 prop，按当前 `res.lod` 选择 far/near slot，并用 `append` 直接复制 84 字节缓存记录到各 slot 的可复用可见缓冲，最后通过持久 `InstanceBuffer.UploadBytes` 写入（容量按该 slot 最大可能成员数预分配，拖动期间不再创建缓冲）。每个 mesh slot 仍只有 1 次 `DrawIndexedInstanced`，Draw Call 不随分块数增长。
+3. **静止帧零开销**：可见性缓存 key 为相机 `ViewProj` 矩阵；镜头/地图未变时直接跳过裁剪与上传。crossfade 期间对 `previous` 地图用同一相机与冻结的 LOD 状态重建可见缓冲，避免旧图在镜头移动时缺块；`uploadInstances` 重建自然物缓存时 `visKeyValid=false` 自动失效。
+4. **结构/农场包围盒裁剪**：`customProp` 在上传时由网格局部包围盒 × 实例变换（含 0.6m 余量）计算世界 AABB；`drawScene` 对 `res.custom`（农场围栏/麦田批次）和 `res.buildings`（院落网格）做视锥裁剪，镜头外院落不再提交绘制。
+5. **性能统计**：`RenderPerfStats` 新增 `VisibilityRebuilds` / `VisibilityRebuildNanos`，`TestPerfSuite` 日志新增 `visibility=` 与 `visibility_ms=`。
+
+新增/更新测试：`natural_lod_test.go` 改为验证预打包记录与 `render3d.AppendInstanceData` 逐字节一致，以及 chunk 分桶、世界包围盒、视锥裁剪、far/near LOD 路由与可见记录顺序；`go tool nsgo test ./internal/render` 36 passed。
+
+### Phase 4 → Phase 5 同机对比（`all` 场景，同轮机器负载）
+
+| 场景 | 三角形/帧 中位 | 实例/帧 中位 | Draw Call 中位 | P50 (ms) | P95 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| forest_far | 8.22M → **4.71M** (−43%) | 35,748 → **17,971** | 42 → 42 | 10.61 → **8.60** | 16.74 → 16.41 |
+| forest_near | 10.45M → **1.88M** (−82%) | 35,748 → **4,345** | 42 → **30** | 9.01 → **8.21** | 17.03 → **11.35** |
+| village_dense | 9.37M → **3.25M** (−65%) | 35,539 → **15,310** | 53 → 52 | 9.85 → **8.34** | 16.11 → **13.26** |
+| orbit | 12.02M → **1.95M** (−84%) | 38,973 → **6,792** | 57 → **47** | 11.03 → **8.34** | 16.85 → **13.34** |
+| building_zoom | 6.18M → **4.58M** (−26%) | 38,908 → **31,249** | 53 → 49 | 10.81 → **9.06** | 15.60 → 15.98 |
+| build | 10.97M → **2.24M** (−80%) | 35,511 → **7,083** | 55 → **51** | 13.44 → **8.34** | 47.34 → **37.74** |
+| time_flow | 10.98M → **2.22M** (−80%) | 38,973 → **10,553** | 57 → **53** | 10.83 → **8.15** | 17.31 → **13.22** |
+| season_switch | 12.65M → **2.93M** (−77%) | 56,377 → **13,321** | 53 → 49 | 12.05 → **8.37** | 23.56 → **13.53**（P99 74.9→26.7） |
+| paused_static | 10.97M → **2.22M** (−80%) | 35,539 → **7,119** | 53 → **49** | 10.83 → **8.42** | 16.71 → **11.52** |
+
+裁剪/打包 CPU 成本：`orbit` 180 次相机变化共 `visibility_ms=29.22ms`（约 0.16ms/次），LOD 选择 `natural_lod_ms` 从 181.86→29.73ms；`building_zoom` 178 次可见性重建共 108.60ms（约 0.61ms/次）。`orbit` CPU 分配从 1.99MB/帧降到 **0.34MB/帧**，因为只写可见实例且复用可见缓冲。`build` 场景每帧分配也从 12.39MB 降到 7.07MB，剩余主要来自 Phase 6 待处理的地图更新/接触影重建；`season_switch` 的同步切季生成尖峰（max 约 170–181ms）仍属独立待办。
+
+视觉核对（固定 elapsed，Phase 4 vs Phase 5）：
+- `sdan-village`：120 个像素差 >2/255，max 36/255；`sdan-edge`：16 个像素差 >2，max 6/255；`sdan-lake`：188 个像素差 >2，max 47/255。差异均为分散的单像素（可见实例重排后同深度重叠叶片/草叶的绘制顺序差异），无整块物体缺失，画面一致。
+- 分块包围盒由实际网格 AABB 变换并含 0.75m 余量；chunk 仅在不与视锥相交时整体剔除，静止/镜头移动/过渡旧图均验证无缺块。
+
+定向验证：`go tool nsgo test ./internal/render` 36 passed；`TestValleyRenders`、`TestSdanCompareRenders`（village/lake/edge）、`nsgo check`、`game check`、`game project check` 通过。

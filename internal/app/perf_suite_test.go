@@ -317,8 +317,8 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	log.Printf("PERFSUITE scene=%s round=%s frames=%d mean_ms=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f "+
 		"drawcalls_med=%d triangles_med=%d triangles_max=%d instances_med=%d "+
 		"alloc_bytes_per_frame=%.0f allocs_per_frame=%.1f gc=%d "+
-		"map_uploads=%d map_updates=%d inst_buffers=%d natural_lod=%d building_lod=%d contact=%d shadow_masks=%d "+
-		"map_update_ms=%.2f natural_lod_ms=%.2f building_lod_ms=%.2f contact_ms=%.2f "+
+		"map_uploads=%d map_updates=%d inst_buffers=%d natural_lod=%d building_lod=%d contact=%d shadow_masks=%d visibility=%d "+
+		"map_update_ms=%.2f natural_lod_ms=%.2f building_lod_ms=%.2f contact_ms=%.2f visibility_ms=%.2f "+
 		"village_extra_cottages=%d time_delta=%.5f",
 		scene, round, frames, sum/float64(frames), quantile(0.50), quantile(0.95), quantile(0.99), ms[frames-1],
 		drawMed, trisMed, trisMax, instMed,
@@ -330,9 +330,11 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		perfAfter.BuildingLODRebuilds-perfBefore.BuildingLODRebuilds,
 		perfAfter.ContactRebuilds-perfBefore.ContactRebuilds,
 		perfAfter.ShadowMaskRenders-perfBefore.ShadowMaskRenders,
+		perfAfter.VisibilityRebuilds-perfBefore.VisibilityRebuilds,
 		msDelta(perfAfter.MapUpdateNanos, perfBefore.MapUpdateNanos),
 		msDelta(perfAfter.NaturalLODRebuildNanos, perfBefore.NaturalLODRebuildNanos),
 		msDelta(perfAfter.BuildingLODRebuildNanos, perfBefore.BuildingLODRebuildNanos),
 		msDelta(perfAfter.ContactRebuildNanos, perfBefore.ContactRebuildNanos),
+		msDelta(perfAfter.VisibilityRebuildNanos, perfBefore.VisibilityRebuildNanos),
 		extraVillage, float32(timeAfter-timeBefore))
 }

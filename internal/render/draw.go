@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
@@ -161,7 +162,7 @@ func (r *Renderer) drawShadowMaskPass(frame *gpu.Frame, sceneGroup *gpu.BindGrou
 	return nil
 }
 
-func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup, maskBG *gpu.BindGroup, tod float32) {
+func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup, maskBG *gpu.BindGroup, tod float32, frustum math3d.Frustum) {
 	layers := r.ShadowLayers()
 	// Terrain (opaque, writes depth). It also samples the directional shadow
 	// masks at each visible terrain fragment and writes coverage into the scene
@@ -246,6 +247,9 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			if !cp.vb.Valid() || !cp.ib.Valid() {
 				continue
 			}
+			if !cp.bounds.Empty() && !frustum.IntersectsAABB(cp.bounds) {
+				continue
+			}
 			pass.SetVertexBuffer(0, cp.vb, 0)
 			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
 			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
@@ -257,6 +261,9 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 				continue
 			}
 			if !cp.vb.Valid() || !cp.ib.Valid() {
+				continue
+			}
+			if !cp.bounds.Empty() && !frustum.IntersectsAABB(cp.bounds) {
 				continue
 			}
 			pass.SetVertexBuffer(0, cp.vb, 0)
@@ -402,7 +409,7 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	return nil
 }
 
-func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod float32) error {
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod float32, frustum math3d.Frustum) error {
 	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
 		return errors.New("valley: transition composite pipeline unavailable")
 	}
@@ -449,7 +456,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	if oldPass == nil {
 		return errors.New("valley: begin old transition pass failed")
 	}
-	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], tod)
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], tod, frustum)
 	oldPass.End()
 
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
@@ -472,7 +479,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade, tod
 	if newPass == nil {
 		return errors.New("valley: begin new transition pass failed")
 	}
-	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], tod)
+	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], tod, frustum)
 	newPass.End()
 
 	compAttachments := []gpu.ColorAttachment{{
@@ -567,6 +574,12 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		r.lastErr = err
 		log.Printf("natural lod update failed: rev=%d %v", rev, err)
 	}
+	if r.hasPrevious {
+		if err := r.rebuildNaturalVisibility(dev, &r.previous, cam); err != nil {
+			r.lastErr = err
+			log.Printf("previous visibility update failed: rev=%d %v", rev, err)
+		}
+	}
 	if err := r.updateBuildingLOD(dev, m, &r.current, cam, h); err != nil {
 		r.lastErr = err
 		log.Printf("building lod update failed: rev=%d %v", rev, err)
@@ -584,6 +597,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		}
 	}
 	r.fogStart = distToTarget + 22
+	frustum := cam.Frustum()
 	r.camBuf.WriteCamera(cam)
 	r.writeShadowMaskMapping(dev, cam, w, h)
 	if err := r.ensureTerrainShadowBG(dev, &r.current); err != nil {
@@ -598,7 +612,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 
 	if fade < 1 && r.hasPrevious {
-		if err := r.drawTransition(frame, w, h, elapsed, fade, tod); err == nil {
+		if err := r.drawTransition(frame, w, h, elapsed, fade, tod, frustum); err == nil {
 			return nil
 		} else {
 			r.lastErr = err
@@ -635,7 +649,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		if pass == nil {
 			return errors.New("valley: begin render pass failed")
 		}
-		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], tod)
+		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], tod, frustum)
 		pass.End()
 		if err := r.drawPostPass(frame); err != nil {
 			return err
@@ -650,7 +664,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	pass.ClearColor(core.RGBA(light.ClearColor, 0))
 	pass.ClearDepth(1)
-	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], tod)
+	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], tod, frustum)
 	pass.End()
 	frame.Submit()
 	r.frames++

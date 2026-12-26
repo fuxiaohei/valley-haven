@@ -22,12 +22,14 @@ type RenderPerfStats struct {
 	BuildingLODRebuilds    int64
 	ContactRebuilds        int64
 	ShadowMaskRenders      int64
+	VisibilityRebuilds     int64
 
 	// Cumulative wall time spent in the CPU-side rebuild paths.
 	MapUpdateNanos          int64
 	NaturalLODRebuildNanos  int64
 	BuildingLODRebuildNanos int64
 	ContactRebuildNanos     int64
+	VisibilityRebuildNanos  int64
 }
 
 type renderPerfCounters struct {
@@ -42,11 +44,13 @@ type renderPerfCounters struct {
 	buildingLODRebuilds    atomic.Int64
 	contactRebuilds        atomic.Int64
 	shadowMaskRenders      atomic.Int64
+	visibilityRebuilds     atomic.Int64
 
 	mapUpdateNanos          atomic.Int64
 	naturalLODRebuildNanos  atomic.Int64
 	buildingLODRebuildNanos atomic.Int64
 	contactRebuildNanos     atomic.Int64
+	visibilityRebuildNanos  atomic.Int64
 }
 
 // beginFrameWork resets the per-frame submitted work counters at the start of
@@ -95,10 +99,12 @@ func (r *Renderer) PerfStats() RenderPerfStats {
 		BuildingLODRebuilds:     r.perf.buildingLODRebuilds.Load(),
 		ContactRebuilds:         r.perf.contactRebuilds.Load(),
 		ShadowMaskRenders:       r.perf.shadowMaskRenders.Load(),
+		VisibilityRebuilds:      r.perf.visibilityRebuilds.Load(),
 		MapUpdateNanos:          r.perf.mapUpdateNanos.Load(),
 		NaturalLODRebuildNanos:  r.perf.naturalLODRebuildNanos.Load(),
 		BuildingLODRebuildNanos: r.perf.buildingLODRebuildNanos.Load(),
 		ContactRebuildNanos:     r.perf.contactRebuildNanos.Load(),
+		VisibilityRebuildNanos:  r.perf.visibilityRebuildNanos.Load(),
 	}
 }
 
@@ -115,8 +121,10 @@ func (r *Renderer) ResetPerfCounters() {
 	r.perf.buildingLODRebuilds.Store(0)
 	r.perf.contactRebuilds.Store(0)
 	r.perf.shadowMaskRenders.Store(0)
+	r.perf.visibilityRebuilds.Store(0)
 	r.perf.mapUpdateNanos.Store(0)
 	r.perf.naturalLODRebuildNanos.Store(0)
 	r.perf.buildingLODRebuildNanos.Store(0)
 	r.perf.contactRebuildNanos.Store(0)
+	r.perf.visibilityRebuildNanos.Store(0)
 }

@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -62,6 +63,7 @@ type customProp struct {
 	indexCount uint32
 	instances  *render3d.InstanceBuffer
 	count      uint32
+	bounds     math3d.AABB
 }
 
 func (c *customProp) close() {
@@ -153,6 +155,7 @@ type Renderer struct {
 	shadowMapWrittenValid bool
 
 	propMeshes []uploadedPropMesh
+	propBounds []math3d.AABB
 	layouts    propLayouts
 
 	// Isolated title-screen asset preview diorama (branch/sprig prototypes).
@@ -295,6 +298,8 @@ func (r *Renderer) closeAll() {
 	r.shadowCasterVersion = 0
 	r.shadowMapWritten = shadowMaskMapping{}
 	r.shadowMapWrittenValid = false
+	r.shadowBounds = shadowBoundsCache{}
+	r.lod = lodCache{}
 	if r.propsPipe != nil {
 		_ = r.propsPipe.Close()
 		r.propsPipe = nil
@@ -320,6 +325,7 @@ func (r *Renderer) closeAll() {
 		}
 	}
 	r.propMeshes = nil
+	r.propBounds = nil
 	r.closePreview()
 	if r.sampler != nil {
 		_ = r.sampler.Close()
@@ -885,7 +891,13 @@ func (r *Renderer) uploadPropMeshes() error {
 	r.layouts = l
 
 	r.propMeshes = make([]uploadedPropMesh, len(all))
+	r.propBounds = make([]math3d.AABB, len(all))
 	for i, mesh := range all {
+		bounds := math3d.AABBEmpty()
+		for _, v := range mesh.Vertices {
+			bounds = bounds.ExpandPoint(math3d.Vec3{X: v.Pos.X, Y: v.Pos.Y, Z: v.Pos.Z})
+		}
+		r.propBounds[i] = bounds
 		vbBytes, ibBytes := mesh.Pack()
 		vb, err := r.dev.CreateBuffer(r.cx, gpu.BufferDesc{
 			Label:    fmt.Sprintf("valley.prop%d.vb", i),
