@@ -99,3 +99,38 @@ Phase 1 定向证据：
 视觉核对：`TestSdanCompareRenders`（`sdan-village` 固定 elapsed）Phase 2 vs Phase 3：137 个像素有差异，max 10/255，均值 0.000025/255（实例顺序变化带来的亚像素差异）；画面无可见回归。
 
 定向验证：`go tool nsgo test ./internal/render` 34 passed；`TestValleyRenders`、`nsgo check`、`game check`、`game project check` 通过。
+
+## Phase 4 — 地形合并阴影接收与阴影 Mask 缓存
+
+实现（`internal/render/shaders.go`、`renderer.go`、`draw.go`、`resources.go`、`shadow.go`、`shadowlayers.go`）：
+
+1. **方向阴影接收折进地形 pass**：`terrainWGSL` 直接采样 768² 主 mask 与 2048² 栅栏柱 mask，并按原 out-of-mask 规则返回覆盖率写入场景 alpha（`scene.fade.w` 作为 dir 层开关，关闭时不采样）。删除原 `shadowReceivePipe` / `shadowReceiveWGSL` 第二遍 131,072 三角形地形绘制。
+   - 设备 `MaxBindGroups=4`，因此把地形原来的 group2（albedo 采样）与阴影 mapping uniform / 两张 mask 纹理 / sampler 合并为专用 `terrainShadowLayout` bind group；每个地图资源按 2 个 crossfade slot 缓存 `terrainShadowBG`，albedo 纹理更换时重建。
+   - 地形 pass 的 alpha 采用 **replace**（`One/Zero`）：地形是场景首个绘制且目标清为 alpha 0，随后水面写 0、接触层继续用原 `MAX` alpha 合成、apply pass 仍只统一着色一次。这样合成语义与旧的「地形 alpha 0 + 第二遍 receiver MAX 覆盖」逐像素一致（已用固定 elapsed 截图对拍验证）。
+   - 顺带移除 `shadowMaskSampleBG` 与 `shadowMaskSampleLayout`，`DegradeReason` 改检查 `terrainPipe` / `terrainShadowLayout`。
+2. **阴影 mask 缓存**：为两个 crossfade slot 各保存 `shadowMaskCacheKey`（世界 mapping、太阳方向/强度、阴影透明度、地图 rev、方向投影批次版本 `shadowCasterVersion`）。输入未变时跳过主 mask 与 post mask 两个 pass，直接复用 retained mask 纹理；`shadowCasterVersion` 在 `uploadInstances` / `uploadPostShadows` / `uploadBuildingShadows` 后递增，建筑 LOD 切换栅栏柱投影也会正确失效。静止相机/暂停时间下静止场景每帧 `shadow_masks` 从约 240–360 降到 **0**；`build` 场景放置之间与 `season_switch` 静止阶段同样复用。
+3. **mapping uniform 去重**：`writeShadowMaskMapping` 在 `shadowMaskMapping` 未变时跳过 16B uniform 写入。
+4. 新增单元测试 `TestShadowMaskCacheKeyTracksInputs` 覆盖 mapping / 光照 / caster 版本 / 地图 rev 变化时 key 必须变化。
+
+### Phase 3 → Phase 4 同机对比（`all` 场景，同轮机器负载）
+
+| 指标 | Phase 3 (`0297d3f`) | Phase 4 | 变化 |
+| --- | --- | --- | --- |
+| 静止场景阴影 mask 渲染次数/3s（forest_far / forest_near / village_dense / paused_static） | 250 / 268 / 248 / 237 | **0 / 0 / 0 / 0** | 仅首帧渲染一次 |
+| `time_flow` shadow_masks | 233 | **180** | 时间流动中相同光照帧复用 |
+| `building_zoom` shadow_masks | 243 | **152** | 静止镜头帧复用 |
+| `build` shadow_masks（18 次放置） | 172 | **18** | 每次放置刷新一次 |
+| `season_switch` shadow_masks | 218 | **3** | 过渡两 slot 首帧渲染后复用 |
+| 静止场景 Draw Call 中位（village / paused） | 58 | **53** | 去掉 receiver 1 + 缓存 mask 4 |
+| 静止场景提交三角形/帧（village / paused） | 9,505,361 / 11,111,627 | **9,367,421 / 10,973,687** | 每帧少 131,072（地形第二遍） |
+| 静止场景提交实例/帧 | 38,973 | 35,539 | 缓存帧不再提交 mask caster 实例 |
+| `orbit` 提交三角形中位 | 12,176,008 | **12,044,936** | −131,072；Draw Call 58→57 |
+| `build` CPU 分配 B/帧 | 14.29M | **13.63M** | 略降 |
+
+静止场景帧时间仍受 120Hz 呈现与同轮系统负载影响（该轮 P50 约 12ms 基线），但每帧 GPU 提交量、mask pass 与 Draw Call 的确定性下降已体现；`orbit` 拖动时相机 mapping 持续变化，mask 仍需重绘，收益主要来自地形第二遍消除。
+
+视觉核对：
+- `TestSdanCompareRenders`（`sdan-village` 固定 elapsed）Phase 3 vs Phase 4：186 个像素有差异，max 12/255，均值 0.000026/255；`VALLEYHAVEN_SHADOW_LAYERS=dir` 单层对比 64 像素差、max 7/255，接触/遮罩合成无可见回归。
+- 调试期间用 `fract(world_x*0.1)` 探针验证：新地形 alpha 覆盖与原 `shadowReceive` 采样坐标一致；发现 terrain pass 的 alpha Max blend 与旧 receiver 合成不等价后改为 alpha replace，`VALLEYHAVEN_SHADOW_LAYERS=dir` 探针图逐像素一致，正式 dir 层仅 10 像素差 >2/255。
+
+定向验证：`go tool nsgo test ./internal/render` 35 passed；`TestValleyRenders`、`nsgo check`、`game check`、`game project check` 通过。

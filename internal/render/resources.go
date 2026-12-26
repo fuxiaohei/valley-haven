@@ -21,29 +21,34 @@ import (
 // the previous set alive briefly lets season switches crossfade instead of
 // cutting abruptly.
 type mapResources struct {
-	terrainMesh      *render3d.GPUMesh
-	waterMesh        *render3d.GPUMesh
-	albedo           albedoResource
-	waterMapTex      *render3d.GPUTexture
-	waterBG          *gpu.BindGroup
-	instances        []*render3d.InstanceBuffer
-	instCounts       []uint32
-	custom           []*customProp // farm fences + wheat stalk batches
-	farmKey          uint64
-	shadows          *render3d.InstanceBuffer
-	shadowCount      uint32
-	smallShadows     *render3d.InstanceBuffer
-	smallShadowCount uint32
-	postShadows      *render3d.InstanceBuffer
-	postShadowCount  uint32
-	postShadowCache  []postShadowEntry
-	contactNatural   *render3d.GPUMesh // 0.1.6 contact layer: natural prop foot darkening
-	contactStructure *render3d.GPUMesh // 0.1.6 contact layer: hut walls + fence posts
-	shadeGrid        []float32         // 0.1.6 shade layer: canopy coverage, shadeRes²
-	shadeTex         *render3d.GPUTexture
-	shadeBG          *gpu.BindGroup
-	heightTex        *render3d.GPUTexture // packed 16-bit terrain heights, 257²
-	heightBG         *gpu.BindGroup
+	terrainMesh *render3d.GPUMesh
+	waterMesh   *render3d.GPUMesh
+	albedo      albedoResource
+	waterMapTex *render3d.GPUTexture
+	waterBG     *gpu.BindGroup
+	// terrainShadowBG[slot] binds this map's albedo texture together with the
+	// renderer's shadow mapping uniform and mask targets for the folded terrain
+	// shadow pass. Rebuilt only when the albedo texture changes.
+	terrainShadowBG   [2]*gpu.BindGroup
+	terrainSurfaceTex *gpu.Texture
+	instances         []*render3d.InstanceBuffer
+	instCounts        []uint32
+	custom            []*customProp // farm fences + wheat stalk batches
+	farmKey           uint64
+	shadows           *render3d.InstanceBuffer
+	shadowCount       uint32
+	smallShadows      *render3d.InstanceBuffer
+	smallShadowCount  uint32
+	postShadows       *render3d.InstanceBuffer
+	postShadowCount   uint32
+	postShadowCache   []postShadowEntry
+	contactNatural    *render3d.GPUMesh // 0.1.6 contact layer: natural prop foot darkening
+	contactStructure  *render3d.GPUMesh // 0.1.6 contact layer: hut walls + fence posts
+	shadeGrid         []float32         // 0.1.6 shade layer: canopy coverage, shadeRes²
+	shadeTex          *render3d.GPUTexture
+	shadeBG           *gpu.BindGroup
+	heightTex         *render3d.GPUTexture // packed 16-bit terrain heights, 257²
+	heightBG          *gpu.BindGroup
 	// Building overlays are isolated so adding a cottage can rebuild just
 	// these few buffers without touching terrain, textures, props or fences.
 	buildings           []*customProp
@@ -153,6 +158,10 @@ func (r *Renderer) uploadSurfaceTextures(dev *gpu.Device, res *mapResources, m *
 		_ = res.waterMapTex.Close()
 	}
 	res.albedo = albedo
+	// The combined terrain+shadow bind groups reference the albedo texture, so
+	// force ensureTerrainShadowBG to recreate them for the new texture.
+	res.terrainShadowBG = [2]*gpu.BindGroup{}
+	res.terrainSurfaceTex = nil
 	res.waterMapTex = waterMap
 	res.waterBG = waterBG
 	res.albedoRes = albedoSize
@@ -441,6 +450,8 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	if err := r.uploadShadeMap(dev, m, res, shade); err != nil {
 		setErr(err)
 	}
+	// Directional caster batches were replaced; invalidate mask caches.
+	r.shadowCasterVersion++
 
 	return firstErr
 }
@@ -518,6 +529,46 @@ func (r *Renderer) uploadShadeMap(dev *gpu.Device, m *mapgen.Map, res *mapResour
 	res.shadeGrid = grid
 	res.shadeTex = tex
 	res.shadeBG = bg
+	return nil
+}
+
+// ensureTerrainShadowBG creates the combined albedo + shadow-mask bind groups
+// for res (one per crossfade slot) when its albedo texture changed. Shadow
+// target textures and the mapping uniform are renderer-owned and persistent.
+func (r *Renderer) ensureTerrainShadowBG(dev *gpu.Device, res *mapResources) error {
+	if dev == nil || res == nil || res.albedo.tex == nil || !res.albedo.tex.Valid() ||
+		r.terrainShadowLayout == nil || r.shadowMaskBuf == nil || r.sampler == nil {
+		return nil
+	}
+	if res.terrainSurfaceTex == res.albedo.tex && res.terrainShadowBG[0] != nil && res.terrainShadowBG[1] != nil {
+		return nil
+	}
+	var bgs [2]*gpu.BindGroup
+	for slot := 0; slot < 2; slot++ {
+		if r.shadowMaskTargets[slot] == nil || r.shadowPostMaskTargets[slot] == nil {
+			continue
+		}
+		bg, err := dev.CreateBindGroupDesc(r.cx, gpu.BindGroupDesc{
+			Label:  fmt.Sprintf("valley.terrain_shadow_%d", slot),
+			Layout: r.terrainShadowLayout,
+			Entries: []gpu.BindGroupEntry{
+				{Binding: 0, Texture: res.albedo.tex},
+				{Binding: 1, Sampler: r.sampler.Sampler()},
+				{Binding: 2, Buffer: r.shadowMaskBuf},
+				{Binding: 3, Texture: r.shadowMaskTargets[slot].Color},
+				{Binding: 4, Texture: r.shadowPostMaskTargets[slot].Color},
+				{Binding: 5, Sampler: r.sampler.Sampler()},
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("terrain shadow bind group %d: %w", slot, err)
+		}
+		bgs[slot] = bg
+	}
+	if bgs[0] != nil && bgs[1] != nil {
+		res.terrainShadowBG = bgs
+		res.terrainSurfaceTex = res.albedo.tex
+	}
 	return nil
 }
 
@@ -754,6 +805,7 @@ func (r *Renderer) uploadPostShadows(dev *gpu.Device, m *mapgen.Map, res *mapRes
 	if err := r.uploadShadowBatch(dev, &res.postShadows, &res.postShadowCount, "valley.post_shadows", batch); err != nil {
 		return 0, err
 	}
+	r.shadowCasterVersion++
 	return posts, nil
 }
 
@@ -762,7 +814,11 @@ func (r *Renderer) uploadPostShadows(dev *gpu.Device, m *mapgen.Map, res *mapRes
 // when the building set changes rather than on LOD switches.
 func (r *Renderer) uploadBuildingShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) error {
 	batch := buildBuildingShadowBatch(m, near)
-	return r.uploadShadowBatch(dev, &res.buildingShadows, &res.buildingShadowCount, "valley.building_shadows", batch)
+	if err := r.uploadShadowBatch(dev, &res.buildingShadows, &res.buildingShadowCount, "valley.building_shadows", batch); err != nil {
+		return err
+	}
+	r.shadowCasterVersion++
+	return nil
 }
 
 // shadowStyleColor packs a directional-shadow instance style into its color

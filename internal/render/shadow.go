@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
 )
@@ -39,6 +40,45 @@ const (
 	shadowMaskMinHalf  = float32(8)
 	shadowMaskPadMetre = float32(4)
 )
+
+// shadowMaskCacheKey captures every input that changes the rendered contents
+// of one directional shadow mask slot: world mapping, sun/shadow lighting and
+// the directional caster buffers (via mapRev + casterVersion). Camera drags
+// change the mapping; a frozen clock/camera reuses the retained mask textures.
+type shadowMaskCacheKey struct {
+	mapping       shadowMaskMapping
+	sunX          float32
+	sunY          float32
+	sunZ          float32
+	sunIntensity  float32
+	shadowOpacity float32
+	mapRev        uint64
+	casterVersion uint64
+}
+
+type shadowMaskCacheEntry struct {
+	valid bool
+	key   shadowMaskCacheKey
+}
+
+// shadowMaskKeyFor builds the cache key for res's current season at tod. It
+// mirrors the values writeScene writes into the scene uniform and the mask
+// shader actually reads (sun direction/intensity + shadow opacity) plus the
+// mapping uniform and directional caster generation.
+func (r *Renderer) shadowMaskKeyFor(res *mapResources, tod float32) shadowMaskCacheKey {
+	light := environment.LightingAt(tod, res.season)
+	tune := effectiveSdanTuning(r.sdan, r.sdanSet)
+	return shadowMaskCacheKey{
+		mapping:       r.shadowMapWritten,
+		sunX:          light.SunDir[0],
+		sunY:          light.SunDir[1],
+		sunZ:          light.SunDir[2],
+		sunIntensity:  light.SunIntensity * tune.SunScale,
+		shadowOpacity: light.ShadowOpacity,
+		mapRev:        res.rev,
+		casterVersion: r.shadowCasterVersion,
+	}
+}
 
 // shadowMaskMapping is the world-space rectangle the orthographic shadow mask
 // covers for the current camera: a square centred at (CenterX, CenterZ) with

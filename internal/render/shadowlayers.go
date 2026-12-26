@@ -100,8 +100,8 @@ func (r *Renderer) DegradeReason() string {
 	if r.shadowMaskPipe == nil || !r.shadowMaskPipe.Valid() {
 		return "no-shadow-pipeline"
 	}
-	if r.shadowReceivePipe == nil || !r.shadowReceivePipe.Valid() {
-		return "no-shadow-receive-pipeline"
+	if r.terrainPipe == nil || !r.terrainPipe.Valid() {
+		return "no-terrain-pipeline"
 	}
 	if r.contactPipe == nil || !r.contactPipe.Valid() {
 		return "no-contact-pipeline"
@@ -109,7 +109,7 @@ func (r *Renderer) DegradeReason() string {
 	if r.shadowApplyPipe == nil || !r.shadowApplyPipe.Valid() {
 		return "no-shadow-apply-pipeline"
 	}
-	if r.heightLayout == nil || r.shadeOffBG == nil || r.shadowMaskMapLayout == nil || r.shadowMaskSampleLayout == nil || r.shadowPatchVB == nil || r.shadowPatchIB == nil {
+	if r.heightLayout == nil || r.shadeOffBG == nil || r.shadowMaskMapLayout == nil || r.terrainShadowLayout == nil || r.shadowPatchVB == nil || r.shadowPatchIB == nil {
 		return "no-shadow-resources"
 	}
 	return ""

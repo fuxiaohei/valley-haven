@@ -355,3 +355,36 @@ func TestCottageShadowFootprintCoversStyledRoofEnvelope(t *testing.T) {
 		}
 	}
 }
+
+// TestShadowMaskCacheKeyTracksInputs verifies the Phase 4 mask cache key
+// changes whenever any shader-visible shadow input changes (world mapping,
+// sun/shadow lighting, map revision, caster batch generation), while an
+// unchanged frame keeps the same key so retained mask targets can be reused.
+func TestShadowMaskCacheKeyTracksInputs(t *testing.T) {
+	r := &Renderer{}
+	r.shadowMapWritten = shadowMaskMapping{CenterX: 1, CenterZ: 2, Half: 30}
+	r.shadowMapWrittenValid = true
+	res := &mapResources{rev: 7, season: mapgen.SeasonSpring}
+	const tod = float32(0.4)
+	base := r.shadowMaskKeyFor(res, tod)
+	if got := r.shadowMaskKeyFor(res, tod); got != base {
+		t.Fatalf("unchanged frame key changed: %+v vs %+v", got, base)
+	}
+	if key := r.shadowMaskKeyFor(res, 0.6); key == base {
+		t.Fatal("key ignored time-of-day sun/shadow lighting change")
+	}
+	r.shadowMapWritten = shadowMaskMapping{CenterX: 1.5, CenterZ: 2, Half: 30}
+	if key := r.shadowMaskKeyFor(res, tod); key == base {
+		t.Fatal("key ignored shadow mask mapping change")
+	}
+	r.shadowMapWritten = shadowMaskMapping{CenterX: 1, CenterZ: 2, Half: 30}
+	r.shadowCasterVersion++
+	if key := r.shadowMaskKeyFor(res, tod); key == base {
+		t.Fatal("key ignored directional caster batch change")
+	}
+	r.shadowCasterVersion = 0
+	res.rev = 8
+	if key := r.shadowMaskKeyFor(res, tod); key == base {
+		t.Fatal("key ignored map revision change")
+	}
+}

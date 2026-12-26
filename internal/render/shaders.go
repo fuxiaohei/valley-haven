@@ -138,8 +138,31 @@ fn stylized_light(base: vec3<f32>, normal: vec3<f32>, wrap: f32, hemi_lift: f32)
 const terrainWGSL = commonWGSL + `
 @group(2) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(2) @binding(1) var albedo_samp: sampler;
+@group(2) @binding(2) var<uniform> shadow_map: vec4<f32>;
+@group(2) @binding(3) var shadow_tex: texture_2d<f32>;
+@group(2) @binding(4) var shadow_post_tex: texture_2d<f32>;
+@group(2) @binding(5) var shadow_samp: sampler;
 @group(3) @binding(0) var shade_tex: texture_2d<f32>;
 @group(3) @binding(1) var shade_samp: sampler;
+
+fn directional_shadow_coverage(world_xz: vec2<f32>) -> f32 {
+	// scene.fade.w gates the directional layer; when off skip sampling so the
+	// uninitialised mask targets are never read.
+	if (scene.fade.w < 0.5) {
+		return 0.0;
+	}
+	let d = world_xz - shadow_map.xy;
+	let uv = vec2<f32>(d.x / (2.0 * shadow_map.z) + 0.5, 0.5 - d.y / (2.0 * shadow_map.z));
+	// Out-of-mask samples contribute no directional shadow.
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+		return 0.0;
+	}
+	// Large casters use the softer view-fitted mask; thin fence-post shadows
+	// come from a higher-resolution mask of the same world rectangle. Taking
+	// MAX preserves the single-tint composition across overlaps.
+	return max(textureSample(shadow_tex, shadow_samp, uv).r, textureSample(shadow_post_tex, shadow_samp, uv).r);
+}
+
 struct TerrainIn {
 	@location(0) pos: vec3<f32>,
 	@location(1) normal: vec3<f32>,
@@ -218,9 +241,10 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	let shade = textureSample(shade_tex, shade_samp, in.uv).r;
 	lit *= 1.0 - 0.26 * shade;
 	lit = sky_distance_fog(lit, in.world_pos);
-	// Alpha 0 reserves the scene target's alpha channel as the shadow/contact
-	// coverage mask until the apply pass restores opaque alpha before props.
-	return vec4<f32>(linear_to_srgb(lit), 0.0);
+	// The scene alpha channel accumulates directional shadow coverage directly
+	// in the terrain pass (MAX blend); the contact layer MAX-blends its own
+	// coverage on top, and the apply pass restores opaque alpha before props.
+	return vec4<f32>(linear_to_srgb(lit), directional_shadow_coverage(in.world_pos.xz));
 }
 `
 
@@ -860,59 +884,6 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	let amt = in.world.z * fall * (0.86 + 0.24 * noise) * fade;
 	let alpha = clamp(amt * 1.30, 0.0, 0.52) * scene.extra.a;
 	return vec4<f32>(alpha, alpha, alpha, alpha);
-}
-`
-
-// shadowReceiveWGSL draws the terrain mesh a second time as the directional
-// shadow coverage receiver. It has no depth offset and samples the world-space
-// shadow masks (large-caster mask + high-res post mask) at each visible terrain
-// fragment's exact world xz; because the
-// geometry is the terrain mesh itself, slope triangles match exactly and only
-// visible terrain samples receive coverage (water/hills already wrote depth).
-// It writes coverage into the scene alpha channel with the same MAX blend as
-// the contact layer; shadowApplyWGSL then tints every covered pixel once.
-const shadowReceiveWGSL = commonWGSL + `
-@group(2) @binding(0) var<uniform> shadow_map: vec4<f32>;
-@group(2) @binding(1) var shadow_tex: texture_2d<f32>;
-@group(2) @binding(2) var shadow_post_tex: texture_2d<f32>;
-@group(2) @binding(3) var shadow_samp: sampler;
-
-struct ReceiveIn {
-	@location(0) pos: vec3<f32>,
-	@location(1) normal: vec3<f32>,
-	@location(2) uv: vec2<f32>,
-}
-
-struct ReceiveOut {
-	@builtin(position) clip: vec4<f32>,
-	@location(0) world_xz: vec2<f32>,
-}
-
-@vertex
-fn vs_main(in: ReceiveIn) -> ReceiveOut {
-	var out: ReceiveOut;
-	out.clip = camera.view_proj * vec4<f32>(in.pos, 1.0);
-	out.world_xz = in.pos.xz;
-	return out;
-}
-
-@fragment
-fn fs_main(in: ReceiveOut) -> @location(0) vec4<f32> {
-	let d = in.world_xz - shadow_map.xy;
-	let uv = vec2<f32>(d.x / (2.0 * shadow_map.z) + 0.5, 0.5 - d.y / (2.0 * shadow_map.z));
-	// Out-of-mask samples contribute no directional shadow. The bounds
-	// calculation covers the whole visible terrain plus padding; treating an
-	// unexpected out-of-range sample as zero prevents edge-value stretching if
-	// a future camera ever exceeds it (instead of clamping the border texel
-	// across the map).
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-		return vec4<f32>(scene.extra.rgb, 0.0);
-	}
-	// Large casters use the softer view-fitted mask; thin fence-post shadows
-	// come from a higher-resolution mask of the same world rectangle. Taking
-	// MAX here preserves the single-tint composition across overlaps.
-	let cov = max(textureSample(shadow_tex, shadow_samp, uv).r, textureSample(shadow_post_tex, shadow_samp, uv).r);
-	return vec4<f32>(scene.extra.rgb, cov);
 }
 `
 
