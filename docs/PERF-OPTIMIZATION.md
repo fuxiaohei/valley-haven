@@ -1,4 +1,4 @@
-# 渲染性能优化记录（Phase 0–7）
+# 渲染性能优化记录（Phase 0–8）
 
 基线提交：`1497992`（优化前）。所有阶段在保持现有画质的前提下推进：分辨率、4x MSAA、阴影贴图 768²/2048²、LOD 阈值、素材精度、植被密度、地图生成结果、光照/季节/天气效果与玩法规则不变。
 
@@ -292,3 +292,33 @@ Phase 7 没有改变任何提交的三角形、Draw Call、实例数量或阴影
 - `TestValleyRenders`、标题页 Asset Preview（`VALLEYHAVEN_TITLE=1 VALLEYHAVEN_PREVIEW=1`）、`TestPlaceRoad` 通过。
 
 定向验证：`go tool nsgo test ./internal/render` **43 passed**（新增 `TestPropsModeForMaterials`、`TestSpecializedShaderVariantsDifferOnlyInModeConstants`、`TestWaterModeForSeason`、`TestPropInstanceLayoutUsesCompactStride`、更新紧凑记录 pack 测试）；`go tool nsgo test ./internal/mapgen` 32 passed；`go tool nsgo check`、`game check`、`game project check` 通过。
+
+
+## 补充阶段 — 季节切换异步生成（消除主线程卡顿）
+
+问题：此前 `switchSeason` 在 UI/主线程同步调用 `mapgen.Generate`（约 170–210ms，环境抖动时可达 500ms），虽然随后有 750ms 淡入淡出，但切季瞬间必然冻结主线程一帧；`season_switch` perf 场景单轮 max 为 171–172ms（早前 199ms），p99 在 15–23ms。
+
+实现（`internal/app/generation.go`、`app.go`、`time.go`）：
+- 复用已有的单一后台生成 worker：`genJob`/`genResult` 增加 `seasonSwitch` 标记，`switchSeason` 改为提交全质量生成任务（`GenerateFromBaseStream`）并在生成期间继续绘制旧地图；`pumpGeneration` 收到结果后调用 `applySeasonSwitchMap`。
+- 新增 `seasonPending` 状态：等待期间 `transitioning=true`（阻止自动存档、让现有等待/证据循环能继续等到结果）、`advanceSeasonTransition` 不结束、`seasonFade()` 保持 1（旧地图正常绘制，不显示半截混合）。结果安装时再置 `transitionStart=a.elapsed` 并调用 `render.BeginTransition()`，从 0 开始完整 750ms 平滑 crossfade，同时提交流式 albedo 纹理（promoteStream）、更新 `mapRev`/地图与参数并保存。
+- 生成期间 albedo tile 通过原有 `SubmitAlbedoTile` 流式写入独立纹理，旧地图资源不受影响；结果到达后 `uploadMap` 走原有过渡上传路径，共享同一套 `mapResources` 生命周期与 `previous` 释放逻辑。`transitionWall` 保留请求时刻，日志中的 `total` 包含后台等待 + 过渡，`generate` 仍报告真实生成耗时。
+- 取消/竞争处理：`cancelAsyncGeneration` 和普通 `enqueueGeneration` 会清除 pending 状态；从 pending 切回当前屏幕上已有季节时直接取消任务、保留现有地图不重新生成；没有后台 worker 的 headless 路径保留同步 `switchSeasonSync` fallback。
+- 顺带优化 `appendPropInstanceRecord`：预分配容量足够时直接切片扩展，不再为每条 68B 记录构造临时切片。
+
+### Phase 7 → 异步生成同机对比（`season_switch`，2 轮交替）
+
+| 指标 | Phase 7 同步生成 | 异步生成 | 变化 |
+| --- | --- | --- | --- |
+| max 帧间隔（轮 1 / 轮 2） | 172.15ms / 171.45ms | **59.30ms / 56.28ms** | **−65%** |
+| mean 帧间隔 | 9.66ms / 9.73ms | **9.33ms / 9.30ms** | −3.5% |
+| P50 | 8.37ms / 8.67ms | 8.57ms / 8.87ms | 噪声范围内 |
+| P95 | 13.91ms / 14.10ms | 14.67ms / 14.16ms | 噪声范围内 |
+| P99 | 22.97ms / 20.58ms | 23.38ms / 24.44ms | 略升（后台生成/流式 tile 写入与呈现争用） |
+| `map_uploads` / Draw Call / 三角形 | 1 / 49 / 2.93M | 完全相同 | 画质口径不变 |
+
+说明：生成耗时（约 175–210ms）仍在，但已移出主线程；剩余 max ~56ms 来自结果到达那帧的 `uploadMap` 资源上传（临时分项计时：albedo 流 promote/mip 约 12.6ms、自然物实例全量缓存约 14.4ms、建筑院落约 6.3ms、自然物接触影约 6.6ms、地形网格约 2.8ms，其余为水面/阴影/小项），不再是同步地图生成的卡顿。
+
+正确性/视觉验证：
+- `TestArt017MotionRenders` 的 `seasons` 证据组（连续切换 6 个季节）通过；6 张终态截图与同步生成父提交 `0d3af73` 对比全部 **max diff 0（逐像素一致）**，确认流式 albedo/mip/crossfade 路径无视觉回归。
+- 新增 `TestSeasonSwitchAsyncCancel` 验证 pending 期间切回当前季节会取消任务、保留原地图且不残留过渡状态；更新 `TestSeasonSwitchCrossfades` 等待后台结果后再采样中段淡入。
+- `go tool nsgo test ./internal/render` 43 passed；`go tool nsgo test ./internal/mapgen` 32 passed；`TestValleyRenders`、`TestPlaceRoad`、`go tool nsgo check`、`game check`、`game project check` 通过。

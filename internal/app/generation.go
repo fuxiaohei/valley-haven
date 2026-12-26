@@ -10,17 +10,19 @@ import (
 // genJob / genResult carry parameter snapshots to and from the background
 // generator goroutine. The worker never touches UI state directly.
 type genJob struct {
-	token  uint64
-	params mapgen.Params
-	detail mapgen.Detail
-	base   *mapgen.Map // immutable snapshot to reuse layers from when possible
+	token        uint64
+	params       mapgen.Params
+	detail       mapgen.Detail
+	base         *mapgen.Map // immutable snapshot to reuse layers from when possible
+	seasonSwitch bool
 }
 
 type genResult struct {
-	token    uint64
-	detail   mapgen.Detail
-	m        *mapgen.Map
-	duration time.Duration
+	token        uint64
+	detail       mapgen.Detail
+	m            *mapgen.Map
+	duration     time.Duration
+	seasonSwitch bool
 }
 
 // genTile wraps one streamed albedo tile with the job token that produced it.
@@ -59,7 +61,7 @@ func (a *valleyApp) startGenerationWorker() {
 				if !ok {
 					continue
 				}
-				res := genResult{token: job.token, detail: job.detail, m: m, duration: time.Since(start)}
+				res := genResult{token: job.token, detail: job.detail, m: m, duration: time.Since(start), seasonSwitch: job.seasonSwitch}
 				// Keep only the newest finished result if the UI has not
 				// consumed the previous one yet.
 				select {
@@ -89,6 +91,10 @@ func (a *valleyApp) stopGenerationWorker() {
 // synchronous actions (seed, season, buttons) call this before regenerating.
 func (a *valleyApp) cancelAsyncGeneration() {
 	a.genSeq.Add(1)
+	if a.seasonPending {
+		a.seasonPending = false
+		a.transitioning = false
+	}
 	a.previewScheduled = false
 	a.previewDirty = false
 	a.previewNextAllowed = 0
@@ -125,15 +131,8 @@ func (a *valleyApp) cancelAsyncGeneration() {
 	}
 }
 
-// enqueueGeneration bumps the token and posts the latest request, replacing an
-// older queued request that has not started yet.
-func (a *valleyApp) enqueueGeneration(detail mapgen.Detail) uint64 {
-	if a.genQueue == nil {
-		return 0
-	}
-	token := a.genSeq.Add(1)
-	a.render.DiscardAlbedoStream()
-	job := genJob{token: token, params: a.params, detail: detail, base: a.mapData}
+// sendGenerationJob replaces any queued request with the latest job.
+func (a *valleyApp) sendGenerationJob(job genJob) {
 	select {
 	case a.genQueue <- job:
 	default:
@@ -146,6 +145,36 @@ func (a *valleyApp) enqueueGeneration(detail mapgen.Detail) uint64 {
 		default:
 		}
 	}
+}
+
+// enqueueGeneration bumps the token and posts the latest request, replacing an
+// older queued request that has not started yet.
+func (a *valleyApp) enqueueGeneration(detail mapgen.Detail) uint64 {
+	if a.genQueue == nil {
+		return 0
+	}
+	if a.seasonPending {
+		a.seasonPending = false
+		a.transitioning = false
+	}
+	token := a.genSeq.Add(1)
+	a.render.DiscardAlbedoStream()
+	job := genJob{token: token, params: a.params, detail: detail, base: a.mapData}
+	a.sendGenerationJob(job)
+	return job.token
+}
+
+// enqueueSeasonGeneration requests a full-quality new-season map on the same
+// background worker. Albedo tiles stream into the renderer while it runs, and
+// the old map keeps rendering until the result is applied under a crossfade.
+func (a *valleyApp) enqueueSeasonGeneration() uint64 {
+	if a.genQueue == nil {
+		return 0
+	}
+	token := a.genSeq.Add(1)
+	a.render.DiscardAlbedoStream()
+	job := genJob{token: token, params: a.params, detail: mapgen.DetailFull, base: a.mapData, seasonSwitch: true}
+	a.sendGenerationJob(job)
 	return job.token
 }
 
@@ -200,6 +229,18 @@ func (a *valleyApp) pumpGeneration() {
 				if res.m == nil || res.token != a.genSeq.Load() {
 					continue
 				}
+				if res.seasonSwitch {
+					if !a.seasonPending {
+						continue
+					}
+					if res.m.Params != a.params {
+						a.seasonPending = false
+						a.transitioning = false
+						continue
+					}
+					a.applySeasonSwitchMap(res)
+					continue
+				}
 				// A full result for stale params (the slider moved while it
 				// was generating) is dropped; previews are fine to show as a
 				// transient update while dragging.
@@ -252,6 +293,29 @@ func (a *valleyApp) applyGeneratedMap(res genResult) {
 	}
 }
 
+// applySeasonSwitchMap installs the background-generated season map and starts
+// the visual crossfade from the still-live old map. The transition clock starts
+// now so the full 750ms blend is smooth (the pending wait never shows a partial
+// blend of the old scene).
+func (a *valleyApp) applySeasonSwitchMap(res genResult) {
+	m := res.m
+	a.mapData = m
+	a.params = m.Params
+	a.mapDuration = res.duration
+	a.render.CommitAlbedoStream(res.token)
+	a.render.BeginTransition()
+	a.mapRev++
+	if a.mapTick != nil {
+		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+	a.seasonPending = false
+	a.transitioning = true
+	a.transitionStart = a.elapsed
+	a.transitionGenTime = res.duration
+	a.transitionTo = m.Params.Season
+	a.touchSave()
+}
+
 // regenerate rebuilds the map for the current params synchronously. Buttons,
 // seed edits and season switches use this path; sliders use the background
 // preview/full worker in commitSliderGeneration instead.
@@ -272,13 +336,53 @@ func (a *valleyApp) regenerate() {
 	a.touchSave()
 }
 
-// switchSeason regenerates with a new season and crossfades from the old map
-// instead of cutting to the new palette. The log line reports both the
-// synchronous generation cost and the full visual transition duration.
+// switchSeason changes the season and crossfades from the old map to the new
+// palette. With the interactive worker available the map generates in the
+// background while the old valley keeps rendering; the result is installed by
+// pumpGeneration and starts the crossfade, so the main thread never blocks on
+// the ~170ms generation. The synchronous fallback remains for headless cases
+// where no worker was started.
 func (a *valleyApp) switchSeason(value int) {
 	if a.mode == modeGame || a.params.Season == value {
 		return
 	}
+	if a.genQueue == nil {
+		a.switchSeasonSync(value)
+		return
+	}
+	fromVisible := a.params.Season
+	if a.mapData != nil {
+		fromVisible = a.mapData.Params.Season
+	}
+	if a.transitioning {
+		a.finishSeasonTransition("interrupted")
+	}
+	a.cancelAsyncGeneration()
+	wallStart := time.Now()
+	a.setParam(func(p *mapgen.Params) { p.Season = value })
+	if fromVisible == value && a.mapData != nil && a.mapData.Params.Season == value {
+		// Switching back to the season already on screen while a request was
+		// pending: cancel it and keep the live map without regenerating.
+		a.params = a.mapData.Params
+		a.touchSave()
+		return
+	}
+	token := a.enqueueSeasonGeneration()
+	if token == 0 {
+		a.switchSeasonSync(value)
+		return
+	}
+	a.transitioning = true
+	a.seasonPending = true
+	a.transitionStart = a.elapsed
+	a.transitionWall = wallStart
+	a.transitionGenTime = 0
+	a.transitionFrom = fromVisible
+	a.transitionTo = value
+	a.touchSave()
+}
+
+func (a *valleyApp) switchSeasonSync(value int) {
 	a.cancelAsyncGeneration()
 	from := a.params.Season
 	a.setParam(func(p *mapgen.Params) { p.Season = value })
@@ -298,6 +402,7 @@ func (a *valleyApp) switchSeason(value int) {
 		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
 	a.transitioning = true
+	a.seasonPending = false
 	a.transitionStart = a.elapsed
 	a.transitionWall = wallStart
 	a.transitionGenTime = genTime

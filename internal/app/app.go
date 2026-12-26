@@ -235,9 +235,11 @@ type valleyApp struct {
 	saveDirty   bool
 	saveDirtyAt time.Duration
 
-	// Season crossfade state. Generation happens synchronously; rendering
-	// blends from the previous map to the new one over seasonTransitionTime.
+	// Season crossfade state. The new-season map is generated on the
+	// background worker (seasonPending) so the main thread never blocks; once
+	// it arrives rendering blends from the previous map over seasonTransitionTime.
 	transitioning     bool
+	seasonPending     bool
 	transitionStart   time.Duration
 	transitionWall    time.Time
 	transitionGenTime time.Duration

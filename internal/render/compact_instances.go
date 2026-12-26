@@ -45,8 +45,12 @@ func propInstanceLayout() gpu.VertexBufferLayout {
 
 func appendPropInstanceRecord(dst []byte, tf math3d.Mat4, col core.Color, mat math3d.Vec4) []byte {
 	start := len(dst)
-	dst = append(dst, make([]byte, propInstanceStride)...)
-	rec := dst[start:]
+	if cap(dst)-start < propInstanceStride {
+		dst = append(dst, make([]byte, propInstanceStride)...)
+	} else {
+		dst = dst[:start+propInstanceStride]
+	}
+	rec := dst[start : start+propInstanceStride]
 	put := func(off int, v float32) {
 		binary.LittleEndian.PutUint32(rec[off:], math.Float32bits(v))
 	}

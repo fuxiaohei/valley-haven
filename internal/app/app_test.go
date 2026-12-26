@@ -467,12 +467,22 @@ func TestSeasonSwitchCrossfades(t *testing.T) {
 		t.Fatalf("season = %d, want spring", a.params.Season)
 	}
 	if !a.transitioning {
-		t.Fatal("season switch did not start a transition")
+		t.Fatal("season switch did not enter the pending transition state")
 	}
+	// Generation runs on the background worker; wait for the new-season map
+	// to arrive before sampling the crossfade itself.
+	deadline := time.Now().Add(5 * time.Second)
+	for a.mapData.Params.Season != mapgen.SeasonSpring && time.Now().Before(deadline) {
+		app.Advance(16 * time.Millisecond)
+	}
+	if a.mapData == nil || a.mapData.Params.Season != mapgen.SeasonSpring {
+		t.Fatalf("background season map did not arrive: map season=%v", a.mapData != nil)
+	}
+	app.Advance(seasonTransitionTime / 2)
 	if fade := a.seasonFade(); fade <= 0 || fade >= 1 {
 		t.Fatalf("mid-transition fade = %v, want between 0 and 1", fade)
 	}
-	app.Advance(seasonTransitionTime + 50*time.Millisecond)
+	app.Advance(seasonTransitionTime/2 + 50*time.Millisecond)
 	if a.transitioning {
 		t.Fatal("transition did not finish after seasonTransitionTime")
 	}
@@ -1621,5 +1631,38 @@ func TestWheelZoomIgnoresReleaseBounce(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	if a.cam.Dist == before {
 		t.Fatalf("small reverse scroll after pause was blocked: %v", before)
+	}
+}
+
+// TestSeasonSwitchAsyncCancel checks the background season request can be
+// switched back to the still-live map season without regenerating or leaving a
+// pending transition behind.
+func TestSeasonSwitchAsyncCancel(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(640, 480))
+	origSeason := a.params.Season
+	origMap := a.mapData
+	other := mapgen.SeasonSummer
+	if other == origSeason {
+		other = mapgen.SeasonSpring
+	}
+	app.Post(func() {
+		a.switchSeason(other)
+		a.switchSeason(origSeason)
+	})
+	app.Advance(16 * time.Millisecond)
+	if a.params.Season != origSeason {
+		t.Fatalf("season after cancel = %d, want %d", a.params.Season, origSeason)
+	}
+	if a.mapData != origMap {
+		t.Fatal("cancel back to the live season replaced the map")
+	}
+	if a.transitioning || a.seasonPending {
+		t.Fatalf("cancel back left transition state: transitioning=%v pending=%v", a.transitioning, a.seasonPending)
+	}
+	app.Advance(120 * time.Millisecond)
+	if a.mapData != origMap || a.transitioning || a.seasonPending {
+		t.Fatal("canceled background season job applied later")
 	}
 }

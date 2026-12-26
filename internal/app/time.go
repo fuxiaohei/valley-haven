@@ -112,7 +112,7 @@ func seasonName(season int) string {
 }
 
 func (a *valleyApp) advanceSeasonTransition() {
-	if !a.transitioning {
+	if !a.transitioning || a.seasonPending {
 		return
 	}
 	if a.elapsed-a.transitionStart >= seasonTransitionTime {
@@ -127,6 +127,7 @@ func (a *valleyApp) finishSeasonTransition(suffix string) {
 	transition := a.elapsed - a.transitionStart
 	total := time.Since(a.transitionWall)
 	a.transitioning = false
+	a.seasonPending = false
 	tag := ""
 	if suffix != "" {
 		tag = " (" + suffix + ")"
@@ -137,7 +138,7 @@ func (a *valleyApp) finishSeasonTransition(suffix string) {
 }
 
 func (a *valleyApp) seasonFade() float32 {
-	if !a.transitioning {
+	if !a.transitioning || a.seasonPending {
 		return 1
 	}
 	t := float32((a.elapsed - a.transitionStart).Seconds() / seasonTransitionTime.Seconds())
