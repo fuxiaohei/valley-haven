@@ -29,6 +29,9 @@ func (a *valleyApp) titleView() core.Node {
 		if a.titleOpen == nil || !a.titleOpen.Get() {
 			return core.View{}
 		}
+		if a.previewOpen != nil && a.previewOpen.Get() {
+			return core.View{}
+		}
 		if a.newGameOpen != nil && a.newGameOpen.Get() {
 			return a.newGameScreen(cx, float32(cx.Env().Window().Width), float32(cx.Env().Window().Height))
 		}
@@ -276,37 +279,46 @@ func (a *valleyApp) titleView() core.Node {
 		}
 		panel := ui.HoverCard("title-card", a.onHover, panelStyle, panelChildren...)
 
-		// Quit sits outside the panel at the viewport's bottom-right corner.
+		// Quit and the experimental asset preview sit outside the menu panel at
+		// the viewport's bottom-right corner, with preview directly above Quit.
 		quitRight := winW * 0.0167
 		quitBottom := winH * 0.0288
-		quit := base.Button{
-			TestID: "title-quit",
-			LabelFunc: func() string {
-				return localized("title.quit")
-			},
-			OnPress: func(core.PressEvent) { desktop.RequestQuit(a.cx) },
-			Style: core.Style{
-				Position:     core.Absolute,
-				Right:        core.Pt(core.Points(quitRight)),
-				Bottom:       core.Pt(core.Points(quitBottom)),
-				Padding:      core.Symmetric(pt(5), pt(10)),
-				CornerRadius: pt(8),
-				Background:   core.Transparent,
-				Hover:        &core.Style{Background: core.RGBA(0x1b3d37, 0.55)},
-				Active:       &core.Style{Opacity: core.Alpha(0.7)},
-			},
-			Children: []core.Node{core.Text{
-				ContentFunc: func() string { return localized("title.quit") },
-				Style: core.Style{
-					Color:            core.RGB(0xf7f0d8),
-					FontSize:         sz(16),
-					FontWeight:       core.FontWeightMedium,
-					TextShadowColor:  core.RGBA(0x06130f, 0.65),
-					TextShadowOffset: core.Point{Y: sz(1.5)},
-					TextShadowRadius: sz(3),
+		cornerLink := func(id, key string, bottom float32, onPress func()) core.Node {
+			return base.Button{
+				TestID: id,
+				LabelFunc: func() string {
+					return localized(key)
 				},
-			}},
+				OnPress: func(core.PressEvent) { onPress() },
+				Style: core.Style{
+					Position:     core.Absolute,
+					Right:        core.Pt(core.Points(quitRight)),
+					Bottom:       core.Pt(core.Points(bottom)),
+					Padding:      core.Symmetric(pt(5), pt(10)),
+					CornerRadius: pt(8),
+					Background:   core.Transparent,
+					Hover:        &core.Style{Background: core.RGBA(0x1b3d37, 0.55)},
+					Active:       &core.Style{Opacity: core.Alpha(0.7)},
+				},
+				Children: []core.Node{core.Text{
+					ContentFunc: func() string { return localized(key) },
+					Style: core.Style{
+						Color:            core.RGB(0xf7f0d8),
+						FontSize:         sz(16),
+						FontWeight:       core.FontWeightMedium,
+						TextShadowColor:  core.RGBA(0x06130f, 0.65),
+						TextShadowOffset: core.Point{Y: sz(1.5)},
+						TextShadowRadius: sz(3),
+					},
+				}},
+			}
 		}
+		quit := cornerLink("title-quit", "title.quit", quitBottom, func() {
+			desktop.RequestQuit(a.cx)
+		})
+		preview := cornerLink("title-preview", "title.preview", quitBottom+38*scale, func() {
+			a.openAssetsPreview()
+		})
 
 		wrap := ui.Fill()
 		wrap.Background = core.RGBA(0x06140f, 0.46)
@@ -318,7 +330,7 @@ func (a *valleyApp) titleView() core.Node {
 		return core.View{
 			TestID:   "title-screen",
 			Style:    wrap,
-			Children: []core.Node{brandBlock, panel, quit},
+			Children: []core.Node{brandBlock, panel, preview, quit},
 		}
 	})
 }

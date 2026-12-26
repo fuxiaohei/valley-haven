@@ -49,6 +49,10 @@ type Camera struct {
 	TargetX float32
 	TargetZ float32
 
+	// Optional orbit overrides for dedicated viewers (asset preview). Zero
+	// keeps the normal valley limits and the 1.5 m ground focus.
+	minDist, maxDist, focusY float32
+
 	cam   *scene3d.Camera
 	viewW float32
 	viewH float32
@@ -59,6 +63,13 @@ func NewCamera() *Camera {
 	c := &Camera{}
 	c.Reset()
 	return c
+}
+
+// SetOrbitLimits overrides distance bounds and focus height for a dedicated
+// viewer. Passing zero restores the normal valley defaults.
+func (c *Camera) SetOrbitLimits(minDist, maxDist, focusY float32) {
+	c.minDist, c.maxDist, c.focusY = minDist, maxDist, focusY
+	c.Clamp()
 }
 
 // Reset returns to the default framing.
@@ -247,12 +258,27 @@ func (c *Camera) Zoom(delta float32) {
 	c.ZoomScale(float32(math.Exp(float64(-delta * camZoomWheelRate))))
 }
 
+func (c *Camera) distLimits() (float32, float32) {
+	minD, maxD := camMinDist, camMaxDist
+	if c.minDist > 0 {
+		minD = c.minDist
+	}
+	if c.maxDist > 0 {
+		maxD = c.maxDist
+	}
+	if maxD < minD {
+		maxD = minD
+	}
+	return minD, maxD
+}
+
 // ZoomScale scales magnification by factor: >1 zooms in, <1 zooms out.
 func (c *Camera) ZoomScale(scale float32) {
 	if !(scale > 0) || math.IsInf(float64(scale), 0) || math.IsNaN(float64(scale)) {
 		return
 	}
-	c.Dist = clampF32(c.Dist/scale, camMinDist, camMaxDist)
+	minD, maxD := c.distLimits()
+	c.Dist = clampF32(c.Dist/scale, minD, maxD)
 }
 
 // Pan moves the target across the ground so that content follows a drag of
@@ -273,7 +299,8 @@ func (c *Camera) Clamp() {
 	c.TargetX = clampF32(c.TargetX, -lim, lim)
 	c.TargetZ = clampF32(c.TargetZ, -lim, lim)
 	c.Pitch = clampF32(c.Pitch, camMinPitch, camMaxPitch)
-	c.Dist = clampF32(c.Dist, camMinDist, camMaxDist)
+	minD, maxD := c.distLimits()
+	c.Dist = clampF32(c.Dist, minD, maxD)
 }
 
 // Frame updates and returns the scene3d camera for the given aspect ratio and
@@ -288,7 +315,11 @@ func (c *Camera) Frame(aspect, viewW, viewH float32) *scene3d.Camera {
 	}
 	c.Clamp()
 	c.cam.Projection = scene3d.PerspectiveProjection(camFOV, aspect, camNear, camFar)
-	target := math3d.Vec3{X: c.TargetX, Y: 1.5, Z: c.TargetZ}
+	targetY := float32(1.5)
+	if c.focusY > 0 {
+		targetY = c.focusY
+	}
+	target := math3d.Vec3{X: c.TargetX, Y: targetY, Z: c.TargetZ}
 	cp := float32(math.Cos(float64(c.Pitch)))
 	sp := float32(math.Sin(float64(c.Pitch)))
 	offset := math3d.Vec3{

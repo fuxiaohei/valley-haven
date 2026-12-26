@@ -63,6 +63,19 @@ strings:
   title.settings: Settings
   title.settingsSub: Display, language, controls and accessibility
   title.quit: Quit
+  title.preview: Asset Preview
+  preview.title: Asset Preview
+  preview.subtitle: "New trees · shrubs · grass (left: current assets / right: new designs)"
+  preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
+  preview.back: Back
+  preview.cat.mixed: Mixed
+  preview.cat.broadleaf: Broadleaf
+  preview.cat.conifer: Conifers
+  preview.cat.shrub: Shrubs
+  preview.cat.grass: Grasses
+  preview.random: Shuffle
+  preview.cat.compare: Compare
+  preview.compareHint: "Left: current assets · Right: new low-poly designs · Left-drag orbit · Right-drag pan · Wheel zoom · Esc back"
   title.saveMissing: Save "{slot}" not found.
   title.saveBroken: Save "{slot}" could not be loaded.
   title.saveSummary: "{name} · {mode} · {season} · {structures} structures"

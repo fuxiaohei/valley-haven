@@ -18,7 +18,20 @@ func (a *valleyApp) resetCamera() {
 // ---- pointer and wheel input ---------------------------------------------
 
 func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
-	if a.isLoading() || a.isUIHovered() || a.onTitleScreen() {
+	if a.isLoading() {
+		return
+	}
+	if a.previewActive() {
+		if a.isUIHovered() {
+			return
+		}
+		a.dragging = true
+		a.dragButton = ev.Button
+		a.dragModifiers = ev.Modifiers
+		a.lastMouse = ev.Position
+		return
+	}
+	if a.isUIHovered() || a.onTitleScreen() {
 		return
 	}
 	if a.seedFocused.GetUntracked() {
@@ -44,7 +57,35 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 }
 
 func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
-	if a.isLoading() || a.onTitleScreen() {
+	if a.isLoading() {
+		return
+	}
+	if a.previewActive() {
+		if !a.dragging {
+			return
+		}
+		if ev.PressedButton == core.MouseButtonNone {
+			a.dragging = false
+			return
+		}
+		dx := float32(ev.Position.X - a.lastMouse.X)
+		dy := float32(ev.Position.Y - a.lastMouse.Y)
+		a.lastMouse = ev.Position
+		if dx == 0 && dy == 0 || a.previewCam == nil {
+			return
+		}
+		// Preview keeps direct manipulation simple: left drag orbits, right or
+		// middle drag (or Shift+left) pans the target across the diorama.
+		orbit := a.dragButton == core.MouseButtonLeft && !ev.Modifiers.Shift
+		if orbit {
+			a.previewCam.Orbit(dx, dy)
+		} else {
+			a.previewCam.Pan(dx, dy)
+		}
+		a.clampPreviewCamera()
+		return
+	}
+	if a.onTitleScreen() {
 		return
 	}
 	if a.placeActive && !a.dragging {
@@ -76,7 +117,15 @@ func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
 }
 
 func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
-	if a.isLoading() || a.onTitleScreen() {
+	if a.isLoading() {
+		a.dragging = false
+		return
+	}
+	if a.previewActive() {
+		a.dragging = false
+		return
+	}
+	if a.onTitleScreen() {
 		a.dragging = false
 		return
 	}
@@ -96,7 +145,22 @@ func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
 }
 
 func (a *valleyApp) onWheel(ev core.WheelEvent) {
-	if a.isLoading() || a.isUIHovered() || a.onTitleScreen() {
+	if a.isLoading() {
+		return
+	}
+	if a.previewActive() {
+		if a.isUIHovered() || a.previewCam == nil {
+			return
+		}
+		if ev.Touchpad {
+			a.previewCam.ZoomScale(1 - float32(ev.Delta.Y)*0.01)
+		} else {
+			a.previewCam.Zoom(float32(ev.Delta.Y))
+		}
+		a.clampPreviewCamera()
+		return
+	}
+	if a.isUIHovered() || a.onTitleScreen() {
 		return
 	}
 	// Some platforms (notably the web and precision touchpads) report a pinch
@@ -148,7 +212,36 @@ func (a *valleyApp) applyWheelZoom(delta float32) {
 // onPinch follows a trackpad or touch pinch. GestureEvent.Value is the
 // cumulative scale since the gesture began, so zoom by each step's ratio.
 func (a *valleyApp) onPinch(ev core.GestureEvent) {
-	if a.isLoading() || a.onTitleScreen() {
+	if a.isLoading() {
+		a.pinchScale = 0
+		return
+	}
+	if a.previewActive() {
+		if a.previewCam == nil {
+			a.pinchScale = 0
+			return
+		}
+		switch ev.Phase {
+		case core.GestureBegan:
+			if a.isUIHovered() {
+				a.pinchScale = 0
+				return
+			}
+			a.pinchScale = ev.Value
+		case core.GestureChanged:
+			if a.pinchScale <= 0 || ev.Value <= 0 {
+				return
+			}
+			scale := ev.Value / a.pinchScale
+			a.pinchScale = ev.Value
+			a.previewCam.ZoomScale(scale)
+			a.clampPreviewCamera()
+		case core.GestureEnded, core.GestureCancelled:
+			a.pinchScale = 0
+		}
+		return
+	}
+	if a.onTitleScreen() {
 		a.pinchScale = 0
 		return
 	}

@@ -13,7 +13,7 @@ func TestTitleScreenLayoutFollowsStartupReference(t *testing.T) {
 	if !a.onTitleScreen() {
 		t.Fatal("default launch should show the title screen")
 	}
-	for _, id := range []string{"title-screen", "title-brand", "title-logo-image", "title-wordmark", "title-subtitle-row", "title-tagline", "title-card", "title-quit"} {
+	for _, id := range []string{"title-screen", "title-brand", "title-logo-image", "title-wordmark", "title-subtitle-row", "title-tagline", "title-card", "title-preview", "title-quit"} {
 		app.Find("id:" + id)
 	}
 
@@ -40,5 +40,12 @@ func TestTitleScreenLayoutFollowsStartupReference(t *testing.T) {
 	quit := app.Find("id:title-quit").Bounds()
 	if quit.Origin.X < 1160 || quit.Origin.X+quit.Size.Width > 1262 || quit.Origin.Y < 655 || quit.Origin.Y+quit.Size.Height > 700 {
 		t.Fatalf("title quit = %+v, want bottom-right corner", quit)
+	}
+	preview := app.Find("id:title-preview").Bounds()
+	if preview.Origin.X < 1090 || preview.Origin.X+preview.Size.Width > 1262 {
+		t.Fatalf("title preview = %+v, want bottom-right above quit", preview)
+	}
+	if preview.Origin.Y+preview.Size.Height > quit.Origin.Y || preview.Origin.Y < 600 {
+		t.Fatalf("title preview = %+v, quit = %+v, want preview directly above quit", preview, quit)
 	}
 }

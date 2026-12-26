@@ -26,6 +26,9 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 			a.viewW = float32(b.Size.Width)
 			a.viewH = float32(b.Size.Height)
 			a.cam.SetViewSize(a.viewW, a.viewH)
+			if a.previewCam != nil {
+				a.previewCam.SetViewSize(a.viewW, a.viewH)
+			}
 		},
 		OnMouseDown: a.onMouseDown,
 		OnMouseMove: a.onMouseMove,
@@ -39,6 +42,7 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 			a.titleBar(),
 			core.Show{When: func() bool { return !a.titleOpen.Get() && !a.firstLaunchOpen.Get() && a.hudVisible.Get() }, Then: a.hudView},
 			a.titleView(),
+			a.assetsPreviewView(),
 			a.captionsView(cx),
 			a.settingsView(),
 			a.firstLaunch.View(cx),
@@ -79,8 +83,19 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 			if w <= 0 || h <= 0 {
 				return
 			}
-			cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
-			if err := a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.seasonFade(), a.timeOfDay); err != nil {
+			var err error
+			if a.previewActive() {
+				cam := a.previewCam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
+				category := "mixed"
+				if a.previewCategory != nil {
+					category = a.previewCategory.GetUntracked()
+				}
+				err = a.render.DrawAssetPreview(frame, cam, float32(a.elapsed.Seconds()), category, a.previewSeed)
+			} else {
+				cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
+				err = a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.seasonFade(), a.timeOfDay)
+			}
+			if err != nil {
 				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))
 				a.backdropReady.Store(true)
 				return

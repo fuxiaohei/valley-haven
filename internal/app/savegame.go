@@ -187,6 +187,9 @@ func (a *valleyApp) setTitle(open bool, notice string) {
 	if open && a.loadingActive {
 		a.cancelLoading()
 	}
+	if !open && a.previewOpen != nil && a.previewOpen.GetUntracked() {
+		a.closeAssetsPreview()
+	}
 	a.clearUIHover()
 	if a.titleOpen != nil {
 		a.titleOpen.Update(func(bool) bool { return open })

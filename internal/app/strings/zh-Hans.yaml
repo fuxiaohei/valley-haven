@@ -63,6 +63,19 @@ strings:
   title.settings: 设置
   title.settingsSub: 显示、语言、按键与辅助功能
   title.quit: 退出游戏
+  title.preview: 预览素材
+  preview.title: 素材预览
+  preview.subtitle: 新树木 · 灌木 · 草丛（左：原版素材 / 右：新设计）
+  preview.hint: 左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · Esc 返回
+  preview.back: 返回
+  preview.cat.mixed: 混生
+  preview.cat.broadleaf: 阔叶树
+  preview.cat.conifer: 松柏
+  preview.cat.shrub: 灌木
+  preview.cat.grass: 草丛
+  preview.random: 换一批
+  preview.cat.compare: 原版对照
+  preview.compareHint: "左侧：原版素材 · 右侧：新设计（低模实验版） · 左键旋转 · 右键平移 · 滚轮缩放 · Esc 返回"
   title.saveMissing: 未找到存档「{slot}」。
   title.saveBroken: 存档「{slot}」无法读取。
   title.saveSummary: "{name} · {mode} · {season} · {structures} 处建筑"

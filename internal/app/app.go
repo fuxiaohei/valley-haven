@@ -122,6 +122,8 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.seedFocused = core.NewSignal(cx, false)
 	a.titleOpen = core.NewSignal(cx, false)
 	a.titleNotice = core.NewSignal(cx, "")
+	a.previewOpen = core.NewSignal(cx, false)
+	a.previewCategory = core.NewSignal(cx, "mixed")
 	a.newGameOpen = core.NewSignal(cx, false)
 	a.newGameTick = core.NewSignal(cx, uint64(0))
 	a.newGameSeedInput = core.NewSignal(cx, "")
@@ -199,10 +201,11 @@ func bindDefaultInputs(a *input.Actions) {
 }
 
 type valleyApp struct {
-	cx     *core.Scope
-	cfg    Config
-	render render.Renderer
-	cam    *render.Camera
+	cx         *core.Scope
+	cfg        Config
+	render     render.Renderer
+	cam        *render.Camera
+	previewCam *render.Camera
 
 	// Interactive generation: slider drags schedule preview-quality maps in a
 	// background worker and release upgrades to full quality, latest-wins.
@@ -307,7 +310,10 @@ type valleyApp struct {
 	seedReplace bool
 	titleOpen   *core.Signal[bool]
 	titleNotice *core.Signal[string]
-	saveTick    *core.Signal[uint64]
+	previewOpen     *core.Signal[bool]
+	previewCategory *core.Signal[string]
+	previewSeed     uint64
+	saveTick        *core.Signal[uint64]
 
 	// New-game setup shown on the title screen. It only creates a regular
 	// game world (fixed spring opening, autosave) and never hosts sandbox mode.
@@ -401,11 +407,13 @@ func newValleyApp(cfg Config) *valleyApp {
 		cfg:                cfg,
 		launch:             opts,
 		cam:                render.NewCamera(),
+		previewCam:         render.NewCamera(),
 		prevKeys:           map[string]bool{},
 		uiHover:            map[string]bool{},
 		timeOfDay:          environment.DefaultTimeOfDay,
 		timePlayingDefault: true,
 		fpsValue:           -1,
+		previewSeed:        1,
 	}
 	// Optional time-of-day startup overrides for reproducible screenshots:
 	// VALLEYHAVEN_TIME accepts 0..1 or HH:MM; VALLEYHAVEN_TIME_PLAY=0 pauses.

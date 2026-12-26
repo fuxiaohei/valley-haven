@@ -112,6 +112,16 @@ func TestValleyRenders(t *testing.T) {
 	app.Find("id:valley-gpu")
 	if os.Getenv("VALLEYHAVEN_TITLE") != "" {
 		app.Find("id:title-screen")
+		if os.Getenv("VALLEYHAVEN_PREVIEW") != "" {
+			app.Press("id:title-preview")
+			app.Advance(160 * time.Millisecond)
+			app.Find("id:preview-screen")
+			if cat := os.Getenv("VALLEYHAVEN_PREVIEW_CAT"); cat != "" {
+				app.Press("id:preview-cat-" + cat)
+				app.Advance(180 * time.Millisecond)
+				app.Find("id:preview-screen")
+			}
+		}
 		if os.Getenv("VALLEYHAVEN_NEW_GAME") != "" {
 			app.Press("id:title-new-game")
 			app.Advance(120 * time.Millisecond)

@@ -61,6 +61,15 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 	if a.onTitleScreen() {
 		// The title screen is a live backdrop: keep the clock/captions
 		// advancing, but do not let gameplay shortcuts touch the map.
+		if a.previewActive() {
+			if slices.Contains(pressed, "escape") {
+				a.closeAssetsPreview()
+			}
+			if a.captions != nil {
+				a.captions.Update(dt)
+			}
+			return
+		}
 		if a.newGameOpen != nil && a.newGameOpen.GetUntracked() {
 			if a.newGameSeedFocused.GetUntracked() {
 				a.handleNewGameSeedKeys(pressed)

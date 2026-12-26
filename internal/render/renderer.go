@@ -149,6 +149,13 @@ type Renderer struct {
 	propMeshes []uploadedPropMesh
 	layouts    propLayouts
 
+	// Isolated title-screen asset preview diorama (branch/sprig prototypes).
+	// Built lazily on first use and kept out of mapResources so it never
+	// touches map upload, LOD or shadow caches.
+	previewBatches []*customProp
+	previewReady   bool
+	previewKey     string
+
 	// 0.1.8 review style; the zero value is the production presentation
 	// (plaster facade, reduced layered thatch, light fence, extra props).
 	yardStyle buildmesh.YardStyle
@@ -305,6 +312,7 @@ func (r *Renderer) closeAll() {
 		}
 	}
 	r.propMeshes = nil
+	r.closePreview()
 	if r.sampler != nil {
 		_ = r.sampler.Close()
 		r.sampler = nil
