@@ -421,9 +421,7 @@ internal/render  ── WGSL 管线 ──────────────�
 
 - `internal/render/resource_stats.go` 提供 `Renderer.ResourceStats()` 计数器；`closePostTarget`/`closeTransitionTargets` 记录实际关闭日志，`Draw` 在表面尺寸变化时立即关闭过期 transition targets。resize 组日志 `RESOURCE019` 实测 `post_created=5/post_closed=4/transition_created=2/transition_closed=1/previous_closed=8`，seasons 组 `previous_closed=12`；真实 GPU 设备丢失无法在 nsgotest 触发，作为平台限制记录。
 
-### 15.4 性能、证据与遗留
+### 15.4 性能与实现索引
 
-- 三版本累计性能（0.1.4 `fe98552` / 0.1.8 `e6f8a50` / 0.1.9 候选，同机同会话、同临时夹具各 3 轮，原始日志全保留）：相对 0.1.8 四场景帧间隔 P50/P95 与 CPU Generate/读档/落子全部在单版预算内（forest P95 -10.85%、village +6.28%、game-empty +4.77%、game-village +5.16%；CPU 同批次 Generate 142.0 vs 157.1ms）；**相对 0.1.4 累计 forest 旧路线 P95 `10.545→13.038ms`（+23.64%）超过 +15% 预算，0.1.9 通过且已由独立评审书面豁免**；根因是 0.1.8 同路线已较 0.1.4 +38.7%（0.1.5–0.1.8 已通过负载），0.1.9 无新增批次/通道/LOD 实例变化。**后续需做不改已通过视觉的降级或重新确认预算**，在 0.2.0 开工前或 `0.1.9-2` 做性能专项并补回归数据，不得写成“全部在预算内”。
-- 新经营镜头路线可绘制量（0.1.9，`logs/perf/lod-*.log`）：game-empty 自然 35,748 实例/37 批/7,897,808 三角；game-village 自然 35,474/37/7,808,644 + custom 5 批/120,600 三角（建筑 LOD0 3 院/LOD1 2 院），与 0.1.8 一致。
-- 证据包 `.shots/art/0.1.9/{r01,r02}`（git 忽略；r02 归档 `r02.tar.gz` 含 before/after/after-probe/grade/motion/compare/logs/manifest/patch）：`compare/final.png` 为 0.1.3 base → 0.1.8 旧机位 → 0.1.9 实际经营镜头（`final-legacy.png` 保留旧五机位防回退），`compare/camera*.png`、`compare/grade.png`、`compare/seasons.png`、`compare/farm-seasons.png`、`compare/times.png`、`compare/water-highland.png`；确定性摘要五组相等、60 帧两遍对齐 0 告警（max mean_abs 0.0002）；运动 day/seasons/resize/practice 41 帧与真实拒收日志；全部复现命令见 `r02/manifest.md` 与 `docs/plans/0.1.9.md`。
+- 历史预算与取舍见[场景美术总结](plans/SCENE-ART.md)，后续数据见[性能优化记录](PERF-OPTIMIZATION.md)。
 - 相关文件索引补充：`internal/render/camera.go`（经营镜头目标/水面可见评分）、`internal/mapgen/generate.go`（`NaturalTrees` 只读快照）、`internal/environment/lighting.go`（六季光照基调）、`internal/render/resource_stats.go`（资源生命周期计数）、`internal/app/art_019*`/`camera_019_test.go`（0.1.9 截图/调色/实操夹具）、`scripts/artevidence/recipes/0.1.9.json` 与 `patches/0.1.9-baseline-fixture.patch`（0.1.9 配方/基线补丁；`align.go` 支持 `art019 shot:` 状态解析）。

@@ -84,7 +84,7 @@ go run ./scripts/artevidence -recipe 0.1.6 -out .shots/art/0.1.6-2/r01 -force
 ## 安全与失败策略
 
 - 硬保护：`.shots/art/0.1.6/r01`、`.shots/art/0.1.6/review-r01` 及其归档拒绝写入。
-- 基线 worktree：`git worktree add --detach <temp> <base_ref>` + 应用内嵌补丁；结束/失败 defer 清理并 `worktree prune`。旧 0.1.6 轮次与 `docs/plans/0.1.6.md` 评审记录不被触碰。
+- 基线 worktree：`git worktree add --detach <temp> <base_ref>` + 应用内嵌补丁；结束/失败 defer 清理并 `worktree prune`。
 - 子进程环境先过滤宿主机全部 `VALLEYHAVEN_*`，再注入任务 env，避免串层/串季节/串场景。
 - 每个任务最多重试 2–3 次；失败尝试日志保留为 `<name>.attempt1.log`，最终成功用规范名。
 - 静态任务超时 12m（fixture `-timeout 10m`），motion 22m（fixture 20m），perf 每轮 4m（fixture 3m），tests 45m；超时杀进程组并落部分日志。
