@@ -61,7 +61,6 @@ type lodCacheKey struct {
 type lodCache struct {
 	naturalScratch   naturalLODState
 	buildingScratch  []bool
-	lists            []propInstanceBatch
 	naturalKey       lodCacheKey
 	naturalKeyValid  bool
 	buildingKey      lodCacheKey
@@ -108,6 +107,102 @@ func (b *propInstanceBatch) addScaledColor(pos geom.Vec3, rotY float32, scale ma
 		math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, scale))
 	b.colors = append(b.colors, color)
 	b.materials = append(b.materials, material)
+}
+
+// makePropTransform builds the instance matrix shared by initial upload and
+// incremental LOD moves. It matches the previous TRS used for every natural
+// prop so cached records upload bit-identically.
+func makePropTransform(pos geom.Vec3, rotY float32, scale math3d.Vec3) math3d.Mat4 {
+	q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
+	return math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, scale)
+}
+
+// naturalPropInstance is the immutable per-prop instance record cached at map
+// upload plus its current natural-instance slot and position within that slot.
+// The transform and colour never change when the prop crosses the LOD
+// threshold; only the slot it lives in changes.
+type naturalPropInstance struct {
+	transform math3d.Mat4
+	color     core.Color
+	farSlot   int32
+	nearSlot  int32
+	curSlot   int32
+	pos       int32
+}
+
+// naturalPropCache holds the CPU-side instance data for natural props and the
+// per-slot member/array state used by incremental LOD updates. Buffers are
+// persistent: a LOD switch only moves flipped props between slot arrays and
+// rewrites the affected slot buffers.
+type naturalPropCache struct {
+	ready        bool
+	props        []naturalPropInstance
+	batches      []propInstanceBatch // indexed by prop mesh slot; current members
+	slotMembers  [][]int32           // per-slot prop IDs parallel to batches
+	maxSlotCount []int               // maximum members a slot can ever hold
+	tuftProp     []int32             // map tuft index -> prop ID (-1 for stalks)
+	treeBase     int32
+	bushBase     int32
+	rockBase     int32
+	dirtySlots   []int
+	dirtyFlags   []bool
+}
+
+func (c *naturalPropCache) markDirty(slot int) {
+	if slot < 0 || slot >= len(c.dirtyFlags) || c.dirtyFlags[slot] {
+		return
+	}
+	c.dirtyFlags[slot] = true
+	c.dirtySlots = append(c.dirtySlots, slot)
+}
+
+// moveProp relocates one cached prop between its far and near slot arrays in
+// O(1): swap-remove from the old slot and append to the new one, marking both
+// slots dirty for the next GPU write.
+func (c *naturalPropCache) moveProp(id int32, near bool, l propLayouts) {
+	if id < 0 || int(id) >= len(c.props) {
+		return
+	}
+	p := &c.props[id]
+	to := p.farSlot
+	if near {
+		to = p.nearSlot
+	}
+	from := p.curSlot
+	if from == to {
+		return
+	}
+	fromSlot, toSlot := int(from), int(to)
+	bf := &c.batches[fromSlot]
+	pos := int(p.pos)
+	last := len(bf.transforms) - 1
+	if pos < 0 || pos > last {
+		return
+	}
+	if pos != last {
+		bf.transforms[pos] = bf.transforms[last]
+		bf.colors[pos] = bf.colors[last]
+		// Materials are constant within a mesh slot; no copy needed, but keep
+		// the slice length aligned by truncating below.
+		members := c.slotMembers[fromSlot]
+		movedID := members[last]
+		members[pos] = movedID
+		c.props[movedID].pos = int32(pos)
+	}
+	bf.transforms = bf.transforms[:last]
+	bf.colors = bf.colors[:last]
+	bf.materials = bf.materials[:last]
+	c.slotMembers[fromSlot] = c.slotMembers[fromSlot][:last]
+
+	bt := &c.batches[toSlot]
+	p.pos = int32(len(bt.transforms))
+	bt.transforms = append(bt.transforms, p.transform)
+	bt.colors = append(bt.colors, p.color)
+	bt.materials = append(bt.materials, l.naturalMaterial(toSlot))
+	c.slotMembers[toSlot] = append(c.slotMembers[toSlot], id)
+	p.curSlot = to
+	c.markDirty(fromSlot)
+	c.markDirty(toSlot)
 }
 
 // naturalMaterial keeps leaf crowns, stone boulders and flexible meadow
@@ -246,94 +341,10 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 	return changed
 }
 
-func fillNaturalLODLists(m *mapgen.Map, l propLayouts, lod naturalLODState, lists []propInstanceBatch, shade []float32) {
-	leafMat := l.naturalMaterial(l.broadleafStart)
-	stoneMat := l.naturalMaterial(l.rockStart)
-	near := func(s []bool, i int) bool { return i < len(s) && s[i] }
-	for i := range m.Trees {
-		t := &m.Trees[i]
-		if t.Kind == mapgen.TreeConifer {
-			v := pickPropVariant(t.Pos.X, t.Pos.Z, l.coniferCount)
-			slot := l.coniferStart + v
-			if near(lod.trees, i) {
-				slot = l.lodConiferStart + v%l.lodConiferCount
-			}
-			lists[slot].addScaled(t.Pos, t.RotY, treeInstanceScale(t), t.Color, leafMat)
-		} else {
-			v := pickPropVariant(t.Pos.X, t.Pos.Z, l.broadleafCount)
-			slot := l.broadleafStart + v
-			if near(lod.trees, i) {
-				slot = l.lodBroadleafStart + v%l.lodBroadleafCount
-			}
-			lists[slot].addScaled(t.Pos, t.RotY, treeInstanceScale(t), t.Color, leafMat)
-		}
-	}
-	for i := range m.Bushes {
-		b := &m.Bushes[i]
-		v := pickPropVariant(b.Pos.X, b.Pos.Z, l.bushCount)
-		slot := l.bushStart + v
-		if near(lod.bushes, i) {
-			slot = l.lodBushStart + v%l.lodBushCount
-		}
-		lists[slot].add(b.Pos, b.RotY, b.Scale, b.Color, leafMat)
-	}
-	for i := range m.Rocks {
-		rk := &m.Rocks[i]
-		v := int(rk.Variant) % l.rockCount
-		if v < 0 {
-			v = -v
-		}
-		slot := l.rockStart + v
-		if near(lod.rocks, i) {
-			slot = l.lodRockStart + v%l.lodRockCount
-		}
-		pos := geom.Vec3{X: rk.Pos.X, Y: rk.Pos.Y - 0.10*rk.Scale, Z: rk.Pos.Z}
-		lists[slot].add(pos, rk.RotY, rk.Scale, rk.Color, stoneMat)
-	}
-	grassMat := l.naturalMaterial(l.grass)
-	for i := range m.Tufts {
-		tf := &m.Tufts[i]
-		col := shadeTuftColor(tf.Color, shadeAt(shade, tf.Pos.X, tf.Pos.Z))
-		switch tf.Kind {
-		case 0:
-			slot := l.grass
-			if near(lod.tufts, i) {
-				slot = l.lodGrass
-			}
-			lists[slot].addColor(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
-		case 1:
-			slot := l.flower
-			if near(lod.tufts, i) {
-				slot = l.lodFlower
-			}
-			lists[slot].addColor(tf.Pos, tf.RotY, tf.Scale, col, grassMat)
-		}
-	}
-}
-
-func uploadInstanceBatch(cx *core.Scope, dev *gpu.Device, label string, batch propInstanceBatch) (*render3d.InstanceBuffer, error) {
-	if len(batch.transforms) == 0 {
-		return nil, nil
-	}
-	buf, err := render3d.NewInstanceBuffer(cx, dev, render3d.InstanceBufferOptions{
-		Label:    label,
-		Capacity: len(batch.transforms),
-		Retained: true,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := buf.Write(batch.transforms, batch.colors, batch.materials); err != nil {
-		_ = buf.Close()
-		return nil, err
-	}
-	return buf, nil
-}
-
-// updateNaturalLOD re-buckets the natural prop instance buffers when the
-// near/far set changes. Ground cover and shadow buffers are never touched.
-// When the camera position, viewport height and map revision are unchanged the
-// selection scan is skipped entirely.
+// updateNaturalLOD moves only the props whose near/far state changed between
+// persistent per-slot instance arrays, then rewrites only the affected slot
+// buffers. The per-prop transforms/colours are cached from map upload; camera
+// drags no longer regenerate all instances or reallocate GPU buffers.
 func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapResources, cam *scene3d.Camera, viewH int) error {
 	if dev == nil || m == nil || res == nil || !res.lod.ready || len(res.instances) != r.layouts.total {
 		return nil
@@ -355,35 +366,78 @@ func (r *Renderer) updateNaturalLOD(dev *gpu.Device, m *mapgen.Map, res *mapReso
 	}
 	rebuildStart := time.Now()
 	next := r.lod.naturalScratch
-	lists := r.lod.lists
-	if len(lists) != r.layouts.total {
-		lists = make([]propInstanceBatch, r.layouts.total)
-		r.lod.lists = lists
-	} else {
-		for i := range lists {
-			lists[i].transforms = lists[i].transforms[:0]
-			lists[i].colors = lists[i].colors[:0]
-			lists[i].materials = lists[i].materials[:0]
+	nc := &res.natural
+	if !nc.ready || len(nc.batches) != r.layouts.total {
+		// The incremental cache is built by uploadInstances; without it there
+		// is nothing safe to move, so leave the previous LOD state in place.
+		return nil
+	}
+	nc.dirtySlots = nc.dirtySlots[:0]
+	prev := res.lod
+	hadPrev := func(s []bool, n int) bool { return len(s) == n }
+	hadTrees := hadPrev(prev.trees, len(m.Trees))
+	for i := range m.Trees {
+		was := hadTrees && prev.trees[i]
+		if was != next.trees[i] {
+			nc.moveProp(nc.treeBase+int32(i), next.trees[i], r.layouts)
 		}
 	}
-	fillNaturalLODLists(m, r.layouts, next, lists, res.shadeGrid)
-	for _, slot := range r.layouts.naturalSlots() {
-		batch := &lists[slot]
-		if res.instances[slot] != nil {
-			_ = res.instances[slot].Close()
-			res.instances[slot] = nil
-			res.instCounts[slot] = 0
+	hadBushes := hadPrev(prev.bushes, len(m.Bushes))
+	for i := range m.Bushes {
+		was := hadBushes && prev.bushes[i]
+		if was != next.bushes[i] {
+			nc.moveProp(nc.bushBase+int32(i), next.bushes[i], r.layouts)
 		}
-		if len(batch.transforms) == 0 {
+	}
+	hadRocks := hadPrev(prev.rocks, len(m.Rocks))
+	for i := range m.Rocks {
+		was := hadRocks && prev.rocks[i]
+		if was != next.rocks[i] {
+			nc.moveProp(nc.rockBase+int32(i), next.rocks[i], r.layouts)
+		}
+	}
+	hadTufts := hadPrev(prev.tufts, len(m.Tufts))
+	for i := range m.Tufts {
+		id := nc.tuftProp[i]
+		if id < 0 {
 			continue
 		}
-		r.perf.instanceBuffersCreated.Add(1)
-		buf, err := uploadInstanceBatch(r.cx, dev, fmt.Sprintf("valley.inst%d", slot), *batch)
-		if err != nil {
+		was := hadTufts && prev.tufts[i]
+		if was != next.tufts[i] {
+			nc.moveProp(id, next.tufts[i], r.layouts)
+		}
+	}
+	// Rewrite only the slot buffers that actually changed, in place.
+	for _, slot := range nc.dirtySlots {
+		nc.dirtyFlags[slot] = false
+		batch := &nc.batches[slot]
+		n := len(batch.transforms)
+		if n == 0 {
+			res.instCounts[slot] = 0
+			continue
+		}
+		buf := res.instances[slot]
+		if buf == nil {
+			capWant := nc.maxSlotCount[slot]
+			if capWant < n {
+				capWant = n
+			}
+			r.perf.instanceBuffersCreated.Add(1)
+			created, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
+				Label:    fmt.Sprintf("valley.inst%d", slot),
+				Capacity: capWant,
+				Retained: true,
+			})
+			if err != nil {
+				return fmt.Errorf("natural lod slot %d: %w", slot, err)
+			}
+			res.instances[slot] = created
+			buf = created
+		}
+		if err := buf.Write(batch.transforms, batch.colors, batch.materials); err != nil {
 			return fmt.Errorf("natural lod slot %d: %w", slot, err)
 		}
-		res.instances[slot] = buf
-		res.instCounts[slot] = uint32(len(batch.transforms))
+		res.instCounts[slot] = uint32(n)
 	}
 	old := res.lod
 	res.lod = next

@@ -53,6 +53,7 @@ type mapResources struct {
 	buildingLOD         []bool
 	buildingLODReady    bool
 	yards               []yardMeshCache
+	natural             naturalPropCache
 	rev                 uint64
 	season              int
 	params              mapgen.Params
@@ -184,6 +185,7 @@ func clearInstances(res *mapResources) {
 	}
 	res.postShadowCount = 0
 	res.lod = naturalLODState{}
+	res.natural = naturalPropCache{}
 }
 
 // uploadInstances rebuilds the prop instance buffers and dynamic shadow
@@ -197,15 +199,8 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		}
 	}
 
-	// Build instances grouped by prop mesh.
-	type instList struct {
-		transforms []math3d.Mat4
-		colors     []core.Color
-		material   []math3d.Vec4
-	}
-	// The canopy shade map feeds the terrain shader and the ground-cover
-	// colours; it stays empty when the shade layer is toggled off so an
-	// ablation run shows exactly the 0.1.5 ground.
+	// Build instances grouped by prop mesh and cache per-prop records for
+	// incremental natural LOD moves (Phase 3).
 	var shade []float32
 	if strength := effectiveSdanTuning(r.sdan, r.sdanSet).ShadeStrength; r.ShadowLayers().Shade && strength > 0 {
 		shade = buildShadeMap(m)
@@ -215,22 +210,45 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 			}
 		}
 	}
-	lists := make([]instList, r.layouts.total)
-	addScaledColor := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color core.Color) {
-		q := math3d.QuatFromAxisAngle(math3d.Vec3Up(), rotY)
-		tf := math3d.TRS(math3d.Vec3{X: pos.X, Y: pos.Y, Z: pos.Z}, q, scale)
-		lists[idx].transforms = append(lists[idx].transforms, tf)
-		lists[idx].colors = append(lists[idx].colors, color)
+	nc := naturalPropCache{
+		ready:        true,
+		batches:      make([]propInstanceBatch, r.layouts.total),
+		slotMembers:  make([][]int32, r.layouts.total),
+		maxSlotCount: make([]int, r.layouts.total),
+		tuftProp:     make([]int32, len(m.Tufts)),
+		treeBase:     0,
+		bushBase:     int32(len(m.Trees)),
+		rockBase:     int32(len(m.Trees) + len(m.Bushes)),
+		dirtyFlags:   make([]bool, r.layouts.total),
+	}
+	for i := range nc.tuftProp {
+		nc.tuftProp[i] = -1
+	}
+	appendBatch := func(idx int, tf math3d.Mat4, color core.Color) {
+		b := &nc.batches[idx]
+		b.transforms = append(b.transforms, tf)
+		b.colors = append(b.colors, color)
 		// x: leafy crowns and shrubs; y: flexible meadow plants; z: stone
 		// (snow-capped in deep winter). Wood and stone must not inherit leaf
 		// highlights or wind from their tint.
-		lists[idx].material = append(lists[idx].material, r.layouts.naturalMaterial(idx))
+		b.materials = append(b.materials, r.layouts.naturalMaterial(idx))
 	}
-	addScaled := func(idx int, pos geom.Vec3, rotY float32, scale math3d.Vec3, color [3]float32) {
-		addScaledColor(idx, pos, rotY, scale, mesh.LinearInstanceColor(color))
-	}
-	add := func(idx int, pos geom.Vec3, rotY, scale float32, color [3]float32) {
-		addScaled(idx, pos, rotY, math3d.Vec3{X: scale, Y: scale, Z: scale}, color)
+	addNatural := func(farSlot, nearSlot int, tf math3d.Mat4, color core.Color) int32 {
+		appendBatch(farSlot, tf, color)
+		id := int32(len(nc.props))
+		pos := int32(len(nc.slotMembers[farSlot]))
+		nc.slotMembers[farSlot] = append(nc.slotMembers[farSlot], id)
+		nc.props = append(nc.props, naturalPropInstance{
+			transform: tf,
+			color:     color,
+			farSlot:   int32(farSlot),
+			nearSlot:  int32(nearSlot),
+			curSlot:   int32(farSlot),
+			pos:       pos,
+		})
+		nc.maxSlotCount[farSlot]++
+		nc.maxSlotCount[nearSlot]++
+		return id
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -248,16 +266,22 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		scale := treeInstanceScale(t)
 		if t.Kind == mapgen.TreeConifer {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
-			addScaled(r.layouts.coniferStart+v, t.Pos, t.RotY, scale, t.Color)
+			farSlot := r.layouts.coniferStart + v
+			nearSlot := r.layouts.lodConiferStart + v%r.layouts.lodConiferCount
+			addNatural(farSlot, nearSlot, makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
 		} else {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
-			addScaled(r.layouts.broadleafStart+v, t.Pos, t.RotY, scale, t.Color)
+			farSlot := r.layouts.broadleafStart + v
+			nearSlot := r.layouts.lodBroadleafStart + v%r.layouts.lodBroadleafCount
+			addNatural(farSlot, nearSlot, makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
 		}
 	}
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
 		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
-		add(r.layouts.bushStart+v, b.Pos, b.RotY, b.Scale, b.Color)
+		farSlot := r.layouts.bushStart + v
+		nearSlot := r.layouts.lodBushStart + v%r.layouts.lodBushCount
+		addNatural(farSlot, nearSlot, makePropTransform(b.Pos, b.RotY, math3d.Vec3{X: b.Scale, Y: b.Scale, Z: b.Scale}), mesh.LinearInstanceColor(b.Color))
 	}
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
@@ -265,21 +289,56 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		if v < 0 {
 			v = -v
 		}
-		add(r.layouts.rockStart+v, geom.Vec3{X: rk.Pos.X, Y: rk.Pos.Y - 0.10*rk.Scale, Z: rk.Pos.Z}, rk.RotY, rk.Scale, rk.Color)
+		farSlot := r.layouts.rockStart + v
+		nearSlot := r.layouts.lodRockStart + v%r.layouts.lodRockCount
+		pos := geom.Vec3{X: rk.Pos.X, Y: rk.Pos.Y - 0.10*rk.Scale, Z: rk.Pos.Z}
+		addNatural(farSlot, nearSlot, makePropTransform(pos, rk.RotY, math3d.Vec3{X: rk.Scale, Y: rk.Scale, Z: rk.Scale}), mesh.LinearInstanceColor(rk.Color))
 	}
 	for i := range m.Tufts {
 		tf := &m.Tufts[i]
-		slot := r.layouts.grass
-		switch tf.Kind {
-		case 1:
-			slot = r.layouts.flower
-		case 2:
-			slot = r.layouts.stalk
-		}
 		// Ground cover under the canopy darkens with the shade layer so
 		// clumps never pop against the darkened forest floor.
 		col := shadeTuftColor(tf.Color, shadeAt(shade, tf.Pos.X, tf.Pos.Z))
-		addScaledColor(slot, tf.Pos, tf.RotY, math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}, col)
+		scale := math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}
+		switch tf.Kind {
+		case 0:
+			id := addNatural(r.layouts.grass, r.layouts.lodGrass, makePropTransform(tf.Pos, tf.RotY, scale), col)
+			nc.tuftProp[i] = id
+		case 1:
+			id := addNatural(r.layouts.flower, r.layouts.lodFlower, makePropTransform(tf.Pos, tf.RotY, scale), col)
+			nc.tuftProp[i] = id
+		default:
+			appendBatch(r.layouts.stalk, makePropTransform(tf.Pos, tf.RotY, scale), col)
+		}
+	}
+	// Pre-size CPU slot arrays to their maximum possible membership so
+	// drag-time LOD moves never reallocate slices.
+	for slot := range nc.batches {
+		max := nc.maxSlotCount[slot]
+		if max <= 0 {
+			continue
+		}
+		b := &nc.batches[slot]
+		if cap(b.transforms) < max {
+			next := make([]math3d.Mat4, len(b.transforms), max)
+			copy(next, b.transforms)
+			b.transforms = next
+		}
+		if cap(b.colors) < max {
+			next := make([]core.Color, len(b.colors), max)
+			copy(next, b.colors)
+			b.colors = next
+		}
+		if cap(b.materials) < max {
+			next := make([]math3d.Vec4, len(b.materials), max)
+			copy(next, b.materials)
+			b.materials = next
+		}
+		if cap(nc.slotMembers[slot]) < max {
+			next := make([]int32, len(nc.slotMembers[slot]), max)
+			copy(next, nc.slotMembers[slot])
+			nc.slotMembers[slot] = next
+		}
 	}
 
 	// 0.1.6 dir layer instances: custom = (castHeight, footU, footV, strength),
@@ -343,22 +402,27 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	}
 	res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
 	res.instCounts = make([]uint32, r.layouts.total)
-	for i := range lists {
-		n := len(lists[i].transforms)
+	for i := range nc.batches {
+		batch := &nc.batches[i]
+		n := len(batch.transforms)
 		if n == 0 {
 			continue
+		}
+		capWant := n
+		if nc.maxSlotCount[i] > capWant {
+			capWant = nc.maxSlotCount[i]
 		}
 		r.perf.instanceBuffersCreated.Add(1)
 		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
 			Label:    fmt.Sprintf("valley.inst%d", i),
-			Capacity: n,
+			Capacity: capWant,
 			Retained: true,
 		})
 		if err != nil {
 			setErr(err)
 			continue
 		}
-		if err := buf.Write(lists[i].transforms, lists[i].colors, lists[i].material); err != nil {
+		if err := buf.Write(batch.transforms, batch.colors, batch.materials); err != nil {
 			setErr(err)
 			_ = buf.Close()
 			continue
@@ -366,6 +430,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		res.instances[i] = buf
 		res.instCounts[i] = uint32(n)
 	}
+	res.natural = nc
 	res.lod = naturalLODState{
 		ready:  true,
 		trees:  make([]bool, len(m.Trees)),

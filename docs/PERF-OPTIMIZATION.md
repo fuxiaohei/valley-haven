@@ -71,3 +71,31 @@ Phase 1 定向证据：
 视觉核对：`TestSdanCompareRenders`（`sdan-village` 固定 elapsed）Phase 1 vs Phase 2 同机位：232 个像素差（max 7/255，均值 0.000044/255），同版本重复渲染 0 差异；接触层拆分、缓存投影与院落缓存未见可见回归。
 
 定向验证：`go tool nsgo test ./internal/render` 33 passed；`TestValleyRenders`、`nsgo check`、`game check`、`game project check` 通过。
+
+## Phase 3 — 自然物 LOD 与实例缓冲优化
+
+问题（Phase 2 后的 `orbit` 拖动场景）：相机每帧移动都会触发自然物 LOD 判定，约一半帧只翻少数几个草/树仍会全量重建：`natural_lod=180`、`inst_buffers=6480`（每次 36 个新 GPU 缓冲）、`natural_lod_ms=1283.68ms`、分配 4.9MB/帧、GC 10 次/3s，拖动时 fps 从 120 掉到 113。
+
+实现（`internal/render/lod.go`、`resources.go`）：
+
+1. **CPU 侧实例数据缓存**：`uploadInstances` 按地图顺序为每个自然物缓存 `transform/color` 与 far/near slot（`naturalPropInstance`），并维护每 slot 的成员数组与实例数组；草簇的 `shadeAt` 着色、树形缩放/旋转矩阵只计算一次。
+2. **持久化实例缓冲**：自然物 slot 使用持久的 `InstanceBuffer`，只在首次需要或容量不足时创建；近景 slot 首次使用时按该 slot 的最大可能成员数（`maxSlotCount`）一次分配容量，之后拖动过程中不再创建/销毁 GPU 缓冲。CPU 侧成员/实例切片也按最大成员数预扩容，拖动期间无分配。
+3. **局部迁移**：选择函数保持原 LOD 阈值与状态机不变；`updateNaturalLOD` 对比新旧状态，只对发生翻转的物体执行 O(1) swap-remove（旧 slot）+ append（新 slot），`transform/color/material` 直接取缓存；只重写被标记 dirty 的 slot 缓冲，其他 slot 不动。
+4. 新增单元测试 `natural_lod_test.go`：验证 `moveProp` 的 swap-remove/append 记账、数组对齐、transform/colour 保持、dirty 标记与 no-op 行为。
+
+### Phase 2 → Phase 3 同机对比（`orbit`，3 秒连续缩放/旋转/平移）
+
+| 指标 | Phase 2 (`047be0b`) | Phase 3 | 变化 |
+| --- | --- | --- | --- |
+| natural_lod 重建总耗时 | 1291.76 ms | **176.38 ms** | −86% |
+| GPU 实例缓冲创建次数 | 6480 | **0** | 消除重建抖动 |
+| CPU 分配 B/帧 | 4.94M | 1.47M | −70% |
+| GC 次数（3s） | 10 | 2 | −80% |
+| P50 / P95 / P99 (ms) | 8.688 / 9.996 / 10.529 | **8.332 / 8.402 / 9.264** | 回到 120Hz 节奏 |
+| 日志 fps（独立运行） | 119 → 113（跌破 115） | **120 / 120 / 120 / 119** | 拖动稳定 |
+
+`build` 场景（18 次增量放置）中 `natural_lod_ms` 129.99→28.98ms、`inst_buffers` 1032→708；放置触发的 map 全量上传仍主要在 Phase 6 处理。剩余 drag 期间约 1ms/变化帧用于重写受影响的大 slot（草/花）缓冲，已不再导致掉帧；后续如需要可在 Phase 5 空间分块时进一步局部化上传。
+
+视觉核对：`TestSdanCompareRenders`（`sdan-village` 固定 elapsed）Phase 2 vs Phase 3：137 个像素有差异，max 10/255，均值 0.000025/255（实例顺序变化带来的亚像素差异）；画面无可见回归。
+
+定向验证：`go tool nsgo test ./internal/render` 34 passed；`TestValleyRenders`、`nsgo check`、`game check`、`game project check` 通过。
