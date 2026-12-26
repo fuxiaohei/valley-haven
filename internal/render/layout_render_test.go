@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render/camera"
 )
 
 func TestExpandedLayoutHeightTextureAndMeshes(t *testing.T) {
@@ -128,94 +128,8 @@ func samplePackedHeightLayout(px []byte, x, z float32, l mapgen.Layout) float32 
 	return h11 + (h01-h11)*(1-tx) + (h10-h11)*(1-tz)
 }
 
-func TestExpandedCameraOpeningFramingAndPicking(t *testing.T) {
-	p := mapgen.NewWorldParams()
-	p.Seed = 427
-	m := mapgen.GeneratePreview(p)
-	c := NewCamera()
-	c.SetWorld(p.Layout().Half)
-	c.SetViewSize(1440, 900)
-	c.Reset()
-	// Opening keeps the original close magnification and framing instead of
-	// zooming out to the whole 480 m map.
-	if c.Yaw != 0 || c.Pitch != camDefaultPitch || c.TargetX != camDefaultTargetX || c.TargetZ != camDefaultTargetZ || c.Dist != camDefaultDist {
-		t.Fatalf("expanded opening camera = %+v, want legacy framing", c)
-	}
-	minD, maxD := c.distLimits()
-	if c.Dist != camDefaultDist || c.Dist <= minD || c.Dist >= maxD {
-		t.Fatalf("opening distance %.1f is not the original zoom in range (%.1f..%.1f)", c.Dist, minD, maxD)
-	}
-	if maxD != 360 {
-		t.Fatalf("expanded camera max distance = %.1f, want 360 m", maxD)
-	}
-	cornersInView := func(dist float32) bool {
-		cc := *c
-		cc.TargetX, cc.TargetZ, cc.Dist = 0, 0, dist
-		cam := cc.Frame(1440.0/900.0, 1440, 900)
-		for _, q := range [][2]float32{{-240, -240}, {240, -240}, {-240, 240}, {240, 240}} {
-			y := float32(0)
-			if h := m.HeightAt(q[0], q[1]); h > y {
-				y = h
-			}
-			sp, _, _ := cam.WorldToScreen(math3d.Vec3{X: q[0], Y: y, Z: q[1]}, 1440, 900)
-			if sp.X < 0 || sp.X > 1440 || sp.Y < 40 || sp.Y > 860 {
-				return false
-			}
-		}
-		return true
-	}
-	if cornersInView(c.Dist) {
-		t.Fatalf("opening distance %.1f unexpectedly shows the whole expanded map", c.Dist)
-	}
-	if cornersInView(maxD) {
-		t.Fatalf("max zoom-out distance %.1f unexpectedly shows the whole expanded map", maxD)
-	}
-	// Ground picking still reaches an outer corner beyond the legacy ±120 m
-	// map while the camera is zoomed out within the 600 m limit.
-	cc := *c
-	cc.TargetX, cc.TargetZ, cc.Dist = 180, -170, maxD
-	cam := cc.Frame(1440.0/900.0, 1440, 900)
-	sp, _, _ := cam.WorldToScreen(math3d.Vec3{X: 180, Y: m.HeightAt(180, -170), Z: -170}, 1440, 900)
-	got, ok := cc.GroundPoint(sp.X, sp.Y, 1440, 900, 1440.0/900.0, m)
-	if !ok {
-		t.Fatal("GroundPoint at outer corner target failed")
-	}
-	if math.Hypot(float64(got.X-180), float64(got.Z+170)) > 18 {
-		t.Fatalf("GroundPoint at outer corner hit (%.1f,%.1f), want near (180,-170)", got.X, got.Z)
-	}
-	// Pan bounds follow the viewport: at maximum zoom-out the map cannot be
-	// pushed so far that more than 20% of the viewport is empty background.
-	c.ZoomScale(1.0 / 0.5) // back toward the opening zoom before panning
-	c.Dist = 360
-	c.TargetX, c.TargetZ = 0, 0
-	c.Clamp()
-	loX, hiX, loZ, hiZ := c.expandedPanLimits()
-	c.TargetX, c.TargetZ = 1e6, 1e6
-	c.Clamp()
-	if c.TargetX != hiX || c.TargetZ != hiZ {
-		t.Fatalf("expanded pan target = (%.1f,%.1f), want clamp limits (%.1f,%.1f)", c.TargetX, c.TargetZ, hiX, hiZ)
-	}
-	c.TargetX, c.TargetZ = -1e6, -1e6
-	c.Clamp()
-	if c.TargetX != loX || c.TargetZ != loZ {
-		t.Fatalf("expanded pan target = (%.1f,%.1f), want clamp limits (%.1f,%.1f)", c.TargetX, c.TargetZ, loX, loZ)
-	}
-	if hiX > 150 || loX < -150 || hiZ > 200 || loZ < -200 {
-		t.Fatalf("max-zoom pan range too loose: x[%.1f,%.1f] z[%.1f,%.1f]", loX, hiX, loZ, hiZ)
-	}
-	// Zooming out after panning pulls the target back inside the new range.
-	c.Dist = 84
-	c.TargetX, c.TargetZ = 1e6, 1e6
-	c.Clamp()
-	farX := c.TargetX
-	c.ZoomScale(84.0 / 360.0)
-	if c.TargetX >= farX || c.Dist > 360.001 {
-		t.Fatalf("zoom-out did not tighten pan target: x %.1f -> %.1f dist %.1f", farX, c.TargetX, c.Dist)
-	}
-}
-
 func TestExpandedShadowBoundsCoverVisibleMap(t *testing.T) {
-	c := NewCamera()
+	c := camera.NewCamera()
 	c.SetWorld(240)
 	c.SetViewSize(1440, 900)
 	c.Reset()
@@ -236,36 +150,12 @@ func TestExpandedShadowBoundsCoverVisibleMap(t *testing.T) {
 	}
 }
 
-func TestGameCameraTargetWorksOnExpandedLayout(t *testing.T) {
-	for _, seed := range []uint64{427, 512, 513} {
-		p := mapgen.NewWorldParams()
-		p.Seed = seed
-		p.Season = mapgen.SeasonSpring
-		m := mapgen.GeneratePreview(p)
-		tx, tz := GameCameraTarget(m)
-		h, w := m.HeightAt(tx, tz), m.WaterAt(tx, tz)
-		if h <= w+0.5 {
-			t.Fatalf("seed %d expanded target not dry: h=%.2f w=%.2f", seed, h, w)
-		}
-		if m.SampleGrid(m.Slope, tx, tz) > 0.6 {
-			t.Fatalf("seed %d expanded target too steep", seed)
-		}
-		wf := visibleWaterFraction(m, tx, tz)
-		if wf < 0.03 || wf > 0.6 {
-			t.Fatalf("seed %d expanded target water fraction %.3f out of range", seed, wf)
-		}
-		if tx2, tz2 := GameCameraTarget(m); tx2 != tx || tz2 != tz {
-			t.Fatalf("seed %d expanded target not deterministic", seed)
-		}
-	}
-}
-
 func TestMaxZoomCullsGroundCoverTriangles(t *testing.T) {
 	p := mapgen.NewWorldParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonEarly
 	m := mapgen.GeneratePreview(p)
-	c := NewCamera()
+	c := camera.NewCamera()
 	c.SetWorld(p.Layout().Half)
 	c.SetViewSize(1440, 900)
 	c.Reset()
@@ -315,70 +205,6 @@ func TestMaxZoomCullsGroundCoverTriangles(t *testing.T) {
 	}
 	if shown == 0 {
 		t.Fatal("opening close-up hid every ground-cover tuft")
-	}
-}
-
-func TestExpandedCameraClampIsOrderStableAndPitchDragDoesNotShiftTarget(t *testing.T) {
-	c := NewCamera()
-	c.SetWorld(240)
-	c.SetViewSize(1440, 900)
-	c.Reset()
-	c.Dist = 360
-	c.TargetX, c.TargetZ = 0, 0
-	c.Clamp()
-	// Clamp is idempotent: one call already uses the clamped pitch/dist.
-	c.Pitch = 100
-	c.TargetX, c.TargetZ = 1e6, -1e6
-	c.Clamp()
-	x1, z1, p1 := c.TargetX, c.TargetZ, c.Pitch
-	c.Clamp()
-	if x1 != c.TargetX || z1 != c.TargetZ || p1 != c.Pitch {
-		t.Fatalf("Clamp not idempotent: (%.2f,%.2f,%.2f) -> (%.2f,%.2f,%.2f)", x1, z1, p1, c.TargetX, c.TargetZ, c.Pitch)
-	}
-	if c.Pitch != camMaxPitch {
-		t.Fatalf("pitch clamp = %.2f, want %.2f", c.Pitch, camMaxPitch)
-	}
-
-	// Repeated downward pitch drags at maximum zoom must settle once pitch is
-	// at the limit instead of moving the target every event.
-	c = NewCamera()
-	c.SetWorld(240)
-	c.SetViewSize(1440, 900)
-	c.Reset()
-	c.Dist = 360
-	c.TargetX, c.TargetZ = 0, 0
-	c.Clamp()
-	var prevX, prevZ float32
-	for i := 0; i < 12; i++ {
-		c.Orbit(0, 500)
-		if i > 0 && (c.TargetX != prevX || c.TargetZ != prevZ) {
-			t.Fatalf("pitch drag step %d shifted target: (%.2f,%.2f) -> (%.2f,%.2f)", i, prevX, prevZ, c.TargetX, c.TargetZ)
-		}
-		prevX, prevZ = c.TargetX, c.TargetZ
-	}
-	if c.Pitch != camMinPitch {
-		t.Fatalf("pitch did not reach lower limit: %.2f", c.Pitch)
-	}
-}
-
-func TestGameCameraTargetSeed5OpensOnWater(t *testing.T) {
-	p := mapgen.NewWorldParams()
-	p.Seed = 5
-	p.Season = mapgen.SeasonSpring
-	m := mapgen.GeneratePreview(p)
-	tx, tz := GameCameraTarget(m)
-	wf := visibleWaterFraction(m, tx, tz)
-	if wf < 0.05 || wf > 0.35 {
-		t.Fatalf("seed 5 opening target (%.2f,%.2f) water fraction %.3f, want 5%%..35%%", tx, tz, wf)
-	}
-	if h, w := m.HeightAt(tx, tz), m.WaterAt(tx, tz); h <= w+0.5 {
-		t.Fatalf("seed 5 opening target is not dry: h=%.2f w=%.2f", h, w)
-	}
-	if m.SampleGrid(m.Slope, tx, tz) > 0.58 {
-		t.Fatalf("seed 5 opening target slope too steep")
-	}
-	if tx2, tz2 := GameCameraTarget(m); tx2 != tx || tz2 != tz {
-		t.Fatalf("seed 5 opening target not deterministic")
 	}
 }
 

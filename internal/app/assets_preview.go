@@ -5,7 +5,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
-	"valleyhaven/internal/render"
+	"valleyhaven/internal/render/camera"
 	"valleyhaven/internal/ui"
 )
 
@@ -56,7 +56,7 @@ func (a *valleyApp) previewActive() bool {
 
 func (a *valleyApp) resetPreviewCamera(category string) {
 	if a.previewCam == nil {
-		a.previewCam = render.NewCamera()
+		a.previewCam = camera.NewCamera()
 	}
 	p := previewCameraPresetFor(category)
 	c := a.previewCam

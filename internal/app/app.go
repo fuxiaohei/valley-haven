@@ -33,6 +33,7 @@ import (
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
+	"valleyhaven/internal/render/camera"
 )
 
 const (
@@ -204,8 +205,8 @@ type valleyApp struct {
 	cx         *core.Scope
 	cfg        Config
 	render     render.Renderer
-	cam        *render.Camera
-	previewCam *render.Camera
+	cam        *camera.Camera
+	previewCam *camera.Camera
 
 	// Interactive generation: slider drags schedule preview-quality maps in a
 	// background worker and release upgrades to full quality, latest-wins.
@@ -410,8 +411,8 @@ func newValleyApp(cfg Config) *valleyApp {
 	a := &valleyApp{
 		cfg:                cfg,
 		launch:             opts,
-		cam:                render.NewCamera(),
-		previewCam:         render.NewCamera(),
+		cam:                camera.NewCamera(),
+		previewCam:         camera.NewCamera(),
 		prevKeys:           map[string]bool{},
 		uiHover:            map[string]bool{},
 		timeOfDay:          environment.DefaultTimeOfDay,

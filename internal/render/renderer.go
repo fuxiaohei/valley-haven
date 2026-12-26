@@ -1,4 +1,6 @@
-// Package render owns the GPU renderer, custom WGSL shaders, terrain/water mesh construction and the orbit camera for Valleyhaven.
+// Package render owns the GPU renderer, custom WGSL shaders, terrain/water
+// mesh construction and render integration for Valleyhaven. Orbit camera math
+// and operating-camera target selection live in internal/render/camera.
 package render
 
 import (

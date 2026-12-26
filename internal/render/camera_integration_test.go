@@ -7,111 +7,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render/camera"
 )
-
-func TestCameraPanOrbitZoomAndReset(t *testing.T) {
-	c := NewCamera()
-	cam := c.Frame(16.0/9.0, 1440, 900)
-	if cam == nil {
-		t.Fatal("Frame returned nil camera")
-	}
-	if math.Abs(float64(c.Yaw-camDefaultYaw)) > 1e-5 || math.Abs(float64(c.Pitch-camDefaultPitch)) > 1e-5 {
-		t.Fatalf("fresh camera yaw/pitch = %v/%v", c.Yaw, c.Pitch)
-	}
-
-	yaw := c.Yaw
-	c.Orbit(20, 0)
-	if c.Yaw <= yaw {
-		t.Fatalf("Orbit(+dx) did not turn yaw: %v -> %v", yaw, c.Yaw)
-	}
-	pitch := c.Pitch
-	c.Orbit(0, 20)
-	if c.Pitch >= pitch {
-		t.Fatalf("Orbit(+dy) did not lower pitch: %v -> %v", pitch, c.Pitch)
-	}
-
-	dist := c.Dist
-	c.Zoom(-10)
-	if c.Dist >= dist {
-		t.Fatalf("Zoom(-) did not move closer: %v -> %v", dist, c.Dist)
-	}
-	c.Zoom(10000)
-	if c.Dist > camMaxDist {
-		t.Fatalf("zoom out exceeded max distance: %v", c.Dist)
-	}
-
-	c.Reset()
-	beforeX, beforeZ := c.TargetX, c.TargetZ
-	c.Pan(100, 40)
-	if c.TargetX == beforeX && c.TargetZ == beforeZ {
-		t.Fatal("Pan did not move the camera target")
-	}
-	c.Pan(100000, 100000)
-	lim := float32(120 * 0.94)
-	if math.Abs(float64(c.TargetX)) > float64(lim)+1e-4 || math.Abs(float64(c.TargetZ)) > float64(lim)+1e-4 {
-		t.Fatalf("target not clamped: (%v, %v) limit %v", c.TargetX, c.TargetZ, lim)
-	}
-
-	c.Reset()
-	if c.Yaw != camDefaultYaw || c.Pitch != camDefaultPitch || c.Dist != camDefaultDist || c.TargetX != camDefaultTargetX || c.TargetZ != camDefaultTargetZ {
-		t.Fatalf("Reset did not restore defaults: %+v", c)
-	}
-}
-
-func TestDefaultCameraFacesMapEdgeHorizontally(t *testing.T) {
-	c := NewCamera()
-	if c.Yaw != 0 {
-		t.Fatalf("default yaw = %v, want 0 (front-facing map edge)", c.Yaw)
-	}
-	cam := c.Frame(16.0/9.0, 1440, 900)
-	// Same-height left/right endpoints on the near and far sides of the
-	// framing must project to the same screen Y when yaw is zero.
-	tx, tz := c.TargetX, c.TargetZ
-	const dx, dz = float32(10), float32(10)
-	nearL, _, okL1 := cam.WorldToScreen(math3d.Vec3{X: tx - dx, Y: 4, Z: tz - dz}, 1440, 900)
-	nearR, _, okR1 := cam.WorldToScreen(math3d.Vec3{X: tx + dx, Y: 4, Z: tz - dz}, 1440, 900)
-	farL, _, okL2 := cam.WorldToScreen(math3d.Vec3{X: tx - dx, Y: 4, Z: tz + dz}, 1440, 900)
-	farR, _, okR2 := cam.WorldToScreen(math3d.Vec3{X: tx + dx, Y: 4, Z: tz + dz}, 1440, 900)
-	if !okL1 || !okR1 || !okL2 || !okR2 {
-		t.Fatal("frame corners not visible from default camera")
-	}
-	if dy := float32(math.Abs(float64(nearL.Y - nearR.Y))); dy >= 1 {
-		t.Fatalf("near edge is not horizontal: y difference %.3f px", dy)
-	}
-	if dy := float32(math.Abs(float64(farL.Y - farR.Y))); dy >= 1 {
-		t.Fatalf("far edge is not horizontal: y difference %.3f px", dy)
-	}
-	// Orbit away and reset: the reset must return to the front-facing yaw.
-	c.Orbit(80, 0)
-	if c.Yaw == 0 {
-		t.Fatal("orbit did not turn camera away")
-	}
-	c.Reset()
-	if c.Yaw != 0 {
-		t.Fatalf("Reset yaw = %v, want 0", c.Yaw)
-	}
-}
-
-func TestCameraWheelAndPinchZoomSensitivity(t *testing.T) {
-	c := NewCamera()
-	base := c.Dist
-	c.Zoom(40)
-	if c.Dist <= base {
-		t.Fatalf("Zoom(+40) did not zoom out: %v -> %v", base, c.Dist)
-	}
-	if ratio := c.Dist / base; ratio > 1.2 {
-		t.Fatalf("one wheel notch zoomed too far: ratio %v", ratio)
-	}
-	c.Reset()
-	c.ZoomScale(1.25)
-	if math.Abs(float64(c.Dist-camDefaultDist/1.25)) > 1e-3 {
-		t.Fatalf("ZoomScale(1.25) dist = %v, want %v", c.Dist, camDefaultDist/1.25)
-	}
-	c.ZoomScale(0)
-	if c.Dist != camDefaultDist/1.25 {
-		t.Fatalf("ZoomScale(0) changed dist to %v", c.Dist)
-	}
-}
 
 func TestGameCameraTargetAndReset(t *testing.T) {
 	p := mapgen.Params{
@@ -122,12 +19,12 @@ func TestGameCameraTargetAndReset(t *testing.T) {
 	if m == nil {
 		t.Fatal("map generation failed")
 	}
-	tx, tz := GameCameraTarget(m)
+	tx, tz := camera.GameCameraTarget(m)
 	lim := float32(mapgen.WorldHalf * 0.42)
 	if tx < -lim-1e-3 || tx > lim+1e-3 || tz < -lim-1e-3 || tz > lim+1e-3 {
 		t.Fatalf("game target (%.2f,%.2f) outside natural scan region %.2f", tx, tz, lim)
 	}
-	if tx == camDefaultTargetX && tz == camDefaultTargetZ {
+	if tx == camera.NewCamera().TargetX && tz == camera.NewCamera().TargetZ {
 		t.Fatalf("game target stayed on the legacy forest framing (%.2f,%.2f)", tx, tz)
 	}
 	h, w := m.HeightAt(tx, tz), m.WaterAt(tx, tz)
@@ -140,46 +37,32 @@ func TestGameCameraTargetAndReset(t *testing.T) {
 	// Target selection must ignore player sites: the same natural map with
 	// sites resolves the same target, and clearing/adding visible m.Trees after
 	// generation must not move it (NaturalTrees keeps the natural snapshot).
-	tx2, tz2 := GameCameraTarget(m)
+	tx2, tz2 := camera.GameCameraTarget(m)
 	if tx2 != tx || tz2 != tz {
 		t.Fatalf("game target not deterministic: (%.2f,%.2f) vs (%.2f,%.2f)", tx, tz, tx2, tz2)
 	}
 	if len(m.NaturalTrees) == 0 {
 		t.Fatal("generated map has no NaturalTrees snapshot")
 	}
-	before := len(m.Trees)
 	m.Trees = nil
-	tx3, tz3 := GameCameraTarget(m)
+	tx3, tz3 := camera.GameCameraTarget(m)
 	if tx3 != tx || tz3 != tz {
 		t.Fatalf("game target moved after player tree clearing: (%.2f,%.2f) vs (%.2f,%.2f)", tx3, tz3, tx, tz)
 	}
 	if len(m.NaturalTrees) == 0 {
 		t.Fatal("player clearing changed NaturalTrees snapshot")
 	}
-	_ = before
-	c := NewCamera()
+
+	c := camera.NewCamera()
 	c.Reset()
 	old := *c
 	c.ResetGame(m)
-	if c.Dist != GameCameraDistance || c.Yaw != camDefaultYaw || c.Pitch != camDefaultPitch {
-		t.Fatalf("ResetGame camera = %+v, want dist=%v yaw=%v pitch=%v", c, GameCameraDistance, camDefaultYaw, camDefaultPitch)
+	fresh := camera.NewCamera()
+	if c.Dist != camera.GameCameraDistance || c.Yaw != fresh.Yaw || c.Pitch != fresh.Pitch {
+		t.Fatalf("ResetGame camera = %+v, want dist=%v yaw=%v pitch=%v", c, camera.GameCameraDistance, fresh.Yaw, fresh.Pitch)
 	}
 	if c.TargetX != tx || c.TargetZ != tz {
 		t.Fatalf("ResetGame target = (%.2f,%.2f), want (%.2f,%.2f)", c.TargetX, c.TargetZ, tx, tz)
-	}
-	// Limits and interaction stay on the legacy ranges.
-	c.Zoom(10000)
-	if c.Dist != camMaxDist {
-		t.Fatalf("game camera zoom max = %v, want %v", c.Dist, camMaxDist)
-	}
-	c.Zoom(-10000)
-	if c.Dist != camMinDist {
-		t.Fatalf("game camera zoom min = %v, want %v", c.Dist, camMinDist)
-	}
-	c.Pan(100000, 100000)
-	tlim := float32(mapgen.WorldHalf * 0.94)
-	if math.Abs(float64(c.TargetX)) > float64(tlim)+1e-4 || math.Abs(float64(c.TargetZ)) > float64(tlim)+1e-4 {
-		t.Fatalf("game camera target not clamped: (%.2f,%.2f)", c.TargetX, c.TargetZ)
 	}
 	c.Reset()
 	if c.Dist != old.Dist || c.TargetX != old.TargetX || c.TargetZ != old.TargetZ {
@@ -194,9 +77,61 @@ func TestGameCameraTargetAndReset(t *testing.T) {
 	if math.Hypot(float64(got.X-tx), float64(got.Z-tz)) > 24 {
 		t.Fatalf("centre ground pick (%.2f,%.2f) far from target (%.2f,%.2f)", got.X, got.Z, tx, tz)
 	}
-	// Nil/hand-built maps fall back to the valley centre.
-	if x, z := GameCameraTarget(nil); x != 0 || z != 0 {
-		t.Fatalf("nil map target = (%.2f,%.2f), want (0,0)", x, z)
+}
+
+func TestExpandedCameraOpeningFramingAndPicking(t *testing.T) {
+	p := mapgen.NewWorldParams()
+	p.Seed = 427
+	m := mapgen.GeneratePreview(p)
+	c := camera.NewCamera()
+	c.SetWorld(p.Layout().Half)
+	c.SetViewSize(1440, 900)
+	c.Reset()
+	// Opening keeps the original close magnification and framing instead of
+	// zooming out to the whole 480 m map.
+	opening := camera.NewCamera()
+	if c.Yaw != opening.Yaw || c.Pitch != opening.Pitch || c.TargetX != opening.TargetX || c.TargetZ != opening.TargetZ || c.Dist != opening.Dist {
+		t.Fatalf("expanded opening camera = %+v, want legacy framing %+v", c, opening)
+	}
+	cornersInView := func(dist float32) bool {
+		cc := *c
+		cc.TargetX, cc.TargetZ, cc.Dist = 0, 0, dist
+		cam := cc.Frame(1440.0/900.0, 1440, 900)
+		for _, q := range [][2]float32{{-240, -240}, {240, -240}, {-240, 240}, {240, 240}} {
+			y := float32(0)
+			if h := m.HeightAt(q[0], q[1]); h > y {
+				y = h
+			}
+			sp, _, _ := cam.WorldToScreen(math3d.Vec3{X: q[0], Y: y, Z: q[1]}, 1440, 900)
+			if sp.X < 0 || sp.X > 1440 || sp.Y < 40 || sp.Y > 860 {
+				return false
+			}
+		}
+		return true
+	}
+	if cornersInView(c.Dist) {
+		t.Fatalf("opening distance %.1f unexpectedly shows the whole expanded map", c.Dist)
+	}
+	c.Zoom(10000)
+	if c.Dist != 360 {
+		t.Fatalf("expanded camera max distance = %.1f, want 360 m", c.Dist)
+	}
+	maxD := c.Dist
+	if cornersInView(maxD) {
+		t.Fatalf("max zoom-out distance %.1f unexpectedly shows the whole expanded map", maxD)
+	}
+	// Ground picking still reaches an outer corner beyond the legacy ±120 m
+	// map while the camera is zoomed out within the 360 m limit.
+	cc := *c
+	cc.TargetX, cc.TargetZ, cc.Dist = 180, -170, maxD
+	cam := cc.Frame(1440.0/900.0, 1440, 900)
+	sp, _, _ := cam.WorldToScreen(math3d.Vec3{X: 180, Y: m.HeightAt(180, -170), Z: -170}, 1440, 900)
+	got, ok := cc.GroundPoint(sp.X, sp.Y, 1440, 900, 1440.0/900.0, m)
+	if !ok {
+		t.Fatal("GroundPoint at outer corner target failed")
+	}
+	if math.Hypot(float64(got.X-180), float64(got.Z+170)) > 18 {
+		t.Fatalf("GroundPoint at outer corner hit (%.1f,%.1f), want near (180,-170)", got.X, got.Z)
 	}
 }
 
@@ -224,8 +159,8 @@ func TestGameCameraTargetSeesWaterWithoutFlooding(t *testing.T) {
 		if m == nil {
 			t.Fatalf("%s: map generation failed", tc.name)
 		}
-		tx, tz := GameCameraTarget(m)
-		wf := visibleWaterFraction(m, tx, tz)
+		tx, tz := camera.GameCameraTarget(m)
+		wf := camera.VisibleWaterFraction(m, tx, tz)
 		if got := m.HeightAt(tx, tz); got <= m.WaterAt(tx, tz)+0.5 {
 			t.Fatalf("%s target is not dry/buildable: h=%.2f w=%.2f", tc.name, got, m.WaterAt(tx, tz))
 		}
@@ -238,7 +173,7 @@ func TestGameCameraTargetSeesWaterWithoutFlooding(t *testing.T) {
 		if tc.wantTarget {
 			// One natural target must be selected consistently; this is the
 			// same deterministic result for every reset.
-			x2, z2 := GameCameraTarget(m)
+			x2, z2 := camera.GameCameraTarget(m)
 			if x2 != tx || z2 != tz {
 				t.Fatalf("%s target not deterministic: (%.2f,%.2f) vs (%.2f,%.2f)", tc.name, tx, tz, x2, z2)
 			}
@@ -260,7 +195,7 @@ func TestGameCameraTargetIgnoresStructureSites(t *testing.T) {
 	if base == nil {
 		t.Fatal("base generation failed")
 	}
-	tx, tz := GameCameraTarget(base)
+	tx, tz := camera.GameCameraTarget(base)
 	// Find one real valid 2x2 cottage cell set on the natural map, build a
 	// real Params.Sites snapshot, regenerate through the normal site overlay
 	// path (clearing natural props), and compare the natural target.
@@ -299,11 +234,56 @@ func TestGameCameraTargetIgnoresStructureSites(t *testing.T) {
 	if len(built.Trees) >= len(base.Trees) {
 		t.Fatalf("fixture site did not clear trees: base=%d built=%d", len(base.Trees), len(built.Trees))
 	}
-	x2, z2 := GameCameraTarget(built)
+	x2, z2 := camera.GameCameraTarget(built)
 	if x2 != tx || z2 != tz {
 		t.Fatalf("natural target changed with player sites: (%.2f,%.2f) -> (%.2f,%.2f)", tx, tz, x2, z2)
 	}
 	if len(built.NaturalTrees) != len(base.NaturalTrees) {
 		t.Fatalf("NaturalTrees snapshot changed with sites: %d vs %d", len(base.NaturalTrees), len(built.NaturalTrees))
+	}
+}
+
+func TestGameCameraTargetWorksOnExpandedLayout(t *testing.T) {
+	for _, seed := range []uint64{427, 512, 513} {
+		p := mapgen.NewWorldParams()
+		p.Seed = seed
+		p.Season = mapgen.SeasonSpring
+		m := mapgen.GeneratePreview(p)
+		tx, tz := camera.GameCameraTarget(m)
+		h, w := m.HeightAt(tx, tz), m.WaterAt(tx, tz)
+		if h <= w+0.5 {
+			t.Fatalf("seed %d expanded target not dry: h=%.2f w=%.2f", seed, h, w)
+		}
+		if m.SampleGrid(m.Slope, tx, tz) > 0.6 {
+			t.Fatalf("seed %d expanded target too steep", seed)
+		}
+		wf := camera.VisibleWaterFraction(m, tx, tz)
+		if wf < 0.03 || wf > 0.6 {
+			t.Fatalf("seed %d expanded target water fraction %.3f out of range", seed, wf)
+		}
+		if tx2, tz2 := camera.GameCameraTarget(m); tx2 != tx || tz2 != tz {
+			t.Fatalf("seed %d expanded target not deterministic", seed)
+		}
+	}
+}
+
+func TestGameCameraTargetSeed5OpensOnWater(t *testing.T) {
+	p := mapgen.NewWorldParams()
+	p.Seed = 5
+	p.Season = mapgen.SeasonSpring
+	m := mapgen.GeneratePreview(p)
+	tx, tz := camera.GameCameraTarget(m)
+	wf := camera.VisibleWaterFraction(m, tx, tz)
+	if wf < 0.05 || wf > 0.35 {
+		t.Fatalf("seed 5 opening target (%.2f,%.2f) water fraction %.3f, want 5%%..35%%", tx, tz, wf)
+	}
+	if h, w := m.HeightAt(tx, tz), m.WaterAt(tx, tz); h <= w+0.5 {
+		t.Fatalf("seed 5 opening target is not dry: h=%.2f w=%.2f", h, w)
+	}
+	if m.SampleGrid(m.Slope, tx, tz) > 0.58 {
+		t.Fatalf("seed 5 opening target slope too steep")
+	}
+	if tx2, tz2 := camera.GameCameraTarget(m); tx2 != tx || tz2 != tz {
+		t.Fatalf("seed 5 opening target not deterministic")
 	}
 }

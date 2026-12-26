@@ -16,6 +16,7 @@ import (
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
+	"valleyhaven/internal/render/camera"
 )
 
 // TestArt019MotionRenders captures the 0.1.9 dynamic evidence groups. Each
@@ -254,7 +255,7 @@ func TestArt019MotionRenders(t *testing.T) {
 		if a.params.Seed != 427 {
 			t.Fatalf("practice new game seed = %d, want 427", a.params.Seed)
 		}
-		tx, tz := render.GameCameraTarget(a.mapData)
+		tx, tz := camera.GameCameraTarget(a.mapData)
 		log.Printf("PRACTICE019 new_game cam=(%.2f,%.2f,%.2f,%.2f,%.2f) target=(%.2f,%.2f) seed=%d mode=%s",
 			a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, tx, tz, a.params.Seed, a.mode)
 		save("practice-03-new-game.png", app, a, "formal new game, operating camera")
@@ -334,10 +335,10 @@ func TestArt019MotionRenders(t *testing.T) {
 		save("practice-10-pan-zoom.png", app, a, "real mouse drag pan + wheel zoom before reset")
 		keyStep(app, "f")
 		app.Advance(32 * time.Millisecond)
-		tx2, tz2 := render.GameCameraTarget(a.mapData)
-		if a.cam.TargetX != tx2 || a.cam.TargetZ != tz2 || a.cam.Dist != render.GameCameraDistance {
+		tx2, tz2 := camera.GameCameraTarget(a.mapData)
+		if a.cam.TargetX != tx2 || a.cam.TargetZ != tz2 || a.cam.Dist != camera.GameCameraDistance {
 			t.Fatalf("practice reset camera = (%.2f,%.2f,%.0f), want operating (%.2f,%.2f,%.0f)",
-				a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, tx2, tz2, render.GameCameraDistance)
+				a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, tx2, tz2, camera.GameCameraDistance)
 		}
 		save("practice-11-reset.png", app, a, "F reset to operating camera")
 		app.Press("id:toggle-time-play")

@@ -10,6 +10,7 @@ import (
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render/camera"
 )
 
 // Near-camera LOD thresholds, measured as projected object height in pixels
@@ -184,7 +185,7 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 	if cam == nil || viewH <= 0 {
 		return false
 	}
-	pxPerMeter := float32(viewH) / (2 * float32(math.Tan(float64(camFOV)*0.5)))
+	pxPerMeter := float32(viewH) / (2 * float32(math.Tan(float64(camera.FOV)*0.5)))
 	changed := false
 	hadPrev := func(s []bool, n int) bool { return len(s) == n }
 	for i := range m.Trees {
@@ -270,7 +271,7 @@ func selectBuildingLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev [
 	if cam == nil || viewH <= 0 {
 		return false
 	}
-	pxPerMeter := float32(viewH) / (2 * float32(math.Tan(float64(camFOV)*0.5)))
+	pxPerMeter := float32(viewH) / (2 * float32(math.Tan(float64(camera.FOV)*0.5)))
 	changed := false
 	for i := range m.Structures {
 		st := &m.Structures[i]

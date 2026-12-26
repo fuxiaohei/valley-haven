@@ -12,6 +12,7 @@ import (
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/mesh"
+	"valleyhaven/internal/render/camera"
 )
 
 // TestShadowPatchBuffersMatchTerrainTriangulation checks the mask-pass
@@ -44,7 +45,7 @@ func TestShadowPatchBuffersMatchTerrainTriangulation(t *testing.T) {
 // slab for the fixed review cameras, so the terrain receiver never samples an
 // uncovered edge.
 func TestShadowMaskBoundsCoversVisibleTerrain(t *testing.T) {
-	cases := []Camera{
+	cases := []camera.Camera{
 		{TargetX: -2, TargetZ: 19, Dist: 56, Yaw: -0.62, Pitch: 0.78},
 		{TargetX: -5.5, TargetZ: 19.5, Dist: 30, Yaw: -0.62, Pitch: 0.72},
 		{TargetX: -48, TargetZ: 22, Dist: 44, Yaw: -0.62, Pitch: 0.86},
@@ -142,7 +143,7 @@ func TestFencePostShadowAndContactFollowBuildingLOD(t *testing.T) {
 // using WorldToScreen (not the corner-ray construction). It also verifies the
 // mask UV stays inside [0,1] so the receiver never clamps or stretches an
 // edge texel across visible terrain.
-func checkTerrainMaskCoverage(t *testing.T, m *mapgen.Map, c Camera, w, h float32) (b shadowMaskMapping, inside, missed, uvOut int) {
+func checkTerrainMaskCoverage(t *testing.T, m *mapgen.Map, c camera.Camera, w, h float32) (b shadowMaskMapping, inside, missed, uvOut int) {
 	t.Helper()
 	cam := c.Frame(w/h, w, h)
 	b = shadowMaskBoundsFor(cam, w, h)
@@ -185,14 +186,14 @@ func TestShadowMaskBoundsCoversVisibleTerrainVertices(t *testing.T) {
 	const w, h = float32(2880), float32(1800)
 	type cameraCase struct {
 		name string
-		c    Camera
+		c    camera.Camera
 		w, h float32
 	}
 	var cases []cameraCase
-	add := func(name string, c Camera, cw, ch float32) {
+	add := func(name string, c camera.Camera, cw, ch float32) {
 		cases = append(cases, cameraCase{name: name, c: c, w: cw, h: ch})
 	}
-	base := Camera{TargetX: -2, TargetZ: 19, Yaw: -0.62, Pitch: 0.78}
+	base := camera.Camera{TargetX: -2, TargetZ: 19, Yaw: -0.62, Pitch: 0.78}
 	// Main review zoom ranges: both sides of the r02 discontinuities, plus
 	// the maximum dist and the existing art cameras.
 	for _, d := range []float32{56, 84, 126, 210, 240, 330} {

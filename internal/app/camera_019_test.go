@@ -11,7 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
-	"valleyhaven/internal/render"
+	"valleyhaven/internal/render/camera"
 )
 
 func art019CamState(a *valleyApp) [5]float32 {
@@ -20,7 +20,7 @@ func art019CamState(a *valleyApp) [5]float32 {
 
 func art019AssertLegacyCam(t *testing.T, a *valleyApp, why string) {
 	t.Helper()
-	old := render.NewCamera()
+	old := camera.NewCamera()
 	if a.cam.TargetX != old.TargetX || a.cam.TargetZ != old.TargetZ || a.cam.Dist != old.Dist || a.cam.Yaw != old.Yaw || a.cam.Pitch != old.Pitch {
 		t.Fatalf("%s camera = %v, want legacy default %v", why, art019CamState(a), art019CamState(&valleyApp{cam: old}))
 	}
@@ -28,10 +28,10 @@ func art019AssertLegacyCam(t *testing.T, a *valleyApp, why string) {
 
 func art019AssertGameCam(t *testing.T, a *valleyApp, why string) {
 	t.Helper()
-	tx, tz := render.GameCameraTarget(a.mapData)
-	if a.cam.TargetX != tx || a.cam.TargetZ != tz || a.cam.Dist != render.GameCameraDistance || a.cam.Yaw != 0 || a.cam.Pitch != 0.80 {
+	tx, tz := camera.GameCameraTarget(a.mapData)
+	if a.cam.TargetX != tx || a.cam.TargetZ != tz || a.cam.Dist != camera.GameCameraDistance || a.cam.Yaw != 0 || a.cam.Pitch != 0.80 {
 		t.Fatalf("%s camera = %v, want operating target=(%.2f,%.2f) dist=%.0f yaw=0 pitch=0.80",
-			why, art019CamState(a), tx, tz, render.GameCameraDistance)
+			why, art019CamState(a), tx, tz, camera.GameCameraDistance)
 	}
 }
 
@@ -46,7 +46,7 @@ func TestOperatingCameraModesResetAndSave(t *testing.T) {
 		t.Fatalf("direct --game mode = %v", a.mode)
 	}
 	art019AssertGameCam(t, a, "direct --game")
-	if a.cam.Dist == render.NewCamera().Dist {
+	if a.cam.Dist == camera.NewCamera().Dist {
 		t.Fatal("regular game still uses the legacy 84m distance")
 	}
 
@@ -173,7 +173,7 @@ func TestOperatingCameraModesResetAndSave(t *testing.T) {
 	})
 	sbApp.Advance(32 * time.Millisecond)
 	art019AssertLegacyCam(t, sb, "sandbox reset")
-	if math.Abs(float64(sb.cam.Dist-render.NewCamera().Dist)) > 1e-4 {
+	if math.Abs(float64(sb.cam.Dist-camera.NewCamera().Dist)) > 1e-4 {
 		t.Fatalf("sandbox reset distance = %v, want original 84m framing", sb.cam.Dist)
 	}
 }
@@ -405,7 +405,7 @@ func TestFormalGamePracticeFlow(t *testing.T) {
 	}
 	// Real player pan/zoom input changes the camera; reset restores operating framing.
 	practicePanZoomInput(app)
-	if art019CamState(a) == art019CamState(&valleyApp{cam: render.NewCamera()}) {
+	if art019CamState(a) == art019CamState(&valleyApp{cam: camera.NewCamera()}) {
 		t.Fatal("practice camera did not respond to pan/zoom")
 	}
 	keyStep(app, "f")

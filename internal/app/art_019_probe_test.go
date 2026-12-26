@@ -16,7 +16,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/mapgen"
-	"valleyhaven/internal/render"
+	"valleyhaven/internal/render/camera"
 )
 
 // Candidate-only 0.1.9 camera and post-grade probes. These are excluded from
@@ -56,7 +56,7 @@ func art019ProbeScenes() map[string]art019ProbeScene {
 		add("empty-open-"+d.key, art019ProbeScene{name: "art-camera-empty-open-" + d.key, dist: d.dist, yaw: -0.62, pitch: 0.92, postOn: true})
 	}
 	// Candidate targets are filled from natural terrain at capture time; a
-	// marker dist=0 asks the runner to use render.GameCameraTarget and the
+	// marker dist=0 asks the runner to use camera.GameCameraTarget and the
 	// selected operating distance/angles.
 	for _, d := range []struct {
 		key  string
@@ -184,7 +184,7 @@ func TestArt019Probe(t *testing.T) {
 	} else {
 		tx, tz := scene.targetX, scene.targetZ
 		if strings.Contains(key, "-open-") {
-			tx, tz = render.GameCameraTarget(a.mapData)
+			tx, tz = camera.GameCameraTarget(a.mapData)
 		}
 		if scene.preset == "default" || strings.Contains(key, "open") {
 			// preset-old keys carry explicit old target; empty open keys above.
@@ -196,7 +196,7 @@ func TestArt019Probe(t *testing.T) {
 	art017Settle(app, a)
 	img, captureMode := art017Capture(t, app, a)
 	art017WritePNG(t, shotPath, img)
-	tx, tz := render.GameCameraTarget(a.mapData)
+	tx, tz := camera.GameCameraTarget(a.mapData)
 	log.Printf("art019 probe: name=%s key=%s preset=%s fixture=%s post=%v capture=%s cam=(%.2f,%.2f,%.2f,%.2f,%.2f) natural_target=(%.2f,%.2f) pixels=%dx%d shot=%s",
 		scene.name, key, scene.preset, scene.fixture, a.render.PostGradeEnabled(), captureMode,
 		a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch, tx, tz, img.Bounds().Dx(), img.Bounds().Dy(), shotPath)
@@ -485,18 +485,18 @@ func TestArt019CameraMetrics(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("VALLEYHAVEN_ART019_METRICS")) == "" {
 		t.Skip("set VALLEYHAVEN_ART019_METRICS=1 to log 0.1.9 camera metrics")
 	}
-	old := render.NewCamera()
+	old := camera.NewCamera()
 	log.Printf("CAMERA019 old_default target=(%.2f,%.2f) dist=%.0f yaw=%.2f pitch=%.2f fov=0.56", old.TargetX, old.TargetZ, old.Dist, old.Yaw, old.Pitch)
-	log.Printf("CAMERA019 game_constants dist=%.0f yaw=-0.62 pitch=0.92 fov=0.56 min=28 max=330 pitch_range=0.42..1.32", render.GameCameraDistance)
+	log.Printf("CAMERA019 game_constants dist=%.0f yaw=-0.62 pitch=0.92 fov=0.56 min=28 max=330 pitch_range=0.42..1.32", camera.GameCameraDistance)
 
 	// Village map with the fixed 0.1.4 sites.
 	vp := art017Params(art017SeasonSpring)
 	vp.Sites = art017Sites(artVillageSpecs())
 	vm := mapgen.Generate(vp)
-	tx, tz := render.GameCameraTarget(vm)
+	tx, tz := camera.GameCameraTarget(vm)
 	art019LogTarget("village427", vm, tx, tz, true)
 	for _, d := range []float32{84, 60, 50} {
-		c := render.NewCamera()
+		c := camera.NewCamera()
 		c.TargetX, c.TargetZ = old.TargetX, old.TargetZ
 		c.Dist, c.Yaw, c.Pitch = d, old.Yaw, old.Pitch
 		art019LogFraming(t, "village-old", c, vm)
@@ -515,11 +515,11 @@ func TestArt019CameraMetrics(t *testing.T) {
 			want.Season = art017SeasonSpring
 			m := mapgen.Generate(want)
 			label := fmt.Sprintf("preset-%d-%s", seed, key)
-			gtx, gtz := render.GameCameraTarget(m)
+			gtx, gtz := camera.GameCameraTarget(m)
 			art019LogTarget(label, m, gtx, gtz, false)
 			lx, lz, lw := art019LakeCentroid(m)
 			log.Printf("CAMERA019 preset=%s lake_centroid=(%.2f,%.2f) lake_weight=%.2f", label, lx, lz, lw)
-			c := render.NewCamera()
+			c := camera.NewCamera()
 			c.TargetX, c.TargetZ = old.TargetX, old.TargetZ
 			art019LogFraming(t, label+"-old", c, m)
 			c.ResetGame(m)
@@ -560,13 +560,13 @@ func art019LogTarget(label string, m *mapgen.Map, tx, tz float32, village bool) 
 	slope := m.SampleGrid(m.Slope, tx, tz)
 	forest := m.SampleGrid(m.Forest, tx, tz)
 	moist := m.SampleGrid(m.Moisture, tx, tz)
-	wf := render.VisibleWaterFraction(m, tx, tz)
+	wf := camera.VisibleWaterFraction(m, tx, tz)
 	log.Printf("CAMERA019 target=%s params=(seed=%d size=%.2f height=%.2f water=%.2f relief=%.2f forest=%.2f) target=(%.2f,%.2f) height=%.2f water=%.2f slope=%.3f forest=%.3f moisture=%.3f visible_water=%.3f",
 		label, m.Params.Seed, m.Params.ValleySize, m.Params.MountainHeight, m.Params.WaterLevel, m.Params.ValleyRelief, m.Params.ForestDensity,
 		tx, tz, h, w, slope, forest, moist, wf)
 }
 
-func art019LogFraming(t *testing.T, label string, c *render.Camera, m *mapgen.Map) {
+func art019LogFraming(t *testing.T, label string, c *camera.Camera, m *mapgen.Map) {
 	t.Helper()
 	cam := c.Frame(1440.0/900.0, 1440, 900)
 	proj := func(x, z float32) (float32, float32, bool) {

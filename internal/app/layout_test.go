@@ -5,7 +5,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/mapgen"
-	"valleyhaven/internal/render"
+	"valleyhaven/internal/render/camera"
 )
 
 func TestNewWorldUsesExpandedLayout(t *testing.T) {
@@ -24,7 +24,7 @@ func TestNewWorldUsesExpandedLayout(t *testing.T) {
 	if a.cam.Yaw != 0 {
 		t.Fatalf("default camera yaw = %v, want front-facing 0", a.cam.Yaw)
 	}
-	legacyCam := render.NewCamera()
+	legacyCam := camera.NewCamera()
 	if a.cam.TargetX != legacyCam.TargetX || a.cam.TargetZ != legacyCam.TargetZ || a.cam.Dist != legacyCam.Dist {
 		t.Fatalf("opening camera = %v, want original close framing", art019CamState(a))
 	}
@@ -63,7 +63,7 @@ func TestOldLayoutSaveRebuildsLegacyMapAndKeepsVersion(t *testing.T) {
 		t.Fatalf("legacy save rebuilt expanded map: heights=%d albedo=%d water=%d",
 			len(a.mapData.Heights), a.mapData.AlbedoResolution(), a.mapData.WaterMapResolution())
 	}
-	want := render.NewCamera()
+	want := camera.NewCamera()
 	if a.cam.TargetX != want.TargetX || a.cam.TargetZ != want.TargetZ || a.cam.Dist != want.Dist || a.cam.Yaw != want.Yaw {
 		t.Fatalf("legacy save camera = %v, want legacy default", art019CamState(a))
 	}
