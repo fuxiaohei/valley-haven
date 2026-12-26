@@ -66,6 +66,10 @@ func (a *valleyApp) observeFrameTime(dt time.Duration) {
 	a.fpsValue = fps
 	a.fpsFrames = 0
 	a.fpsElapsed = 0
+	// Lightweight once-per-second runtime log: last completed frame's FPS and
+	// submitted draw calls/triangles. FrameWork only reads three atomics.
+	drawCalls, triangles, _ := a.render.FrameWork()
+	log.Printf("fps=%d triangles=%d drawcalls=%d", fps, triangles, drawCalls)
 	if a.fpsTick != nil {
 		a.fpsTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
