@@ -216,6 +216,12 @@ func (a *valleyApp) placeStructureSite(site build.StructureSite) bool {
 		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
 	a.touchSave()
+	if a.seasonPending {
+		// A season switch is waiting on a background map built from the
+		// pre-placement sites. Cancel that stale job and regenerate the target
+		// season with the updated immutable Sites snapshot.
+		a.resubmitPendingSeasonGeneration()
+	}
 	return true
 }
 

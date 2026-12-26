@@ -303,6 +303,7 @@ Phase 7 没有改变任何提交的三角形、Draw Call、实例数量或阴影
 - 新增 `seasonPending` 状态：等待期间 `transitioning=true`（阻止自动存档、让现有等待/证据循环能继续等到结果）、`advanceSeasonTransition` 不结束、`seasonFade()` 保持 1（旧地图正常绘制，不显示半截混合）。结果安装时再置 `transitionStart=a.elapsed` 并调用 `render.BeginTransition()`，从 0 开始完整 750ms 平滑 crossfade，同时提交流式 albedo 纹理（promoteStream）、更新 `mapRev`/地图与参数并保存。
 - 生成期间 albedo tile 通过原有 `SubmitAlbedoTile` 流式写入独立纹理，旧地图资源不受影响；结果到达后 `uploadMap` 走原有过渡上传路径，共享同一套 `mapResources` 生命周期与 `previous` 释放逻辑。`transitionWall` 保留请求时刻，日志中的 `total` 包含后台等待 + 过渡，`generate` 仍报告真实生成耗时。
 - 取消/竞争处理：`cancelAsyncGeneration` 和普通 `enqueueGeneration` 会清除 pending 状态；从 pending 切回当前屏幕上已有季节时直接取消任务、保留现有地图不重新生成；没有后台 worker 的 headless 路径保留同步 `switchSeasonSync` fallback。
+- **切季等待期间的建造一致性（review P0）**：season 后台任务改为 `base=nil`（季节变化本来就不会复用 base tile，且避免 worker 持有可被放置操作原地修改的 live map 指针）；`placeStructureSite` 成功且 `seasonPending` 时会取消旧任务并用最新 `params`/`Sites` 重新提交；`pumpGeneration` 若发现结果 `Params` 与当前不一致也会重提交而非直接清掉 pending，避免出现“参数已是新季节、画面仍是旧季节”的状态分叉。新增 `TestSeasonSwitchPlacementDuringPending` 覆盖等待中放置 cottage 后目标季节地图保留 Sites 且完成切换。
 - 顺带优化 `appendPropInstanceRecord`：预分配容量足够时直接切片扩展，不再为每条 68B 记录构造临时切片。
 
 ### Phase 7 → 异步生成同机对比（`season_switch`，2 轮交替）

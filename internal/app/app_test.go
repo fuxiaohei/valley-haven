@@ -1666,3 +1666,59 @@ func TestSeasonSwitchAsyncCancel(t *testing.T) {
 		t.Fatal("canceled background season job applied later")
 	}
 }
+
+// TestSeasonSwitchPlacementDuringPending guards the P0 review finding: a
+// placement made while the new-season map is still generating must keep the
+// pending transition, resubmit the target season with the updated Sites
+// snapshot, and end with params/map season and structures in sync.
+func TestSeasonSwitchPlacementDuringPending(t *testing.T) {
+	disableRenderForTest = true
+	defer func() { disableRenderForTest = false }()
+	app, a := startValley(t, nsgotest.Size(640, 480))
+	origSeason := a.params.Season
+	other := mapgen.SeasonSummer
+	if other == origSeason {
+		other = mapgen.SeasonSpring
+	}
+	site, _, ok := findValidSites(a, false)
+	if !ok {
+		t.Fatal("fixture could not find a valid cottage site")
+	}
+	origMap := a.mapData
+	placed := false
+	app.Post(func() {
+		a.switchSeason(other)
+		if !a.seasonPending {
+			return
+		}
+		placed = a.placeStructureSite(site)
+	})
+	app.Advance(16 * time.Millisecond)
+	if !placed {
+		t.Fatal("placement during pending season switch was rejected")
+	}
+	if !a.seasonPending || a.params.Season != other {
+		t.Fatalf("pending state lost after placement: pending=%v paramsSeason=%d want=%d", a.seasonPending, a.params.Season, other)
+	}
+	if a.mapData != origMap || a.mapData.Params.Season != origSeason || len(structuresOf(a.mapData, build.StructureCottage)) != 1 {
+		t.Fatalf("live map did not keep the pending placement: sameMap=%v season=%d cottages=%d",
+			a.mapData == origMap, a.mapData.Params.Season, len(structuresOf(a.mapData, build.StructureCottage)))
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for (a.seasonPending || a.transitioning || a.mapData.Params.Season != other) && time.Now().Before(deadline) {
+		app.Advance(32 * time.Millisecond)
+	}
+	if a.seasonPending || a.transitioning {
+		t.Fatalf("season transition did not finish: pending=%v transitioning=%v", a.seasonPending, a.transitioning)
+	}
+	if a.mapData == origMap || a.mapData.Params.Season != other || a.params.Season != other {
+		t.Fatalf("target season map not installed: newMap=%v mapSeason=%d paramsSeason=%d",
+			a.mapData != origMap, a.mapData.Params.Season, a.params.Season)
+	}
+	if len(structuresOf(a.mapData, build.StructureCottage)) != 1 {
+		t.Fatalf("target season map lost placement: cottages=%d", len(structuresOf(a.mapData, build.StructureCottage)))
+	}
+	if len(siteStructures(a.params.Sites, build.StructureCottage)) != 1 || len(siteStructures(a.mapData.Params.Sites, build.StructureCottage)) != 1 {
+		t.Fatal("placement Sites snapshot not carried into the target season map")
+	}
+}

@@ -87,14 +87,10 @@ func (a *valleyApp) stopGenerationWorker() {
 	}
 }
 
-// cancelAsyncGeneration invalidates any queued or in-flight background result;
-// synchronous actions (seed, season, buttons) call this before regenerating.
-func (a *valleyApp) cancelAsyncGeneration() {
+// discardAsyncJobs invalidates any queued/in-flight background result and
+// clears pending preview/tile state without touching season transition flags.
+func (a *valleyApp) discardAsyncJobs() {
 	a.genSeq.Add(1)
-	if a.seasonPending {
-		a.seasonPending = false
-		a.transitioning = false
-	}
 	a.previewScheduled = false
 	a.previewDirty = false
 	a.previewNextAllowed = 0
@@ -129,6 +125,34 @@ func (a *valleyApp) cancelAsyncGeneration() {
 			break
 		}
 	}
+}
+
+// cancelAsyncGeneration invalidates any queued or in-flight background result;
+// synchronous actions (seed, season, buttons) call this before regenerating.
+func (a *valleyApp) cancelAsyncGeneration() {
+	a.discardAsyncJobs()
+	if a.seasonPending {
+		a.seasonPending = false
+		a.transitioning = false
+	}
+}
+
+// resubmitPendingSeasonGeneration restarts the pending season request with the
+// latest params snapshot (e.g. after a player placement during the wait). The
+// background worker never reads the live map, so the placed structure is
+// picked up by the new job without any concurrent map mutation.
+func (a *valleyApp) resubmitPendingSeasonGeneration() bool {
+	if !a.seasonPending || a.genQueue == nil {
+		return false
+	}
+	a.discardAsyncJobs()
+	a.transitionTo = a.params.Season
+	if a.enqueueSeasonGeneration() == 0 {
+		a.seasonPending = false
+		a.transitioning = false
+		return false
+	}
+	return true
 }
 
 // sendGenerationJob replaces any queued request with the latest job.
@@ -173,7 +197,11 @@ func (a *valleyApp) enqueueSeasonGeneration() uint64 {
 	}
 	token := a.genSeq.Add(1)
 	a.render.DiscardAlbedoStream()
-	job := genJob{token: token, params: a.params, detail: mapgen.DetailFull, base: a.mapData, seasonSwitch: true}
+	// Season changes never reuse base tiles (the season is part of the tile
+	// signature), and the live map can be mutated by placements while the
+	// worker runs. Pass base=nil so the background job reads only the
+	// immutable params snapshot and never touches the live map pointers.
+	job := genJob{token: token, params: a.params, detail: mapgen.DetailFull, base: nil, seasonSwitch: true}
 	a.sendGenerationJob(job)
 	return job.token
 }
@@ -234,6 +262,13 @@ func (a *valleyApp) pumpGeneration() {
 						continue
 					}
 					if res.m.Params != a.params {
+						// Params changed while the background job ran (for
+						// example a placement during the pending wait). Resubmit
+						// the latest snapshot instead of dropping the request and
+						// leaving params/map out of sync.
+						if a.resubmitPendingSeasonGeneration() {
+							continue
+						}
 						a.seasonPending = false
 						a.transitioning = false
 						continue
