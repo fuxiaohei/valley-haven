@@ -61,9 +61,12 @@ type customProp struct {
 	label      string
 	vb, ib     *gpu.Buffer
 	indexCount uint32
-	instances  *render3d.InstanceBuffer
+	instances  *compactInstanceBuffer
 	count      uint32
 	bounds     math3d.AABB
+	// mode selects the specialized props pipeline (leaf/stone/simple) matching
+	// this batch's material flags; 0 keeps the general wood/yard/stone shader.
+	mode int
 }
 
 func (c *customProp) close() {
@@ -108,10 +111,19 @@ type Renderer struct {
 
 	terrainPipe     *gpu.Pipeline
 	waterPipe       *gpu.Pipeline
+	waterEarlyPipe  *gpu.Pipeline
+	waterDeepPipe   *gpu.Pipeline
 	shadowMaskPipe  *gpu.Pipeline
+	shadowRoofPipe  *gpu.Pipeline
+	shadowPostPipe  *gpu.Pipeline
+	shadowTreePipe  *gpu.Pipeline
+	shadowSmallPipe *gpu.Pipeline
 	contactPipe     *gpu.Pipeline
 	shadowApplyPipe *gpu.Pipeline
 	propsPipe       *gpu.Pipeline
+	propsLeafPipe   *gpu.Pipeline
+	propsStonePipe  *gpu.Pipeline
+	propsSimplePipe *gpu.Pipeline
 
 	// shadeOffBG is the 1x1 zero-coverage fallback bound for the terrain's
 	// canopy-shade group when the shade layer is toggled off: no shade means
@@ -253,9 +265,33 @@ func (r *Renderer) closeAll() {
 		_ = r.waterPipe.Close()
 		r.waterPipe = nil
 	}
+	if r.waterEarlyPipe != nil {
+		_ = r.waterEarlyPipe.Close()
+		r.waterEarlyPipe = nil
+	}
+	if r.waterDeepPipe != nil {
+		_ = r.waterDeepPipe.Close()
+		r.waterDeepPipe = nil
+	}
 	if r.shadowMaskPipe != nil {
 		_ = r.shadowMaskPipe.Close()
 		r.shadowMaskPipe = nil
+	}
+	if r.shadowRoofPipe != nil {
+		_ = r.shadowRoofPipe.Close()
+		r.shadowRoofPipe = nil
+	}
+	if r.shadowPostPipe != nil {
+		_ = r.shadowPostPipe.Close()
+		r.shadowPostPipe = nil
+	}
+	if r.shadowTreePipe != nil {
+		_ = r.shadowTreePipe.Close()
+		r.shadowTreePipe = nil
+	}
+	if r.shadowSmallPipe != nil {
+		_ = r.shadowSmallPipe.Close()
+		r.shadowSmallPipe = nil
 	}
 	if r.contactPipe != nil {
 		_ = r.contactPipe.Close()
@@ -303,6 +339,18 @@ func (r *Renderer) closeAll() {
 	if r.propsPipe != nil {
 		_ = r.propsPipe.Close()
 		r.propsPipe = nil
+	}
+	if r.propsLeafPipe != nil {
+		_ = r.propsLeafPipe.Close()
+		r.propsLeafPipe = nil
+	}
+	if r.propsStonePipe != nil {
+		_ = r.propsStonePipe.Close()
+		r.propsStonePipe = nil
+	}
+	if r.propsSimplePipe != nil {
+		_ = r.propsSimplePipe.Close()
+		r.propsSimplePipe = nil
 	}
 	if r.compositePipe != nil {
 		_ = r.compositePipe.Close()
@@ -556,18 +604,6 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	if err != nil {
 		return fmt.Errorf("terrain shader: %w", err)
 	}
-	waterMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.water", Source: render3d.CameraWGSL + waterWGSL})
-	if err != nil {
-		return fmt.Errorf("water shader: %w", err)
-	}
-	propsMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.props", Source: render3d.CameraWGSL + propsWGSL})
-	if err != nil {
-		return fmt.Errorf("props shader: %w", err)
-	}
-	shadowMaskMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.shadow_mask", Source: render3d.CameraWGSL + shadowMaskWGSL})
-	if err != nil {
-		return fmt.Errorf("shadow mask shader: %w", err)
-	}
 
 	targets := []gpu.ColorTargetState{{Format: dev.SurfaceFormat()}}
 	depth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: true, DepthCompare: gpu.CompareLess}
@@ -596,38 +632,73 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	if err != nil {
 		return fmt.Errorf("terrain pipeline: %w", err)
 	}
-	r.waterPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
-		Label:         "valley.water",
-		Vertex:        gpu.ShaderStage{Module: waterMod, EntryPoint: "vs_main"},
-		Fragment:      gpu.ShaderStage{Module: waterMod, EntryPoint: "fs_main"},
-		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.texLayout},
-		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
-		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
-		DepthStencil:  depth,
-		Targets:       targets,
-		SampleCount:   r.samples,
-		Retained:      true,
-	})
-	if err != nil {
-		return fmt.Errorf("water pipeline: %w", err)
+	makeWaterPipe := func(mode int, label string) (*gpu.Pipeline, error) {
+		mod, err := gpu.CompileShader(gpu.ShaderDesc{Label: label, Source: render3d.CameraWGSL + waterWGSLForMode(mode)})
+		if err != nil {
+			return nil, fmt.Errorf("%s shader: %w", label, err)
+		}
+		pipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
+			Label:         label,
+			Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+			Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+			Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.texLayout},
+			VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
+			Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+			DepthStencil:  depth,
+			Targets:       targets,
+			SampleCount:   r.samples,
+			Retained:      true,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s pipeline: %w", label, err)
+		}
+		return pipe, nil
 	}
-	r.propsPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
-		Label:    "valley.props",
-		Vertex:   gpu.ShaderStage{Module: propsMod, EntryPoint: "vs_main"},
-		Fragment: gpu.ShaderStage{Module: propsMod, EntryPoint: "fs_main"},
-		Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
-		VertexBuffers: []gpu.VertexBufferLayout{
-			mesh.PropVertexLayout(),
-			render3d.InstancedMeshLayout(),
-		},
-		Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
-		DepthStencil: depth,
-		Targets:      targets,
-		SampleCount:  r.samples,
-		Retained:     true,
-	})
-	if err != nil {
-		return fmt.Errorf("props pipeline: %w", err)
+	if r.waterPipe, err = makeWaterPipe(waterModeNormal, "valley.water"); err != nil {
+		return err
+	}
+	if r.waterEarlyPipe, err = makeWaterPipe(waterModeEarlyWinter, "valley.water.early_winter"); err != nil {
+		return err
+	}
+	if r.waterDeepPipe, err = makeWaterPipe(waterModeDeepWinter, "valley.water.deep_winter"); err != nil {
+		return err
+	}
+	makePropsPipe := func(mode int, label string) (*gpu.Pipeline, error) {
+		mod, err := gpu.CompileShader(gpu.ShaderDesc{Label: label, Source: render3d.CameraWGSL + propsWGSLForMode(mode)})
+		if err != nil {
+			return nil, fmt.Errorf("%s shader: %w", label, err)
+		}
+		pipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
+			Label:    label,
+			Vertex:   gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+			Fragment: gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+			Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+			VertexBuffers: []gpu.VertexBufferLayout{
+				mesh.PropVertexLayout(),
+				propInstanceLayout(),
+			},
+			Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+			DepthStencil: depth,
+			Targets:      targets,
+			SampleCount:  r.samples,
+			Retained:     true,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s pipeline: %w", label, err)
+		}
+		return pipe, nil
+	}
+	if r.propsPipe, err = makePropsPipe(propModeGeneral, "valley.props"); err != nil {
+		return err
+	}
+	if r.propsLeafPipe, err = makePropsPipe(propModeLeaf, "valley.props.leaf"); err != nil {
+		return err
+	}
+	if r.propsStonePipe, err = makePropsPipe(propModeStone, "valley.props.stone"); err != nil {
+		return err
+	}
+	if r.propsSimplePipe, err = makePropsPipe(propModeSimple, "valley.props.simple"); err != nil {
+		return err
 	}
 
 	// 0.1.6 r02 dir layer: single-quad swept patch for the world-space mask
@@ -655,28 +726,50 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		Color: gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendOne, Operation: gpu.BlendMax},
 		Alpha: gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendOne, Operation: gpu.BlendMax},
 	}
-	r.shadowMaskPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
-		Label:    "valley.shadow_mask",
-		Vertex:   gpu.ShaderStage{Module: shadowMaskMod, EntryPoint: "vs_main"},
-		Fragment: gpu.ShaderStage{Module: shadowMaskMod, EntryPoint: "fs_main"},
-		Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.shadowMaskMapLayout},
-		VertexBuffers: []gpu.VertexBufferLayout{
-			{
-				Stride:   8,
-				StepMode: gpu.StepVertex,
-				Attributes: []gpu.VertexAttribute{
-					{Format: gpu.VertexFloat32x2, Offset: 0, Location: 0},
+	makeShadowPipe := func(mode int, label string) (*gpu.Pipeline, error) {
+		mod, err := gpu.CompileShader(gpu.ShaderDesc{Label: label, Source: render3d.CameraWGSL + shadowMaskWGSLForMode(mode)})
+		if err != nil {
+			return nil, fmt.Errorf("%s shader: %w", label, err)
+		}
+		pipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
+			Label:    label,
+			Vertex:   gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+			Fragment: gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+			Layouts:  []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout, r.shadowMaskMapLayout},
+			VertexBuffers: []gpu.VertexBufferLayout{
+				{
+					Stride:   8,
+					StepMode: gpu.StepVertex,
+					Attributes: []gpu.VertexAttribute{
+						{Format: gpu.VertexFloat32x2, Offset: 0, Location: 0},
+					},
 				},
+				render3d.InstancedMeshLayout(),
 			},
-			render3d.InstancedMeshLayout(),
-		},
-		Primitive:   gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
-		Targets:     []gpu.ColorTargetState{{Format: gpu.FormatR8Unorm, Blend: maskBlend}},
-		SampleCount: 1,
-		Retained:    true,
-	})
-	if err != nil {
-		return fmt.Errorf("shadow mask pipeline: %w", err)
+			Primitive:   gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+			Targets:     []gpu.ColorTargetState{{Format: gpu.FormatR8Unorm, Blend: maskBlend}},
+			SampleCount: 1,
+			Retained:    true,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s pipeline: %w", label, err)
+		}
+		return pipe, nil
+	}
+	if r.shadowMaskPipe, err = makeShadowPipe(shadowModeGeneral, "valley.shadow_mask"); err != nil {
+		return err
+	}
+	if r.shadowRoofPipe, err = makeShadowPipe(shadowModeRoof, "valley.shadow_mask.roof"); err != nil {
+		return err
+	}
+	if r.shadowPostPipe, err = makeShadowPipe(shadowModePost, "valley.shadow_mask.post"); err != nil {
+		return err
+	}
+	if r.shadowTreePipe, err = makeShadowPipe(shadowModeTree, "valley.shadow_mask.tree"); err != nil {
+		return err
+	}
+	if r.shadowSmallPipe, err = makeShadowPipe(shadowModeSmall, "valley.shadow_mask.small"); err != nil {
+		return err
 	}
 
 	// Shadow/contact coverage accumulates in the target alpha channel with
@@ -833,6 +926,91 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	r.uploadedRev = 0
 	r.ready = true
 	return nil
+}
+
+// propsPipelineForMode returns the specialized props pipeline for a material
+// mode, falling back to the general pipeline if a variant was not created.
+func (r *Renderer) propsPipelineForMode(mode int) *gpu.Pipeline {
+	pick := func(p *gpu.Pipeline) *gpu.Pipeline {
+		if p != nil && p.Valid() {
+			return p
+		}
+		return r.propsPipe
+	}
+	switch mode {
+	case propModeLeaf:
+		return pick(r.propsLeafPipe)
+	case propModeStone:
+		return pick(r.propsStonePipe)
+	case propModeSimple:
+		return pick(r.propsSimplePipe)
+	default:
+		return r.propsPipe
+	}
+}
+
+// propsPipelineForSlot picks the material pipeline for one natural prop mesh
+// slot from its known scene layout (rocks = stone, grass/flowers/stalks =
+// simple, trees/bushes = leaf, everything else general).
+func (r *Renderer) propsPipelineForSlot(slot int) *gpu.Pipeline {
+	l := &r.layouts
+	switch {
+	case (slot >= l.rockStart && slot < l.grass) || (slot >= l.lodRockStart && slot < l.lodGrass):
+		return r.propsPipelineForMode(propModeStone)
+	case (slot >= l.grass && slot <= l.stalk) || slot == l.lodGrass || slot == l.lodFlower:
+		return r.propsPipelineForMode(propModeSimple)
+	case (slot >= l.broadleafStart && slot < l.rockStart) || (slot >= l.lodBroadleafStart && slot < l.lodRockStart):
+		return r.propsPipelineForMode(propModeLeaf)
+	default:
+		return r.propsPipe
+	}
+}
+
+// waterPipelineForSeason picks the season-specialized water pipeline so the
+// normal/early-winter/deep-winter branches are folded at compile time.
+func (r *Renderer) waterPipelineForSeason(season int) *gpu.Pipeline {
+	pick := func(p *gpu.Pipeline) *gpu.Pipeline {
+		if p != nil && p.Valid() {
+			return p
+		}
+		return r.waterPipe
+	}
+	switch waterModeForSeason(season) {
+	case waterModeEarlyWinter:
+		return pick(r.waterEarlyPipe)
+	case waterModeDeepWinter:
+		return pick(r.waterDeepPipe)
+	default:
+		return r.waterPipe
+	}
+}
+
+// propModeForMaterials classifies an instance batch by its custom material
+// flags. Batches with yard materials or mixed leaf+stone stay on the general
+// shader; uniform stone/leaf/simple batches use the folded variants.
+func propModeForMaterials(materials []math3d.Vec4) int {
+	hasYard, hasStone, hasLeaf := false, false, false
+	for _, m := range materials {
+		if m.W > 0.5 {
+			hasYard = true
+		}
+		if m.Z > 0.5 {
+			hasStone = true
+		}
+		if m.X > 0.5 {
+			hasLeaf = true
+		}
+	}
+	if hasYard || (hasStone && hasLeaf) {
+		return propModeGeneral
+	}
+	if hasStone {
+		return propModeStone
+	}
+	if hasLeaf {
+		return propModeLeaf
+	}
+	return propModeSimple
 }
 
 func (r *Renderer) uploadPropMeshes() error {

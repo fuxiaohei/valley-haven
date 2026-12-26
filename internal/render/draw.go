@@ -30,7 +30,10 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 	sunIntensity := light.SunIntensity * tune.SunScale
 	ambient := [3]float32{light.Ambient[0] * tune.AmbientScale, light.Ambient[1] * tune.AmbientScale, light.Ambient[2] * tune.AmbientScale}
 	put4(0, light.SunDir[0], light.SunDir[1], light.SunDir[2], sunIntensity) // sun_dir.w = direct light intensity
-	put4(16, light.SunColor[0], light.SunColor[1], light.SunColor[2], 0)     // linear direct light color
+	// Pre-scale the direct light colour by intensity once per frame so every
+	// terrain/water/prop fragment avoids the redundant per-fragment multiply.
+	// scene.sun_dir.w stays for the shadow-mask light fade/uniform contract.
+	put4(16, light.SunColor[0]*sunIntensity, light.SunColor[1]*sunIntensity, light.SunColor[2]*sunIntensity, 0)
 	// ambient.rgb holds the already-combined linear ambient vector; alpha = 1.
 	put4(32, ambient[0], ambient[1], ambient[2], 1.0)
 	sky := mesh.SRGBLinear(light.Sky)
@@ -45,6 +48,13 @@ func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32,
 	}
 	put4(80, fade, float32(res.season), fogStart, dirFlag)
 	put4(96, light.ShadowTint[0], light.ShadowTint[1], light.ShadowTint[2], light.ShadowOpacity)
+	// Precompute the linear haze/fog reference mix once per frame (was three
+	// srgb_to_linear pow() calls in every terrain/water/prop fragment).
+	haze := mesh.SRGBLinear([3]float32{0.62, 0.72, 0.72})
+	fogR := sky.X + (haze.X-sky.X)*0.35
+	fogG := sky.Y + (haze.Y-sky.Y)*0.35
+	fogB := sky.Z + (haze.Z-sky.Z)*0.35
+	put4(112, fogR, fogG, fogB, 0)
 	dev.WriteBuffer(buf, 0, data[:])
 }
 
@@ -107,14 +117,14 @@ func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGr
 	// uninitialised post-mask texels sampled as full coverage.
 	r.perf.shadowMaskRenders.Add(1)
 	if err := r.drawShadowMaskPass(frame, sceneGroup, r.shadowMaskTargets[slot], "valley.shadow_mask", [3]shadowMaskBatch{
-		{res.shadows, res.shadowCount},
-		{res.smallShadows, res.smallShadowCount},
-		{res.buildingShadows, res.buildingShadowCount},
+		{res.shadows, res.shadowCount, r.shadowTreePipe},
+		{res.smallShadows, res.smallShadowCount, r.shadowSmallPipe},
+		{res.buildingShadows, res.buildingShadowCount, r.shadowRoofPipe},
 	}); err != nil {
 		return err
 	}
 	if err := r.drawShadowMaskPass(frame, sceneGroup, r.shadowPostMaskTargets[slot], "valley.shadow_post_mask", [3]shadowMaskBatch{
-		{res.postShadows, res.postShadowCount},
+		{res.postShadows, res.postShadowCount, r.shadowPostPipe},
 	}); err != nil {
 		return err
 	}
@@ -126,6 +136,7 @@ func (r *Renderer) renderShadowMask(frame *gpu.Frame, res *mapResources, sceneGr
 type shadowMaskBatch struct {
 	buf   *render3d.InstanceBuffer
 	count uint32
+	pipe  *gpu.Pipeline
 }
 
 // drawShadowMaskPass clears rt and rasterises up to three instance batches.
@@ -144,15 +155,23 @@ func (r *Renderer) drawShadowMaskPass(frame *gpu.Frame, sceneGroup *gpu.BindGrou
 	if pass == nil {
 		return errors.New("valley: begin shadow mask pass failed")
 	}
-	pass.SetPipeline(r.shadowMaskPipe)
 	pass.SetBindGroup(0, r.camBuf.BindGroup())
 	pass.SetBindGroup(1, sceneGroup)
 	pass.SetBindGroup(2, r.shadowMaskMapBG)
 	pass.SetVertexBuffer(0, r.shadowPatchVB, 0)
 	pass.SetIndexBuffer(r.shadowPatchIB, gpu.IndexUint32, 0)
+	var activePipe *gpu.Pipeline
 	for _, b := range batches {
 		if b.buf == nil || !b.buf.Valid() || b.count == 0 {
 			continue
+		}
+		pipe := b.pipe
+		if pipe == nil || !pipe.Valid() {
+			pipe = r.shadowMaskPipe
+		}
+		if pipe != activePipe {
+			pass.SetPipeline(pipe)
+			activePipe = pipe
 		}
 		pass.SetVertexBuffer(1, b.buf.Buffer(), 0)
 		pass.DrawIndexedInstanced(r.shadowPatchIndices, b.count, 0, 0, 0)
@@ -183,8 +202,9 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		r.countDraw(int(res.terrainMesh.Triangles()), 0)
 	}
 	// Water (opaque, depth-tested against the terrain).
-	if res.waterMesh != nil && res.waterMesh.Valid() && res.waterBG != nil && res.waterBG.Valid() && r.waterPipe != nil && r.waterPipe.Valid() {
-		pass.SetPipeline(r.waterPipe)
+	waterPipe := r.waterPipelineForSeason(res.season)
+	if res.waterMesh != nil && res.waterMesh.Valid() && res.waterBG != nil && res.waterBG.Valid() && waterPipe != nil && waterPipe.Valid() {
+		pass.SetPipeline(waterPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetBindGroup(2, res.waterBG)
@@ -221,11 +241,21 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 		pass.Draw(3, 0)
 		r.countDraw(1, 0)
 	}
-	// Instanced props.
+	// Instanced props: pick the material-folded pipeline per natural slot and
+	// per custom batch, binding only when the pipeline actually changes.
 	if r.propsPipe != nil && r.propsPipe.Valid() {
-		pass.SetPipeline(r.propsPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
+		var activePipe *gpu.Pipeline
+		setPropsPipe := func(p *gpu.Pipeline) {
+			if p == nil || !p.Valid() {
+				p = r.propsPipe
+			}
+			if p != activePipe {
+				pass.SetPipeline(p)
+				activePipe = p
+			}
+		}
 		for i := range r.propMeshes {
 			if i >= len(res.instances) || res.instances[i] == nil || res.instCounts[i] == 0 {
 				continue
@@ -234,6 +264,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			if pm.vb == nil || pm.ib == nil || !pm.vb.Valid() || !pm.ib.Valid() {
 				continue
 			}
+			setPropsPipe(r.propsPipelineForSlot(i))
 			pass.SetVertexBuffer(0, pm.vb, 0)
 			pass.SetVertexBuffer(1, res.instances[i].Buffer(), 0)
 			pass.SetIndexBuffer(pm.ib, gpu.IndexUint32, 0)
@@ -250,6 +281,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			if !cp.bounds.Empty() && !frustum.IntersectsAABB(cp.bounds) {
 				continue
 			}
+			setPropsPipe(r.propsPipelineForMode(cp.mode))
 			pass.SetVertexBuffer(0, cp.vb, 0)
 			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
 			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)
@@ -266,6 +298,7 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			if !cp.bounds.Empty() && !frustum.IntersectsAABB(cp.bounds) {
 				continue
 			}
+			setPropsPipe(r.propsPipelineForMode(cp.mode))
 			pass.SetVertexBuffer(0, cp.vb, 0)
 			pass.SetVertexBuffer(1, cp.instances.Buffer(), 0)
 			pass.SetIndexBuffer(cp.ib, gpu.IndexUint32, 0)

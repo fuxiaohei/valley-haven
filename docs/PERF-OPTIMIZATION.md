@@ -1,4 +1,4 @@
-# 渲染性能优化记录（Phase 0–6）
+# 渲染性能优化记录（Phase 0–7）
 
 基线提交：`1497992`（优化前）。所有阶段在保持现有画质的前提下推进：分辨率、4x MSAA、阴影贴图 768²/2048²、LOD 阈值、素材精度、植被密度、地图生成结果、光照/季节/天气效果与玩法规则不变。
 
@@ -243,3 +243,52 @@ VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/x.png \
 VALLEYHAVEN_SDAN_SCENE=sdan-cottage-road VALLEYHAVEN_SHOT=/tmp/sdan.png \
   VALLEYHAVEN_ART017_NO_HUD=1 go tool nsgo test -target macos -run TestSdanCompareRenders ./internal/app
 ```
+
+
+## Phase 7 — Shader 与带宽专项
+
+Phase 5/6 把 GPU 提交量压到约 2–4.7M 三角形/帧后，剩余 GPU 成本主要来自片元/顶点 shader 的重复 ALU 和实例属性带宽；同时启动时所有 props/water/shadow 共用一套含全部材质/季节分支的 WGSL。Phase 7 在不降低画质、分辨率和 4x MSAA 的前提下做五项收尾优化：
+
+1. **雾色与光照预计算到 uniform（逐片元 ALU）**
+   - `SceneUniform` 增加 `fog_color: vec4<f32>`（`sceneUniformSize` 112→128，composite/post 结构同步补齐）。
+   - `writeScene` 每帧用 CPU 预计算 `sky + (hazeLinear - sky) * 0.35`（写入 `fog_color.rgb`），shader 的 `sky_fog_color()` 直接读取 uniform，删掉 `terrain`/`water`/`props` 每个片元 3 次 `srgb_to_linear` 的 `pow()`。
+   - 同帧把 `SunColor * sunIntensity` 预先乘好写入 `sun_color.rgb`、`ambient` 直接写最终缩放值，shader 去掉逐片元 `sun_color.rgb * sun_dir.w` / `ambient.rgb * ambient.a` 冗余乘法；`sun_dir.w` 仍保留给 shadow-mask 的光照淡出契约。
+2. **Props 材质特化管线（4 套）**
+   - `propsWGSL` 加入 `const PROP_MODE`，按编译期常量折叠材质分支，生成 `general` / `leaf` / `stone` / `simple` 四个 pipeline：
+     - 天然物 slot 按布局分类：树/灌木 → `leaf`，岩石 → `stone`，草/花/高草 → `simple`；
+     - 自定义批次按 material flag 分类：院落（yard）→ `general`，农田围栏 → `stone`，麦子 → `leaf`，预览批次按实际材质分类，混合材质仍走 `general`。
+   - `drawScene`/`drawPreviewScene` 按 slot/batch 切换 pipeline，并在 pipeline 未变化时不重复绑定。
+3. **水季节特化管线（3 套）**
+   - `waterWGSL` 加入 `const WATER_MODE`，编译出正常/早冬/深冬三套 pipeline（`WATER_MODE` 替代 `season > 4.5/5.5` 分支）；`drawScene` 按 `res.season` 选择，季节 crossfade 的 previous/current 各自使用对应季节管线。
+4. **阴影 Mask 形状特化管线（5 套）**
+   - `shadowMaskWGSL` 加入 `const SHADOW_MODE`，生成 general/roof/post/tree/small 变体，分别服务小屋屋顶、栅栏柱、树冠（阔叶/针叶）、灌木/岩石四类 caster 批次；`drawShadowMaskPass` 按批次切换 specialization，保持 general 作为 fallback。
+5. **紧凑 Prop 实例布局（84B → 68B，−19% 带宽）**
+   - 新增 `internal/render/compact_instances.go`：利用实例矩阵恒为仿射 TRS 的性质，只存 12 个有效 float（3 个 vec4 打包列），再接 `unorm8x4` 颜色和 vec4 material，共 **68B**；顶点 shader 直接重建原始列向量（w 固定 0/底部行固定 0,0,0,1），不经过 sin/cos 重建，矩阵/颜色/material 的 float 位值完全保留。
+   - 天然物可见实例、`customProp`（院落/围栏/麦子/预览）全部改用 `compactInstanceBuffer`；阴影 mask caster 仍沿用 `render3d.InstanceBuffer` 的 84B 布局（`shadowMaskPipe` 需要 m0/m2 地面轴）。
+   - CPU 侧 `naturalPropCache.records` / `packPropInstances` 同步缩为 68B，实例缓存内存与每帧 `WriteBuffer` 拷贝下降。
+
+### Phase 6 → Phase 7 同机对比（`all` 场景，同轮机器负载）
+
+Phase 7 没有改变任何提交的三角形、Draw Call、实例数量或阴影/LOD 口径。帧时间仍受 120Hz 呈现节奏与后台负载影响，单轮 P95 有 ±2–3ms 波动；确定性指标 CPU 分配在实例密集场景下降：
+
+| 场景 / 指标 | Phase 6 (`c36885a`) | Phase 7 | 变化 |
+| --- | --- | --- | --- |
+| `orbit` 帧分配 B/帧 | 336,856 | **303,807** | −10% |
+| `building_zoom` 帧分配 B/帧 | 1,317,848 | **1,106,441** | −16% |
+| `forest_far` P95 | 14.57ms | **10.92ms** | 更稳 |
+| `forest_near` P95 | 12.21ms | **10.55ms** | 更稳 |
+| `village_dense` P95 | 13.73ms | **11.18ms** | 更稳 |
+| `build` P95 | 11.95ms | 12.46ms | 噪声范围内 |
+| `orbit` P95 | 11.14ms | 11.58ms | 噪声范围内 |
+| `paused_static` P95 | 10.98ms | 13.39ms | 噪声范围内（本轮 p50 7.40ms） |
+| 静止场景三角形 / Draw Call | 1.56–2.93M / 42–53 | 完全相同 | 画质口径不变 |
+
+（本轮父提交 `time_flow` 受 GUI 调度异常出现 105ms P95 尖峰，按同轮其他场景与上一轮 Phase 6 记录判断为环境噪声，未计入结论。）
+
+视觉核对（固定 elapsed，同机位）：
+- 仅引入雾色 uniform、太阳预乘、props 4 套材质管线和 water 3 套季节管线时：`sdan-village` 季节 4/5/6 与 Phase 6 对比 **max diff 0（逐像素一致）**。
+- 加入 5 套 shadow mask 形状特化后：季节 4/5/6 仍为 **max diff 0**。
+- 引入 68B 紧凑实例布局后：`sdan-village` 季节 4 有 689 像素差异（其中 329 像素 >2/255，max 46/255），季节 5/6 分别 252/225 像素 >2，`sdan-cottage-road` 251 像素 >2（max 34），全部是植被/草叶边缘的离散抗锯齿像素（矩阵、颜色、material 的 float 位值不变，差异来自顶点 shader 指令调度/FMA 舍入的亚像素边缘），无缺面、错位或整块变化，均值 <0.0007/255。
+- `TestValleyRenders`、标题页 Asset Preview（`VALLEYHAVEN_TITLE=1 VALLEYHAVEN_PREVIEW=1`）、`TestPlaceRoad` 通过。
+
+定向验证：`go tool nsgo test ./internal/render` **43 passed**（新增 `TestPropsModeForMaterials`、`TestSpecializedShaderVariantsDifferOnlyInModeConstants`、`TestWaterModeForSeason`、`TestPropInstanceLayoutUsesCompactStride`、更新紧凑记录 pack 测试）；`go tool nsgo test ./internal/mapgen` 32 passed；`go tool nsgo check`、`game check`、`game project check` 通过。

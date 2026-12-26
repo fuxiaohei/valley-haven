@@ -132,15 +132,23 @@ func (r *Renderer) drawPreviewScene(pass *gpu.RenderPass) {
 	if r.propsPipe == nil || !r.propsPipe.Valid() {
 		return
 	}
-	pass.SetPipeline(r.propsPipe)
 	pass.SetBindGroup(0, r.camBuf.BindGroup())
 	pass.SetBindGroup(1, r.sceneGroup)
+	var activePipe *gpu.Pipeline
 	for _, b := range r.previewBatches {
 		if b == nil || b.vb == nil || b.ib == nil || b.instances == nil || b.count == 0 {
 			continue
 		}
 		if !b.vb.Valid() || !b.ib.Valid() {
 			continue
+		}
+		pipe := r.propsPipelineForMode(b.mode)
+		if pipe == nil || !pipe.Valid() {
+			pipe = r.propsPipe
+		}
+		if pipe != activePipe {
+			pass.SetPipeline(pipe)
+			activePipe = pipe
 		}
 		pass.SetVertexBuffer(0, b.vb, 0)
 		pass.SetVertexBuffer(1, b.instances.Buffer(), 0)

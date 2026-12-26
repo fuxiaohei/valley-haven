@@ -1,9 +1,13 @@
 package render
 
-import "github.com/nsgo-dev/nsgo-game/pkg/render3d"
+import (
+	"strings"
 
-// sceneUniformSize is the byte size of sceneUniform: seven vec4<f32>.
-const sceneUniformSize = 112
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
+)
+
+// sceneUniformSize is the byte size of sceneUniform: eight vec4<f32>.
+const sceneUniformSize = 128
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -17,25 +21,10 @@ struct SceneUniform {
 	misc: vec4<f32>,
 	fade: vec4<f32>,
 	extra: vec4<f32>,
+	fog_color: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
-
-fn srgb_to_linear_channel(c: f32) -> f32 {
-	let x = clamp(c, 0.0, 1.0);
-	if (x <= 0.04045) {
-		return x / 12.92;
-	}
-	return pow((x + 0.055) / 1.055, 2.4);
-}
-
-fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
-	return vec3<f32>(
-		srgb_to_linear_channel(rgb.x),
-		srgb_to_linear_channel(rgb.y),
-		srgb_to_linear_channel(rgb.z),
-	);
-}
 
 fn linear_to_srgb_channel(c: f32) -> f32 {
 	let x = clamp(c, 0.0, 1.0);
@@ -101,9 +90,10 @@ fn value_noise2(p: vec2<f32>) -> f32 {
 }
 
 fn sky_fog_color() -> vec3<f32> {
-	// The sky uniform is already linear; convert the cool grey-green haze
-	// reference from sRGB so both sides mix in the same space.
-	return mix(scene.sky.rgb, srgb_to_linear(vec3<f32>(0.62, 0.72, 0.72)), 0.35);
+	// Precomputed per frame in writeScene (sky mixed 0.65/0.35 with the
+	// linear cool grey-green haze reference); avoids three pow() calls per
+	// fragment in terrain, water and props.
+	return scene.fog_color.rgb;
 }
 
 fn sky_distance_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
@@ -127,8 +117,8 @@ fn stylized_light(base: vec3<f32>, normal: vec3<f32>, wrap: f32, hemi_lift: f32)
 	let l = normalize(scene.sun_dir.xyz);
 	let ndl = clamp((dot(n, l) + wrap) / (1.0 + wrap), 0.0, 1.0);
 	let hemi = mix(vec3<f32>(0.52, 0.58, 0.70), vec3<f32>(0.90, 0.92, 0.88), clamp(n.y * 0.5 + 0.5 + hemi_lift, 0.0, 1.0));
-	let ambient = scene.ambient.rgb * scene.ambient.a * hemi;
-	let sun = scene.sun_color.rgb * scene.sun_dir.w * ndl;
+	let ambient = scene.ambient.rgb * hemi;
+	let sun = scene.sun_color.rgb * ndl;
 	return base * (ambient + sun);
 }
 `
@@ -251,12 +241,13 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 // waterWGSL shades the lake and its sloping tributary. scene.misc.zw points
 // upstream; increasing the phase over time moves the crests toward the lake.
 const waterWGSL = commonWGSL + `
+const WATER_MODE: i32 = 0;
 @group(2) @binding(0) var water_tex: texture_2d<f32>;
 @group(2) @binding(1) var water_samp: sampler;
 
 fn water_env_light() -> vec3<f32> {
-	let amb = scene.ambient.rgb * scene.ambient.a;
-	let key = scene.sun_color.rgb * scene.sun_dir.w;
+	let amb = scene.ambient.rgb;
+	let key = scene.sun_color.rgb;
 	return (amb * 0.85 + key * 0.62) * vec3<f32>(1.12, 1.18, 1.28);
 }
 
@@ -291,7 +282,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let wp = in.world_pos.xz;
 	let envLight = water_env_light();
 
-	if (season > 5.5) {
+	if (WATER_MODE == 2) {
 		// Deep winter: a frozen lake built in layers — smooth depth-tinted ice,
 		// angular Voronoi fracture plates, soft frost bloom and elongated
 		// wind-blown snow drifts that gather along the banks.
@@ -388,7 +379,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let white = run*(0.035+0.10*spray) + rapid*(0.21+0.65*spray);
 	col = mix(col,vec3<f32>(0.78,0.96,1.0),clamp(white,0.0,0.95));
 
-	if (season > 4.5) {
+	if (WATER_MODE == 1) {
 		// Early winter: cold slate-blue water with a thin skim of ice along
 		// the shallow banks and duller highlights.
 		let luma = dot(col, vec3<f32>(0.30, 0.59, 0.11));
@@ -408,16 +399,18 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 // flowers. Vertex color carries baked shading with alpha as the instance-tint
 // weight (1 = foliage tinted by instance color, 0 = fixed trunk/stem color).
 const propsWGSL = commonWGSL + `
+const PROP_MODE: i32 = 0;
 struct PropIn {
 	@location(0) pos: vec3<f32>,
 	@location(1) normal: vec3<f32>,
 	@location(2) color: vec4<f32>,
-	@location(3) m0: vec4<f32>,
-	@location(4) m1: vec4<f32>,
-	@location(5) m2: vec4<f32>,
-	@location(6) m3: vec4<f32>,
-	@location(7) inst_color: vec4<f32>,
-	@location(8) custom: vec4<f32>,
+	// Compact 68-byte instance layout: 12 affine matrix floats packed into
+	// three vec4s, then colour (unorm8x4) and custom material vec4.
+	@location(3) m01: vec4<f32>,
+	@location(4) m23: vec4<f32>,
+	@location(5) m4: vec4<f32>,
+	@location(6) inst_color: vec4<f32>,
+	@location(7) custom: vec4<f32>,
 }
 
 struct PropOut {
@@ -434,7 +427,14 @@ struct PropOut {
 
 @vertex
 fn vs_main(in: PropIn) -> PropOut {
-	let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
+	// Rebuild the exact affine columns from the compact packed layout: column
+	// w is fixed at 0 and the bottom row is fixed at (0,0,0,1), so no float
+	// value changes versus the old 16-float mat4 instance attribute.
+	let m0 = vec4<f32>(in.m01.x, in.m01.y, in.m01.z, 0.0);
+	let m1 = vec4<f32>(in.m01.w, in.m23.x, in.m23.y, 0.0);
+	let m2 = vec4<f32>(in.m23.z, in.m23.w, in.m4.x, 0.0);
+	let m3 = vec4<f32>(in.m4.y, in.m4.z, in.m4.w, 1.0);
+	let model = mat4x4<f32>(m0, m1, m2, m3);
 	var world = model * vec4<f32>(in.pos, 1.0);
 	if (in.custom.y > 0.001) {
 		if (in.custom.y < 0.5) {
@@ -442,7 +442,7 @@ fn vs_main(in: PropIn) -> PropOut {
 			// slow, individual breath of wind. The phase and direction come
 			// from each clump's own position, so the field does not sway as one
 			// coherent wave.
-			let clump = in.m3.xz;
+			let clump = m3.xz;
 			let phase = hash21(clump * 0.37 + vec2<f32>(3.1, 7.7)) * 6.2831853;
 			let t = scene.misc.x;
 			let rarity = hash21(clump * 1.13 + vec2<f32>(9.4, 1.7));
@@ -455,7 +455,7 @@ fn vs_main(in: PropIn) -> PropOut {
 			world.z += offset.y;
 		} else {
 			// Meadow tufts, flowers and tall stalks keep their light shared sway.
-			let wind = sin(1.75*scene.misc.x + dot(in.m3.xz,vec2<f32>(0.87,0.45)));
+			let wind = sin(1.75*scene.misc.x + dot(m3.xz,vec2<f32>(0.87,0.45)));
 			world.x += 0.14 * in.custom.y * wind * max(in.pos.y,0.0) * in.pos.y;
 		}
 	}
@@ -481,7 +481,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let season = scene.fade.y;
 	var lit = stylized_light(in.color, n, 0.12, 0.03);
 	let yardMat = in.straw_u;
-	if (in.yard > 0.5) {
+	if (PROP_MODE == 0 && in.yard > 0.5) {
 		let p = in.world_pos;
 		if (yardMat > 0.6) {
 			// Combed thatch. Alpha stores the local across-slope coordinate in
@@ -553,7 +553,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			lit *= mix(vec3<f32>(0.94,0.97,1.025), vec3<f32>(1.045,1.015,0.955), smoothstep(0.32,0.78,broad));
 		}
 	}
-	if (in.stone > 0.5) {
+	if (PROP_MODE != 1 && PROP_MODE != 3 && in.stone > 0.5) {
 		// Chiselled limestone: mottled mineral patches, fine grit, thin strata
 		// seams and a little damp moss low on shaded faces. Coordinates are
 		// local to the block so the grain stays attached as instances rotate.
@@ -571,10 +571,10 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		lit *= mix(0.78, 1.0, smoothstep(-0.5, 0.35, sp.y));
 		let mossNoise = value_noise2(sp.xz * 3.1 + vec2<f32>(sp.y * 4.3, 8.2));
 		let moss = smoothstep(0.46, 0.74, mossNoise + 0.16 * n.y) * smoothstep(0.85, -0.35, sp.y) * 0.60;
-		let mossLight = (scene.ambient.rgb * scene.ambient.a + scene.sun_color.rgb * scene.sun_dir.w * 0.55);
+		let mossLight = (scene.ambient.rgb + scene.sun_color.rgb * 0.55);
 		lit = mix(lit, vec3<f32>(0.11, 0.21, 0.09) * mossLight, moss);
 	}
-	if (in.leaf > 0.5) {
+	if (PROP_MODE != 2 && PROP_MODE != 3 && in.leaf > 0.5) {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use
 		// local coordinates so they stay attached when instances rotate.
 		let uv = in.local.xz + vec2<f32>(0.31,-0.66)*in.local.y;
@@ -584,8 +584,8 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let leafSunDir = normalize(scene.sun_dir.xyz);
 		let leafWrap = 0.14;
 		let ndl = clamp((dot(n, leafSunDir) + leafWrap) / (1.0 + leafWrap), 0.0, 1.0);
-		let amb = scene.ambient.rgb * scene.ambient.a;
-		let key = scene.sun_color.rgb * scene.sun_dir.w;
+		let amb = scene.ambient.rgb;
+		let key = scene.sun_color.rgb;
 		let hemi = mix(vec3<f32>(0.42, 0.50, 0.66), vec3<f32>(1.0, 1.0, 0.98), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
 		let leafLight = amb * hemi + key * ndl;
 		let sunAmt = smoothstep(-0.55,0.91,dot(n,leafSunDir));
@@ -612,7 +612,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			}
 		}
 		lit = leafBase * (leafLight * detail + vec3<f32>(0.17,0.115,0.045) * rim * sunAmt * rimGlow);
-	} else if (in.stone > 0.5 && season > 5.5) {
+	} else if (PROP_MODE != 1 && PROP_MODE != 3 && in.stone > 0.5 && season > 5.5) {
 		// Snow caps on boulders; trunks keep their bark color.
 		let snowNoise = value_noise2(in.local.xz * 3.1 + vec2<f32>(in.local.y * 2.3, 1.7));
 		let cap = smoothstep(0.42, 0.88, n.y + 0.22 * (snowNoise - 0.5)) * 0.88;
@@ -677,6 +677,7 @@ fn height_sample(xz: vec2<f32>) -> f32 {
 // in world xz. Coverage is written with MAX blending so overlaps never stack.
 // custom = (castHeight, footU, footV, strength); color = (shape, corner/3, seed, 1).
 const shadowMaskWGSL = commonWGSL + `
+const SHADOW_MODE: i32 = 0;
 @group(2) @binding(0) var<uniform> shadow_map: vec4<f32>; // center.x, center.z, half extent, unused
 
 struct ShadowIn {
@@ -788,7 +789,7 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 	let shape = in.style.x;
 	let seed = in.style.y;
 	var d = 100.0;
-	if (shape < 0.5) {
+	if ((SHADOW_MODE == 0 || SHADOW_MODE == 1) && shape < 0.5) {
 		// Cottage roof: oriented rounded rectangle swept along the sun.
 		let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
 		let q = rel - in.sweep.xy * s;
@@ -796,18 +797,18 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 		let lv = dot(q, vx);
 		let cornerR = max(in.world.w, 0.02);
 		d = length(max(abs(vec2<f32>(lu, lv)) - foot + cornerR, vec2<f32>(0.0))) - cornerR;
-	} else if (shape < 1.5) {
+	} else if ((SHADOW_MODE == 0 || SHADOW_MODE == 2) && shape < 1.5) {
 		// Fence post: narrow swept disc / thin upright shadow.
 		let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
 		let q = rel - in.sweep.xy * s;
 		d = length(vec2<f32>(dot(q, ux), dot(q, vx))) - foot.x;
-	} else if (shape < 5.5) {
+	} else if ((SHADOW_MODE == 0 || SHADOW_MODE == 3 || SHADOW_MODE == 4) && shape < 5.5) {
 		let lp = vec2<f32>(dot(rel, ux) / foot.x, dot(rel, vx) / foot.y);
 		let sweepN = vec2<f32>(dot(in.sweep.xy, ux) / foot.x, dot(in.sweep.xy, vx) / foot.y) * in.sweep.z;
 		let stretch = in.sweep.z / max(in.style.z, 0.05);
 		let axisRaw = vec2<f32>(dot(in.sweep.xy, ux) / foot.x, dot(in.sweep.xy, vx) / foot.y);
 		let axis = axisRaw / max(length(axisRaw), 0.0001);
-		if (shape < 2.5) {
+		if ((SHADOW_MODE == 0 || SHADOW_MODE == 3) && shape < 2.5) {
 			// Broadleaf: irregular crown clusters plus a narrow trunk line.
 			d = sd_lobe(lp, vec2<f32>(0.0), 0.68, axis, stretch * 0.72);
 			let phase = seed * 1.7 + 0.4;
@@ -824,7 +825,7 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 			let r2 = 0.45 + 0.04 * sin(seed * 5.0);
 			d = min(d, sd_lobe(lp, off2 + sweepN * (0.40 + 0.10 * sin(seed * 2.0)), r2, axis, stretch * 0.70));
 			d = min(d, sd_segment(lp, vec2<f32>(0.0), sweepN * (0.55 + 0.12 * sin(seed * 1.3))) - 0.065);
-		} else if (shape < 3.5) {
+		} else if ((SHADOW_MODE == 0 || SHADOW_MODE == 3) && shape < 3.5) {
 			// Conifer: tapering stack of tier ellipses (bottom wide -> tip narrow).
 			for (var i = 0; i < 5; i = i + 1) {
 				let fi = f32(i);
@@ -836,7 +837,7 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 				d = min(d, sd_lobe(lp, off + sweepN * frac, r, axis, stretch * 0.80));
 			}
 			d = min(d, sd_segment(lp, vec2<f32>(0.0), sweepN * 0.45) - 0.055);
-		} else if (shape < 4.5) {
+		} else if ((SHADOW_MODE == 0 || SHADOW_MODE == 4) && shape < 4.5) {
 			// Bush: three crown lobes matching the three-spray shrub mesh.
 			let phase = seed * 2.1 + 0.3;
 			for (var i = 0; i < 3; i = i + 1) {
@@ -855,7 +856,7 @@ fn fs_main(in: ShadowOut) -> @location(0) vec4<f32> {
 			let ql = vec2<f32>(dot(q, ux) / foot.x, dot(q, vx) / foot.y);
 			d = rock_dist(ql, seed);
 		}
-	} else {
+	} else if (SHADOW_MODE == 0 || SHADOW_MODE == 2) {
 		let s = clamp(dot(rel, in.sweep.xy), 0.0, in.sweep.z);
 		let q = rel - in.sweep.xy * s;
 		d = length(vec2<f32>(dot(q, ux), dot(q, vx))) - foot.x;
@@ -974,6 +975,7 @@ struct SceneUniform {
 	misc: vec4<f32>,
 	fade: vec4<f32>,
 	extra: vec4<f32>,
+	fog_color: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1019,6 +1021,7 @@ struct SceneUniform {
 	misc: vec4<f32>,
 	fade: vec4<f32>,
 	extra: vec4<f32>,
+	fog_color: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1061,6 +1064,66 @@ fn fs_main(in: PostOut) -> @location(0) vec4<f32> {
 	return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 `
+
+// Prop material specialization modes. The const PROP_MODE / WATER_MODE values
+// let the shader compiler fold away material/season branches without changing
+// the arithmetic executed by any material that uses the pipeline.
+const (
+	propModeGeneral = iota
+	propModeLeaf
+	propModeStone
+	propModeSimple
+)
+
+const (
+	waterModeNormal = iota
+	waterModeEarlyWinter
+	waterModeDeepWinter
+)
+
+const (
+	shadowModeGeneral = iota
+	shadowModeRoof
+	shadowModePost
+	shadowModeTree
+	shadowModeSmall
+)
+
+const (
+	propsModeMarker  = "const PROP_MODE: i32 = 0;"
+	waterModeMarker  = "const WATER_MODE: i32 = 0;"
+	shadowModeMarker = "const SHADOW_MODE: i32 = 0;"
+)
+
+func modeSource(base, marker string, mode int) string {
+	if mode == 0 {
+		return base
+	}
+	return strings.Replace(base, marker, marker[:len(marker)-2]+string(rune('0'+mode))+";", 1)
+}
+
+func propsWGSLForMode(mode int) string {
+	return modeSource(propsWGSL, propsModeMarker, mode)
+}
+
+func waterWGSLForMode(mode int) string {
+	return modeSource(waterWGSL, waterModeMarker, mode)
+}
+
+func shadowMaskWGSLForMode(mode int) string {
+	return modeSource(shadowMaskWGSL, shadowModeMarker, mode)
+}
+
+func waterModeForSeason(season int) int {
+	switch {
+	case season > 5:
+		return waterModeDeepWinter
+	case season > 4:
+		return waterModeEarlyWinter
+	default:
+		return waterModeNormal
+	}
+}
 
 // Compile-time references keep the shader strings visibly tied to render3d's
 // camera declaration.

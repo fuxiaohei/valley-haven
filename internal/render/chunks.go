@@ -1,13 +1,10 @@
 package render
 
 import (
-	"encoding/binary"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
-	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -58,7 +55,7 @@ type naturalVisibilityKey struct {
 type naturalPropCache struct {
 	ready        bool
 	props        []naturalPropRecord
-	records      []byte // len(props) * render3d.InstanceStride, packed once
+	records      []byte // len(props) * propInstanceStride, packed once
 	alive        []bool // live-stable flags so incremental placements can retire cleared props
 	kindStart    [4]int // original first prop ID per kind: trees/bushes/rocks/tufts
 	kindLen      [4]int // original prop count per kind
@@ -69,27 +66,6 @@ type naturalPropCache struct {
 	chunkVisible []bool
 	visKey       naturalVisibilityKey
 	visKeyValid  bool
-}
-
-// appendNaturalInstanceRecord appends one packed instance record matching
-// render3d.AppendInstanceData's layout (matrix, RGBA8 colour, vec4 custom).
-func appendNaturalInstanceRecord(dst []byte, tf math3d.Mat4, col core.Color, mat math3d.Vec4) []byte {
-	start := len(dst)
-	dst = append(dst, make([]byte, render3d.InstanceStride)...)
-	rec := dst[start:]
-	for i, v := range tf {
-		binary.LittleEndian.PutUint32(rec[i*4:], math.Float32bits(v))
-	}
-	c := uint32(col)
-	rec[render3d.InstanceColorOffset+0] = byte(c >> 24)
-	rec[render3d.InstanceColorOffset+1] = byte(c >> 16)
-	rec[render3d.InstanceColorOffset+2] = byte(c >> 8)
-	rec[render3d.InstanceColorOffset+3] = byte(c)
-	binary.LittleEndian.PutUint32(rec[render3d.InstanceCustomOffset+0:], math.Float32bits(mat.X))
-	binary.LittleEndian.PutUint32(rec[render3d.InstanceCustomOffset+4:], math.Float32bits(mat.Y))
-	binary.LittleEndian.PutUint32(rec[render3d.InstanceCustomOffset+8:], math.Float32bits(mat.Z))
-	binary.LittleEndian.PutUint32(rec[render3d.InstanceCustomOffset+12:], math.Float32bits(mat.W))
-	return dst
 }
 
 func chunkIndexFor(x, z float32) int {
@@ -191,8 +167,8 @@ func (c *naturalPropCache) gatherNaturalVisible(frustum math3d.Frustum, lod *nat
 			if p.nearSlot >= 0 && p.lodKind != naturalLodNone && naturalPropNear(lod, p.lodKind, p.lodIndex) {
 				slot = int(p.nearSlot)
 			}
-			start := int(id) * render3d.InstanceStride
-			c.visibleData[slot] = append(c.visibleData[slot], c.records[start:start+render3d.InstanceStride]...)
+			start := int(id) * propInstanceStride
+			c.visibleData[slot] = append(c.visibleData[slot], c.records[start:start+propInstanceStride]...)
 		}
 	}
 }
@@ -202,12 +178,12 @@ func (c *naturalPropCache) gatherNaturalVisible(frustum math3d.Frustum, lod *nat
 func (r *Renderer) uploadNaturalVisible(dev *gpu.Device, res *mapResources) error {
 	nc := &res.natural
 	if len(res.instances) != r.layouts.total {
-		res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
+		res.instances = make([]*compactInstanceBuffer, r.layouts.total)
 		res.instCounts = make([]uint32, r.layouts.total)
 	}
 	for slot := range nc.visibleData {
 		data := nc.visibleData[slot]
-		n := len(data) / render3d.InstanceStride
+		n := len(data) / propInstanceStride
 		if n == 0 {
 			res.instCounts[slot] = 0
 			continue
@@ -219,11 +195,7 @@ func (r *Renderer) uploadNaturalVisible(dev *gpu.Device, res *mapResources) erro
 				capWant = n
 			}
 			r.perf.instanceBuffersCreated.Add(1)
-			created, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{
-				Label:    fmt.Sprintf("valley.inst%d", slot),
-				Capacity: capWant,
-				Retained: true,
-			})
+			created, err := newCompactInstanceBuffer(r.cx, dev, fmt.Sprintf("valley.inst%d", slot), capWant, true)
 			if err != nil {
 				return fmt.Errorf("natural visible slot %d: %w", slot, err)
 			}

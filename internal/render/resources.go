@@ -31,7 +31,7 @@ type mapResources struct {
 	// shadow pass. Rebuilt only when the albedo texture changes.
 	terrainShadowBG   [2]*gpu.BindGroup
 	terrainSurfaceTex *gpu.Texture
-	instances         []*render3d.InstanceBuffer
+	instances         []*compactInstanceBuffer
 	instCounts        []uint32
 	custom            []*customProp // farm fences + wheat stalk batches
 	farmKey           uint64
@@ -217,7 +217,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	nc := naturalPropCache{
 		ready:        true,
 		props:        make([]naturalPropRecord, 0, totalProps),
-		records:      make([]byte, 0, totalProps*render3d.InstanceStride),
+		records:      make([]byte, 0, totalProps*propInstanceStride),
 		maxSlotCount: make([]int, r.layouts.total),
 		chunkBounds:  make([]math3d.AABB, nchunks),
 		chunkProps:   make([][]int32, nchunks),
@@ -320,7 +320,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	if err := r.uploadNaturalShadowBatches(dev, m, res); err != nil {
 		setErr(err)
 	}
-	res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
+	res.instances = make([]*compactInstanceBuffer, r.layouts.total)
 	res.instCounts = make([]uint32, r.layouts.total)
 	res.natural = nc
 	res.lod = naturalLODState{
@@ -808,11 +808,7 @@ func (r *Renderer) uploadCustomProp(dev *gpu.Device, label string, mesh *mesh.Pr
 		return nil, fmt.Errorf("%s index buffer: %w", label, err)
 	}
 	r.perf.instanceBuffersCreated.Add(1)
-	inst, err := render3d.NewInstanceBuffer(cx, dev, render3d.InstanceBufferOptions{
-		Label:    label + ".instances",
-		Capacity: len(transforms),
-		Retained: true,
-	})
+	inst, err := newCompactInstanceBuffer(cx, dev, label+".instances", len(transforms), true)
 	if err != nil {
 		_ = vb.Close()
 		_ = ib.Close()
@@ -845,6 +841,7 @@ func (r *Renderer) uploadCustomProp(dev *gpu.Device, label string, mesh *mesh.Pr
 		instances:  inst,
 		count:      uint32(len(transforms)),
 		bounds:     bounds,
+		mode:       propModeForMaterials(materials),
 	}, nil
 }
 

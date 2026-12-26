@@ -3,7 +3,6 @@ package render
 import (
 	"math"
 
-	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 	"valleyhaven/internal/mapgen"
@@ -93,13 +92,9 @@ func tuftSourceKey(tf *mapgen.Tuft) uint64 {
 }
 
 // writeNaturalRecordColor overwrites the packed RGBA8 colour of one cached
-// instance record with the same byte order as appendNaturalInstanceRecord.
+// compact instance record with the same byte order as the packer.
 func writeNaturalRecordColor(rec []byte, col core.Color) {
-	c := uint32(col)
-	rec[render3d.InstanceColorOffset+0] = byte(c >> 24)
-	rec[render3d.InstanceColorOffset+1] = byte(c >> 16)
-	rec[render3d.InstanceColorOffset+2] = byte(c >> 8)
-	rec[render3d.InstanceColorOffset+3] = byte(c)
+	writePropInstanceColor(rec, col)
 }
 
 // matchNaturalKind matches the new map props of one kind against the cache's
@@ -209,9 +204,9 @@ func (c *naturalPropCache) recolorTuftsForShade(shade []float32) {
 		}
 		rec := &c.props[id]
 		col := shadeTuftColor(rec.baseColor, shadeAt(shade, rec.posX, rec.posZ))
-		off := id * render3d.InstanceStride
-		if off >= 0 && off+render3d.InstanceStride <= len(c.records) {
-			writeNaturalRecordColor(c.records[off:off+render3d.InstanceStride], col)
+		off := id * propInstanceStride
+		if off >= 0 && off+propInstanceStride <= len(c.records) {
+			writeNaturalRecordColor(c.records[off:off+propInstanceStride], col)
 		}
 	}
 }

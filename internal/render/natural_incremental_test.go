@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
-	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/mapgen"
 )
@@ -110,14 +109,14 @@ func TestIncrementalNaturalRemovalsRetireAndRemap(t *testing.T) {
 		math3d.PlaneFromPointNormal(math3d.Vec3{Z: 200}, math3d.Vec3{Z: -1}),
 	}}
 	c.gatherNaturalVisible(wide, lod, layouts)
-	count := func(slot int) int { return len(c.visibleData[slot]) / render3d.InstanceStride }
+	count := func(slot int) int { return len(c.visibleData[slot]) / propInstanceStride }
 	// Tree0 far, tree2 near (new lodIndex 1), tuft1 near (new lodIndex 0).
 	if count(0) != 1 || count(1) != 1 || count(3) != 0 || count(5) != 1 {
 		t.Fatalf("visible counts farTree=%d nearTree=%d nearGrass=%d nearFlower=%d, want 1/1/0/1",
 			count(0), count(1), count(3), count(5))
 	}
-	if string(c.visibleData[0]) != string(original[0:render3d.InstanceStride]) ||
-		string(c.visibleData[1]) != string(original[2*render3d.InstanceStride:3*render3d.InstanceStride]) {
+	if string(c.visibleData[0]) != string(original[0:propInstanceStride]) ||
+		string(c.visibleData[1]) != string(original[2*propInstanceStride:3*propInstanceStride]) {
 		t.Fatal("gathered visible records do not match surviving source records")
 	}
 
@@ -140,8 +139,8 @@ func TestIncrementalNaturalRemovalsRetireAndRemap(t *testing.T) {
 }
 
 func bytesEqualRecord(got, want []byte, id int) bool {
-	off := id * render3d.InstanceStride
-	return string(got[off:off+render3d.InstanceStride]) == string(want[off:off+render3d.InstanceStride])
+	off := id * propInstanceStride
+	return string(got[off:off+propInstanceStride]) == string(want[off:off+propInstanceStride])
 }
 
 // TestIncrementalTuftRecolorMatchesFullUpload verifies the shade-dependent
@@ -164,10 +163,10 @@ func TestIncrementalTuftRecolorMatchesFullUpload(t *testing.T) {
 	c.recolorTuftsForShade(shade)
 	wantCol := shadeTuftColor(base, shadeAt(shade, pos.X, pos.Z))
 	wantRec := appendNaturalInstanceRecord(nil, tf, wantCol, layouts.naturalMaterial(0))
-	if string(c.records[0:render3d.InstanceStride]) != string(wantRec) {
+	if string(c.records[0:propInstanceStride]) != string(wantRec) {
 		t.Fatal("recoloured tuft record differs from full-upload record")
 	}
-	if string(c.records[render3d.InstanceColorOffset:render3d.InstanceColorOffset+4]) != string(wantRec[render3d.InstanceColorOffset:render3d.InstanceColorOffset+4]) {
+	if string(c.records[propInstanceColorOffset:propInstanceColorOffset+4]) != string(wantRec[propInstanceColorOffset:propInstanceColorOffset+4]) {
 		t.Fatal("packed tuft color bytes mismatch")
 	}
 }
