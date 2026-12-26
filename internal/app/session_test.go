@@ -94,7 +94,7 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 	if app.Exists("id:new-game-overwrite") {
 		t.Fatal("overwrite notice shown without an existing save")
 	}
-	seed := a.newGameSeed
+	seed := a.NewGame.Seed
 	app.Press("id:new-game-start")
 	waitForNewGameStarted(t, app, a)
 	if a.onTitleScreen() || a.mode != modeGame || a.saveSlot != defaultSaveSlot {
@@ -314,7 +314,7 @@ func TestHoverStateClearsWhenLeavingTitle(t *testing.T) {
 	}
 	app.Hover("id:title-card")
 	app.Advance(16 * time.Millisecond)
-	if !a.isUIHovered() {
+	if !a.Hud.IsUIHovered() {
 		t.Fatal("hovering the title card did not register UI hover")
 	}
 	app.Press("id:title-sandbox")
@@ -322,7 +322,7 @@ func TestHoverStateClearsWhenLeavingTitle(t *testing.T) {
 	if a.onTitleScreen() {
 		t.Fatal("sandbox did not start from the title card")
 	}
-	if a.isUIHovered() {
+	if a.Hud.IsUIHovered() {
 		t.Fatalf("stale UI hover after leaving title: %v", a.uiHover)
 	}
 
@@ -360,7 +360,7 @@ func TestHoverStateClearsWhenLeavingTitle(t *testing.T) {
 	app.Advance(32 * time.Millisecond)
 	app.Press("id:close-settings")
 	app.Advance(32 * time.Millisecond)
-	if a.isUIHovered() {
+	if a.Hud.IsUIHovered() {
 		t.Fatalf("stale UI hover after closing settings: %v", a.uiHover)
 	}
 }

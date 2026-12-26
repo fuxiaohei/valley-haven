@@ -11,38 +11,38 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/nsgo-dev/nsgo-game/pkg/a11y"
 	"github.com/nsgo-dev/nsgo-game/pkg/gameloop"
-	"github.com/nsgo-dev/nsgo-game/pkg/gameui"
 	"github.com/nsgo-dev/nsgo-game/pkg/input"
 	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo-game/pkg/mcp"
 	"github.com/nsgo-dev/nsgo-game/pkg/quality"
 	"github.com/nsgo-dev/nsgo-game/pkg/save"
-	"github.com/nsgo-dev/nsgo-game/pkg/screen"
 	"github.com/nsgo-dev/nsgo-game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/gamepad"
+	"valleyhaven/internal/app/generation"
+	"valleyhaven/internal/app/hud"
 	"valleyhaven/internal/app/launch"
+	"valleyhaven/internal/app/newgame"
+	"valleyhaven/internal/app/placement"
+	"valleyhaven/internal/app/settings"
 	"valleyhaven/internal/app/worldname"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
-	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/render/camera"
 )
 
 const (
-	actionRegenerate     = "regenerate"
-	actionResetCamera    = "reset_camera"
-	actionSettings       = "settings"
-	actionHud            = "hud"
+	actionRegenerate     = settings.ActionRegenerate
+	actionResetCamera    = settings.ActionResetCamera
+	actionSettings       = settings.ActionSettings
+	actionHud            = settings.ActionHud
 	captionTime          = 2 * time.Second
 	seasonTransitionTime = 750 * time.Millisecond
 	keyZoomRate          = 0.05 // exponential zoom rate per second for +/- keys
@@ -127,25 +127,22 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.titleNotice = core.NewSignal(cx, "")
 	a.previewOpen = core.NewSignal(cx, false)
 	a.previewCategory = core.NewSignal(cx, "mixed")
-	a.newGameOpen = core.NewSignal(cx, false)
-	a.newGameTick = core.NewSignal(cx, uint64(0))
-	a.newGameSeedInput = core.NewSignal(cx, "")
-	a.newGameSeedFocused = core.NewSignal(cx, false)
-	a.newGameNameText = core.NewSignal(cx, "")
-	a.newGameErrorSig = core.NewSignal(cx, "")
+	a.NewGame = newgame.NewController(cx, &newGameHost{a: a})
+	a.Place = placement.NewController(cx, &placementHost{a: a})
 	a.loadingTick = core.NewSignal(cx, uint64(0))
 	a.saveTick = core.NewSignal(cx, uint64(0))
 	a.timePlaying = core.NewSignal(cx, a.timePlayingDefault)
 	a.timeTick = core.NewSignal(cx, uint64(0))
 	a.fpsTick = core.NewSignal(cx, uint64(0))
-	a.placeTick = core.NewSignal(cx, uint64(0))
 	a.backdropTick = core.NewSignal(cx, uint64(0))
+	a.Gen = generation.NewController(&generationHost{a: a})
+	a.Hud = hud.NewController(&hudHost{a: a})
 	a.bootstrapLaunch(cx)
 	// The startup veil only covers the title launch, where the title UI mounts
 	// before the GPU view has submitted its first frame.
 	a.startupVeil = a.onTitleScreen()
-	a.startGenerationWorker()
-	cx.Cleanup(a.stopGenerationWorker)
+	a.Gen.StartWorker()
+	cx.Cleanup(a.Gen.StopWorker)
 
 	a.actions = input.NewActions()
 	if cfg.BindInput != nil {
@@ -177,7 +174,8 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 			a.frame.Update(func(n uint64) uint64 { return n + 1 })
 		},
 	}
-	a.initSettings(cx)
+	a.Settings = settings.NewController(&settingsHost{a: a})
+	a.Settings.Init(cx)
 
 	debug := gamedebug.New(gamedebug.Options{})
 	debug.WrapLoop(a.loop)
@@ -210,19 +208,6 @@ type valleyApp struct {
 	cam        *camera.Camera
 	previewCam *camera.Camera
 
-	// Interactive generation: slider drags schedule preview-quality maps in a
-	// background worker and release upgrades to full quality, latest-wins.
-	genQueue           chan genJob
-	genDone            chan genResult
-	genTiles           chan genTile
-	genStop            chan struct{}
-	genStopOnce        sync.Once
-	genSeq             atomic.Uint64
-	previewScheduled   bool
-	previewDirty       bool
-	previewAt          time.Duration
-	previewNextAllowed time.Duration
-
 	// Map state and session identity.
 	params      mapgen.Params
 	baseParams  mapgen.Params // default + env overrides, used for fresh sessions
@@ -237,17 +222,6 @@ type valleyApp struct {
 	storage     core.Storage
 	saveDirty   bool
 	saveDirtyAt time.Duration
-
-	// Season crossfade state. The new-season map is generated on the
-	// background worker (seasonPending) so the main thread never blocks; once
-	// it arrives rendering blends from the previous map over seasonTransitionTime.
-	transitioning     bool
-	seasonPending     bool
-	transitionStart   time.Duration
-	transitionWall    time.Time
-	transitionGenTime time.Duration
-	transitionFrom    int
-	transitionTo      int
 
 	// Time of day 0..1 (0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset).
 	// timePlaying toggles whether the day/night cycle advances on its own.
@@ -264,26 +238,6 @@ type valleyApp struct {
 	fpsFrames  int
 	fpsElapsed time.Duration
 	fpsValue   int
-
-	// Player placement mode: one shared tile-painting tool whose active kind
-	// selects the cottage or farm asset/validation. Sites snapshots stay immutable.
-	placeActive bool
-	placeKind   build.StructureKind
-	placeTick   *core.Signal[uint64]
-	placeError  string
-
-	// The cursor is the lower grid corner of a sliding 2×2 brush.
-	placeCheck       func(build.GridCell) bool
-	placeCheckRev    uint64
-	paintPoly        []geom.Vec2
-	brushPoly        []geom.Vec2
-	hoverCell        build.GridCell
-	hoverCellActive  bool
-	hoverCellBlocked bool
-	paintActive      bool
-	paintCells       map[build.GridCell]struct{}
-	paintBlocked     map[build.GridCell]bool
-	paintLastCell    build.GridCell
 
 	// View and input state.
 	viewW         float32
@@ -324,18 +278,11 @@ type valleyApp struct {
 
 	// New-game setup shown on the title screen. It only creates a regular
 	// game world (fixed spring opening, autosave) and never hosts sandbox mode.
-	newGameOpen        *core.Signal[bool]
-	newGameTick        *core.Signal[uint64]
-	newGameSeedInput   *core.Signal[string]
-	newGameSeedFocused *core.Signal[bool]
-	newGameSeedReplace bool
-	newGameSeed        uint64
-	newGameName        worldname.Name
-	newGameNameText    *core.Signal[string]
-	newGamePreset      int
-	newGameLevels      [terrainLevelCount]int
-	newGameError       string
-	newGameErrorSig    *core.Signal[string]
+	NewGame  *newgame.Controller
+	Place    *placement.Controller
+	Settings *settings.Controller
+	Gen      *generation.Controller
+	Hud      *hud.Controller
 
 	// New-game loading overlay: background full-map generation, progress
 	// events, minimum display time and short fade into the world.
@@ -371,21 +318,9 @@ type valleyApp struct {
 	backdropTick      *core.Signal[uint64]
 
 	// Settings / accessibility plumbing kept from the NSGo template.
-	actions             *input.Actions
-	loop                *gameloop.Loop
-	quality             *quality.Selector
-	settingsStore       *save.DefaultSettingsStore
-	settingsMenu        *gameui.SettingsMenu
-	firstLaunch         *gameui.FirstLaunchSettings
-	assist              *a11y.Assist
-	captions            *a11y.CaptionTrack
-	video               *screen.Video
-	firstLaunchOpen     *core.Signal[bool]
-	settingsOpen        *core.Signal[bool]
-	settingsTick        *core.Signal[uint64]
-	settingsBuiltLocale string
-	settingsTab         settingsTab
-	settingsStatus      string
+	actions *input.Actions
+	loop    *gameloop.Loop
+	quality *quality.Selector
 }
 
 func newValleyApp(cfg Config) *valleyApp {
@@ -494,3 +429,192 @@ func (a *valleyApp) t(key string, args ...l10n.Arg) string {
 	}
 	return valleyCatalog.T(loc, key, args...)
 }
+
+// newGameHost adapts the live application to the newgame package Host.
+type newGameHost struct{ a *valleyApp }
+
+func (h *newGameHost) T(key string, args ...l10n.Arg) string    { return h.a.t(key, args...) }
+func (h *newGameHost) LocaleSignal() *core.Signal[string]       { return h.a.locale }
+func (h *newGameHost) DisplayWorldName(n worldname.Name) string { return h.a.displayWorldName(n) }
+func (h *newGameHost) HasContinueSlot() bool {
+	_, _, ok := h.a.continueSlot()
+	return ok
+}
+func (h *newGameHost) LoadingActive() bool { return h.a.loadingActive }
+func (h *newGameHost) StartNewGameLoading(p mapgen.Params, n worldname.Name) {
+	h.a.startNewGameLoading(p, n)
+}
+func (h *newGameHost) ClearUIHover()                        { h.a.Hud.ClearUIHover() }
+func (h *newGameHost) ClearHover(id string)                 { delete(h.a.uiHover, id) }
+func (h *newGameHost) OnHover(id string, over bool)         { h.a.Hud.OnHover(id, over) }
+func (h *newGameHost) SaveTickSignal() *core.Signal[uint64] { return h.a.saveTick }
+func (h *newGameHost) ClearTitleNotice() {
+	if h.a.titleNotice != nil {
+		h.a.titleNotice.Set("")
+	}
+}
+
+// Keep the immutable snapshot and live overlay in sync without regenerating
+// the map, moving natural props or uploading unaffected ground tiles.
+func (a *valleyApp) placeStructureSite(site build.StructureSite) bool {
+	if a.mapData == nil {
+		return false
+	}
+	st, dirty, ok := a.mapData.PlaceStructure(site)
+	if !ok {
+		return false
+	}
+	a.params.Sites = a.params.Sites.WithStructure(site)
+	a.mapData.Params.Sites = a.params.Sites
+	if len(dirty) > 0 {
+		a.render.UpdateAlbedoTiles(a.mapData, dirty)
+	}
+	a.mapRev++
+	log.Printf("site placed: %v cells=%d bbox=%.1fx%.1f incremental (no regenerate, tiles=%d)", site.Kind, len(site.Cells), st.Width, st.Depth, len(dirty))
+	if a.mapTick != nil {
+		a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+	a.touchSave()
+	if a.Gen != nil && a.Gen.SeasonPending {
+		// A season switch is waiting on a background map built from the
+		// pre-placement sites. Cancel that stale job and regenerate the target
+		// season with the updated immutable Sites snapshot.
+		a.Gen.ResubmitPendingSeason()
+	}
+	return true
+}
+
+func (a *valleyApp) viewAspect() float32 {
+	if a.viewH <= 0 {
+		return 1
+	}
+	return a.viewW / a.viewH
+}
+
+// placementHost adapts the live application to the placement package Host.
+type placementHost struct{ a *valleyApp }
+
+func (h *placementHost) T(key string) string                 { return h.a.t(key) }
+func (h *placementHost) CloseBuildMenu()                     { h.a.Hud.CloseBuildMenu() }
+func (h *placementHost) BuildMenuSignal() *core.Signal[bool] { return h.a.buildMenu }
+func (h *placementHost) FrameSignal() *core.Signal[uint64]   { return h.a.frame }
+func (h *placementHost) Map() *mapgen.Map                    { return h.a.mapData }
+func (h *placementHost) MapRev() uint64                      { return h.a.mapRev }
+func (h *placementHost) Cam() *camera.Camera                 { return h.a.cam }
+func (h *placementHost) ViewW() float32                      { return h.a.viewW }
+func (h *placementHost) ViewH() float32                      { return h.a.viewH }
+func (h *placementHost) ViewAspect() float32                 { return h.a.viewAspect() }
+func (h *placementHost) PlaceStructureSite(s build.StructureSite) bool {
+	return h.a.placeStructureSite(s)
+}
+func (h *placementHost) PrepareToolSelection() {
+	if h.a.seedFocused != nil && h.a.seedFocused.GetUntracked() {
+		h.a.seedFocused.Set(false)
+	}
+	if h.a.panel != nil && h.a.panel.GetUntracked() != panelNone {
+		h.a.panel.Set(panelNone)
+	}
+}
+
+// settingsHost adapts the live application to the settings package Host.
+type settingsHost struct{ a *valleyApp }
+
+func (h *settingsHost) T(key string, args ...l10n.Arg) string    { return h.a.t(key, args...) }
+func (h *settingsHost) LocaleSignal() *core.Signal[string]       { return h.a.locale }
+func (h *settingsHost) DisplayWorldName(n worldname.Name) string { return h.a.displayWorldName(n) }
+func (h *settingsHost) WorldName() worldname.Name                { return h.a.worldName }
+func (h *settingsHost) IsGameMode() bool                         { return h.a.mode == modeGame }
+func (h *settingsHost) ClearUIHover()                            { h.a.Hud.ClearUIHover() }
+func (h *settingsHost) CloseBuildMenu()                          { h.a.Hud.CloseBuildMenu() }
+func (h *settingsHost) FlushSave()                               { h.a.flushSave() }
+func (h *settingsHost) ReturnToTitle()                           { h.a.returnToTitle() }
+func (h *settingsHost) Actions() *input.Actions                  { return h.a.actions }
+func (h *settingsHost) Quality() *quality.Selector               { return h.a.quality }
+func (h *settingsHost) Loop() *gameloop.Loop                     { return h.a.loop }
+func (h *settingsHost) WindowWidth() core.Points                 { return h.a.cfg.WindowWidth }
+func (h *settingsHost) WindowHeight() core.Points                { return h.a.cfg.WindowHeight }
+func (h *settingsHost) Version() string                          { return h.a.cfg.Version }
+
+// generationHost adapts the live application to the generation package Host.
+type generationHost struct{ a *valleyApp }
+
+func (h *generationHost) Params() mapgen.Params            { return h.a.params }
+func (h *generationHost) SetParams(p mapgen.Params)        { h.a.params = p }
+func (h *generationHost) SetParam(fn func(*mapgen.Params)) { h.a.setParam(fn) }
+func (h *generationHost) Map() *mapgen.Map                 { return h.a.mapData }
+func (h *generationHost) SetMap(m *mapgen.Map)             { h.a.mapData = m }
+func (h *generationHost) SetMapDuration(d time.Duration)   { h.a.mapDuration = d }
+func (h *generationHost) BumpMapRev()                      { h.a.mapRev++ }
+func (h *generationHost) BumpMapTick() {
+	if h.a.mapTick != nil {
+		h.a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+}
+func (h *generationHost) BumpParamsTick() {
+	if h.a.paramsTick != nil {
+		h.a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
+	}
+}
+func (h *generationHost) Elapsed() time.Duration              { return h.a.elapsed }
+func (h *generationHost) Render() *render.Renderer            { return &h.a.render }
+func (h *generationHost) Cam() *camera.Camera                 { return h.a.cam }
+func (h *generationHost) TouchSave()                          { h.a.touchSave() }
+func (h *generationHost) LogMap(verb, tag string)             { h.a.logMap(verb, tag) }
+func (h *generationHost) IsGameMode() bool                    { return h.a.mode == modeGame }
+func (h *generationHost) SeasonTransitionTime() time.Duration { return seasonTransitionTime }
+
+const TitleBarHeight = hud.TitleBarHeight
+
+type hudPanel = hud.Panel
+
+const (
+	panelNone    = hud.PanelNone
+	panelTerrain = hud.PanelTerrain
+	panelSeason  = hud.PanelSeason
+	panelHelp    = hud.PanelHelp
+)
+
+// hudHost adapts the live application to the hud package Host.
+type hudHost struct{ a *valleyApp }
+
+func (h *hudHost) T(key string) string                      { return h.a.t(key) }
+func (h *hudHost) LocaleSignal() *core.Signal[string]       { return h.a.locale }
+func (h *hudHost) DisplayWorldName(n worldname.Name) string { return h.a.displayWorldName(n) }
+func (h *hudHost) WorldName() worldname.Name                { return h.a.worldName }
+func (h *hudHost) IsGameMode() bool                         { return h.a.mode == modeGame }
+func (h *hudHost) OnTitleScreen() bool                      { return h.a.onTitleScreen() }
+func (h *hudHost) Settings() *settings.Controller           { return h.a.Settings }
+func (h *hudHost) Place() *placement.Controller             { return h.a.Place }
+func (h *hudHost) NewGameOpen() bool {
+	return h.a.NewGame.Open != nil && h.a.NewGame.Open.GetUntracked()
+}
+func (h *hudHost) Actions() *input.Actions                { return h.a.actions }
+func (h *hudHost) Scope() *core.Scope                     { return h.a.cx }
+func (h *hudHost) UIHover() map[string]bool               { return h.a.uiHover }
+func (h *hudHost) PanelSignal() *core.Signal[hud.Panel]   { return h.a.panel }
+func (h *hudHost) BuildMenuSignal() *core.Signal[bool]    { return h.a.buildMenu }
+func (h *hudHost) HUDVisibleSignal() *core.Signal[bool]   { return h.a.hudVisible }
+func (h *hudHost) SeedFocusedSignal() *core.Signal[bool]  { return h.a.seedFocused }
+func (h *hudHost) SeedInputSignal() *core.Signal[string]  { return h.a.seedInput }
+func (h *hudHost) SeedReplace() *bool                     { return &h.a.seedReplace }
+func (h *hudHost) Params() mapgen.Params                  { return h.a.params }
+func (h *hudHost) SetParam(fn func(*mapgen.Params))       { h.a.setParam(fn) }
+func (h *hudHost) Map() *mapgen.Map                       { return h.a.mapData }
+func (h *hudHost) MapDuration() time.Duration             { return h.a.mapDuration }
+func (h *hudHost) MapTickSignal() *core.Signal[uint64]    { return h.a.mapTick }
+func (h *hudHost) ParamsTickSignal() *core.Signal[uint64] { return h.a.paramsTick }
+func (h *hudHost) FPSTickSignal() *core.Signal[uint64]    { return h.a.fpsTick }
+func (h *hudHost) FPSValue() int                          { return h.a.fpsValue }
+func (h *hudHost) TimeTickSignal() *core.Signal[uint64]   { return h.a.timeTick }
+func (h *hudHost) TimeOfDay() float32                     { return h.a.timeOfDay }
+func (h *hudHost) GPUStatusSignal() *core.Signal[string]  { return h.a.gpuStatus }
+func (h *hudHost) TitleOpenSignal() *core.Signal[bool]    { return h.a.titleOpen }
+func (h *hudHost) ApplySeedInput()                        { h.a.applySeedInput() }
+func (h *hudHost) RandomizeSeed()                         { h.a.randomizeSeed() }
+func (h *hudHost) ResetCamera()                           { h.a.resetCamera() }
+func (h *hudHost) SchedulePreview()                       { h.a.Gen.SchedulePreview() }
+func (h *hudHost) CommitSlider()                          { h.a.Gen.CommitSlider() }
+func (h *hudHost) IsTimePlaying() bool                    { return h.a.isTimePlaying() }
+func (h *hudHost) IsTimePlayingReactive() bool            { return h.a.isTimePlayingReactive() }
+func (h *hudHost) ToggleTimePlay()                        { h.a.toggleTimePlay() }
+func (h *hudHost) SwitchSeason(v int)                     { h.a.Gen.SwitchSeason(v) }

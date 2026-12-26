@@ -1,4 +1,4 @@
-package app
+package settings
 
 import (
 	"log"
@@ -17,13 +17,13 @@ import (
 const settingsKey = "valleyhaven.settings"
 
 var rebindable = []gameui.SettingsAction{
-	{Name: actionRegenerate, Label: "Random Map", Group: "map"},
-	{Name: actionResetCamera, Label: "Reset Camera", Group: "map"},
-	{Name: actionHud, Label: "Toggle HUD", Group: "map"},
-	{Name: actionSettings, Label: "Settings", Group: "system"},
+	{Name: ActionRegenerate, Label: "Random Map", Group: "map"},
+	{Name: ActionResetCamera, Label: "Reset Camera", Group: "map"},
+	{Name: ActionHud, Label: "Toggle HUD", Group: "map"},
+	{Name: ActionSettings, Label: "Settings", Group: "system"},
 }
 
-func (g *valleyApp) settingsActions() []gameui.SettingsAction {
+func (g *Controller) settingsActions() []gameui.SettingsAction {
 	out := slices.Clone(rebindable)
 	zh := valleyLocale(g.currentLocale()) == "zh-Hans"
 	for i := range out {
@@ -33,7 +33,7 @@ func (g *valleyApp) settingsActions() []gameui.SettingsAction {
 			}
 		}
 		out[i].Defaults = nil
-		for _, in := range g.actions.Bindings(out[i].Name) {
+		for _, in := range g.host.Actions().Bindings(out[i].Name) {
 			if tok := gameui.FormatBindingToken(in); tok != "" {
 				out[i].Defaults = append(out[i].Defaults, tok)
 			}
@@ -44,13 +44,13 @@ func (g *valleyApp) settingsActions() []gameui.SettingsAction {
 
 // actionLabelsZH localizes the rebindable action names shown in the Controls tab.
 var actionLabelsZH = map[string]string{
-	actionRegenerate:  "随机山谷",
-	actionResetCamera: "重置视角",
-	actionHud:         "切换界面",
-	actionSettings:    "设置",
+	ActionRegenerate:  "随机山谷",
+	ActionResetCamera: "重置视角",
+	ActionHud:         "切换界面",
+	ActionSettings:    "设置",
 }
 
-func (g *valleyApp) defaultSettings(actions []gameui.SettingsAction) save.Settings {
+func (g *Controller) defaultSettings(actions []gameui.SettingsAction) save.Settings {
 	s := save.DefaultSettings()
 	s.Bindings = make(map[string][]string, len(actions))
 	for _, a := range actions {
@@ -59,20 +59,20 @@ func (g *valleyApp) defaultSettings(actions []gameui.SettingsAction) save.Settin
 	return s
 }
 
-func (g *valleyApp) settingsTargets() save.SettingsTargets {
+func (g *Controller) settingsTargets() save.SettingsTargets {
 	return save.SettingsTargets{
 		ApplyDisplay: func(d save.DisplaySettings) error {
-			if err := g.video.Apply(d); err != nil {
+			if err := g.Video.Apply(d); err != nil {
 				return err
 			}
-			if err := g.quality.SetSetting(d.Quality); err != nil {
+			if err := g.host.Quality().SetSetting(d.Quality); err != nil {
 				return err
 			}
 			log.Printf("settings applied: display fullscreen=%v quality=%s scale=%s framecap=%d", d.Fullscreen, d.Quality, d.ScaleMode, d.FrameCap)
 			return nil
 		},
 		ApplyBindings: func(b map[string][]string) error {
-			gameui.ApplyBindingsToActions(g.actions, b, true)
+			gameui.ApplyBindingsToActions(g.host.Actions(), b, true)
 			log.Printf("settings applied: key bindings (%d actions)", len(b))
 			return nil
 		},
@@ -80,15 +80,15 @@ func (g *valleyApp) settingsTargets() save.SettingsTargets {
 			if tag == "" {
 				tag = g.cx.Env().Locale()
 			}
-			g.locale.Set(valleyLocale(tag))
-			if g.settingsMenu != nil {
-				g.settingsMenu.SetText(g.settingsText())
+			g.host.LocaleSignal().Set(valleyLocale(tag))
+			if g.Menu != nil {
+				g.Menu.SetText(g.settingsText())
 			}
 			log.Printf("settings applied: locale=%s", valleyLocale(tag))
 			return nil
 		},
 		ApplyAccessibility: func(a save.AccessibilitySettings) error {
-			if err := g.assist.ApplySettings(a); err != nil {
+			if err := g.Assist.ApplySettings(a); err != nil {
 				return err
 			}
 			log.Printf("settings applied: accessibility captions=%v highcontrast=%v reducemotion=%v textscale=%.2f", a.Captions, a.HighContrast, a.ReduceMotion, a.CaptionScale)
@@ -97,61 +97,62 @@ func (g *valleyApp) settingsTargets() save.SettingsTargets {
 	}
 }
 
-func (g *valleyApp) initSettings(cx *core.Scope) {
-	g.settingsStore = save.NewStorageSettingsStore(cx.Storage(), settingsKey)
-	g.assist = a11y.NewAssistFromSettings(cx, g.settingsStore)
-	g.captions = a11y.NewCaptionTrack(cx)
-	g.settingsOpen = core.NewSignal(cx, false)
-	g.settingsTick = core.NewSignal(cx, uint64(0))
-	g.video = &screen.Video{
-		Loop:             g.loop,
-		NativeWindowSize: core.Size{Width: g.cfg.WindowWidth, Height: g.cfg.WindowHeight},
+func (g *Controller) Init(cx *core.Scope) {
+	g.cx = cx
+	g.Store = save.NewStorageSettingsStore(cx.Storage(), settingsKey)
+	g.Assist = a11y.NewAssistFromSettings(cx, g.Store)
+	g.Captions = a11y.NewCaptionTrack(cx)
+	g.OpenSignal = core.NewSignal(cx, false)
+	g.Tick = core.NewSignal(cx, uint64(0))
+	g.Video = &screen.Video{
+		Loop:             g.host.Loop(),
+		NativeWindowSize: core.Size{Width: g.host.WindowWidth(), Height: g.host.WindowHeight()},
 		OnWindowChanged: func(d save.DisplaySettings) {
-			s := g.settingsMenu.Settings()
+			s := g.Menu.Settings()
 			s.Display.Fullscreen = d.Fullscreen
-			g.settingsMenu.SetSettings(s)
-			g.bumpSettings()
+			g.Menu.SetSettings(s)
+			g.Bump()
 		},
 	}
-	g.video.Run(cx)
+	g.Video.Run(cx)
 
 	defaults := g.defaultSettings(g.settingsActions())
 	g.buildSettingsMenu(cx)
-	if g.settingsStore.Exists() {
-		_ = save.Apply(g.settingsMenu.Settings(), g.settingsTargets())
+	if g.Store.Exists() {
+		_ = save.Apply(g.Menu.Settings(), g.settingsTargets())
 	}
 
-	g.firstLaunch = gameui.NewFirstLaunchSettings(gameui.FirstLaunchSettingsConfig{
-		Store:   g.settingsStore,
+	g.FirstLaunch = gameui.NewFirstLaunchSettings(gameui.FirstLaunchSettingsConfig{
+		Store:   g.Store,
 		Initial: &defaults,
 		OnMoreOptions: func() {
-			if g.completeFirstLaunch() {
-				g.openSettingsTab(settingsTabAccessibility)
+			if g.CompleteFirstLaunch() {
+				g.OpenTab(TabAccessibility)
 			}
 		},
 		OnComplete: func(s save.Settings) error {
-			next := g.settingsMenu.Settings()
+			next := g.Menu.Settings()
 			next.Accessibility = s.Accessibility
 			if !next.Accessibility.Caption.SoundsSet && !next.Accessibility.SFXCaptions {
 				next.Accessibility.SFXCaptions = true
 			}
 			gameui.SetFirstLaunchComplete(&next, true)
-			if err := g.settingsStore.Save(next); err != nil {
+			if err := g.Store.Save(next); err != nil {
 				return err
 			}
-			g.settingsMenu.SetSettings(next)
-			if err := g.assist.ApplySettings(next.Accessibility); err != nil {
+			g.Menu.SetSettings(next)
+			if err := g.Assist.ApplySettings(next.Accessibility); err != nil {
 				return err
 			}
-			g.firstLaunchOpen.Set(false)
+			g.FirstLaunchOpen.Set(false)
 			return nil
 		},
 	})
-	g.firstLaunchOpen = core.NewSignal(cx, g.firstLaunch.Required())
+	g.FirstLaunchOpen = core.NewSignal(cx, g.FirstLaunch.Required())
 	g.watchSettingsKeys(cx)
 }
 
-func (g *valleyApp) watchSettingsKeys(cx *core.Scope) {
+func (g *Controller) watchSettingsKeys(cx *core.Scope) {
 	var held []string
 	cx.Effect(func() {
 		keys := core.KeysDown(cx)
@@ -164,37 +165,37 @@ func (g *valleyApp) watchSettingsKeys(cx *core.Scope) {
 			}
 			held = slices.Clone(keys)
 			for _, k := range pressed {
-				if g.settingsOpen.GetUntracked() && g.handleSettingsKey(k) {
-					g.bumpSettings()
+				if g.OpenSignal.GetUntracked() && g.HandleSettingsKey(k) {
+					g.Bump()
 				}
 			}
 		})
 	})
 }
 
-func (g *valleyApp) completeFirstLaunch() bool {
-	if err := g.firstLaunch.Complete(); err != nil {
+func (g *Controller) CompleteFirstLaunch() bool {
+	if err := g.FirstLaunch.Complete(); err != nil {
 		return false
 	}
-	g.actions.Reset()
+	g.host.Actions().Reset()
 	log.Printf("first launch complete")
 	return true
 }
 
-func (g *valleyApp) bumpSettings() { g.settingsTick.Update(func(n uint64) uint64 { return n + 1 }) }
+func (g *Controller) Bump() { g.Tick.Update(func(n uint64) uint64 { return n + 1 }) }
 
 // buildSettingsMenu constructs the shared settings menu dressed in the paper
 // theme, with option lists localized for the active locale. It is called once at
 // startup and again when the modal is reopened after a language change.
-func (g *valleyApp) buildSettingsMenu(cx *core.Scope) {
+func (g *Controller) buildSettingsMenu(cx *core.Scope) {
 	actions := g.settingsActions()
 	defaults := g.defaultSettings(actions)
 	loc := valleyLocale(g.currentLocale())
 	buses, scale, qual, blind, capSize, capBg, capText, res := localizedSettingsOptions(loc)
-	g.settingsMenu = gameui.NewSettingsMenu(gameui.SettingsMenuConfig{
-		Store:    g.settingsStore,
+	g.Menu = gameui.NewSettingsMenu(gameui.SettingsMenuConfig{
+		Store:    g.Store,
 		Targets:  g.settingsTargets(),
-		Video:    g.video,
+		Video:    g.Video,
 		Env:      cx.Env(),
 		Scope:    cx,
 		Initial:  &defaults,
@@ -216,17 +217,17 @@ func (g *valleyApp) buildSettingsMenu(cx *core.Scope) {
 		UseDropdowns:       true,
 		AutoSave:           true,
 		Theme:              valleySettingsTheme(),
-		OnBack:             g.closeSettings,
+		OnBack:             g.Close,
 		OnReset:            func(save.Settings) { log.Printf("settings reset to defaults") },
 	})
-	g.settingsMenu.SetText(g.settingsText())
-	g.settingsBuiltLocale = loc
+	g.Menu.SetText(g.settingsText())
+	g.BuiltLocale = loc
 	g.styleSettingsChromeOnce()
 }
 
 // settingsText localizes the high-level menu chrome while leaving longer
 // detail labels to the NSGo defaults.
-func (g *valleyApp) settingsText() gameui.SettingsText {
+func (g *Controller) settingsText() gameui.SettingsText {
 	if valleyLocale(g.currentLocale()) != "zh-Hans" {
 		return gameui.SettingsText{}
 	}
@@ -321,17 +322,17 @@ func (g *valleyApp) settingsText() gameui.SettingsText {
 	}
 }
 
-func (g *valleyApp) currentLocale() string {
-	if g.locale == nil {
+func (g *Controller) currentLocale() string {
+	if g.host.LocaleSignal() == nil {
 		return "en"
 	}
-	return g.locale.Get()
+	return g.host.LocaleSignal().Get()
 }
 
 // settingsHomeButton returns to the title screen from any settings tab. It
 // flushes the current session first, so Continue still offers the valley that
 // was left behind while New Game/Sandbox can start over from the title menu.
-func (g *valleyApp) settingsHomeButton() core.Node {
+func (g *Controller) settingsHomeButton() core.Node {
 	st := core.Style{
 		Position:       core.Absolute,
 		Top:            core.Pt(6),
@@ -352,18 +353,18 @@ func (g *valleyApp) settingsHomeButton() core.Node {
 		ShadowRadius:   3,
 	}
 	label := func() string {
-		if g.locale != nil {
-			_ = g.locale.Get()
+		if g.host.LocaleSignal() != nil {
+			_ = g.host.LocaleSignal().Get()
 		}
-		return g.t("settings.home")
+		return g.host.T("settings.home")
 	}
 	return base.Button{
 		TestID:    "settings-home",
 		LabelFunc: label,
 		OnPress: func(core.PressEvent) {
-			g.closeSettings()
-			g.flushSave()
-			g.returnToTitle()
+			g.Close()
+			g.host.FlushSave()
+			g.host.ReturnToTitle()
 			log.Printf("settings: returned to title")
 		},
 		Style:   st,
@@ -376,10 +377,10 @@ func (g *valleyApp) settingsHomeButton() core.Node {
 	}
 }
 
-func (g *valleyApp) captionsView(cx *core.Scope) core.Node {
+func (g *Controller) CaptionsView(cx *core.Scope) core.Node {
 	return core.View{
 		PointerEvents: core.PointerEventsNone,
 		Style:         core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(24), AlignItems: core.AlignCenter, PaddingEnv: core.EnvAll(core.EnvSafeArea)},
-		Children:      []core.Node{a11y.CaptionsView(cx, g.captions, a11y.CaptionStyle{Assist: g.assist, MaxWidth: 300})},
+		Children:      []core.Node{a11y.CaptionsView(cx, g.Captions, a11y.CaptionStyle{Assist: g.Assist, MaxWidth: 300})},
 	}
 }

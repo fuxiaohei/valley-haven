@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"valleyhaven/internal/app/newgame"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/mapgen"
@@ -29,7 +30,7 @@ func TestNewWorldUsesExpandedLayout(t *testing.T) {
 		t.Fatalf("opening camera = %v, want original close framing", art019CamState(a))
 	}
 	// New Game setup params must also select the expanded layout.
-	if p := a.newGameParams(427, a.newGameLevels); p.LayoutVersion != mapgen.Layout480 {
+	if p := newgame.Params(427, a.NewGame.Levels); p.LayoutVersion != mapgen.Layout480 {
 		t.Fatalf("new game params layout = %d, want %d", p.LayoutVersion, mapgen.Layout480)
 	}
 }

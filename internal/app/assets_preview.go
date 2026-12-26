@@ -83,7 +83,7 @@ func (a *valleyApp) openAssetsPreview() {
 	if a.previewOpen == nil || a.titleOpen == nil || !a.titleOpen.GetUntracked() {
 		return
 	}
-	a.clearUIHover()
+	a.Hud.ClearUIHover()
 	a.dragging = false
 	a.pinchScale = 0
 	if a.previewSeed == 0 {
@@ -104,7 +104,7 @@ func (a *valleyApp) closeAssetsPreview() {
 	a.previewOpen.Set(false)
 	a.dragging = false
 	a.pinchScale = 0
-	a.clearUIHover()
+	a.Hud.ClearUIHover()
 }
 
 func (a *valleyApp) setPreviewCategory(category string) {
@@ -114,7 +114,7 @@ func (a *valleyApp) setPreviewCategory(category string) {
 	a.resetPreviewCamera(category)
 	a.dragging = false
 	a.pinchScale = 0
-	a.clearUIHover()
+	a.Hud.ClearUIHover()
 }
 
 func (a *valleyApp) randomizePreview() {
@@ -313,7 +313,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 					},
 				},
 			}
-			hud := ui.HoverCard("preview-hud", a.onHover, hudStyle, topRow, tabRow, hint)
+			hud := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, hint)
 			return core.View{
 				TestID: "preview-screen",
 				Style:  core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100), Height: core.Pct(100)},

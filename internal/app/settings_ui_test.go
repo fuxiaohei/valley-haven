@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"valleyhaven/internal/app/settings"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -44,28 +45,28 @@ func TestSettingsScreenLayoutAndTabs(t *testing.T) {
 	if app.Find("id:settings-title").Text != a.t("settings.title") {
 		t.Fatalf("settings title = %q", app.Find("id:settings-title").Text)
 	}
-	if a.settingsTab != settingsTabAudio || app.Find("id:settings-panel-title").Text != a.t("settings.tab.audio") {
-		t.Fatalf("default settings tab = %d title=%q", a.settingsTab, app.Find("id:settings-panel-title").Text)
+	if a.Settings.Tab != settings.TabAudio || app.Find("id:settings-panel-title").Text != a.t("settings.tab.audio") {
+		t.Fatalf("default settings tab = %d title=%q", a.Settings.Tab, app.Find("id:settings-panel-title").Text)
 	}
 
 	tabs := []struct {
-		tab settingsTab
+		tab settings.Tab
 		id  string
 	}{
-		{settingsTabAudio, "settings-audio-mute"},
-		{settingsTabVideo, "settings-row-settings-video-window"},
-		{settingsTabControls, "settings-binding-" + actionRegenerate},
-		{settingsTabLanguage, "settings-language-system"},
-		{settingsTabAccessibility, "settings-a11y-captions"},
-		{settingsTabOther, "settings-reset"},
+		{settings.TabAudio, "settings-audio-mute"},
+		{settings.TabVideo, "settings-row-settings-video-window"},
+		{settings.TabControls, "settings-binding-" + actionRegenerate},
+		{settings.TabLanguage, "settings-language-system"},
+		{settings.TabAccessibility, "settings-a11y-captions"},
+		{settings.TabOther, "settings-reset"},
 	}
 	for _, tc := range tabs {
 		app.Press(fmt.Sprintf("id:settings-tab-%d", tc.tab))
 		app.Advance(16 * time.Millisecond)
-		if a.settingsTab != tc.tab {
-			t.Fatalf("clicking tab %d left active tab %d", tc.tab, a.settingsTab)
+		if a.Settings.Tab != tc.tab {
+			t.Fatalf("clicking tab %d left active tab %d", tc.tab, a.Settings.Tab)
 		}
-		if got, want := app.Find("id:settings-panel-title").Text, a.t(settingsTabs[tc.tab].key); got != want {
+		if got, want := app.Find("id:settings-panel-title").Text, a.t(settings.Tabs[tc.tab].Key); got != want {
 			t.Fatalf("tab %d title = %q, want %q", tc.tab, got, want)
 		}
 		app.Find("id:" + tc.id)
@@ -78,12 +79,12 @@ func TestSettingsScreenLayoutAndTabs(t *testing.T) {
 	app.Press("id:settings-tab-0")
 	app.Advance(16 * time.Millisecond)
 	keyStep(app, "]")
-	if a.settingsTab != settingsTabVideo {
-		t.Fatalf("] left active tab %d, want video", a.settingsTab)
+	if a.Settings.Tab != settings.TabVideo {
+		t.Fatalf("] left active tab %d, want video", a.Settings.Tab)
 	}
 	keyStep(app, "[")
-	if a.settingsTab != settingsTabAudio {
-		t.Fatalf("[ left active tab %d, want audio", a.settingsTab)
+	if a.Settings.Tab != settings.TabAudio {
+		t.Fatalf("[ left active tab %d, want audio", a.Settings.Tab)
 	}
 	keyStep(app, "escape")
 	if app.Exists("id:settings-menu") {
@@ -100,30 +101,30 @@ func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
 	// Toggle setting persists immediately.
 	app.Press("id:settings-audio-mute")
 	app.Advance(16 * time.Millisecond)
-	if !a.settingsMenu.Settings().Audio.Muted {
+	if !a.Settings.Menu.Settings().Audio.Muted {
 		t.Fatal("mute toggle did not update settings")
 	}
-	loaded, err := a.settingsStore.Load()
+	loaded, err := a.Settings.Store.Load()
 	if err != nil || !loaded.Audio.Muted {
 		t.Fatalf("mute toggle not persisted: err=%v muted=%v", err, loaded.Audio.Muted)
 	}
 	app.Press("id:settings-audio-mute")
 	app.Advance(16 * time.Millisecond)
-	if a.settingsMenu.Settings().Audio.Muted {
+	if a.Settings.Menu.Settings().Audio.Muted {
 		t.Fatal("second mute toggle did not unmute")
 	}
 
 	// Slider click updates the value, label and store without remounting mid-press.
 	app.PressAt("id:settings-slider-track-master", core.Point{X: 80, Y: 11})
 	app.Advance(16 * time.Millisecond)
-	master := a.settingsMenu.Settings().Audio.Master
+	master := a.Settings.Menu.Settings().Audio.Master
 	if master <= 0 || master >= 1 {
 		t.Fatalf("master slider value after track click = %v, want between 0 and 1", master)
 	}
 	if got := app.Find("id:settings-slider-value-master").Text; got == "100%" || got == "0%" {
 		t.Fatalf("master slider readout did not update: %q", got)
 	}
-	loaded, _ = a.settingsStore.Load()
+	loaded, _ = a.Settings.Store.Load()
 	if loaded.Audio.Master != master {
 		t.Fatalf("slider value not persisted: store=%v menu=%v", loaded.Audio.Master, master)
 	}
@@ -133,17 +134,17 @@ func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:settings-video-quality-high")
 	app.Advance(16 * time.Millisecond)
-	if got := a.settingsMenu.Settings().Display.Quality; got != "high" {
+	if got := a.Settings.Menu.Settings().Display.Quality; got != "high" {
 		t.Fatalf("quality choice = %q, want high", got)
 	}
 	app.Press("id:settings-video-scale-fill")
 	app.Advance(16 * time.Millisecond)
-	if got := a.settingsMenu.Settings().Display.ScaleMode; got != "fill" {
+	if got := a.Settings.Menu.Settings().Display.ScaleMode; got != "fill" {
 		t.Fatalf("scale mode = %q, want fill", got)
 	}
 	app.Press("id:settings-video-framecap-60")
 	app.Advance(16 * time.Millisecond)
-	if got := a.settingsMenu.Settings().Display.FrameCap; got != 60 {
+	if got := a.Settings.Menu.Settings().Display.FrameCap; got != 60 {
 		t.Fatalf("frame cap = %d, want 60", got)
 	}
 
@@ -152,11 +153,11 @@ func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:settings-binding-" + actionRegenerate)
 	app.Advance(16 * time.Millisecond)
-	if got := a.settingsMenu.CapturingAction(); got != actionRegenerate {
+	if got := a.Settings.Menu.CapturingAction(); got != actionRegenerate {
 		t.Fatalf("capturing action = %q, want %q", got, actionRegenerate)
 	}
 	keyStep(app, "t")
-	if got := a.settingsMenu.Settings().Bindings[actionRegenerate]; len(got) == 0 || !strings.Contains(strings.Join(got, ","), "key:t") {
+	if got := a.Settings.Menu.Settings().Bindings[actionRegenerate]; len(got) == 0 || !strings.Contains(strings.Join(got, ","), "key:t") {
 		t.Fatalf("regenerate bindings after capture = %v, want key:t", got)
 	}
 
@@ -182,17 +183,17 @@ func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:settings-a11y-high-contrast")
 	app.Advance(16 * time.Millisecond)
-	if !a.settingsMenu.Settings().Accessibility.HighContrast {
+	if !a.Settings.Menu.Settings().Accessibility.HighContrast {
 		t.Fatal("high contrast toggle did not update")
 	}
 	app.Press("id:settings-a11y-high-contrast")
 	app.Advance(16 * time.Millisecond)
-	if a.settingsMenu.Settings().Accessibility.HighContrast {
+	if a.Settings.Menu.Settings().Accessibility.HighContrast {
 		t.Fatal("high contrast toggle did not turn off")
 	}
 	app.Press("id:settings-a11y-size-large")
 	app.Advance(16 * time.Millisecond)
-	if got := a.settingsMenu.Settings().Accessibility.Caption.Size; got != "large" {
+	if got := a.Settings.Menu.Settings().Accessibility.Caption.Size; got != "large" {
 		t.Fatalf("caption size = %q, want large", got)
 	}
 
@@ -213,7 +214,7 @@ func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
 	app.Find("id:settings-about-version")
 	app.Press("id:settings-reset")
 	app.Advance(32 * time.Millisecond)
-	reset := a.settingsMenu.Settings()
+	reset := a.Settings.Menu.Settings()
 	if reset.Audio.Master != 1 || reset.Display.Quality != "auto" || reset.Display.FrameCap != 0 || reset.Accessibility.Caption.Size != "medium" {
 		t.Fatalf("settings reset did not restore defaults: audio=%+v display=%+v caption=%+v", reset.Audio, reset.Display, reset.Accessibility.Caption)
 	}

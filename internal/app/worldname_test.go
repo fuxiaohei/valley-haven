@@ -49,17 +49,17 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	app.Find("id:new-game-name-row")
 	app.Find("id:new-game-name-input")
 	app.Find("id:new-game-random-name")
-	if a.newGameName.Key == "" || !worldname.IsPresetKey(a.newGameName.Key) {
-		t.Fatalf("setup did not pick a preset world name: %+v", a.newGameName)
+	if a.NewGame.Name.Key == "" || !worldname.IsPresetKey(a.NewGame.Name.Key) {
+		t.Fatalf("setup did not pick a preset world name: %+v", a.NewGame.Name)
 	}
-	firstName := a.newGameName.Key
-	if got, want := app.Find("id:new-game-name-input").Text, a.displayWorldName(a.newGameName); got != want {
+	firstName := a.NewGame.Name.Key
+	if got, want := app.Find("id:new-game-name-input").Text, a.displayWorldName(a.NewGame.Name); got != want {
 		t.Fatalf("name field = %q, want %q", got, want)
 	}
 	// Preset names follow the interface locale.
 	a.locale.Set("zh-Hans")
 	app.Advance(16 * time.Millisecond)
-	if got := a.displayWorldName(a.newGameName); !strings.Contains(got, "谷") {
+	if got := a.displayWorldName(a.NewGame.Name); !strings.Contains(got, "谷") {
 		t.Fatalf("Chinese preset name = %q", got)
 	}
 	if got := app.Find("id:new-game-name-input").Text; got != valleyCatalog.T("zh-Hans", "worldNames."+firstName) {
@@ -72,35 +72,35 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	}
 
 	// Random name changes without touching the seed.
-	seed := a.newGameSeed
+	seed := a.NewGame.Seed
 	app.Press("id:new-game-random-name")
 	app.Advance(16 * time.Millisecond)
-	if a.newGameName.Key == firstName || a.newGameName.Key == "" {
-		t.Fatalf("random name did not change: %q -> %q", firstName, a.newGameName.Key)
+	if a.NewGame.Name.Key == firstName || a.NewGame.Name.Key == "" {
+		t.Fatalf("random name did not change: %q -> %q", firstName, a.NewGame.Name.Key)
 	}
-	if a.newGameSeed != seed {
-		t.Fatalf("random name changed the seed: %d -> %d", seed, a.newGameSeed)
+	if a.NewGame.Seed != seed {
+		t.Fatalf("random name changed the seed: %d -> %d", seed, a.NewGame.Seed)
 	}
 	// Random seed changes without touching the name.
-	nameBefore := a.newGameName
+	nameBefore := a.NewGame.Name
 	app.Press("id:new-game-random-seed")
 	app.Advance(16 * time.Millisecond)
-	if a.newGameName != nameBefore {
-		t.Fatalf("random seed changed the name: %+v -> %+v", nameBefore, a.newGameName)
+	if a.NewGame.Name != nameBefore {
+		t.Fatalf("random seed changed the name: %+v -> %+v", nameBefore, a.NewGame.Name)
 	}
-	if got, want := app.Find("id:new-game-name-input").Text, a.displayWorldName(a.newGameName); got != want {
+	if got, want := app.Find("id:new-game-name-input").Text, a.displayWorldName(a.NewGame.Name); got != want {
 		t.Fatalf("name field after random seed = %q, want %q", got, want)
 	}
 
 	// Empty custom names are rejected inline and keep the setup open.
 	app.Clear("id:new-game-name-input")
 	app.Advance(16 * time.Millisecond)
-	if a.newGameNameText.GetUntracked() != "" || a.newGameName.Custom != "" || a.newGameName.Key != "" {
-		t.Fatalf("clear name state = signal:%q name:%+v", a.newGameNameText.GetUntracked(), a.newGameName)
+	if a.NewGame.NameText.GetUntracked() != "" || a.NewGame.Name.Custom != "" || a.NewGame.Name.Key != "" {
+		t.Fatalf("clear name state = signal:%q name:%+v", a.NewGame.NameText.GetUntracked(), a.NewGame.Name)
 	}
 	app.Press("id:new-game-start")
 	app.Advance(16 * time.Millisecond)
-	if a.loadingActive || !a.newGameOpen.GetUntracked() {
+	if a.loadingActive || !a.NewGame.Open.GetUntracked() {
 		t.Fatal("empty name should keep the setup open")
 	}
 	if got := app.Find("id:new-game-error").Text; got != valleyCatalog.T("en", "newGame.nameEmpty") {
@@ -115,7 +115,7 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	if got := app.Find("id:new-game-error").Text; got != valleyCatalog.T("en", "newGame.nameTooLong") {
 		t.Fatalf("long name error = %q", got)
 	}
-	a.setNewGameNameText("bad\nname")
+	a.NewGame.SetNameText("bad\nname")
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:new-game-start")
 	app.Advance(16 * time.Millisecond)
@@ -130,7 +130,7 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	if app.Exists("id:new-game-error") {
 		t.Fatal("typing a name did not clear the inline error")
 	}
-	if got := a.newGameNameText.GetUntracked(); got != "云间小筑" {
+	if got := a.NewGame.NameText.GetUntracked(); got != "云间小筑" {
 		t.Fatalf("custom name text = %q", got)
 	}
 }
@@ -144,7 +144,7 @@ func TestNewGameCustomNameLoadingHUDAndSave(t *testing.T) {
 	app.Clear("id:new-game-name-input")
 	app.Type("id:new-game-name-input", "晨雾小筑")
 	app.Advance(16 * time.Millisecond)
-	seed := a.newGameSeed
+	seed := a.NewGame.Seed
 	app.Press("id:new-game-start")
 	app.Advance(16 * time.Millisecond)
 	if !a.loadingActive {
@@ -212,7 +212,7 @@ func TestNewGamePresetNameLocalizesInHUDAndSandboxLabel(t *testing.T) {
 	app.Advance(32 * time.Millisecond)
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
-	key := a.newGameName.Key
+	key := a.NewGame.Name.Key
 	app.Press("id:new-game-start")
 	waitForNewGameStarted(t, app, a)
 	if got, want := app.Find("id:title-bar-world-name").Text, valleyCatalog.T("en", "worldNames."+key); got != want {
@@ -256,8 +256,8 @@ func TestWorldNameErrorSaveSummaryAndLongHUDFit(t *testing.T) {
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
 	app.Find("id:new-game-overwrite")
-	if got := app.Find("id:new-game-overwrite-text").Text; !strings.Contains(got, a.currentNewGameNameDisplay()) {
-		t.Fatalf("overwrite notice = %q, want current world name %q", got, a.currentNewGameNameDisplay())
+	if got := app.Find("id:new-game-overwrite-text").Text; !strings.Contains(got, a.NewGame.CurrentNameDisplay()) {
+		t.Fatalf("overwrite notice = %q, want current world name %q", got, a.NewGame.CurrentNameDisplay())
 	}
 }
 
@@ -328,14 +328,14 @@ func TestNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
 	// setup tick or replace the card's nodes, otherwise presses are lost.
 	app.PressAt("id:new-game-seed-field", core.Point{X: 30, Y: 15})
 	app.Advance(32 * time.Millisecond)
-	if !a.newGameSeedFocused.GetUntracked() {
+	if !a.NewGame.SeedFocused.GetUntracked() {
 		t.Fatal("clicking seed field did not focus it")
 	}
-	tick := a.newGameTick.GetUntracked()
+	tick := a.NewGame.Tick.GetUntracked()
 	presetID := app.Find("id:new-game-preset-high").ID
 	startID := app.Find("id:new-game-start").ID
 	app.Advance(200 * time.Millisecond)
-	if got := a.newGameTick.GetUntracked(); got != tick {
+	if got := a.NewGame.Tick.GetUntracked(); got != tick {
 		t.Fatalf("focused seed field rebuilt setup while idle: tick %d -> %d", tick, got)
 	}
 	if got := app.Find("id:new-game-preset-high").ID; got != presetID {
@@ -346,8 +346,8 @@ func TestNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
 	}
 	app.Press("id:new-game-preset-high")
 	app.Advance(16 * time.Millisecond)
-	if a.newGamePreset != 2 {
-		t.Fatalf("clicking preset while seed field focused failed: preset=%d", a.newGamePreset)
+	if a.NewGame.Preset != 2 {
+		t.Fatalf("clicking preset while seed field focused failed: preset=%d", a.NewGame.Preset)
 	}
 
 	// The native world-name input must also leave the rest of the card
@@ -366,8 +366,8 @@ func TestNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
 	}
 	app.Press("id:new-game-random-name")
 	app.Advance(32 * time.Millisecond)
-	if a.newGameName.Key == "" {
-		t.Fatalf("random name button did not respond while name input was focused: %+v", a.newGameName)
+	if a.NewGame.Name.Key == "" {
+		t.Fatalf("random name button did not respond while name input was focused: %+v", a.NewGame.Name)
 	}
 }
 
@@ -386,13 +386,13 @@ func TestNewGameSeedFieldStillTypesWhileFocused(t *testing.T) {
 		t.Fatalf("seed text while typing = %q, want 427|", got)
 	}
 	// Pausing between keystrokes must not churn the setup card.
-	tick := a.newGameTick.GetUntracked()
+	tick := a.NewGame.Tick.GetUntracked()
 	app.Advance(200 * time.Millisecond)
-	if got := a.newGameTick.GetUntracked(); got != tick {
+	if got := a.NewGame.Tick.GetUntracked(); got != tick {
 		t.Fatalf("seed field kept bumping setup tick while idle: %d -> %d", tick, got)
 	}
 	keyStep(app, "enter")
-	if a.newGameSeed != 427 || a.newGameSeedFocused.GetUntracked() {
-		t.Fatalf("seed after Enter = %d focused=%v", a.newGameSeed, a.newGameSeedFocused.GetUntracked())
+	if a.NewGame.Seed != 427 || a.NewGame.SeedFocused.GetUntracked() {
+		t.Fatalf("seed after Enter = %d focused=%v", a.NewGame.Seed, a.NewGame.SeedFocused.GetUntracked())
 	}
 }

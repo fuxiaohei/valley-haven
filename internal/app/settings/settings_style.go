@@ -1,4 +1,4 @@
-package app
+package settings
 
 import (
 	"strings"
@@ -97,8 +97,8 @@ func rowBox() *gameui.StyleBox {
 // styleSettingsChromeOnce applies the one-time chrome that survives tab switches
 // and locale changes: a frameless root panel (the outer card already frames the
 // modal) and a primary-styled Back button.
-func (g *valleyApp) styleSettingsChromeOnce() {
-	m := g.settingsMenu
+func (g *Controller) styleSettingsChromeOnce() {
+	m := g.Menu
 	if m == nil {
 		return
 	}
@@ -122,8 +122,8 @@ func (g *valleyApp) styleSettingsChromeOnce() {
 // polishSettingsChrome runs every frame just before the menu draws. It keeps the
 // tab bar and slider readouts in the paper language even after the shared widget
 // re-syncs its labels on a setting or tab change.
-func (g *valleyApp) polishSettingsChrome() {
-	m := g.settingsMenu
+func (g *Controller) polishSettingsChrome() {
+	m := g.Menu
 	if m == nil {
 		return
 	}

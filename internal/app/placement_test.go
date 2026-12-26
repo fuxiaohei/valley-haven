@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"valleyhaven/internal/app/placement"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
@@ -19,14 +20,14 @@ import (
 func TestRoadBrush(t *testing.T) {
 	const n = (mapgen.GridResolution + 1) * (mapgen.GridResolution + 1)
 	newTool := func() *valleyApp {
-		return &valleyApp{
-			placeKind: build.StructureRoad, placeActive: true,
-			mapData: &mapgen.Map{WaterY: -1, Heights: make([]float32, n), Slope: make([]float32, n)},
-		}
+		a := &valleyApp{mapData: &mapgen.Map{WaterY: -1, Heights: make([]float32, n), Slope: make([]float32, n)}}
+		a.Place = placement.NewController(nil, &placementHost{a: a})
+		a.Place.Kind, a.Place.Active = build.StructureRoad, true
+		return a
 	}
 	a := newTool()
-	a.startPaint(build.GridCell{X: 0, Z: 0})
-	a.finishPaint()
+	a.Place.StartPaint(build.GridCell{X: 0, Z: 0})
+	a.Place.FinishPaint()
 	if len(a.mapData.Structures) != 1 || len(a.mapData.Structures[0].Cells) != 1 {
 		t.Fatalf("single road click should make one cell, got %+v", a.mapData.Structures)
 	}
@@ -34,47 +35,47 @@ func TestRoadBrush(t *testing.T) {
 		t.Fatal("a single road cell should be a valid site")
 	}
 
-	a.startPaint(build.GridCell{X: 2, Z: 2})
-	a.paintToCell(build.GridCell{X: 6, Z: 2})
-	if len(a.paintCells) != 5 {
-		t.Fatalf("straight road drag painted %d cells, want 5 one-cell steps", len(a.paintCells))
+	a.Place.StartPaint(build.GridCell{X: 2, Z: 2})
+	a.Place.PaintToCell(build.GridCell{X: 6, Z: 2})
+	if len(a.Place.PaintCells) != 5 {
+		t.Fatalf("straight road drag painted %d cells, want 5 one-cell steps", len(a.Place.PaintCells))
 	}
-	a.finishPaint()
+	a.Place.FinishPaint()
 	if len(a.mapData.Structures) != 2 || len(a.mapData.Structures[1].Cells) != 5 {
 		t.Fatalf("road drag structures = %+v", a.mapData.Structures)
 	}
 	// A diagonal drag must be a 4-connected stair of 1×1 cells (no diagonal gaps).
-	a.startPaint(build.GridCell{X: 30, Z: 30})
-	a.paintToCell(build.GridCell{X: 36, Z: 34})
-	diag := slices.Collect(maps.Keys(a.paintCells))
+	a.Place.StartPaint(build.GridCell{X: 30, Z: 30})
+	a.Place.PaintToCell(build.GridCell{X: 36, Z: 34})
+	diag := slices.Collect(maps.Keys(a.Place.PaintCells))
 	if len(diag) != 11 { // 6 + 4 Manhattan steps + the start cell
 		t.Fatalf("diagonal road drag painted %d cells, want 11 connected cells", len(diag))
 	}
-	a.finishPaint()
-	if len(a.mapData.Structures) != 3 || len(a.mapData.Structures[2].Cells) != 11 || a.placeError != "" {
-		t.Fatalf("diagonal road was not placed as connected cells: %+v err=%q", a.mapData.Structures, a.placeError)
+	a.Place.FinishPaint()
+	if len(a.mapData.Structures) != 3 || len(a.mapData.Structures[2].Cells) != 11 || a.Place.Error != "" {
+		t.Fatalf("diagonal road was not placed as connected cells: %+v err=%q", a.mapData.Structures, a.Place.Error)
 	}
 
-	a.startPaint(build.GridCell{X: 10, Z: 10})
-	a.paintToCell(build.GridCell{X: 14, Z: 10})
-	a.paintToCell(build.GridCell{X: 14, Z: 14})
-	a.paintToCell(build.GridCell{X: 10, Z: 14})
-	a.paintToCell(build.GridCell{X: 10, Z: 10})
-	if len(a.paintCells) != 16 {
-		t.Fatalf("closed road loop painted %d cells, want 16 perimeter cells (no fill)", len(a.paintCells))
+	a.Place.StartPaint(build.GridCell{X: 10, Z: 10})
+	a.Place.PaintToCell(build.GridCell{X: 14, Z: 10})
+	a.Place.PaintToCell(build.GridCell{X: 14, Z: 14})
+	a.Place.PaintToCell(build.GridCell{X: 10, Z: 14})
+	a.Place.PaintToCell(build.GridCell{X: 10, Z: 10})
+	if len(a.Place.PaintCells) != 16 {
+		t.Fatalf("closed road loop painted %d cells, want 16 perimeter cells (no fill)", len(a.Place.PaintCells))
 	}
-	if _, filled := a.paintCells[build.GridCell{X: 12, Z: 12}]; filled {
+	if _, filled := a.Place.PaintCells[build.GridCell{X: 12, Z: 12}]; filled {
 		t.Fatal("road loop must not flood-fill its interior")
 	}
-	a.finishPaint()
+	a.Place.FinishPaint()
 
-	a.startPaint(build.GridCell{X: 20, Z: 20})
-	a.finishPaint()
-	a.startPaint(build.GridCell{X: 20, Z: 20})
-	a.paintToCell(build.GridCell{X: 21, Z: 20})
-	a.finishPaint()
-	if len(a.mapData.Structures) != 6 || a.placeError != "" {
-		t.Fatalf("retracing/extending a road should be allowed: structures=%d err=%q", len(a.mapData.Structures), a.placeError)
+	a.Place.StartPaint(build.GridCell{X: 20, Z: 20})
+	a.Place.FinishPaint()
+	a.Place.StartPaint(build.GridCell{X: 20, Z: 20})
+	a.Place.PaintToCell(build.GridCell{X: 21, Z: 20})
+	a.Place.FinishPaint()
+	if len(a.mapData.Structures) != 6 || a.Place.Error != "" {
+		t.Fatalf("retracing/extending a road should be allowed: structures=%d err=%q", len(a.mapData.Structures), a.Place.Error)
 	}
 }
 
@@ -82,40 +83,43 @@ func TestBrushPolygon(t *testing.T) {
 	type cell = build.GridCell
 	const n = (mapgen.GridResolution + 1) * (mapgen.GridResolution + 1)
 	newTool := func(kind build.StructureKind) *valleyApp {
-		return &valleyApp{placeKind: kind, placeActive: true, mapData: &mapgen.Map{WaterY: -1, Heights: make([]float32, n), Slope: make([]float32, n)}}
+		a := &valleyApp{mapData: &mapgen.Map{WaterY: -1, Heights: make([]float32, n), Slope: make([]float32, n)}}
+		a.Place = placement.NewController(nil, &placementHost{a: a})
+		a.Place.Kind, a.Place.Active = kind, true
+		return a
 	}
 	for _, kind := range []build.StructureKind{build.StructureCottage, build.StructureFarm} {
 		t.Run(kind.String(), func(t *testing.T) {
 			a := newTool(kind)
-			a.startPaint(cell{X: -2, Z: -1})
-			a.finishPaint()
+			a.Place.StartPaint(cell{X: -2, Z: -1})
+			a.Place.FinishPaint()
 			if len(a.mapData.Structures) != 1 || len(a.mapData.Structures[0].Cells) != 4 {
 				t.Fatal("single click did not place a 2×2 footprint")
 			}
-			a.startPaint(cell{X: -3, Z: -2})
-			a.finishPaint()
-			if len(a.mapData.Structures) != 1 || a.placeError == "" {
+			a.Place.StartPaint(cell{X: -3, Z: -2})
+			a.Place.FinishPaint()
+			if len(a.mapData.Structures) != 1 || a.Place.Error == "" {
 				t.Fatal("only the far corner overlaps; whole stamp must fail")
 			}
-			a.startPaint(cell{X: 2, Z: 2})
-			a.paintToCell(cell{X: 6, Z: 6})
-			if len(a.paintCells) != 16 {
-				t.Fatalf("diagonal stamp union has %d cells", len(a.paintCells))
+			a.Place.StartPaint(cell{X: 2, Z: 2})
+			a.Place.PaintToCell(cell{X: 6, Z: 6})
+			if len(a.Place.PaintCells) != 16 {
+				t.Fatalf("diagonal stamp union has %d cells", len(a.Place.PaintCells))
 			}
-			preview := a.paintPoly
-			a.finishPaint()
+			preview := a.Place.PaintPoly
+			a.Place.FinishPaint()
 			if len(a.mapData.Structures) != 2 || !slices.Equal(a.mapData.Structures[1].Poly, preview) {
 				t.Fatal("fast diagonal drag disconnected or changed on release")
 			}
-			a.startPaint(cell{X: 78, Z: 0})
-			a.finishPaint()
-			if a.placeError == "" || len(a.mapData.Structures) != 2 {
+			a.Place.StartPaint(cell{X: 78, Z: 0})
+			a.Place.FinishPaint()
+			if a.Place.Error == "" || len(a.mapData.Structures) != 2 {
 				t.Fatal("map edge clipped a partial stamp")
 			}
-			a.startPaint(cell{X: -65, Z: 10})
-			a.paintToCell(cell{X: 30, Z: 10})
-			a.finishPaint()
-			if a.placeError == "" || len(a.mapData.Structures) != 2 {
+			a.Place.StartPaint(cell{X: -65, Z: 10})
+			a.Place.PaintToCell(cell{X: 30, Z: 10})
+			a.Place.FinishPaint()
+			if a.Place.Error == "" || len(a.mapData.Structures) != 2 {
 				t.Fatal("oversized stroke was silently truncated")
 			}
 		})
@@ -125,19 +129,19 @@ func TestBrushPolygon(t *testing.T) {
 		center := cell{X: 3, Z: 3}
 		// A cottage still blocks farmland; natural props no longer do.
 		a.mapData.Structures = []build.Structure{{Kind: build.StructureCottage, Cells: []build.GridCell{center}}}
-		a.startPaint(cell{})
-		a.paintToCell(cell{X: 5})
-		a.paintToCell(cell{X: 5, Z: 5})
-		a.paintToCell(cell{Z: 5})
-		if _, ok := a.paintCells[center]; ok {
+		a.Place.StartPaint(cell{})
+		a.Place.PaintToCell(cell{X: 5})
+		a.Place.PaintToCell(cell{X: 5, Z: 5})
+		a.Place.PaintToCell(cell{Z: 5})
+		if _, ok := a.Place.PaintCells[center]; ok {
 			t.Fatal("open U was filled")
 		}
-		a.paintToCell(cell{})
-		if len(a.paintCells) != 49 || !a.paintBlocked[center] {
+		a.Place.PaintToCell(cell{})
+		if len(a.Place.PaintCells) != 49 || !a.Place.PaintBlocked[center] {
 			t.Fatal("closed loop missed interior obstacle")
 		}
-		a.finishPaint()
-		if a.placeError == "" || len(a.mapData.Structures) != 1 {
+		a.Place.FinishPaint()
+		if a.Place.Error == "" || len(a.mapData.Structures) != 1 {
 			t.Fatal("farm crossed cottage in enclosed area")
 		}
 	})
@@ -153,10 +157,10 @@ func TestBrushPolygon(t *testing.T) {
 		if !a.mapData.CellPlaceable(c, build.StructureRoad) {
 			t.Fatal("natural props still block road")
 		}
-		a.startPaint(c)
-		a.finishPaint()
-		if a.placeError != "" || len(a.mapData.Structures) != 1 || a.mapData.Structures[0].Kind != build.StructureRoad {
-			t.Fatalf("road over natural props was rejected: err=%q", a.placeError)
+		a.Place.StartPaint(c)
+		a.Place.FinishPaint()
+		if a.Place.Error != "" || len(a.mapData.Structures) != 1 || a.mapData.Structures[0].Kind != build.StructureRoad {
+			t.Fatalf("road over natural props was rejected: err=%q", a.Place.Error)
 		}
 		if len(a.mapData.Trees) != 0 || len(a.mapData.Bushes) != 0 || len(a.mapData.Rocks) != 0 || len(a.mapData.Tufts) != 0 {
 			t.Fatalf("natural props survived inside road: trees=%d bushes=%d rocks=%d tufts=%d",
@@ -175,10 +179,10 @@ func TestBrushPolygon(t *testing.T) {
 		if !a.mapData.CellPlaceable(c, build.StructureFarm) {
 			t.Fatal("natural props still block farmland")
 		}
-		a.startPaint(c)
-		a.finishPaint()
-		if a.placeError != "" || len(a.mapData.Structures) != 1 || a.mapData.Structures[0].Kind != build.StructureFarm {
-			t.Fatalf("farm over natural props was rejected: err=%q", a.placeError)
+		a.Place.StartPaint(c)
+		a.Place.FinishPaint()
+		if a.Place.Error != "" || len(a.mapData.Structures) != 1 || a.mapData.Structures[0].Kind != build.StructureFarm {
+			t.Fatalf("farm over natural props was rejected: err=%q", a.Place.Error)
 		}
 		if len(a.mapData.Trees) != 0 || len(a.mapData.Bushes) != 0 || len(a.mapData.Rocks) != 0 || len(a.mapData.Tufts) != 0 {
 			t.Fatalf("natural props survived inside farm: trees=%d bushes=%d rocks=%d tufts=%d",
@@ -234,7 +238,7 @@ func TestPlaceRoad(t *testing.T) {
 	fieldsBefore := a.mapData.Stats.Fields
 	mapBefore := a.mapData
 	rev := a.mapRev
-	seqBefore := a.genSeq.Load()
+	seqBefore := a.Gen.GenSeq.Load()
 	fx, fz := build.BuildingCellCenter(path[0])
 	var sampleX, sampleZ [5]float32
 	var sampleBefore [5][3]byte
@@ -251,8 +255,8 @@ func TestPlaceRoad(t *testing.T) {
 	app.Advance(32 * time.Millisecond)
 
 	pressBuildTool(t, app, "place-road")
-	if !a.placeActive || a.placeKind != build.StructureRoad {
-		t.Fatalf("road tool = active:%v kind:%v", a.placeActive, a.placeKind)
+	if !a.Place.Active || a.Place.Kind != build.StructureRoad {
+		t.Fatalf("road tool = active:%v kind:%v", a.Place.Active, a.Place.Kind)
 	}
 	pts := make([]core.Point, len(path))
 	for i, c := range path {
@@ -265,12 +269,12 @@ func TestPlaceRoad(t *testing.T) {
 	}
 	app.HoverAt("id:valley-root", pts[0])
 	app.Advance(16 * time.Millisecond)
-	if !a.hoverCellActive || a.hoverCellBlocked || a.hoverCell != path[0] {
-		t.Fatalf("road hover = active:%v blocked:%v cell:%+v want %+v", a.hoverCellActive, a.hoverCellBlocked, a.hoverCell, path[0])
+	if !a.Place.HoverCellActive || a.Place.HoverCellBlocked || a.Place.HoverCell != path[0] {
+		t.Fatalf("road hover = active:%v blocked:%v cell:%+v want %+v", a.Place.HoverCellActive, a.Place.HoverCellBlocked, a.Place.HoverCell, path[0])
 	}
 	wantBrush := build.StructurePolygonForCells([]build.GridCell{path[0]}, build.BoundaryOptions{})
-	if !slices.Equal(a.brushPoly, wantBrush) {
-		t.Fatalf("road hover brush is not a 1×1 cell: %v", a.brushPoly)
+	if !slices.Equal(a.Place.BrushPoly, wantBrush) {
+		t.Fatalf("road hover brush is not a 1×1 cell: %v", a.Place.BrushPoly)
 	}
 	app.Find("id:place-overlay")
 	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
@@ -279,8 +283,8 @@ func TestPlaceRoad(t *testing.T) {
 		app.HoverAt("id:valley-root", p)
 		app.Advance(8 * time.Millisecond)
 	}
-	if len(a.paintCells) != len(path) {
-		t.Fatalf("road drag painted %d cells, want %d (1×1 brush)", len(a.paintCells), len(path))
+	if len(a.Place.PaintCells) != len(path) {
+		t.Fatalf("road drag painted %d cells, want %d (1×1 brush)", len(a.Place.PaintCells), len(path))
 	}
 	app.MouseUpAt("id:valley-root", pts[len(pts)-1], core.MouseButtonLeft)
 	app.Advance(32 * time.Millisecond)
@@ -295,7 +299,7 @@ func TestPlaceRoad(t *testing.T) {
 	if len(siteStructures(a.params.Sites, build.StructureRoad)) != 1 {
 		t.Fatal("road site was not recorded")
 	}
-	if a.mapData != mapBefore || a.mapRev != rev+1 || a.genSeq.Load() != seqBefore {
+	if a.mapData != mapBefore || a.mapRev != rev+1 || a.Gen.GenSeq.Load() != seqBefore {
 		t.Fatal("road placement should be an incremental render bump without regeneration")
 	}
 	if a.mapData.Stats.Buildings != buildingsBefore || a.mapData.Stats.Fields != fieldsBefore {
@@ -320,12 +324,12 @@ func TestPlaceRoad(t *testing.T) {
 	if !painted {
 		t.Fatal("road placement did not paint dirt albedo")
 	}
-	if !a.placeActive || a.placeKind != build.StructureRoad {
+	if !a.Place.Active || a.Place.Kind != build.StructureRoad {
 		t.Fatal("road tool should remain active for continuous building")
 	}
 	keyStep(app, "escape")
 	app.Advance(16 * time.Millisecond)
-	if a.placeActive {
+	if a.Place.Active {
 		t.Fatal("escape did not leave road tool")
 	}
 }

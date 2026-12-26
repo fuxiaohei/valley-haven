@@ -259,7 +259,7 @@ func practicePaintCells(t *testing.T, app *nsgotest.App, a *valleyApp, buttonID 
 	before := len(a.mapData.Structures)
 	app.Advance(32 * time.Millisecond)
 	pressBuildTool(t, app, buttonID)
-	if !a.placeActive || a.placeKind != wantKind {
+	if !a.Place.Active || a.Place.Kind != wantKind {
 		return false
 	}
 	walk := paintWalk(cells)

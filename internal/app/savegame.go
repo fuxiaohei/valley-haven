@@ -12,9 +12,10 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo-game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
+	"valleyhaven/internal/app/hud"
 	"valleyhaven/internal/app/launch"
+	"valleyhaven/internal/app/session"
 	"valleyhaven/internal/app/worldname"
-	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
 )
@@ -22,66 +23,26 @@ import (
 func l10nSlot(slot string) l10n.Arg { return l10n.Param("slot", slot) }
 
 const (
-	saveStorePrefix = "valleyhaven.saves"
-	lastSaveKey     = "valleyhaven.last-save"
-	defaultSaveSlot = "autosave"
+	saveStorePrefix = session.StorePrefix
+	lastSaveKey     = session.LastSaveKey
+	defaultSaveSlot = session.DefaultSlot
 	autoSaveDelay   = 600 * time.Millisecond
 )
 
-// gameMode separates the unrestricted sandbox from a regular new game. Both
-// share the same valley core; future gameplay rules, goals and unlocks hang off
-// this mode instead of forking the generator.
-type gameMode uint8
+// gameMode and save schema live in internal/app/session; aliases keep the
+// existing app wiring and stored JSON field names unchanged.
+type gameMode = session.Mode
 
 const (
-	modeSandbox gameMode = iota
-	modeGame
+	modeSandbox = session.Sandbox
+	modeGame    = session.Game
 )
 
-func (m gameMode) String() string {
-	if m == modeGame {
-		return "game"
-	}
-	return "sandbox"
-}
+func parseGameMode(s string) gameMode { return session.ParseMode(s) }
 
-func parseGameMode(s string) gameMode {
-	if strings.EqualFold(strings.TrimSpace(s), "game") {
-		return modeGame
-	}
-	return modeSandbox
-}
-
-// saveHeader is stored beside the save payload so the title screen and
-// --save listings can describe a slot without decoding the whole session.
-type saveHeader struct {
-	Mode       string `json:"mode"`
-	NameKey    string `json:"nameKey,omitempty"`
-	NameCustom string `json:"nameCustom,omitempty"`
-	Seed       uint64 `json:"seed"`
-	Season     int    `json:"season"`
-	Structures int    `json:"structures"`
-	SavedAt    int64  `json:"savedAt"`
-}
-
-type saveCamera struct {
-	Yaw, Pitch, Dist float32
-	TargetX, TargetZ float32
-}
-
-// saveGame is the persistent session state. Terrain and default props are
-// regenerated deterministically from Params; only player structures and session
-// state need to be stored.
-type saveGame struct {
-	Mode        string        `json:"mode"`
-	NameKey     string        `json:"nameKey,omitempty"`
-	NameCustom  string        `json:"nameCustom,omitempty"`
-	Params      mapgen.Params `json:"params"`
-	Sites       *build.Sites  `json:"sites,omitempty"`
-	TimeOfDay   float32       `json:"timeOfDay"`
-	TimePlaying bool          `json:"timePlaying"`
-	Camera      *saveCamera   `json:"camera,omitempty"`
-}
+type saveHeader = session.Header
+type saveCamera = session.Camera
+type saveGame = session.SaveGame
 
 // initSaves creates the save store and keeps the last-slot pointer beside it.
 func (a *valleyApp) initSaves(cx *core.Scope) {
@@ -193,26 +154,26 @@ func (a *valleyApp) setTitle(open bool, notice string) {
 	if !open && a.previewOpen != nil && a.previewOpen.GetUntracked() {
 		a.closeAssetsPreview()
 	}
-	a.clearUIHover()
+	a.Hud.ClearUIHover()
 	if a.titleOpen != nil {
 		a.titleOpen.Update(func(bool) bool { return open })
 	}
 	if open {
-		if a.newGameOpen != nil {
-			a.newGameOpen.Set(false)
+		if a.NewGame.Open != nil {
+			a.NewGame.Open.Set(false)
 		}
-		if a.newGameSeedFocused != nil {
-			a.newGameSeedFocused.Set(false)
+		if a.NewGame.SeedFocused != nil {
+			a.NewGame.SeedFocused.Set(false)
 		}
-		a.setNewGameError("")
-		a.bumpNewGame()
+		a.NewGame.SetError("")
+		a.NewGame.Bump()
 	}
 	if a.titleNotice != nil {
 		a.titleNotice.Update(func(string) string { return notice })
 	}
 	if open {
-		a.cancelPlaceTool()
-		a.showPanel(panelNone)
+		a.Place.CancelTool()
+		a.Hud.ShowPanel(panelNone)
 		if a.seedFocused != nil {
 			a.seedFocused.Set(false)
 		}
@@ -239,10 +200,10 @@ func (a *valleyApp) startNewSession(mode gameMode, seed uint64, slot string, sav
 // use startNewSession's defaults. A regular game always opens in spring with
 // the clock running, while sandbox keeps the debug/season overrides.
 func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot string, saveNow bool, name worldname.Name) {
-	a.cancelAsyncGeneration()
-	a.cancelPlaceTool()
-	a.showPanel(panelNone)
-	a.transitioning = false
+	a.Gen.CancelAsync()
+	a.Place.CancelTool()
+	a.Hud.ShowPanel(panelNone)
+	a.Gen.Transitioning = false
 	a.render.CancelTransition()
 	if mode == modeGame {
 		p.Season = mapgen.SeasonSpring
@@ -344,10 +305,10 @@ func (a *valleyApp) loadSave(slot string) error {
 	if v := data.Params.LayoutVersion; v != mapgen.LayoutLegacy && v != mapgen.Layout480 {
 		return fmt.Errorf("unsupported world layout version %d", v)
 	}
-	a.cancelAsyncGeneration()
-	a.cancelPlaceTool()
-	a.showPanel(panelNone)
-	a.transitioning = false
+	a.Gen.CancelAsync()
+	a.Place.CancelTool()
+	a.Hud.ShowPanel(panelNone)
+	a.Gen.Transitioning = false
 	a.render.CancelTransition()
 	a.mode = parseGameMode(data.Mode)
 	a.saveSlot = slot
@@ -423,14 +384,14 @@ func (a *valleyApp) loadSave(slot string) error {
 // returnToTitle flushes pending changes and brings the main menu back over the
 // current valley.
 func (a *valleyApp) returnToTitle() {
-	if a.settingsOpen != nil && a.settingsOpen.GetUntracked() {
-		a.closeSettings()
+	if a.Settings.OpenSignal != nil && a.Settings.OpenSignal.GetUntracked() {
+		a.Settings.Close()
 	}
 	if a.saveDirty {
 		_ = a.saveSession()
 	}
-	a.cancelPlaceTool()
-	a.showPanel(panelNone)
+	a.Place.CancelTool()
+	a.Hud.ShowPanel(panelNone)
 	if a.seedFocused != nil {
 		a.seedFocused.Set(false)
 	}
@@ -531,7 +492,7 @@ func (a *valleyApp) tickAutoSave() {
 	if a.titleOpen != nil && a.titleOpen.GetUntracked() {
 		return
 	}
-	if a.transitioning || a.previewScheduled || a.previewDirty {
+	if a.Gen.Transitioning || a.Gen.PreviewScheduled || a.Gen.PreviewDirty {
 		return
 	}
 	if a.elapsed-a.saveDirtyAt < autoSaveDelay {
@@ -584,13 +545,7 @@ func (a *valleyApp) continueSlot() (string, saveHeader, bool) {
 	return "", saveHeader{}, false
 }
 
-func headerWorldName(h saveHeader) worldname.Name {
-	name := worldname.Name{Key: h.NameKey, Custom: h.NameCustom}.Normalized()
-	if name.IsZero() && parseGameMode(h.Mode) == modeGame {
-		name = worldname.Fallback(h.Seed)
-	}
-	return name
-}
+func headerWorldName(h saveHeader) worldname.Name { return session.HeaderWorldName(h) }
 
 func (a *valleyApp) continueSummary() string {
 	slot, h, ok := a.continueSlot()
@@ -601,13 +556,7 @@ func (a *valleyApp) continueSummary() string {
 	if parseGameMode(h.Mode) == modeGame {
 		modeKey = "subtitle.game"
 	}
-	seasonKey := "season.summer"
-	for _, s := range seasons {
-		if s.value == h.Season {
-			seasonKey = s.key
-			break
-		}
-	}
+	seasonKey := hud.SeasonKey(h.Season)
 	name := a.displayWorldName(headerWorldName(h))
 	if name == "" {
 		name = slot

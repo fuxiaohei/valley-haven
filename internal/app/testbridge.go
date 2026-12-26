@@ -2,8 +2,10 @@ package app
 
 import (
 	"time"
+	"valleyhaven/internal/app/settings"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"valleyhaven/internal/app/newgame"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
@@ -41,8 +43,8 @@ func (t *TestApp) SetTimeOfDay(v float32)         { t.app.timeOfDay = v }
 func (t *TestApp) TimePlayingDefault() bool       { return t.app.timePlayingDefault }
 func (t *TestApp) Elapsed() time.Duration         { return t.app.elapsed }
 func (t *TestApp) SetElapsed(d time.Duration)     { t.app.elapsed = d }
-func (t *TestApp) Transitioning() bool            { return t.app.transitioning }
-func (t *TestApp) TransitionStart() time.Duration { return t.app.transitionStart }
+func (t *TestApp) Transitioning() bool            { return t.app.Gen.Transitioning }
+func (t *TestApp) TransitionStart() time.Duration { return t.app.Gen.TransitionStart }
 func (t *TestApp) Params() mapgen.Params          { return t.app.params }
 func (t *TestApp) SetParams(p mapgen.Params)      { t.app.params = p }
 func (t *TestApp) SetMap(m *mapgen.Map)           { t.app.mapData = m }
@@ -51,10 +53,10 @@ func (t *TestApp) BumpMapRev()                    { t.app.mapRev++ }
 func (t *TestApp) IsGameMode() bool               { return t.app.mode == modeGame }
 func (t *TestApp) ModeString() string             { return t.app.mode.String() }
 func (t *TestApp) SetSaveSlot(slot string)        { t.app.saveSlot = slot }
-func (t *TestApp) PlaceActive() bool              { return t.app.placeActive }
-func (t *TestApp) PlaceKind() build.StructureKind { return t.app.placeKind }
-func (t *TestApp) PaintActive() bool              { return t.app.paintActive }
-func (t *TestApp) PaintCellCount() int            { return len(t.app.paintCells) }
+func (t *TestApp) PlaceActive() bool              { return t.app.Place.Active }
+func (t *TestApp) PlaceKind() build.StructureKind { return t.app.Place.Kind }
+func (t *TestApp) PaintActive() bool              { return t.app.Place.PaintActive }
+func (t *TestApp) PaintCellCount() int            { return len(t.app.Place.PaintCells) }
 
 func (t *TestApp) BumpMapTick() {
 	if t.app.mapTick != nil {
@@ -72,38 +74,28 @@ func (t *TestApp) PlaceStructureSite(site build.StructureSite) bool {
 	return t.app.placeStructureSite(site)
 }
 
-func (t *TestApp) SwitchSeason(season int)    { t.app.switchSeason(season) }
+func (t *TestApp) SwitchSeason(season int)    { t.app.Gen.SwitchSeason(season) }
 func (t *TestApp) SaveSession() error         { return t.app.saveSession() }
 func (t *TestApp) LoadSave(slot string) error { return t.app.loadSave(slot) }
 func (t *TestApp) ReturnToTitle()             { t.app.returnToTitle() }
 func (t *TestApp) IsTimePlaying() bool        { return t.app.isTimePlaying() }
 func (t *TestApp) ToggleTimePlay()            { t.app.toggleTimePlay() }
-func (t *TestApp) SeasonFade() float32        { return t.app.seasonFade() }
+func (t *TestApp) SeasonFade() float32        { return t.app.Gen.SeasonFade() }
 
 // TestPresetIDs returns the ordered new-game terrain preset element IDs
 // (for example "new-game-preset-default").
-func TestPresetIDs() []string {
-	out := make([]string, 0, len(terrainPresets))
-	for _, p := range terrainPresets {
-		out = append(out, p.id)
-	}
-	return out
-}
+func TestPresetIDs() []string { return newgame.PresetIDs() }
 
 // TestNewGameParamsForPreset builds the normalized params for a preset index.
 func TestNewGameParamsForPreset(seed uint64, index int) mapgen.Params {
-	if index < 0 || index >= len(terrainPresets) {
-		return mapgen.Params{}
-	}
-	var a valleyApp
-	return a.newGameParams(seed, terrainPresets[index].levels)
+	return newgame.ParamsForPreset(seed, index)
 }
 
 // TestSetDisableRender toggles the headless no-GPU view switch for tests.
 func TestSetDisableRender(v bool) { disableRenderForTest = v }
 
 // TestSettingsTabCount reports the number of settings tabs for env parsing.
-func TestSettingsTabCount() int { return settingsTabCount }
+func TestSettingsTabCount() int { return settings.TabCount }
 
 // TestFrameReport is the exported snapshot returned by TestStopFrameReport.
 type TestFrameReport struct {

@@ -38,14 +38,14 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 		Children: []core.Node{
 			a.gpuNode(cx),
 			a.backdropVeil(),
-			a.placementOverlay(),
-			a.titleBar(),
-			core.Show{When: func() bool { return !a.titleOpen.Get() && !a.firstLaunchOpen.Get() && a.hudVisible.Get() }, Then: a.hudView},
+			a.Place.Overlay(),
+			a.Hud.TitleBar(),
+			core.Show{When: func() bool { return !a.titleOpen.Get() && !a.Settings.FirstLaunchOpen.Get() && a.hudVisible.Get() }, Then: a.Hud.View},
 			a.titleView(),
 			a.assetsPreviewView(),
-			a.captionsView(cx),
-			a.settingsView(),
-			a.firstLaunch.View(cx),
+			a.Settings.CaptionsView(cx),
+			a.Settings.View(),
+			a.Settings.FirstLaunch.View(cx),
 			a.loadingView(),
 			debug.View(cx),
 		},
@@ -93,7 +93,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 				err = a.render.DrawAssetPreview(frame, cam, float32(a.elapsed.Seconds()), category, a.previewSeed)
 			} else {
 				cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
-				err = a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.seasonFade(), a.timeOfDay)
+				err = a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.elapsed.Seconds()), a.Gen.SeasonFade(), a.timeOfDay)
 			}
 			if err != nil {
 				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))

@@ -32,8 +32,8 @@ func (a *valleyApp) titleView() core.Node {
 		if a.previewOpen != nil && a.previewOpen.Get() {
 			return core.View{}
 		}
-		if a.newGameOpen != nil && a.newGameOpen.Get() {
-			return a.newGameScreen(cx, float32(cx.Env().Window().Width), float32(cx.Env().Window().Height))
+		if a.NewGame.Open != nil && a.NewGame.Open.Get() {
+			return a.NewGame.View(cx, float32(cx.Env().Window().Width), float32(cx.Env().Window().Height))
 		}
 		// The menu card is a HoverCard: clear its hover flag when the title
 		// unmounts, or map drag/wheel/pinch stay blocked forever after starting
@@ -225,7 +225,7 @@ func (a *valleyApp) titleView() core.Node {
 				primary: !hasSave,
 				scale:   scale,
 				height:  54,
-				onPress: func() { a.openNewGame() },
+				onPress: func() { a.NewGame.OpenSetup() },
 			}),
 			a.titleButton(titleButtonConfig{
 				id:        "title-sandbox",
@@ -248,7 +248,7 @@ func (a *valleyApp) titleView() core.Node {
 				subKey:  "title.settingsSub",
 				scale:   scale,
 				height:  48,
-				onPress: func() { a.openSettings() },
+				onPress: func() { a.Settings.OpenSettings() },
 			}),
 		}
 
@@ -277,7 +277,7 @@ func (a *valleyApp) titleView() core.Node {
 			ShadowRadius:    pt(22),
 			BackdropFilters: []core.Filter{core.Blur(pt(8))},
 		}
-		panel := ui.HoverCard("title-card", a.onHover, panelStyle, panelChildren...)
+		panel := ui.HoverCard("title-card", a.Hud.OnHover, panelStyle, panelChildren...)
 
 		// Quit and the experimental asset preview sit outside the menu panel at
 		// the viewport's bottom-right corner, with preview directly above Quit.

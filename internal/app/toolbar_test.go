@@ -66,7 +66,7 @@ func TestToolbarDesignAndBuildMenu(t *testing.T) {
 	// Close X closes only the picker.
 	app.Press("id:build-menu-close")
 	app.Advance(16 * time.Millisecond)
-	if app.Exists("id:build-menu") || a.placeActive {
+	if app.Exists("id:build-menu") || a.Place.Active {
 		t.Fatal("closing the build picker should leave no tool active")
 	}
 
@@ -75,8 +75,8 @@ func TestToolbarDesignAndBuildMenu(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:place-farm")
 	app.Advance(16 * time.Millisecond)
-	if a.placeActive != true || a.placeKind != build.StructureFarm {
-		t.Fatalf("farm selection = active:%v kind:%v", a.placeActive, a.placeKind)
+	if a.Place.Active != true || a.Place.Kind != build.StructureFarm {
+		t.Fatalf("farm selection = active:%v kind:%v", a.Place.Active, a.Place.Kind)
 	}
 	if app.Exists("id:build-menu") {
 		t.Fatal("picking a build type did not close the picker")
@@ -101,15 +101,15 @@ func TestToolbarDesignAndBuildMenu(t *testing.T) {
 	if app.Exists("id:build-menu") {
 		t.Fatal("Escape should close the build picker")
 	}
-	if !a.placeActive || a.placeKind != build.StructureFarm {
-		t.Fatalf("Escape on the picker should keep the active tool: active=%v kind=%v", a.placeActive, a.placeKind)
+	if !a.Place.Active || a.Place.Kind != build.StructureFarm {
+		t.Fatalf("Escape on the picker should keep the active tool: active=%v kind=%v", a.Place.Active, a.Place.Kind)
 	}
 
 	// A second Escape cancels the tool itself.
 	keyStep(app, "escape")
 	app.Advance(16 * time.Millisecond)
-	if a.placeActive {
-		t.Fatalf("Escape should cancel the active build tool: active=%v", a.placeActive)
+	if a.Place.Active {
+		t.Fatalf("Escape should cancel the active build tool: active=%v", a.Place.Active)
 	}
 	if app.Exists("id:build-menu") {
 		t.Fatal("build menu should remain closed after cancelling the tool")

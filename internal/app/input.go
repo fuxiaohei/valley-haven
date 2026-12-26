@@ -7,7 +7,7 @@ import (
 )
 
 func (a *valleyApp) resetCamera() {
-	a.closeBuildMenu()
+	a.Hud.CloseBuildMenu()
 	if a.mode == modeGame && a.mapData != nil {
 		a.cam.ResetGame(a.mapData)
 		return
@@ -22,7 +22,7 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 		return
 	}
 	if a.previewActive() {
-		if a.isUIHovered() {
+		if a.Hud.IsUIHovered() {
 			return
 		}
 		a.dragging = true
@@ -31,7 +31,7 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 		a.lastMouse = ev.Position
 		return
 	}
-	if a.isUIHovered() || a.onTitleScreen() {
+	if a.Hud.IsUIHovered() || a.onTitleScreen() {
 		return
 	}
 	if a.seedFocused.GetUntracked() {
@@ -39,14 +39,14 @@ func (a *valleyApp) onMouseDown(ev core.MouseButtonEvent) {
 		a.seedInput.Set(strconv.FormatUint(a.params.Seed, 10))
 		return
 	}
-	if a.buildMenuOpen() {
-		a.closeBuildMenu()
+	if a.Hud.BuildMenuOpen() {
+		a.Hud.CloseBuildMenu()
 		return
 	}
-	if a.placeActive && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {
-		a.updatePlaceHover(ev.Position)
-		if a.hoverCellActive {
-			a.startPaint(a.hoverCell)
+	if a.Place.Active && ev.Button == core.MouseButtonLeft && !ev.Modifiers.Shift {
+		a.Place.UpdateHover(ev.Position)
+		if a.Place.HoverCellActive {
+			a.Place.StartPaint(a.Place.HoverCell)
 			return
 		}
 	}
@@ -88,10 +88,10 @@ func (a *valleyApp) onMouseMove(ev core.MouseEvent) {
 	if a.onTitleScreen() {
 		return
 	}
-	if a.placeActive && !a.dragging {
-		a.updatePlaceHover(ev.Position)
-		if a.paintActive && ev.PressedButton == core.MouseButtonLeft && a.hoverCellActive {
-			a.paintToCell(a.hoverCell)
+	if a.Place.Active && !a.dragging {
+		a.Place.UpdateHover(ev.Position)
+		if a.Place.PaintActive && ev.PressedButton == core.MouseButtonLeft && a.Place.HoverCellActive {
+			a.Place.PaintToCell(a.Place.HoverCell)
 		}
 		return
 	}
@@ -129,13 +129,13 @@ func (a *valleyApp) onMouseUp(ev core.MouseButtonEvent) {
 		a.dragging = false
 		return
 	}
-	if a.paintActive {
+	if a.Place.PaintActive {
 		if ev.Button == core.MouseButtonLeft {
-			a.updatePlaceHover(ev.Position)
-			if a.hoverCellActive {
-				a.paintToCell(a.hoverCell)
+			a.Place.UpdateHover(ev.Position)
+			if a.Place.HoverCellActive {
+				a.Place.PaintToCell(a.Place.HoverCell)
 			}
-			a.finishPaint()
+			a.Place.FinishPaint()
 		}
 		return
 	}
@@ -149,7 +149,7 @@ func (a *valleyApp) onWheel(ev core.WheelEvent) {
 		return
 	}
 	if a.previewActive() {
-		if a.isUIHovered() || a.previewCam == nil {
+		if a.Hud.IsUIHovered() || a.previewCam == nil {
 			return
 		}
 		if ev.Touchpad {
@@ -160,7 +160,7 @@ func (a *valleyApp) onWheel(ev core.WheelEvent) {
 		a.clampPreviewCamera()
 		return
 	}
-	if a.isUIHovered() || a.onTitleScreen() {
+	if a.Hud.IsUIHovered() || a.onTitleScreen() {
 		return
 	}
 	// Some platforms (notably the web and precision touchpads) report a pinch
@@ -223,7 +223,7 @@ func (a *valleyApp) onPinch(ev core.GestureEvent) {
 		}
 		switch ev.Phase {
 		case core.GestureBegan:
-			if a.isUIHovered() {
+			if a.Hud.IsUIHovered() {
 				a.pinchScale = 0
 				return
 			}
@@ -247,7 +247,7 @@ func (a *valleyApp) onPinch(ev core.GestureEvent) {
 	}
 	switch ev.Phase {
 	case core.GestureBegan:
-		if a.isUIHovered() {
+		if a.Hud.IsUIHovered() {
 			a.pinchScale = 0
 			return
 		}

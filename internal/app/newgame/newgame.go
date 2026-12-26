@@ -1,9 +1,12 @@
-package app
+// Package newgame owns the new-game setup state, terrain preset/level
+// metadata, seed and name form validation and the setup panel view.
+package newgame
 
 import (
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/base"
@@ -13,154 +16,262 @@ import (
 	"valleyhaven/internal/ui"
 )
 
+// Host provides the app services the new-game setup needs.
+type Host interface {
+	T(key string, args ...l10n.Arg) string
+	LocaleSignal() *core.Signal[string]
+	DisplayWorldName(worldname.Name) string
+	HasContinueSlot() bool
+	LoadingActive() bool
+	StartNewGameLoading(mapgen.Params, worldname.Name)
+	ClearUIHover()
+	ClearHover(id string)
+	OnHover(id string, over bool)
+	SaveTickSignal() *core.Signal[uint64]
+	ClearTitleNotice()
+}
+
+// Controller owns all new-game setup state and behavior.
+type Controller struct {
+	Open        *core.Signal[bool]
+	Tick        *core.Signal[uint64]
+	SeedInput   *core.Signal[string]
+	SeedFocused *core.Signal[bool]
+	SeedReplace bool
+	Seed        uint64
+	Name        worldname.Name
+	NameText    *core.Signal[string]
+	Preset      int
+	Levels      [TerrainLevelCount]int
+	Err         string
+	ErrSig      *core.Signal[string]
+
+	host Host
+}
+
+// NewController creates the setup controller and its reactive signals.
+func NewController(cx *core.Scope, host Host) *Controller {
+	c := &Controller{
+		Open:        core.NewSignal(cx, false),
+		Tick:        core.NewSignal(cx, uint64(0)),
+		SeedInput:   core.NewSignal(cx, ""),
+		SeedFocused: core.NewSignal(cx, false),
+		NameText:    core.NewSignal(cx, ""),
+		ErrSig:      core.NewSignal(cx, ""),
+		host:        host,
+	}
+	return c
+}
+
+// CurrentNameDisplay resolves the setup name for display, including unsubmitted text.
+func (c *Controller) CurrentNameDisplay() string {
+	name := c.Name
+	if name.Key != "" && worldname.IsPresetKey(name.Key) {
+		return c.host.DisplayWorldName(name)
+	}
+	if c.NameText != nil {
+		if text := strings.TrimSpace(c.NameText.Get()); text != "" {
+			return text
+		}
+	}
+	if text := strings.TrimSpace(name.Custom); text != "" {
+		return text
+	}
+	if c.host.LocaleSignal() != nil {
+		_ = c.host.LocaleSignal().Get()
+	}
+	return c.host.T("newGame.unnamed")
+}
+
+// RandomName replaces the setup name with another preset valley name.
+func (c *Controller) RandomName() {
+	exclude := ""
+	if c.Name.Key != "" {
+		exclude = c.Name.Key
+	}
+	name := worldname.Pick(FreshSeed(), exclude)
+	c.Name = name
+	if c.NameText != nil {
+		c.NameText.Set(c.host.DisplayWorldName(name))
+	}
+	c.SetError("")
+	c.Bump()
+}
+
+// SetNameText is the controlled name field's OnChange handler.
+func (c *Controller) SetNameText(text string) {
+	if c.NameText != nil {
+		c.NameText.Set(text)
+	}
+	c.Name = worldname.Name{Custom: text}
+	c.SetError("")
+}
+
+// ResolvedName validates the setup's current name for starting a world.
+func (c *Controller) ResolvedName() (worldname.Name, string) {
+	if c.Name.Key != "" && worldname.IsPresetKey(c.Name.Key) {
+		return worldname.Name{Key: c.Name.Key}, ""
+	}
+	current := ""
+	if c.NameText != nil {
+		current = c.NameText.GetUntracked()
+	}
+	if current == "" {
+		current = c.Name.Custom
+	}
+	custom, errKey := worldname.ValidateText(current)
+	if errKey != "" {
+		return worldname.Name{}, errKey
+	}
+	return worldname.Name{Custom: custom}, ""
+}
+
 // New-game terrain options are coarse five-step choices rather than raw
 // sliders. The middle step is the existing DefaultParams value and the other
 // steps are fixed anchors inside the mapgen ranges.
 const (
-	terrainOptionCount = 5
-	terrainLevelCount  = 5
-	terrainDefaultStep = 2
+	TerrainOptionCount = 5
+	TerrainLevelCount  = 5
+	TerrainDefaultStep = 2
 )
 
 type terrainOptionDef struct {
 	id     string
 	key    string
-	values [terrainLevelCount]float32
+	values [TerrainLevelCount]float32
 	get    func(*mapgen.Params) *float32
 }
 
-var terrainOptions = [terrainOptionCount]terrainOptionDef{
+var terrainOptions = [TerrainOptionCount]terrainOptionDef{
 	{
 		id: "valley-size", key: "label.valleySize",
-		values: [terrainLevelCount]float32{0.65, 0.82, 1.00, 1.15, 1.30},
+		values: [TerrainLevelCount]float32{0.65, 0.82, 1.00, 1.15, 1.30},
 		get:    func(p *mapgen.Params) *float32 { return &p.ValleySize },
 	},
 	{
 		id: "mountain-height", key: "label.mountainHeight",
-		values: [terrainLevelCount]float32{16, 22, 28, 36, 44},
+		values: [TerrainLevelCount]float32{16, 22, 28, 36, 44},
 		get:    func(p *mapgen.Params) *float32 { return &p.MountainHeight },
 	},
 	{
 		id: "water-level", key: "label.waterLevel",
-		values: [terrainLevelCount]float32{0.20, 0.35, 0.50, 0.68, 0.85},
+		values: [TerrainLevelCount]float32{0.20, 0.35, 0.50, 0.68, 0.85},
 		get:    func(p *mapgen.Params) *float32 { return &p.WaterLevel },
 	},
 	{
 		id: "valley-relief", key: "label.valleyRelief",
-		values: [terrainLevelCount]float32{0.40, 0.70, 1.00, 1.30, 1.60},
+		values: [TerrainLevelCount]float32{0.40, 0.70, 1.00, 1.30, 1.60},
 		get:    func(p *mapgen.Params) *float32 { return &p.ValleyRelief },
 	},
 	{
 		id: "forest-density", key: "label.forestDensity",
-		values: [terrainLevelCount]float32{0.20, 0.35, 0.50, 0.85, 1.30},
+		values: [TerrainLevelCount]float32{0.20, 0.35, 0.50, 0.85, 1.30},
 		get:    func(p *mapgen.Params) *float32 { return &p.ForestDensity },
 	},
 }
 
-var terrainLevelKeys = [terrainLevelCount]string{
+var terrainLevelKeys = [TerrainLevelCount]string{
 	"newGame.level0", "newGame.level1", "newGame.level2", "newGame.level3", "newGame.level4",
 }
 
 type terrainPresetDef struct {
 	id     string
 	key    string
-	levels [terrainLevelCount]int
+	levels [TerrainLevelCount]int
 }
 
-var terrainPresets = [terrainOptionCount]terrainPresetDef{
-	{"new-game-preset-default", "newGame.presetDefault", [terrainLevelCount]int{2, 2, 2, 2, 2}},
-	{"new-game-preset-open", "newGame.presetOpen", [terrainLevelCount]int{4, 1, 2, 1, 2}},
-	{"new-game-preset-high", "newGame.presetHigh", [terrainLevelCount]int{2, 4, 2, 3, 2}},
-	{"new-game-preset-forest", "newGame.presetForest", [terrainLevelCount]int{2, 2, 1, 2, 4}},
-	{"new-game-preset-lake", "newGame.presetLake", [terrainLevelCount]int{3, 1, 4, 1, 2}},
+var terrainPresets = [TerrainOptionCount]terrainPresetDef{
+	{"new-game-preset-default", "newGame.presetDefault", [TerrainLevelCount]int{2, 2, 2, 2, 2}},
+	{"new-game-preset-open", "newGame.presetOpen", [TerrainLevelCount]int{4, 1, 2, 1, 2}},
+	{"new-game-preset-high", "newGame.presetHigh", [TerrainLevelCount]int{2, 4, 2, 3, 2}},
+	{"new-game-preset-forest", "newGame.presetForest", [TerrainLevelCount]int{2, 2, 1, 2, 4}},
+	{"new-game-preset-lake", "newGame.presetLake", [TerrainLevelCount]int{3, 1, 4, 1, 2}},
 }
 
-func defaultNewGameLevels() [terrainLevelCount]int {
-	return [terrainLevelCount]int{terrainDefaultStep, terrainDefaultStep, terrainDefaultStep, terrainDefaultStep, terrainDefaultStep}
+func defaultNewGameLevels() [TerrainLevelCount]int {
+	return [TerrainLevelCount]int{TerrainDefaultStep, TerrainDefaultStep, TerrainDefaultStep, TerrainDefaultStep, TerrainDefaultStep}
 }
 
-func (a *valleyApp) bumpNewGame() {
-	if a.newGameTick != nil {
-		a.newGameTick.Update(func(n uint64) uint64 { return n + 1 })
+func (c *Controller) Bump() {
+	if c.Tick != nil {
+		c.Tick.Update(func(n uint64) uint64 { return n + 1 })
 	}
 }
 
-func (a *valleyApp) setNewGameError(msg string) {
-	a.newGameError = msg
-	if a.newGameErrorSig != nil {
-		a.newGameErrorSig.Set(msg)
+func (c *Controller) SetError(msg string) {
+	c.Err = msg
+	if c.ErrSig != nil {
+		c.ErrSig.Set(msg)
 	}
 }
 
-func (a *valleyApp) openNewGame() {
-	if a.newGameOpen == nil {
+func (c *Controller) OpenSetup() {
+	if c.Open == nil {
 		return
 	}
-	a.clearUIHover()
-	seed := freshSeed()
-	a.newGameSeed = seed
-	a.newGameSeedInput.Set(strconv.FormatUint(seed, 10))
-	a.newGameSeedFocused.Set(false)
-	a.newGameSeedReplace = false
-	a.newGamePreset = 0
-	a.newGameLevels = defaultNewGameLevels()
-	a.setNewGameError("")
-	name := worldname.Pick(freshSeed(), a.newGameName.Key)
-	a.newGameName = name
-	if a.newGameNameText != nil {
-		a.newGameNameText.Set(a.displayWorldName(name))
+	c.host.ClearUIHover()
+	seed := FreshSeed()
+	c.Seed = seed
+	c.SeedInput.Set(strconv.FormatUint(seed, 10))
+	c.SeedFocused.Set(false)
+	c.SeedReplace = false
+	c.Preset = 0
+	c.Levels = defaultNewGameLevels()
+	c.SetError("")
+	name := worldname.Pick(FreshSeed(), c.Name.Key)
+	c.Name = name
+	if c.NameText != nil {
+		c.NameText.Set(c.host.DisplayWorldName(name))
 	}
-	if a.titleNotice != nil {
-		a.titleNotice.Set("")
-	}
-	a.newGameOpen.Set(true)
-	a.bumpNewGame()
-	log.Printf("new game setup opened: seed=%d name=%q", seed, a.displayWorldName(name))
+	c.host.ClearTitleNotice()
+	c.Open.Set(true)
+	c.Bump()
+	log.Printf("new game setup opened: seed=%d name=%q", seed, c.host.DisplayWorldName(name))
 }
 
-func (a *valleyApp) closeNewGame() {
-	if a.newGameOpen == nil {
+func (c *Controller) Close() {
+	if c.Open == nil {
 		return
 	}
-	a.clearUIHover()
-	a.newGameOpen.Set(false)
-	a.newGameSeedFocused.Set(false)
-	a.newGameSeedReplace = false
-	a.setNewGameError("")
-	a.bumpNewGame()
+	c.host.ClearUIHover()
+	c.Open.Set(false)
+	c.SeedFocused.Set(false)
+	c.SeedReplace = false
+	c.SetError("")
+	c.Bump()
 	log.Printf("new game setup closed")
 }
 
-func (a *valleyApp) randomNewGameSeed() {
-	seed := freshSeed()
-	a.newGameSeed = seed
-	a.newGameSeedInput.Set(strconv.FormatUint(seed, 10))
-	a.newGameSeedFocused.Set(false)
-	a.newGameSeedReplace = false
-	a.setNewGameError("")
-	a.bumpNewGame()
+func (c *Controller) RandomSeed() {
+	seed := FreshSeed()
+	c.Seed = seed
+	c.SeedInput.Set(strconv.FormatUint(seed, 10))
+	c.SeedFocused.Set(false)
+	c.SeedReplace = false
+	c.SetError("")
+	c.Bump()
 }
 
-func (a *valleyApp) selectNewGamePreset(index int) {
+func (c *Controller) SelectPreset(index int) {
 	if index < 0 || index >= len(terrainPresets) {
 		return
 	}
-	a.newGamePreset = index
-	a.newGameLevels = terrainPresets[index].levels
-	a.bumpNewGame()
+	c.Preset = index
+	c.Levels = terrainPresets[index].levels
+	c.Bump()
 }
 
-func (a *valleyApp) setNewGameLevel(option, level int) {
-	if option < 0 || option >= terrainOptionCount || level < 0 || level >= terrainLevelCount {
+func (c *Controller) SetLevel(option, level int) {
+	if option < 0 || option >= TerrainOptionCount || level < 0 || level >= TerrainLevelCount {
 		return
 	}
-	a.newGameLevels[option] = level
-	a.newGamePreset = -1
-	a.bumpNewGame()
+	c.Levels[option] = level
+	c.Preset = -1
+	c.Bump()
 }
 
-func (a *valleyApp) parseNewGameSeed() (uint64, bool) {
-	text := strings.TrimSpace(a.newGameSeedInput.GetUntracked())
+func (c *Controller) ParseSeed() (uint64, bool) {
+	text := strings.TrimSpace(c.SeedInput.GetUntracked())
 	seed, err := strconv.ParseUint(text, 10, 64)
 	if err != nil || seed == 0 {
 		return 0, false
@@ -168,54 +279,54 @@ func (a *valleyApp) parseNewGameSeed() (uint64, bool) {
 	return seed, true
 }
 
-func (a *valleyApp) handleNewGameSeedKeys(pressed []string) {
+func (c *Controller) HandleSeedKeys(pressed []string) {
 	const maxLen = 10
-	buf := a.newGameSeedInput.GetUntracked()
+	buf := c.SeedInput.GetUntracked()
 	changed := false
 	for _, k := range pressed {
 		switch {
 		case k == "escape":
-			a.newGameSeedInput.Set(strconv.FormatUint(a.newGameSeed, 10))
-			a.newGameSeedFocused.Set(false)
-			a.newGameSeedReplace = false
-			a.setNewGameError("")
-			a.bumpNewGame()
+			c.SeedInput.Set(strconv.FormatUint(c.Seed, 10))
+			c.SeedFocused.Set(false)
+			c.SeedReplace = false
+			c.SetError("")
+			c.Bump()
 			return
 		case k == "enter":
-			if seed, ok := a.parseNewGameSeed(); ok {
-				a.newGameSeed = seed
-				a.newGameSeedInput.Set(strconv.FormatUint(seed, 10))
-				a.newGameSeedFocused.Set(false)
-				a.newGameSeedReplace = false
-				a.setNewGameError("")
+			if seed, ok := c.ParseSeed(); ok {
+				c.Seed = seed
+				c.SeedInput.Set(strconv.FormatUint(seed, 10))
+				c.SeedFocused.Set(false)
+				c.SeedReplace = false
+				c.SetError("")
 			} else {
-				a.setNewGameError(a.t("newGame.seedError"))
+				c.SetError(c.host.T("newGame.seedError"))
 			}
-			a.bumpNewGame()
+			c.Bump()
 			return
 		case k == "backspace":
-			if a.newGameSeedReplace {
+			if c.SeedReplace {
 				buf = ""
-				a.newGameSeedReplace = false
+				c.SeedReplace = false
 				changed = true
 			} else if len(buf) > 0 {
 				buf = buf[:len(buf)-1]
 				changed = true
 			}
 		case len(k) == 1 && k[0] >= '0' && k[0] <= '9':
-			if a.newGameSeedReplace {
+			if c.SeedReplace {
 				buf = ""
-				a.newGameSeedReplace = false
+				c.SeedReplace = false
 			}
 			if len(buf) < maxLen {
 				buf += k
 				changed = true
 			}
-			a.setNewGameError("")
+			c.SetError("")
 		}
 	}
-	if a.newGameSeedInput.GetUntracked() != buf {
-		a.newGameSeedInput.Set(buf)
+	if c.SeedInput.GetUntracked() != buf {
+		c.SeedInput.Set(buf)
 		changed = true
 	}
 	// Only rebuild the setup card when the visible seed actually changed. While
@@ -223,11 +334,11 @@ func (a *valleyApp) handleNewGameSeedKeys(pressed []string) {
 	// unconditional bump remounted the card every frame and swallowed button
 	// presses (the press-up landed on a freshly rebuilt button).
 	if changed {
-		a.bumpNewGame()
+		c.Bump()
 	}
 }
 
-func (a *valleyApp) newGameParams(seed uint64, levels [terrainLevelCount]int) mapgen.Params {
+func Params(seed uint64, levels [TerrainLevelCount]int) mapgen.Params {
 	p := mapgen.NewWorldParams()
 	p.Seed = seed
 	p.Season = mapgen.SeasonSpring
@@ -236,46 +347,46 @@ func (a *valleyApp) newGameParams(seed uint64, levels [terrainLevelCount]int) ma
 		if level < 0 {
 			level = 0
 		}
-		if level >= terrainLevelCount {
-			level = terrainLevelCount - 1
+		if level >= TerrainLevelCount {
+			level = TerrainLevelCount - 1
 		}
 		*def.get(&p) = def.values[level]
 	}
 	return p.Normalize()
 }
 
-func (a *valleyApp) startFromNewGame() {
-	if a.loadingActive {
+func (c *Controller) Start() {
+	if c.host.LoadingActive() {
 		return
 	}
-	seed, ok := a.parseNewGameSeed()
+	seed, ok := c.ParseSeed()
 	if !ok {
-		a.setNewGameError(a.t("newGame.seedError"))
-		a.newGameSeedFocused.Set(true)
-		a.newGameSeedReplace = true
-		a.bumpNewGame()
+		c.SetError(c.host.T("newGame.seedError"))
+		c.SeedFocused.Set(true)
+		c.SeedReplace = true
+		c.Bump()
 		return
 	}
-	name, nameErr := a.resolvedNewGameName()
+	name, nameErr := c.ResolvedName()
 	if nameErr != "" {
-		a.setNewGameError(a.t(nameErr))
-		a.bumpNewGame()
+		c.SetError(c.host.T(nameErr))
+		c.Bump()
 		return
 	}
-	a.newGameSeed = seed
-	a.newGameSeedInput.Set(strconv.FormatUint(seed, 10))
-	a.newGameName = name
-	if a.newGameNameText != nil {
-		a.newGameNameText.Set(a.displayWorldName(name))
+	c.Seed = seed
+	c.SeedInput.Set(strconv.FormatUint(seed, 10))
+	c.Name = name
+	if c.NameText != nil {
+		c.NameText.Set(c.host.DisplayWorldName(name))
 	}
-	params := a.newGameParams(seed, a.newGameLevels)
-	a.newGameSeedFocused.Set(false)
-	a.newGameSeedReplace = false
-	a.setNewGameError("")
-	log.Printf("new game requested: seed=%d preset=%d levels=%v name=%q", seed, a.newGamePreset, a.newGameLevels, a.displayWorldName(name))
+	params := Params(seed, c.Levels)
+	c.SeedFocused.Set(false)
+	c.SeedReplace = false
+	c.SetError("")
+	log.Printf("new game requested: seed=%d preset=%d levels=%v name=%q", seed, c.Preset, c.Levels, c.host.DisplayWorldName(name))
 	// Keep the setup state (seed/preset/name/levels) intact under the loading
 	// overlay so cancel or failure returns to the same choices.
-	a.startNewGameLoading(params, name)
+	c.host.StartNewGameLoading(params, name)
 }
 
 // newGameScreen is the one-page world setup shown instead of the title card
@@ -283,15 +394,15 @@ func (a *valleyApp) startFromNewGame() {
 // startup reference: a centered gold-bordered panel, a valley crest header,
 // an inner greige form sheet with illustrated preset chips, and a pair of
 // footer buttons. Sandbox stays a separate title entry.
-func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node {
-	if a.newGameTick != nil {
-		_ = a.newGameTick.Get()
+func (c *Controller) View(cx *core.Scope, winW, winH float32) core.Node {
+	if c.Tick != nil {
+		_ = c.Tick.Get()
 	}
-	if a.saveTick != nil {
-		_ = a.saveTick.Get()
+	if c.host.SaveTickSignal() != nil {
+		_ = c.host.SaveTickSignal().Get()
 	}
-	_, _, hasSave := a.continueSlot()
-	cx.Cleanup(func() { delete(a.uiHover, "new-game-card") })
+	hasSave := c.host.HasContinueSlot()
+	cx.Cleanup(func() { c.host.ClearHover("new-game-card") })
 
 	// The startup reference is authored at 1280x720 and scales cleanly up to
 	// 1920x1080 (1.5x) and down to compact windows while preserving the
@@ -307,10 +418,10 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	sz := pt
 
 	localized := func(key string) string {
-		if a.locale != nil {
-			_ = a.locale.Get()
+		if c.host.LocaleSignal() != nil {
+			_ = c.host.LocaleSignal().Get()
 		}
-		return a.t(key)
+		return c.host.T(key)
 	}
 
 	// New-game palette sampled from docs/refs/jm-3-startup.png.
@@ -328,12 +439,12 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	)
 
 	// World seed row with inline editing cursor and validation state.
-	seedFocused := a.newGameSeedFocused.Get()
+	seedFocused := c.SeedFocused.Get()
 	seedBorder := uint32(ngChipBorder)
 	if seedFocused {
 		seedBorder = 0xc59b4d
 	}
-	seedText := a.newGameSeedInput.Get()
+	seedText := c.SeedInput.Get()
 	if seedFocused {
 		seedText += "|"
 	}
@@ -350,11 +461,11 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 			Padding:        core.Symmetric(0, pt(9)),
 		},
 		OnPressDown: func(core.PressEvent) {
-			a.newGameSeedInput.Set(strconv.FormatUint(a.newGameSeed, 10))
-			a.newGameSeedFocused.Set(true)
-			a.newGameSeedReplace = true
-			a.setNewGameError("")
-			a.bumpNewGame()
+			c.SeedInput.Set(strconv.FormatUint(c.Seed, 10))
+			c.SeedFocused.Set(true)
+			c.SeedReplace = true
+			c.SetError("")
+			c.Bump()
 		},
 		Children: []core.Node{core.Text{
 			TestID:  "new-game-seed-text",
@@ -406,14 +517,14 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	nameInput := core.Input{
 		TestID: "new-game-name-input",
 		Value: func() string {
-			_ = a.newGameNameText.Get()
-			if a.newGameName.Key != "" && worldname.IsPresetKey(a.newGameName.Key) {
-				return a.displayWorldName(a.newGameName)
+			_ = c.NameText.Get()
+			if c.Name.Key != "" && worldname.IsPresetKey(c.Name.Key) {
+				return c.host.DisplayWorldName(c.Name)
 			}
-			return a.newGameNameText.Get()
+			return c.NameText.Get()
 		},
 		Placeholder: localized("newGame.namePlaceholder"),
-		OnChange:    func(text string) { a.setNewGameNameText(text) },
+		OnChange:    func(text string) { c.SetNameText(text) },
 		Style: core.Style{
 			FlexGrow:         1,
 			Height:           core.Pt(pt(25)),
@@ -438,7 +549,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 		},
 		Children: []core.Node{
 			nameInput,
-			randomButton("new-game-random-name", a.randomNewGameName),
+			randomButton("new-game-random-name", c.RandomName),
 		},
 	}
 	nameGroup := core.View{
@@ -458,7 +569,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 		},
 		Children: []core.Node{
 			seedBox,
-			randomButton("new-game-random-seed", a.randomNewGameSeed),
+			randomButton("new-game-random-seed", c.RandomSeed),
 		},
 	}
 	seedGroup := core.View{
@@ -484,7 +595,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	presetButtons := make([]core.Node, 0, len(terrainPresets))
 	for i, preset := range terrainPresets {
 		index := i
-		selected := a.newGamePreset == index
+		selected := c.Preset == index
 		st := core.Style{
 			FlexGrow:       1,
 			MinWidth:       core.Pt(0),
@@ -518,7 +629,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 		presetButtons = append(presetButtons, base.Button{
 			TestID:    preset.id,
 			LabelFunc: func() string { return localized(key) },
-			OnPress:   func(core.PressEvent) { a.selectNewGamePreset(index) },
+			OnPress:   func(core.PressEvent) { c.SelectPreset(index) },
 			Style:     st,
 			Children: []core.Node{
 				presetArt[i].Icon(pt(26)),
@@ -562,13 +673,13 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	}
 
 	// Five-step terrain rows inside a lighter cream inset card.
-	terrainRows := make([]core.Node, 0, terrainOptionCount)
+	terrainRows := make([]core.Node, 0, TerrainOptionCount)
 	for optIdx, def := range terrainOptions {
 		o := optIdx
-		levels := make([]core.Node, 0, terrainLevelCount)
-		for lv := 0; lv < terrainLevelCount; lv++ {
+		levels := make([]core.Node, 0, TerrainLevelCount)
+		for lv := 0; lv < TerrainLevelCount; lv++ {
 			level := lv
-			selected := a.newGameLevels[o] == level
+			selected := c.Levels[o] == level
 			st := core.Style{
 				FlexGrow:       1,
 				MinWidth:       core.Pt(0),
@@ -600,7 +711,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 			levels = append(levels, base.Button{
 				TestID:    "new-game-level-" + def.id + "-" + strconv.Itoa(level),
 				LabelFunc: func() string { return localized(key) },
-				OnPress:   func(core.PressEvent) { a.setNewGameLevel(o, level) },
+				OnPress:   func(core.PressEvent) { c.SetLevel(o, level) },
 				Style:     st,
 				Children: []core.Node{core.Text{
 					ContentFunc:          func() string { return localized(key) },
@@ -693,10 +804,10 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 			Children: []core.Node{core.Text{
 				TestID: "new-game-overwrite-text",
 				ContentFunc: func() string {
-					if a.locale != nil {
-						_ = a.locale.Get()
+					if c.host.LocaleSignal() != nil {
+						_ = c.host.LocaleSignal().Get()
 					}
-					return a.t("newGame.overwrite", l10n.Param("name", a.currentNewGameNameDisplay()))
+					return c.host.T("newGame.overwrite", l10n.Param("name", c.CurrentNameDisplay()))
 				},
 				Style: core.Style{Color: core.RGB(0x5b4125), FontSize: sz(10.5)},
 			}},
@@ -704,10 +815,10 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	}
 	innerChildren = append(innerChildren, core.Show{
 		When: func() bool {
-			if a.newGameErrorSig != nil {
-				return a.newGameErrorSig.Get() != ""
+			if c.ErrSig != nil {
+				return c.ErrSig.Get() != ""
 			}
-			return a.newGameError != ""
+			return c.Err != ""
 		},
 		Then: func(cx *core.Scope) core.Node {
 			return core.View{
@@ -722,10 +833,10 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 				Children: []core.Node{core.Text{
 					TestID: "new-game-error",
 					ContentFunc: func() string {
-						if a.newGameErrorSig != nil {
-							return a.newGameErrorSig.Get()
+						if c.ErrSig != nil {
+							return c.ErrSig.Get()
 						}
-						return a.newGameError
+						return c.Err
 					},
 					Style: core.Style{Color: core.RGB(0x8f3022), FontSize: sz(10.5), FontWeight: core.FontWeightMedium},
 				}},
@@ -791,7 +902,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	backButton := base.Button{
 		TestID:    "new-game-back",
 		LabelFunc: func() string { return localized("newGame.back") },
-		OnPress:   func(core.PressEvent) { a.closeNewGame() },
+		OnPress:   func(core.PressEvent) { c.Close() },
 		Style: core.Style{
 			Width:          core.Pt(pt(112)),
 			Height:         core.Pt(pt(36.5)),
@@ -822,7 +933,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 	startButton := base.Button{
 		TestID:    "new-game-start",
 		LabelFunc: func() string { return localized("newGame.start") },
-		OnPress:   func(core.PressEvent) { a.startFromNewGame() },
+		OnPress:   func(core.PressEvent) { c.Start() },
 		Style: core.Style{
 			Width:          core.Pt(pt(168)),
 			Height:         core.Pt(pt(36.5)),
@@ -896,7 +1007,7 @@ func (a *valleyApp) newGameScreen(cx *core.Scope, winW, winH float32) core.Node 
 		ShadowOffset: core.Point{Y: pt(10)},
 		ShadowRadius: pt(30),
 	}
-	card := ui.HoverCard("new-game-card", a.onHover, cardStyle, cardChildren...)
+	card := ui.HoverCard("new-game-card", c.host.OnHover, cardStyle, cardChildren...)
 
 	wrap := ui.Fill()
 	wrap.Direction = core.Row
@@ -933,4 +1044,38 @@ func titleOverlayStyle(winW float32) core.Style {
 		wrap.Padding = core.Symmetric(18, 12)
 	}
 	return wrap
+}
+
+// PresetIDs returns the ordered terrain preset element IDs.
+func PresetIDs() []string {
+	out := make([]string, 0, len(terrainPresets))
+	for _, p := range terrainPresets {
+		out = append(out, p.id)
+	}
+	return out
+}
+
+// ParamsForPreset builds normalized params for a preset index.
+func ParamsForPreset(seed uint64, index int) mapgen.Params {
+	if index < 0 || index >= len(terrainPresets) {
+		return mapgen.Params{}
+	}
+	return Params(seed, terrainPresets[index].levels)
+}
+
+// FreshSeed produces a non-zero random-ish seed for setup buttons.
+func FreshSeed() uint64 {
+	n := uint64(time.Now().UnixNano())
+	n ^= n >> 33
+	n *= 0xff51afd7ed558ccd
+	n ^= n >> 33
+	return n%9_999_999_999 + 1
+}
+
+// PresetLocalizationKey returns the localized summary key for a preset index.
+func PresetLocalizationKey(index int) string {
+	if index < 0 || index >= len(terrainPresets) {
+		return ""
+	}
+	return terrainPresets[index].key
 }

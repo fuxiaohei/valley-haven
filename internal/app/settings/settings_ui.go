@@ -1,4 +1,4 @@
-package app
+package settings
 
 import (
 	"fmt"
@@ -15,166 +15,166 @@ import (
 	"valleyhaven/internal/ui"
 )
 
-type settingsTab uint8
+type Tab uint8
 
 const (
-	settingsTabAudio settingsTab = iota
-	settingsTabVideo
-	settingsTabControls
-	settingsTabLanguage
-	settingsTabAccessibility
-	settingsTabOther
+	TabAudio Tab = iota
+	TabVideo
+	TabControls
+	TabLanguage
+	TabAccessibility
+	TabOther
 )
 
-const settingsTabCount = int(settingsTabOther) + 1
+const TabCount = int(TabOther) + 1
 
-type settingsTabDef struct {
-	tab   settingsTab
-	key   string
-	glyph ui.Glyph
+type TabDef struct {
+	Tab   Tab
+	Key   string
+	Glyph ui.Glyph
 }
 
-var settingsTabs = [settingsTabCount]settingsTabDef{
-	{settingsTabAudio, "settings.tab.audio", ui.GlyphSpeaker},
-	{settingsTabVideo, "settings.tab.video", ui.GlyphMonitor},
-	{settingsTabControls, "settings.tab.controls", ui.GlyphMouse},
-	{settingsTabLanguage, "settings.tab.language", ui.GlyphChat},
-	{settingsTabAccessibility, "settings.tab.accessibility", ui.GlyphHeart},
-	{settingsTabOther, "settings.tab.other", ui.GlyphFolder},
+var Tabs = [TabCount]TabDef{
+	{Tab: TabAudio, Key: "settings.tab.audio", Glyph: ui.GlyphSpeaker},
+	{Tab: TabVideo, Key: "settings.tab.video", Glyph: ui.GlyphMonitor},
+	{Tab: TabControls, Key: "settings.tab.controls", Glyph: ui.GlyphMouse},
+	{Tab: TabLanguage, Key: "settings.tab.language", Glyph: ui.GlyphChat},
+	{Tab: TabAccessibility, Key: "settings.tab.accessibility", Glyph: ui.GlyphHeart},
+	{Tab: TabOther, Key: "settings.tab.other", Glyph: ui.GlyphFolder},
 }
 
-func (t settingsTab) titleKey() string {
-	if t < 0 || int(t) >= len(settingsTabs) {
-		return settingsTabs[0].key
+func (t Tab) titleKey() string {
+	if t < 0 || int(t) >= len(Tabs) {
+		return Tabs[0].Key
 	}
-	return settingsTabs[t].key
+	return Tabs[t].Key
 }
 
-func (t settingsTab) glyph() ui.Glyph {
-	if t < 0 || int(t) >= len(settingsTabs) {
-		return settingsTabs[0].glyph
+func (t Tab) glyph() ui.Glyph {
+	if t < 0 || int(t) >= len(Tabs) {
+		return Tabs[0].Glyph
 	}
-	return settingsTabs[t].glyph
+	return Tabs[t].Glyph
 }
 
-func (g *valleyApp) openSettings() { g.openSettingsTab(g.settingsTab) }
+func (g *Controller) OpenSettings() { g.OpenTab(g.Tab) }
 
-func (g *valleyApp) openSettingsTab(tab settingsTab) {
-	if g.settingsOpen == nil || g.settingsOpen.GetUntracked() {
+func (g *Controller) OpenTab(tab Tab) {
+	if g.OpenSignal == nil || g.OpenSignal.GetUntracked() {
 		return
 	}
-	g.clearUIHover()
-	g.closeBuildMenu()
-	if g.settingsMenu == nil {
+	g.host.ClearUIHover()
+	g.host.CloseBuildMenu()
+	if g.Menu == nil {
 		return
 	}
-	if valleyLocale(g.currentLocale()) != g.settingsBuiltLocale {
+	if valleyLocale(g.currentLocale()) != g.BuiltLocale {
 		g.buildSettingsMenu(g.cx)
 	}
-	g.settingsTab = tab
-	g.settingsStatus = ""
-	g.actions.Reset()
-	g.settingsMenu.SyncGamepad(g.actions.Gamepads())
-	g.settingsOpen.Set(true)
-	g.bumpSettings()
-	log.Printf("settings opened: tab=%s", settingsTabs[tab].key)
+	g.Tab = tab
+	g.Status = ""
+	g.host.Actions().Reset()
+	g.Menu.SyncGamepad(g.host.Actions().Gamepads())
+	g.OpenSignal.Set(true)
+	g.Bump()
+	log.Printf("settings opened: tab=%s", Tabs[tab].Key)
 }
 
-func (g *valleyApp) setSettingsTab(tab settingsTab) {
-	if tab < 0 || int(tab) >= settingsTabCount {
-		tab = settingsTabAudio
+func (g *Controller) SetTab(tab Tab) {
+	if tab < 0 || int(tab) >= TabCount {
+		tab = TabAudio
 	}
-	if g.settingsMenu != nil {
-		g.settingsMenu.CancelCapture()
+	if g.Menu != nil {
+		g.Menu.CancelCapture()
 	}
-	g.settingsTab = tab
-	g.settingsStatus = ""
-	g.bumpSettings()
+	g.Tab = tab
+	g.Status = ""
+	g.Bump()
 }
 
-func (g *valleyApp) closeSettings() {
-	if g.settingsOpen == nil || !g.settingsOpen.GetUntracked() {
+func (g *Controller) Close() {
+	if g.OpenSignal == nil || !g.OpenSignal.GetUntracked() {
 		return
 	}
-	if g.settingsMenu != nil {
-		g.settingsMenu.CancelCapture()
+	if g.Menu != nil {
+		g.Menu.CancelCapture()
 	}
-	g.clearUIHover()
-	g.settingsOpen.Set(false)
-	g.settingsStatus = ""
-	g.actions.Reset()
+	g.host.ClearUIHover()
+	g.OpenSignal.Set(false)
+	g.Status = ""
+	g.host.Actions().Reset()
 	log.Printf("settings closed")
 }
 
 // changeSettings mutates the working copy, persists/applies it immediately and
 // rebuilds the settings screen. Use commitSettings for slider drags so the
 // screen is not rebuilt while the pointer is down.
-func (g *valleyApp) changeSettings(fn func(*save.Settings)) {
+func (g *Controller) changeSettings(fn func(*save.Settings)) {
 	g.saveSettings(fn)
-	g.bumpSettings()
+	g.Bump()
 }
 
-func (g *valleyApp) commitSettings(fn func(*save.Settings)) {
+func (g *Controller) commitSettings(fn func(*save.Settings)) {
 	g.saveSettings(fn)
 }
 
-func (g *valleyApp) saveSettings(fn func(*save.Settings)) {
-	if g.settingsMenu == nil {
+func (g *Controller) saveSettings(fn func(*save.Settings)) {
+	if g.Menu == nil {
 		return
 	}
-	s := g.settingsMenu.Settings()
+	s := g.Menu.Settings()
 	fn(&s)
 	s.Validate()
-	g.settingsMenu.SetSettings(s)
-	g.settingsStatus = ""
-	if err := g.settingsMenu.Save(); err != nil {
-		g.settingsStatus = g.t("settings.status.failed", l10n.Param("error", err.Error()))
+	g.Menu.SetSettings(s)
+	g.Status = ""
+	if err := g.Menu.Save(); err != nil {
+		g.Status = g.host.T("settings.status.failed", l10n.Param("error", err.Error()))
 		log.Printf("settings save failed: %v", err)
 	}
 }
 
-func (g *valleyApp) applySettings() {
-	if g.settingsMenu == nil {
+func (g *Controller) applySettings() {
+	if g.Menu == nil {
 		return
 	}
-	if err := g.settingsMenu.Apply(); err != nil {
-		g.settingsStatus = g.t("settings.status.failed", l10n.Param("error", err.Error()))
+	if err := g.Menu.Apply(); err != nil {
+		g.Status = g.host.T("settings.status.failed", l10n.Param("error", err.Error()))
 	} else {
-		g.settingsStatus = g.t("settings.status.applied")
+		g.Status = g.host.T("settings.status.applied")
 	}
-	g.bumpSettings()
+	g.Bump()
 }
 
-func (g *valleyApp) saveSettingsExplicit() {
-	if g.settingsMenu == nil {
+func (g *Controller) saveSettingsExplicit() {
+	if g.Menu == nil {
 		return
 	}
-	if err := g.settingsMenu.Save(); err != nil {
-		g.settingsStatus = g.t("settings.status.failed", l10n.Param("error", err.Error()))
+	if err := g.Menu.Save(); err != nil {
+		g.Status = g.host.T("settings.status.failed", l10n.Param("error", err.Error()))
 	} else {
-		g.settingsStatus = g.t("settings.status.saved")
+		g.Status = g.host.T("settings.status.saved")
 	}
-	g.bumpSettings()
+	g.Bump()
 }
 
-func (g *valleyApp) resetAllSettings() {
-	if g.settingsMenu == nil {
+func (g *Controller) resetAllSettings() {
+	if g.Menu == nil {
 		return
 	}
-	g.settingsMenu.Reset()
-	g.settingsStatus = g.t("settings.status.reset")
-	g.bumpSettings()
+	g.Menu.Reset()
+	g.Status = g.host.T("settings.status.reset")
+	g.Bump()
 }
 
-func (g *valleyApp) settingsHomeHeader() core.Node {
-	label := func() string { return g.t("settings.home") }
+func (g *Controller) settingsHomeHeader() core.Node {
+	label := func() string { return g.host.T("settings.home") }
 	return base.Button{
 		TestID:    "settings-home",
 		LabelFunc: label,
 		OnPress: func(core.PressEvent) {
-			g.closeSettings()
-			g.flushSave()
-			g.returnToTitle()
+			g.Close()
+			g.host.FlushSave()
+			g.host.ReturnToTitle()
 			log.Printf("settings: returned to title")
 		},
 		Style: core.Style{
@@ -199,11 +199,11 @@ func (g *valleyApp) settingsHomeHeader() core.Node {
 	}
 }
 
-func (g *valleyApp) settingsCloseHeader() core.Node {
+func (g *Controller) settingsCloseHeader() core.Node {
 	return base.Button{
 		TestID:    "close-settings",
-		LabelFunc: func() string { return g.t("settings.close") },
-		OnPress:   func(core.PressEvent) { g.closeSettings() },
+		LabelFunc: func() string { return g.host.T("settings.close") },
+		OnPress:   func(core.PressEvent) { g.Close() },
 		Style: core.Style{
 			Width:          core.Pt(30),
 			Height:         core.Pt(30),
@@ -224,46 +224,46 @@ func (g *valleyApp) settingsCloseHeader() core.Node {
 // handleSettingsKey routes keys while the settings screen is open: capture
 // keys go to the shared menu's rebinding state; bracket keys cycle tabs and
 // Escape closes the panel. It reports whether the screen should re-render.
-func (g *valleyApp) handleSettingsKey(k string) bool {
-	if g.settingsMenu == nil {
+func (g *Controller) HandleSettingsKey(k string) bool {
+	if g.Menu == nil {
 		return false
 	}
 	key := strings.ToLower(strings.TrimSpace(k))
-	if g.settingsMenu.CapturingAction() != "" {
-		return g.settingsMenu.OnKeyDown(core.KeyEvent{Key: key})
+	if g.Menu.CapturingAction() != "" {
+		return g.Menu.OnKeyDown(core.KeyEvent{Key: key})
 	}
 	switch key {
 	case "]", "pagedown":
-		g.settingsMenu.CancelCapture()
-		g.settingsTab = settingsTab((int(g.settingsTab) + 1) % settingsTabCount)
-		g.settingsStatus = ""
+		g.Menu.CancelCapture()
+		g.Tab = Tab((int(g.Tab) + 1) % TabCount)
+		g.Status = ""
 		return true
 	case "[", "pageup":
-		g.settingsMenu.CancelCapture()
-		g.settingsTab = settingsTab((int(g.settingsTab) + settingsTabCount - 1) % settingsTabCount)
-		g.settingsStatus = ""
+		g.Menu.CancelCapture()
+		g.Tab = Tab((int(g.Tab) + TabCount - 1) % TabCount)
+		g.Status = ""
 		return true
 	case "escape", "esc":
-		g.closeSettings()
+		g.Close()
 		return false
 	}
 	return false
 }
 
-func (g *valleyApp) settingsView() core.Node {
+func (g *Controller) View() core.Node {
 	return core.Show{
-		When: g.settingsOpen.Get,
+		When: g.OpenSignal.Get,
 		Then: func(cx *core.Scope) core.Node {
 			return core.Dynamic(func(cx *core.Scope) core.Node {
-				_ = g.settingsTick.Get()
-				_ = g.locale.Get()
+				_ = g.Tick.Get()
+				_ = g.host.LocaleSignal().Get()
 				return g.settingsScreen(cx)
 			})
 		},
 	}
 }
 
-func (g *valleyApp) settingsScreen(cx *core.Scope) core.Node {
+func (g *Controller) settingsScreen(cx *core.Scope) core.Node {
 	win := cx.Env().Window()
 	cardW := min(float32(1000), max(float32(300), float32(win.Width)-64))
 	cardH := min(float32(820), max(float32(240), float32(win.Height)-72))
@@ -279,7 +279,7 @@ func (g *valleyApp) settingsScreen(cx *core.Scope) core.Node {
 	if cardH < 360 {
 		cardH = 300
 	}
-	s := g.settingsMenu.Settings()
+	s := g.Menu.Settings()
 	header := g.settingsHeaderBlock(cardW, compact, tiny)
 	sidebar := g.settingsSidebarTabs(sideW, compact, tiny)
 	panel := g.settingsContentPanel(cx, s, compact)
@@ -335,7 +335,7 @@ func (g *valleyApp) settingsScreen(cx *core.Scope) core.Node {
 
 // settingsHeaderBlock is the centered crest, title and subtitle sitting above
 // the tab strip + content panel, matching the reference left panel.
-func (g *valleyApp) settingsHeaderBlock(cardW float32, compact, tiny bool) core.Node {
+func (g *Controller) settingsHeaderBlock(cardW float32, compact, tiny bool) core.Node {
 	badgeSize := float32(78)
 	iconSize := core.Points(60)
 	titleSize := core.Points(30)
@@ -384,7 +384,7 @@ func (g *valleyApp) settingsHeaderBlock(cardW float32, compact, tiny bool) core.
 			badge,
 			core.Text{
 				TestID:  "settings-title",
-				Content: g.t("settings.title"),
+				Content: g.host.T("settings.title"),
 				Style: core.Style{
 					Color:            core.RGB(0xf3d48a),
 					FontSize:         titleSize,
@@ -397,7 +397,7 @@ func (g *valleyApp) settingsHeaderBlock(cardW float32, compact, tiny bool) core.
 			},
 			core.Text{
 				TestID:  "settings-subtitle",
-				Content: g.t("settings.subtitle"),
+				Content: g.host.T("settings.subtitle"),
 				Style: core.Style{
 					Width:      core.Pt(core.Points(subW)),
 					Color:      core.RGB(setSidebarMuted),
@@ -411,7 +411,7 @@ func (g *valleyApp) settingsHeaderBlock(cardW float32, compact, tiny bool) core.
 	}
 }
 
-func (g *valleyApp) settingsSidebarTabs(width float32, compact, tiny bool) core.Node {
+func (g *Controller) settingsSidebarTabs(width float32, compact, tiny bool) core.Node {
 	tabH := core.Points(48)
 	iconSize := core.Points(21)
 	fontSize := core.Points(15)
@@ -428,10 +428,10 @@ func (g *valleyApp) settingsSidebarTabs(width float32, compact, tiny bool) core.
 		fontSize = 11
 		gap = 4
 	}
-	tabs := make([]core.Node, 0, len(settingsTabs))
-	for _, def := range settingsTabs {
-		tab := def.tab
-		active := g.settingsTab == tab
+	tabs := make([]core.Node, 0, len(Tabs))
+	for _, def := range Tabs {
+		tab := def.Tab
+		active := g.Tab == tab
 		st := core.Style{
 			Width:        core.Pct(100),
 			Height:       core.Pt(tabH),
@@ -460,15 +460,15 @@ func (g *valleyApp) settingsSidebarTabs(width float32, compact, tiny bool) core.
 			fg = 0x334219
 			iconColor = fg
 		}
-		label := g.t(def.key)
+		label := g.host.T(def.Key)
 		tabs = append(tabs, base.Button{
 			TestID:    fmt.Sprintf("settings-tab-%d", tab),
 			LabelFunc: func() string { return label },
-			OnPress:   func(core.PressEvent) { g.setSettingsTab(tab) },
+			OnPress:   func(core.PressEvent) { g.SetTab(tab) },
 			Style:     st,
 			Desktop:   core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 			Children: []core.Node{
-				def.glyph.Icon(iconSize, iconColor),
+				def.Glyph.Icon(iconSize, iconColor),
 				core.Text{
 					Content:  label,
 					MaxLines: 1,
@@ -490,10 +490,10 @@ func (g *valleyApp) settingsSidebarTabs(width float32, compact, tiny bool) core.
 	}
 }
 
-func (g *valleyApp) settingsContentPanel(cx *core.Scope, s save.Settings, compact bool) core.Node {
+func (g *Controller) settingsContentPanel(cx *core.Scope, s save.Settings, compact bool) core.Node {
 	title := core.Text{
 		TestID:  "settings-panel-title",
-		Content: g.t(g.settingsTab.titleKey()),
+		Content: g.host.T(g.Tab.titleKey()),
 		Style: core.Style{
 			Color:            core.RGB(0xfff9e9),
 			FontSize:         26,
@@ -505,7 +505,7 @@ func (g *valleyApp) settingsContentPanel(cx *core.Scope, s save.Settings, compac
 		},
 	}
 	headerChildren := []core.Node{title, core.View{Style: core.Style{FlexGrow: 1}}}
-	if g.settingsStatus != "" {
+	if g.Status != "" {
 		headerChildren = append(headerChildren, core.View{
 			Style: core.Style{
 				Background:   core.RGBA(0xf8f3e2, 0.55),
@@ -516,7 +516,7 @@ func (g *valleyApp) settingsContentPanel(cx *core.Scope, s save.Settings, compac
 			},
 			Children: []core.Node{core.Text{
 				TestID:  "settings-status",
-				Content: g.settingsStatus,
+				Content: g.Status,
 				Style:   core.Style{Color: core.RGB(setInk), FontSize: 11, FontWeight: core.FontWeightMedium},
 			}},
 		})
@@ -528,7 +528,7 @@ func (g *valleyApp) settingsContentPanel(cx *core.Scope, s save.Settings, compac
 		Children: headerChildren,
 	}
 
-	body := g.settingsTabBody(cx, s, compact)
+	body := g.TabBody(cx, s, compact)
 	scroll := core.Scroll{
 		TestID:        "settings-scroll",
 		HideIndicator: false,
@@ -542,7 +542,7 @@ func (g *valleyApp) settingsContentPanel(cx *core.Scope, s save.Settings, compac
 		Children: []core.Node{
 			g.settingsFooterButton("settings-apply", "settings.apply", ui.GlyphApply, g.applySettings),
 			g.settingsFooterButton("settings-save", "settings.save", ui.GlyphSave, g.saveSettingsExplicit),
-			g.settingsFooterButton("settings-back", "settings.back", ui.GlyphBack, g.closeSettings),
+			g.settingsFooterButton("settings-back", "settings.back", ui.GlyphBack, g.Close),
 		},
 	}
 
@@ -567,32 +567,32 @@ func (g *valleyApp) settingsContentPanel(cx *core.Scope, s save.Settings, compac
 	}
 }
 
-func (g *valleyApp) settingsLabelWidth(compact bool) core.Points {
+func (g *Controller) settingsLabelWidth(compact bool) core.Points {
 	if compact {
 		return 122
 	}
 	return 156
 }
 
-func (g *valleyApp) settingsTabBody(cx *core.Scope, s save.Settings, compact bool) []core.Node {
-	switch g.settingsTab {
-	case settingsTabAudio:
+func (g *Controller) TabBody(cx *core.Scope, s save.Settings, compact bool) []core.Node {
+	switch g.Tab {
+	case TabAudio:
 		return g.settingsAudioTab(cx, s, compact)
-	case settingsTabVideo:
+	case TabVideo:
 		return g.settingsVideoTab(s, compact)
-	case settingsTabControls:
+	case TabControls:
 		return g.settingsControlsTab(cx, s, compact)
-	case settingsTabLanguage:
+	case TabLanguage:
 		return g.settingsLanguageTab(s, compact)
-	case settingsTabAccessibility:
+	case TabAccessibility:
 		return g.settingsAccessibilityTab(cx, s, compact)
-	case settingsTabOther:
+	case TabOther:
 		return g.settingsOtherTab(s, compact)
 	}
 	return nil
 }
 
-func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bool) []core.Node {
+func (g *Controller) settingsAudioTab(cx *core.Scope, s save.Settings, compact bool) []core.Node {
 	lw := g.settingsLabelWidth(compact)
 	audio := s.Audio
 	groupVal := func(name string) float64 {
@@ -605,11 +605,11 @@ func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bo
 		p := int(v*100 + 0.5)
 		switch {
 		case p < 0:
-			return fmt.Sprintf("%s %d%%", g.t("settings.audio.left"), -p)
+			return fmt.Sprintf("%s %d%%", g.host.T("settings.audio.left"), -p)
 		case p > 0:
-			return fmt.Sprintf("%s %d%%", g.t("settings.audio.right"), p)
+			return fmt.Sprintf("%s %d%%", g.host.T("settings.audio.right"), p)
 		default:
-			return g.t("settings.audio.center")
+			return g.host.T("settings.audio.center")
 		}
 	}
 	monoValue := "system"
@@ -621,13 +621,13 @@ func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bo
 		}
 	}
 	return []core.Node{
-		g.settingsToggleRow("settings-audio-mute", g.t("settings.audio.mute"), ui.GlyphSpeaker, audio.Muted, lw, func(v bool) {
+		g.settingsToggleRow("settings-audio-mute", g.host.T("settings.audio.mute"), ui.GlyphSpeaker, audio.Muted, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Audio.Muted = v })
 		}),
-		settingsSlider(cx, settingsSliderConfig{ID: "master", Label: g.t("settings.audio.master"), Glyph: ui.GlyphSpeaker, LabelWidth: lw, Min: 0, Max: 1, Value: audio.Master, Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "master", Label: g.host.T("settings.audio.master"), Glyph: ui.GlyphSpeaker, LabelWidth: lw, Min: 0, Max: 1, Value: audio.Master, Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Audio.Master = v })
 		}}),
-		settingsSlider(cx, settingsSliderConfig{ID: "music", Label: g.t("settings.audio.music"), Glyph: ui.GlyphMusic, LabelWidth: lw, Min: 0, Max: 1, Value: groupVal("music"), Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "music", Label: g.host.T("settings.audio.music"), Glyph: ui.GlyphMusic, LabelWidth: lw, Min: 0, Max: 1, Value: groupVal("music"), Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) {
 				if s.Audio.Groups == nil {
 					s.Audio.Groups = map[string]float64{}
@@ -635,7 +635,7 @@ func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bo
 				s.Audio.Groups["music"] = v
 			})
 		}}),
-		settingsSlider(cx, settingsSliderConfig{ID: "sfx", Label: g.t("settings.audio.sfx"), Glyph: ui.GlyphWave, LabelWidth: lw, Min: 0, Max: 1, Value: groupVal("sfx"), Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "sfx", Label: g.host.T("settings.audio.sfx"), Glyph: ui.GlyphWave, LabelWidth: lw, Min: 0, Max: 1, Value: groupVal("sfx"), Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) {
 				if s.Audio.Groups == nil {
 					s.Audio.Groups = map[string]float64{}
@@ -643,7 +643,7 @@ func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bo
 				s.Audio.Groups["sfx"] = v
 			})
 		}}),
-		settingsSlider(cx, settingsSliderConfig{ID: "ui", Label: g.t("settings.audio.ui"), Glyph: ui.GlyphMonitor, LabelWidth: lw, Min: 0, Max: 1, Value: groupVal("ui"), Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "ui", Label: g.host.T("settings.audio.ui"), Glyph: ui.GlyphMonitor, LabelWidth: lw, Min: 0, Max: 1, Value: groupVal("ui"), Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) {
 				if s.Audio.Groups == nil {
 					s.Audio.Groups = map[string]float64{}
@@ -652,14 +652,14 @@ func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bo
 			})
 		}}),
 		settingsDivider(),
-		settingsSlider(cx, settingsSliderConfig{ID: "balance", Label: g.t("settings.audio.balance"), Glyph: ui.GlyphBalance, LabelWidth: lw, Min: -1, Max: 1, Value: audio.Balance, Format: balanceText, Center: true, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "balance", Label: g.host.T("settings.audio.balance"), Glyph: ui.GlyphBalance, LabelWidth: lw, Min: -1, Max: 1, Value: audio.Balance, Format: balanceText, Center: true, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Audio.Balance = v })
 		}}),
 		settingsDivider(),
-		settingsChoiceRow("settings-audio-mono", g.t("settings.audio.mono"), ui.GlyphHeadphones, lw, []settingsOption{
-			{Value: "system", Label: g.t("settings.audio.system")},
-			{Value: "on", Label: g.t("settings.audio.on")},
-			{Value: "off", Label: g.t("settings.audio.off")},
+		settingsChoiceRow("settings-audio-mono", g.host.T("settings.audio.mono"), ui.GlyphHeadphones, lw, []settingsOption{
+			{Value: "system", Label: g.host.T("settings.audio.system")},
+			{Value: "on", Label: g.host.T("settings.audio.on")},
+			{Value: "off", Label: g.host.T("settings.audio.off")},
 		}, monoValue, func(v string) {
 			g.changeSettings(func(s *save.Settings) {
 				switch v {
@@ -674,7 +674,7 @@ func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bo
 				}
 			})
 		}),
-		g.settingsToggleRow("settings-audio-captions", g.t("settings.audio.captions"), ui.GlyphCaptions, s.Accessibility.Caption.Dialogue, lw, func(v bool) {
+		g.settingsToggleRow("settings-audio-captions", g.host.T("settings.audio.captions"), ui.GlyphCaptions, s.Accessibility.Caption.Dialogue, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) {
 				s.Accessibility.Caption.SetDialogue(v)
 				if v {
@@ -685,7 +685,7 @@ func (g *valleyApp) settingsAudioTab(cx *core.Scope, s save.Settings, compact bo
 	}
 }
 
-func (g *valleyApp) settingsVideoTab(s save.Settings, compact bool) []core.Node {
+func (g *Controller) settingsVideoTab(s save.Settings, compact bool) []core.Node {
 	lw := g.settingsLabelWidth(compact)
 	winMode := "windowed"
 	if s.Display.Fullscreen {
@@ -700,42 +700,42 @@ func (g *valleyApp) settingsVideoTab(s save.Settings, compact bool) []core.Node 
 		quality = "auto"
 	}
 	return []core.Node{
-		settingsChoiceRow("settings-video-window", g.t("settings.video.windowMode"), ui.GlyphMonitor, lw, []settingsOption{
-			{Value: "windowed", Label: g.t("settings.video.windowed")},
-			{Value: "fullscreen", Label: g.t("settings.video.fullscreen")},
+		settingsChoiceRow("settings-video-window", g.host.T("settings.video.windowMode"), ui.GlyphMonitor, lw, []settingsOption{
+			{Value: "windowed", Label: g.host.T("settings.video.windowed")},
+			{Value: "fullscreen", Label: g.host.T("settings.video.fullscreen")},
 		}, winMode, func(v string) {
 			g.changeSettings(func(s *save.Settings) { s.Display.Fullscreen = v == "fullscreen" })
 		}),
-		settingsChoiceRow("settings-video-resolution", g.t("settings.video.resolution"), ui.GlyphExpand, lw, []settingsOption{
-			{Value: "native", Label: g.t("settings.video.native")},
+		settingsChoiceRow("settings-video-resolution", g.host.T("settings.video.resolution"), ui.GlyphExpand, lw, []settingsOption{
+			{Value: "native", Label: g.host.T("settings.video.native")},
 			{Value: "960x540", Label: "960×540"},
 			{Value: "1280x720", Label: "1280×720"},
 			{Value: "1920x1080", Label: "1920×1080"},
 		}, res, func(v string) {
 			g.changeSettings(func(s *save.Settings) { gameui.SetSettingsResolution(s, v) })
 		}),
-		settingsChoiceRow("settings-video-scale", g.t("settings.video.scaleMode"), ui.GlyphExpand, lw, []settingsOption{
-			{Value: "fit", Label: g.t("settings.video.scaleFit")},
-			{Value: "fill", Label: g.t("settings.video.scaleFill")},
-			{Value: "stretch", Label: g.t("settings.video.scaleStretch")},
-			{Value: "expand", Label: g.t("settings.video.scaleExpand")},
+		settingsChoiceRow("settings-video-scale", g.host.T("settings.video.scaleMode"), ui.GlyphExpand, lw, []settingsOption{
+			{Value: "fit", Label: g.host.T("settings.video.scaleFit")},
+			{Value: "fill", Label: g.host.T("settings.video.scaleFill")},
+			{Value: "stretch", Label: g.host.T("settings.video.scaleStretch")},
+			{Value: "expand", Label: g.host.T("settings.video.scaleExpand")},
 		}, s.Display.ScaleMode, func(v string) {
 			g.changeSettings(func(s *save.Settings) { s.Display.ScaleMode = v })
 		}),
 		settingsDivider(),
-		settingsChoiceRow("settings-video-quality", g.t("settings.video.quality"), ui.GlyphSpark, lw, []settingsOption{
-			{Value: "auto", Label: g.t("settings.video.qualityAuto")},
-			{Value: "low", Label: g.t("settings.video.qualityLow")},
-			{Value: "medium", Label: g.t("settings.video.qualityMedium")},
-			{Value: "high", Label: g.t("settings.video.qualityHigh")},
+		settingsChoiceRow("settings-video-quality", g.host.T("settings.video.quality"), ui.GlyphSpark, lw, []settingsOption{
+			{Value: "auto", Label: g.host.T("settings.video.qualityAuto")},
+			{Value: "low", Label: g.host.T("settings.video.qualityLow")},
+			{Value: "medium", Label: g.host.T("settings.video.qualityMedium")},
+			{Value: "high", Label: g.host.T("settings.video.qualityHigh")},
 		}, quality, func(v string) {
 			g.changeSettings(func(s *save.Settings) { s.Display.Quality = v })
 		}),
-		g.settingsToggleRow("settings-video-integer-scale", g.t("settings.video.integerScale"), ui.GlyphGrid, s.Display.IntegerScale, lw, func(v bool) {
+		g.settingsToggleRow("settings-video-integer-scale", g.host.T("settings.video.integerScale"), ui.GlyphGrid, s.Display.IntegerScale, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Display.IntegerScale = v })
 		}),
-		settingsChoiceRow("settings-video-framecap", g.t("settings.video.frameCap"), ui.GlyphClock, lw, []settingsOption{
-			{Value: "0", Label: g.t("settings.video.uncapped")},
+		settingsChoiceRow("settings-video-framecap", g.host.T("settings.video.frameCap"), ui.GlyphClock, lw, []settingsOption{
+			{Value: "0", Label: g.host.T("settings.video.uncapped")},
 			{Value: "30", Label: "30"},
 			{Value: "60", Label: "60"},
 			{Value: "120", Label: "120"},
@@ -746,13 +746,13 @@ func (g *valleyApp) settingsVideoTab(s save.Settings, compact bool) []core.Node 
 	}
 }
 
-func (g *valleyApp) settingsControlsTab(cx *core.Scope, s save.Settings, compact bool) []core.Node {
+func (g *Controller) settingsControlsTab(cx *core.Scope, s save.Settings, compact bool) []core.Node {
 	lw := g.settingsLabelWidth(compact)
-	nodes := []core.Node{settingsHint(g.t("settings.controls.hint"))}
+	nodes := []core.Node{settingsHint(g.host.T("settings.controls.hint"))}
 	actions := g.settingsActions()
 	capturing := ""
-	if g.settingsMenu != nil {
-		capturing = g.settingsMenu.CapturingAction()
+	if g.Menu != nil {
+		capturing = g.Menu.CapturingAction()
 	}
 	for _, action := range actions {
 		nodes = append(nodes, g.settingsBindingRow(action, s, capturing, lw))
@@ -761,15 +761,15 @@ func (g *valleyApp) settingsControlsTab(cx *core.Scope, s save.Settings, compact
 		TestID: "settings-controls-reset-row",
 		Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 10},
 		Children: []core.Node{
-			settingsHint(g.t("settings.controls.bindingHint")),
+			settingsHint(g.host.T("settings.controls.bindingHint")),
 			base.Button{
 				TestID:    "settings-reset-controls",
-				LabelFunc: func() string { return g.t("settings.controls.reset") },
+				LabelFunc: func() string { return g.host.T("settings.controls.reset") },
 				OnPress: func(core.PressEvent) {
-					if g.settingsMenu != nil {
-						g.settingsMenu.ResetControls()
+					if g.Menu != nil {
+						g.Menu.ResetControls()
 					}
-					g.bumpSettings()
+					g.Bump()
 				},
 				Style: core.Style{
 					Height:         core.Pt(30),
@@ -788,44 +788,44 @@ func (g *valleyApp) settingsControlsTab(cx *core.Scope, s save.Settings, compact
 				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 				Children: []core.Node{
 					ui.GlyphReset.Icon(15, setInk),
-					core.Text{ContentFunc: func() string { return g.t("settings.controls.reset") }, Style: core.Style{Color: core.RGB(setInk), FontSize: 11, FontWeight: core.FontWeightMedium}},
+					core.Text{ContentFunc: func() string { return g.host.T("settings.controls.reset") }, Style: core.Style{Color: core.RGB(setInk), FontSize: 11, FontWeight: core.FontWeightMedium}},
 				},
 			},
 		},
 	})
 	nodes = append(nodes, settingsDivider())
 	nodes = append(nodes,
-		settingsSlider(cx, settingsSliderConfig{ID: "mouse-sensitivity", Label: g.t("settings.controls.mouse"), Glyph: ui.GlyphMouse, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.MouseSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "mouse-sensitivity", Label: g.host.T("settings.controls.mouse"), Glyph: ui.GlyphMouse, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.MouseSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Controls.MouseSensitivity = v })
 		}}),
-		settingsSlider(cx, settingsSliderConfig{ID: "stick-sensitivity", Label: g.t("settings.controls.stick"), Glyph: ui.GlyphBalance, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.StickSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "stick-sensitivity", Label: g.host.T("settings.controls.stick"), Glyph: ui.GlyphBalance, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.StickSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Controls.StickSensitivity = v })
 		}}),
-		settingsSlider(cx, settingsSliderConfig{ID: "touch-sensitivity", Label: g.t("settings.controls.touch"), Glyph: ui.GlyphExpand, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.TouchSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "touch-sensitivity", Label: g.host.T("settings.controls.touch"), Glyph: ui.GlyphExpand, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.TouchSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Controls.TouchSensitivity = v })
 		}}),
-		settingsSlider(cx, settingsSliderConfig{ID: "gyro-sensitivity", Label: g.t("settings.controls.gyro"), Glyph: ui.GlyphGlobe, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.GyroSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "gyro-sensitivity", Label: g.host.T("settings.controls.gyro"), Glyph: ui.GlyphGlobe, LabelWidth: lw, Min: save.MinLookSensitivity, Max: save.MaxLookSensitivity, Value: s.Controls.GyroSensitivity, Format: func(v float64) string { return fmt.Sprintf("%.2f×", v) }, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Controls.GyroSensitivity = v })
 		}}),
-		g.settingsToggleRow("settings-controls-invert-x", g.t("settings.controls.invertX"), ui.GlyphBalance, s.Controls.InvertX, lw, func(v bool) {
+		g.settingsToggleRow("settings-controls-invert-x", g.host.T("settings.controls.invertX"), ui.GlyphBalance, s.Controls.InvertX, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Controls.InvertX = v })
 		}),
-		g.settingsToggleRow("settings-controls-invert-y", g.t("settings.controls.invertY"), ui.GlyphBalance, s.Controls.InvertY, lw, func(v bool) {
+		g.settingsToggleRow("settings-controls-invert-y", g.host.T("settings.controls.invertY"), ui.GlyphBalance, s.Controls.InvertY, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Controls.InvertY = v })
 		}),
-		settingsSlider(cx, settingsSliderConfig{ID: "dead-zone", Label: g.t("settings.controls.deadZone"), Glyph: ui.GlyphGrid, LabelWidth: lw, Min: 0, Max: save.MaxStickDeadZone, Value: s.Controls.StickDeadZone, Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "dead-zone", Label: g.host.T("settings.controls.deadZone"), Glyph: ui.GlyphGrid, LabelWidth: lw, Min: 0, Max: save.MaxStickDeadZone, Value: s.Controls.StickDeadZone, Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Controls.StickDeadZone = v })
 		}}),
-		settingsSlider(cx, settingsSliderConfig{ID: "vibration", Label: g.t("settings.controls.vibration"), Glyph: ui.GlyphWave, LabelWidth: lw, Min: 0, Max: 1, Value: s.Controls.Vibration, Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "vibration", Label: g.host.T("settings.controls.vibration"), Glyph: ui.GlyphWave, LabelWidth: lw, Min: 0, Max: 1, Value: s.Controls.Vibration, Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Controls.Vibration = v })
 		}}),
 	)
 	return nodes
 }
 
-func (g *valleyApp) settingsBindingRow(action gameui.SettingsAction, s save.Settings, capturing string, labelWidth core.Points) core.Node {
+func (g *Controller) settingsBindingRow(action gameui.SettingsAction, s save.Settings, capturing string, labelWidth core.Points) core.Node {
 	labelKey := "settings.controls.action." + action.Name
-	label := g.t(labelKey)
+	label := g.host.T(labelKey)
 	if strings.HasPrefix(label, "settings.controls.action.") {
 		label = action.Label
 	}
@@ -840,12 +840,12 @@ func (g *valleyApp) settingsBindingRow(action gameui.SettingsAction, s save.Sett
 				BorderColor:  core.RGB(0xffeab7),
 				CornerRadius: 8,
 			},
-			Children: []core.Node{core.Text{Content: g.t("settings.controls.capture"), Style: core.Style{Color: core.RGB(0x344016), FontSize: 11, FontWeight: core.FontWeightMedium}}},
+			Children: []core.Node{core.Text{Content: g.host.T("settings.controls.capture"), Style: core.Style{Color: core.RGB(0x344016), FontSize: 11, FontWeight: core.FontWeightMedium}}},
 		})
 	} else {
 		tokens := settingsBindingTokens(s.Bindings[action.Name])
 		if len(tokens) == 0 {
-			rightChildren = append(rightChildren, core.Text{Content: g.t("settings.controls.unbound"), Style: core.Style{Color: core.RGBA(setInk, 0.72), FontSize: 12, FontStyle: core.FontStyleItalic}})
+			rightChildren = append(rightChildren, core.Text{Content: g.host.T("settings.controls.unbound"), Style: core.Style{Color: core.RGBA(setInk, 0.72), FontSize: 12, FontStyle: core.FontStyleItalic}})
 		} else {
 			for _, token := range tokens {
 				rightChildren = append(rightChildren, core.View{
@@ -866,11 +866,11 @@ func (g *valleyApp) settingsBindingRow(action gameui.SettingsAction, s save.Sett
 		TestID:    "settings-binding-" + action.Name,
 		LabelFunc: func() string { return label },
 		OnPress: func(core.PressEvent) {
-			if g.settingsMenu != nil {
-				g.settingsMenu.BeginCapture(action.Name)
-				g.settingsStatus = ""
+			if g.Menu != nil {
+				g.Menu.BeginCapture(action.Name)
+				g.Status = ""
 			}
-			g.bumpSettings()
+			g.Bump()
 		},
 		Style: core.Style{
 			FlexGrow:       1,
@@ -893,18 +893,18 @@ func (g *valleyApp) settingsBindingRow(action gameui.SettingsAction, s save.Sett
 	return core.View{Style: row(10), Children: []core.Node{left, btn}}
 }
 
-func (g *valleyApp) settingsLanguageTab(s save.Settings, compact bool) []core.Node {
+func (g *Controller) settingsLanguageTab(s save.Settings, compact bool) []core.Node {
 	_ = compact
 	locales := []struct {
 		value string
 		label string
 	}{
-		{"", g.t("settings.language.system")},
+		{"", g.host.T("settings.language.system")},
 		{"zh-Hans", "简体中文"},
 		{"en", "English"},
 	}
 	selected := s.Locale
-	nodes := []core.Node{settingsHint(g.t("settings.language.hint")), settingsDivider()}
+	nodes := []core.Node{settingsHint(g.host.T("settings.language.hint")), settingsDivider()}
 	for _, opt := range locales {
 		value := opt.value
 		label := opt.label
@@ -958,7 +958,7 @@ func (g *valleyApp) settingsLanguageTab(s save.Settings, compact bool) []core.No
 	return nodes
 }
 
-func (g *valleyApp) settingsAccessibilityTab(cx *core.Scope, s save.Settings, compact bool) []core.Node {
+func (g *Controller) settingsAccessibilityTab(cx *core.Scope, s save.Settings, compact bool) []core.Node {
 	lw := g.settingsLabelWidth(compact)
 	a := s.Accessibility
 	caption := a.Caption
@@ -967,78 +967,78 @@ func (g *valleyApp) settingsAccessibilityTab(cx *core.Scope, s save.Settings, co
 	textValue := save.NormalizeCaptionTextColor(caption.TextColor)
 	cbValue := save.NormalizeColorBlindMode(a.ColorBlindMode)
 	return []core.Node{
-		settingsSectionTitle(g.t("settings.a11y.captions")),
-		g.settingsToggleRow("settings-a11y-captions", g.t("settings.a11y.captions"), ui.GlyphCaptions, a.Captions, lw, func(v bool) {
+		settingsSectionTitle(g.host.T("settings.a11y.captions")),
+		g.settingsToggleRow("settings-a11y-captions", g.host.T("settings.a11y.captions"), ui.GlyphCaptions, a.Captions, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.SetCaptions(v) })
 		}),
-		g.settingsToggleRow("settings-a11y-dialogue", g.t("settings.a11y.dialogue"), ui.GlyphChat, caption.Dialogue, lw, func(v bool) {
+		g.settingsToggleRow("settings-a11y-dialogue", g.host.T("settings.a11y.dialogue"), ui.GlyphChat, caption.Dialogue, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.Caption.SetDialogue(v) })
 		}),
-		g.settingsToggleRow("settings-a11y-chatter", g.t("settings.a11y.chatter"), ui.GlyphChat, caption.Chatter, lw, func(v bool) {
+		g.settingsToggleRow("settings-a11y-chatter", g.host.T("settings.a11y.chatter"), ui.GlyphChat, caption.Chatter, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.Caption.Chatter = v })
 		}),
-		g.settingsToggleRow("settings-a11y-sfx", g.t("settings.a11y.sfx"), ui.GlyphWave, a.EffectiveSoundCaptions(), lw, func(v bool) {
+		g.settingsToggleRow("settings-a11y-sfx", g.host.T("settings.a11y.sfx"), ui.GlyphWave, a.EffectiveSoundCaptions(), lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.SetSoundCaptions(v) })
 		}),
 		settingsDivider(),
-		settingsSectionTitle(g.t("settings.a11y.captionStyle")),
-		settingsChoiceRow("settings-a11y-size", g.t("settings.a11y.size"), ui.GlyphExpand, lw, []settingsOption{
-			{Value: save.CaptionSizeSmall, Label: g.t("settings.a11y.sizeSmall")},
-			{Value: save.CaptionSizeMedium, Label: g.t("settings.a11y.sizeMedium")},
-			{Value: save.CaptionSizeLarge, Label: g.t("settings.a11y.sizeLarge")},
-			{Value: save.CaptionSizeXLarge, Label: g.t("settings.a11y.sizeXLarge")},
+		settingsSectionTitle(g.host.T("settings.a11y.captionStyle")),
+		settingsChoiceRow("settings-a11y-size", g.host.T("settings.a11y.size"), ui.GlyphExpand, lw, []settingsOption{
+			{Value: save.CaptionSizeSmall, Label: g.host.T("settings.a11y.sizeSmall")},
+			{Value: save.CaptionSizeMedium, Label: g.host.T("settings.a11y.sizeMedium")},
+			{Value: save.CaptionSizeLarge, Label: g.host.T("settings.a11y.sizeLarge")},
+			{Value: save.CaptionSizeXLarge, Label: g.host.T("settings.a11y.sizeXLarge")},
 		}, sizeValue, func(v string) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.Caption.Size = save.NormalizeCaptionSize(v) })
 		}),
-		settingsChoiceRow("settings-a11y-bg", g.t("settings.a11y.background"), ui.GlyphMonitor, lw, []settingsOption{
-			{Value: save.CaptionBackgroundBlack, Label: g.t("settings.a11y.bgBlack")},
-			{Value: save.CaptionBackgroundGray, Label: g.t("settings.a11y.bgGray")},
-			{Value: save.CaptionBackgroundBlue, Label: g.t("settings.a11y.bgBlue")},
-			{Value: save.CaptionBackgroundWhite, Label: g.t("settings.a11y.bgWhite")},
+		settingsChoiceRow("settings-a11y-bg", g.host.T("settings.a11y.background"), ui.GlyphMonitor, lw, []settingsOption{
+			{Value: save.CaptionBackgroundBlack, Label: g.host.T("settings.a11y.bgBlack")},
+			{Value: save.CaptionBackgroundGray, Label: g.host.T("settings.a11y.bgGray")},
+			{Value: save.CaptionBackgroundBlue, Label: g.host.T("settings.a11y.bgBlue")},
+			{Value: save.CaptionBackgroundWhite, Label: g.host.T("settings.a11y.bgWhite")},
 		}, bgValue, func(v string) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.Caption.Background = save.NormalizeCaptionBackground(v) })
 		}),
-		settingsSlider(cx, settingsSliderConfig{ID: "caption-opacity", Label: g.t("settings.a11y.opacity"), Glyph: ui.GlyphMonitor, LabelWidth: lw, Min: 0, Max: 1, Value: caption.BackgroundOpacity, Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "caption-opacity", Label: g.host.T("settings.a11y.opacity"), Glyph: ui.GlyphMonitor, LabelWidth: lw, Min: 0, Max: 1, Value: caption.BackgroundOpacity, Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Accessibility.Caption.SetBackgroundOpacity(v) })
 		}}),
-		settingsChoiceRow("settings-a11y-text-color", g.t("settings.a11y.textColor"), ui.GlyphCaptions, lw, []settingsOption{
-			{Value: save.CaptionTextWhite, Label: g.t("settings.a11y.textWhite")},
-			{Value: save.CaptionTextYellow, Label: g.t("settings.a11y.textYellow")},
-			{Value: save.CaptionTextCyan, Label: g.t("settings.a11y.textCyan")},
-			{Value: save.CaptionTextGreen, Label: g.t("settings.a11y.textGreen")},
-			{Value: save.CaptionTextBlack, Label: g.t("settings.a11y.textBlack")},
+		settingsChoiceRow("settings-a11y-text-color", g.host.T("settings.a11y.textColor"), ui.GlyphCaptions, lw, []settingsOption{
+			{Value: save.CaptionTextWhite, Label: g.host.T("settings.a11y.textWhite")},
+			{Value: save.CaptionTextYellow, Label: g.host.T("settings.a11y.textYellow")},
+			{Value: save.CaptionTextCyan, Label: g.host.T("settings.a11y.textCyan")},
+			{Value: save.CaptionTextGreen, Label: g.host.T("settings.a11y.textGreen")},
+			{Value: save.CaptionTextBlack, Label: g.host.T("settings.a11y.textBlack")},
 		}, textValue, func(v string) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.Caption.TextColor = save.NormalizeCaptionTextColor(v) })
 		}),
-		g.settingsToggleRow("settings-a11y-speaker-colors", g.t("settings.a11y.speakerColors"), ui.GlyphChat, caption.SpeakerColors, lw, func(v bool) {
+		g.settingsToggleRow("settings-a11y-speaker-colors", g.host.T("settings.a11y.speakerColors"), ui.GlyphChat, caption.SpeakerColors, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.Caption.SetSpeakerColors(v) })
 		}),
 		settingsDivider(),
-		settingsSectionTitle(g.t("settings.a11y.displayAssist")),
-		settingsSlider(cx, settingsSliderConfig{ID: "text-scale", Label: g.t("settings.a11y.textScale"), Glyph: ui.GlyphExpand, LabelWidth: lw, Min: save.MinCaptionScale, Max: save.MaxCaptionScale, Value: a.CaptionScale, Format: pctText, OnCommit: func(v float64) {
+		settingsSectionTitle(g.host.T("settings.a11y.displayAssist")),
+		settingsSlider(cx, settingsSliderConfig{ID: "text-scale", Label: g.host.T("settings.a11y.textScale"), Glyph: ui.GlyphExpand, LabelWidth: lw, Min: save.MinCaptionScale, Max: save.MaxCaptionScale, Value: a.CaptionScale, Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Accessibility.SetCaptionScale(v) })
 		}}),
-		g.settingsToggleRow("settings-a11y-high-contrast", g.t("settings.a11y.highContrast"), ui.GlyphMonitor, a.HighContrast, lw, func(v bool) {
+		g.settingsToggleRow("settings-a11y-high-contrast", g.host.T("settings.a11y.highContrast"), ui.GlyphMonitor, a.HighContrast, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.SetHighContrast(v) })
 		}),
-		g.settingsToggleRow("settings-a11y-reduce-motion", g.t("settings.a11y.reduceMotion"), ui.GlyphHeart, a.ReduceMotion, lw, func(v bool) {
+		g.settingsToggleRow("settings-a11y-reduce-motion", g.host.T("settings.a11y.reduceMotion"), ui.GlyphHeart, a.ReduceMotion, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.SetReduceMotion(v) })
 		}),
-		settingsSlider(cx, settingsSliderConfig{ID: "screen-shake", Label: g.t("settings.a11y.screenShake"), Glyph: ui.GlyphWave, LabelWidth: lw, Min: 0, Max: 1, Value: a.ScreenShake, Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "screen-shake", Label: g.host.T("settings.a11y.screenShake"), Glyph: ui.GlyphWave, LabelWidth: lw, Min: 0, Max: 1, Value: a.ScreenShake, Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Accessibility.ScreenShake = v })
 		}}),
-		g.settingsToggleRow("settings-a11y-reduce-flashes", g.t("settings.a11y.reduceFlashes"), ui.GlyphSpark, a.ReduceFlashes, lw, func(v bool) {
+		g.settingsToggleRow("settings-a11y-reduce-flashes", g.host.T("settings.a11y.reduceFlashes"), ui.GlyphSpark, a.ReduceFlashes, lw, func(v bool) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.ReduceFlashes = v })
 		}),
-		settingsChoiceRow("settings-a11y-colorblind", g.t("settings.a11y.colorBlind"), ui.GlyphGlobe, lw, []settingsOption{
-			{Value: "none", Label: g.t("settings.a11y.colorBlindNone")},
-			{Value: "protanopia", Label: g.t("settings.a11y.colorBlindProtanopia")},
-			{Value: "deuteranopia", Label: g.t("settings.a11y.colorBlindDeuteranopia")},
-			{Value: "tritanopia", Label: g.t("settings.a11y.colorBlindTritanopia")},
+		settingsChoiceRow("settings-a11y-colorblind", g.host.T("settings.a11y.colorBlind"), ui.GlyphGlobe, lw, []settingsOption{
+			{Value: "none", Label: g.host.T("settings.a11y.colorBlindNone")},
+			{Value: "protanopia", Label: g.host.T("settings.a11y.colorBlindProtanopia")},
+			{Value: "deuteranopia", Label: g.host.T("settings.a11y.colorBlindDeuteranopia")},
+			{Value: "tritanopia", Label: g.host.T("settings.a11y.colorBlindTritanopia")},
 		}, cbValue, func(v string) {
 			g.changeSettings(func(s *save.Settings) { s.Accessibility.ColorBlindMode = save.NormalizeColorBlindMode(v) })
 		}),
-		settingsSlider(cx, settingsSliderConfig{ID: "colorblind-severity", Label: g.t("settings.a11y.colorBlindSeverity"), Glyph: ui.GlyphSpark, LabelWidth: lw, Min: 0, Max: 1, Value: a.EffectiveColorBlindSeverity(), Format: pctText, OnCommit: func(v float64) {
+		settingsSlider(cx, settingsSliderConfig{ID: "colorblind-severity", Label: g.host.T("settings.a11y.colorBlindSeverity"), Glyph: ui.GlyphSpark, LabelWidth: lw, Min: 0, Max: 1, Value: a.EffectiveColorBlindSeverity(), Format: pctText, OnCommit: func(v float64) {
 			g.commitSettings(func(s *save.Settings) { s.Accessibility.SetColorBlindSeverity(v) })
 		}}),
 	}
@@ -1062,14 +1062,14 @@ func platformDisplayName() string {
 	}
 }
 
-func (g *valleyApp) settingsOtherTab(s save.Settings, compact bool) []core.Node {
+func (g *Controller) settingsOtherTab(s save.Settings, compact bool) []core.Node {
 	_ = s
 	_ = compact
 	infoRow := func(labelKey, valueKey, value string) core.Node {
 		return core.View{
 			Style: row(10),
 			Children: []core.Node{
-				core.Text{Content: g.t(labelKey), Style: core.Style{Color: core.RGB(setLabel), FontSize: 13, FontWeight: core.FontWeightMedium, Width: core.Pt(120)}},
+				core.Text{Content: g.host.T(labelKey), Style: core.Style{Color: core.RGB(setLabel), FontSize: 13, FontWeight: core.FontWeightMedium, Width: core.Pt(120)}},
 				core.View{Style: core.Style{FlexGrow: 1, Direction: core.Row, JustifyContent: core.JustifyEnd}, Children: []core.Node{core.Text{
 					TestID:  valueKey,
 					Content: value,
@@ -1078,9 +1078,9 @@ func (g *valleyApp) settingsOtherTab(s save.Settings, compact bool) []core.Node 
 			},
 		}
 	}
-	world := g.t("settings.other.noWorld")
-	if g.mode == modeGame {
-		if name := g.displayWorldName(g.worldName.Normalized()); name != "" {
+	world := g.host.T("settings.other.noWorld")
+	if g.host.IsGameMode() {
+		if name := g.host.DisplayWorldName(g.host.WorldName().Normalized()); name != "" {
 			world = name
 		}
 	}
@@ -1095,7 +1095,7 @@ func (g *valleyApp) settingsOtherTab(s save.Settings, compact bool) []core.Node 
 			CornerRadius: 10,
 		},
 		Children: []core.Node{
-			infoRow("settings.other.version", "settings-about-version", g.cfg.Version),
+			infoRow("settings.other.version", "settings-about-version", g.host.Version()),
 			infoRow("settings.other.world", "settings-about-world", world),
 			infoRow("settings.other.platform", "settings-about-platform", platformDisplayName()),
 		},
@@ -1115,12 +1115,12 @@ func (g *valleyApp) settingsOtherTab(s save.Settings, compact bool) []core.Node 
 		},
 		Children: []core.Node{
 			core.View{Style: core.Style{FlexGrow: 1, Gap: 3}, Children: []core.Node{
-				core.Text{Content: g.t("settings.reset"), Style: core.Style{Color: core.RGB(setLabel), FontSize: 13, FontWeight: core.FontWeightMedium}},
-				settingsHint(g.t("settings.resetHint")),
+				core.Text{Content: g.host.T("settings.reset"), Style: core.Style{Color: core.RGB(setLabel), FontSize: 13, FontWeight: core.FontWeightMedium}},
+				settingsHint(g.host.T("settings.resetHint")),
 			}},
 			base.Button{
 				TestID:    "settings-reset",
-				LabelFunc: func() string { return g.t("settings.reset") },
+				LabelFunc: func() string { return g.host.T("settings.reset") },
 				OnPress:   func(core.PressEvent) { g.resetAllSettings() },
 				Style: core.Style{
 					Height:         core.Pt(32),
@@ -1139,13 +1139,13 @@ func (g *valleyApp) settingsOtherTab(s save.Settings, compact bool) []core.Node 
 				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 				Children: []core.Node{
 					ui.GlyphReset.Icon(15, setInk),
-					core.Text{ContentFunc: func() string { return g.t("settings.reset") }, Style: core.Style{Color: core.RGB(setInk), FontSize: 12, FontWeight: core.FontWeightMedium}},
+					core.Text{ContentFunc: func() string { return g.host.T("settings.reset") }, Style: core.Style{Color: core.RGB(setInk), FontSize: 12, FontWeight: core.FontWeightMedium}},
 				},
 			},
 		},
 	}
 	return []core.Node{
-		settingsSectionTitle(g.t("settings.other.gameInfo")),
+		settingsSectionTitle(g.host.T("settings.other.gameInfo")),
 		gameInfo,
 		settingsDivider(),
 		resetBox,

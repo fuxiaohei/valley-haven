@@ -40,6 +40,18 @@ internal/app/launch/ pure standard-library CLI flag parser (Parse(args) Options,
                     Sandbox/Game modes) + table tests; no NSGo/app imports
 internal/app/worldname/ pure valley name value/validation/40-key preset pool, Keys()
                     copy, Fallback(seed) and Pick(seed, excludeKey); no NSGo/app imports
+internal/app/newgame/ new-game setup controller/state, terrain presets/levels, seed/name
+                    form validation and setup panel view; consumes app via Host interface
+internal/app/settings/ settings controller/model, custom settings panel widgets/styles,
+                    first-launch and captions state; consumes app via Host interface
+internal/app/placement/ build-tool state machine, hover/paint selection, hint and overlay;
+                    consumes app map/camera/view callbacks via Host interface
+internal/app/session/ save schema (Mode/Header/Camera/SaveGame), mode parsing and header
+                    world-name fallback; pure data/rules, storage orchestration stays in app
+internal/app/generation/ background map generation worker, preview scheduling, cancellation/
+                    token handoff and season crossfade transition state; app via Host
+internal/app/hud/    in-game title bar, bottom dock/build menu, panel popovers and status card;
+                    consumes app state/actions through Host
 internal/artreview/ optional art-review scenes, screenshot/motion fixtures and TestValleyRenders;
                     owns shared fixtures.go harness; imports app only through testbridge.go
 internal/perfcheck/ optional perf route/suite and incrementality benchmarks; imports app through

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"valleyhaven/internal/app/newgame"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/base"
@@ -78,11 +79,11 @@ func (a *valleyApp) startNewGameLoading(params mapgen.Params, name worldname.Nam
 	if a.loadingActive {
 		return
 	}
-	a.clearUIHover()
-	a.cancelAsyncGeneration()
-	a.cancelPlaceTool()
-	a.showPanel(panelNone)
-	a.transitioning = false
+	a.Hud.ClearUIHover()
+	a.Gen.CancelAsync()
+	a.Place.CancelTool()
+	a.Hud.ShowPanel(panelNone)
+	a.Gen.Transitioning = false
 	a.render.CancelTransition()
 
 	token := a.loadingSeq.Add(1)
@@ -99,14 +100,14 @@ func (a *valleyApp) startNewGameLoading(params mapgen.Params, name worldname.Nam
 	a.loadingProgress = 0.01
 	a.loadingSeed = params.Seed
 	a.loadingName = name
-	a.loadingPreset = a.newGamePreset
+	a.loadingPreset = a.NewGame.Preset
 	a.loadingParams = params
 	a.loadingPreview = loadingPreviewFromEnv()
 	a.loadingResult = nil
 	a.loadingResultDuration = 0
 	a.loadingResultReady = false
 	a.bumpLoadingTick()
-	log.Printf("new game loading started: seed=%d preset=%d name=%q", params.Seed, a.newGamePreset, a.displayWorldName(name))
+	log.Printf("new game loading started: seed=%d preset=%d name=%q", params.Seed, a.NewGame.Preset, a.displayWorldName(name))
 
 	go func() {
 		defer func() {
@@ -264,17 +265,17 @@ func (a *valleyApp) beginLoadingFade() {
 	m := a.loadingResult
 	genTime := a.loadingResultDuration
 
-	a.cancelAsyncGeneration()
-	a.cancelPlaceTool()
-	a.showPanel(panelNone)
-	a.transitioning = false
+	a.Gen.CancelAsync()
+	a.Place.CancelTool()
+	a.Hud.ShowPanel(panelNone)
+	a.Gen.Transitioning = false
 	a.render.CancelTransition()
 	a.installSessionMap(modeGame, m, genTime, defaultSaveSlot, true, a.loadingName)
-	a.newGameOpen.Set(false)
-	a.newGameSeedFocused.Set(false)
-	a.newGameSeedReplace = false
-	a.setNewGameError("")
-	a.bumpNewGame()
+	a.NewGame.Open.Set(false)
+	a.NewGame.SeedFocused.Set(false)
+	a.NewGame.SeedReplace = false
+	a.NewGame.SetError("")
+	a.NewGame.Bump()
 	a.setTitle(false, "")
 	log.Printf("new game loading ready: seed=%d name=%q generate=%s elapsed=%s",
 		m.Params.Seed, a.displayWorldName(a.worldName), genTime.Round(time.Millisecond), (a.elapsed - a.loadingStart).Round(time.Millisecond))
@@ -313,7 +314,7 @@ func (a *valleyApp) cancelLoading() {
 	a.loadingStage = 0
 	a.loadingPreview = 0
 	a.loadingName = worldname.Name{}
-	a.clearUIHover()
+	a.Hud.ClearUIHover()
 	a.bumpLoadingTick()
 	log.Printf("new game loading cancelled")
 }
@@ -335,8 +336,8 @@ func (a *valleyApp) failLoading(err error) {
 	a.loadingPreview = 0
 	name := a.loadingName
 	a.loadingName = worldname.Name{}
-	a.setNewGameError(a.t("loading.failed"))
-	a.bumpNewGame()
+	a.NewGame.SetError(a.t("loading.failed"))
+	a.NewGame.Bump()
 	a.bumpLoadingTick()
 	log.Printf("new game loading failed: seed=%d name=%q %v", a.loadingSeed, a.displayWorldName(name), err)
 }
@@ -608,8 +609,8 @@ func (a *valleyApp) loadingOverlay() core.Node {
 						_ = a.locale.Get()
 					}
 					terrainKey := "loading.customTerrain"
-					if a.loadingPreset >= 0 && a.loadingPreset < len(terrainPresets) {
-						terrainKey = terrainPresets[a.loadingPreset].key
+					if key := newgame.PresetLocalizationKey(a.loadingPreset); key != "" {
+						terrainKey = key
 					}
 					name := a.displayWorldName(a.loadingName)
 					if name == "" {

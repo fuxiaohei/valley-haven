@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"time"
+	"valleyhaven/internal/app/settings"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -11,9 +12,9 @@ import (
 func (a *valleyApp) stepLoop(dt time.Duration) {
 	a.elapsed += dt
 	a.pumpBackdrop(dt)
-	a.advanceSeasonTransition()
+	a.Gen.AdvanceTransition()
 	a.advanceTime(dt)
-	a.pumpGeneration()
+	a.Gen.Pump()
 	a.pumpLoading()
 	// Raw key presses for seed editing and shortcuts that do not pass through
 	// the action map while a text field is focused.
@@ -40,28 +41,28 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		if !a.loadingFading && slices.Contains(pressed, "escape") {
 			a.cancelLoading()
 		}
-		if a.captions != nil {
-			a.captions.Update(dt)
+		if a.Settings.Captions != nil {
+			a.Settings.Captions.Update(dt)
 		}
 		return
 	}
 	if a.actions != nil {
 		a.actions.Step()
 	}
-	if a.settingsOpen.GetUntracked() {
-		if a.settingsMenu.CapturingAction() != "" && a.settingsMenu.StepGamepad(a.actions.Gamepads()) {
-			a.bumpSettings()
+	if a.Settings.OpenSignal.GetUntracked() {
+		if a.Settings.Menu.CapturingAction() != "" && a.Settings.Menu.StepGamepad(a.actions.Gamepads()) {
+			a.Settings.Bump()
 		}
 		return
 	}
-	if a.firstLaunchOpen.GetUntracked() {
+	if a.Settings.FirstLaunchOpen.GetUntracked() {
 		switch {
 		case a.actions.JustPressed(actionSettings):
-			if a.completeFirstLaunch() {
-				a.openSettingsTab(settingsTabAccessibility)
+			if a.Settings.CompleteFirstLaunch() {
+				a.Settings.OpenTab(settings.TabAccessibility)
 			}
 		case a.actions.JustPressed(actionRegenerate):
-			a.completeFirstLaunch()
+			a.Settings.CompleteFirstLaunch()
 		}
 		return
 	}
@@ -72,20 +73,20 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 			if slices.Contains(pressed, "escape") {
 				a.closeAssetsPreview()
 			}
-			if a.captions != nil {
-				a.captions.Update(dt)
+			if a.Settings.Captions != nil {
+				a.Settings.Captions.Update(dt)
 			}
 			return
 		}
-		if a.newGameOpen != nil && a.newGameOpen.GetUntracked() {
-			if a.newGameSeedFocused.GetUntracked() {
-				a.handleNewGameSeedKeys(pressed)
+		if a.NewGame.Open != nil && a.NewGame.Open.GetUntracked() {
+			if a.NewGame.SeedFocused.GetUntracked() {
+				a.NewGame.HandleSeedKeys(pressed)
 			} else if slices.Contains(pressed, "escape") {
-				a.closeNewGame()
+				a.NewGame.Close()
 			}
 		}
-		if a.captions != nil {
-			a.captions.Update(dt)
+		if a.Settings.Captions != nil {
+			a.Settings.Captions.Update(dt)
 		}
 		return
 	}
@@ -94,19 +95,19 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		a.handleSeedKeys(pressed)
 	} else {
 		if a.actions.JustPressed(actionSettings) {
-			a.openSettings()
+			a.Settings.OpenSettings()
 			return
 		}
 		if a.actions.JustPressed(actionHud) {
-			a.toggleHUD()
+			a.Hud.ToggleHUD()
 		}
 		if slices.Contains(pressed, "escape") {
-			if a.buildMenuOpen() {
-				a.closeBuildMenu()
-			} else if a.placeActive || a.paintActive {
-				a.cancelPlaceTool()
+			if a.Hud.BuildMenuOpen() {
+				a.Hud.CloseBuildMenu()
+			} else if a.Place.Active || a.Place.PaintActive {
+				a.Place.CancelTool()
 			} else if a.panel.GetUntracked() != panelNone {
-				a.showPanel(panelNone)
+				a.Hud.ShowPanel(panelNone)
 			}
 		}
 		if a.actions.JustPressed(actionRegenerate) {
@@ -153,8 +154,8 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 		}
 	}
 
-	if a.captions != nil {
-		a.captions.Update(dt)
+	if a.Settings.Captions != nil {
+		a.Settings.Captions.Update(dt)
 	}
 	a.tickAutoSave()
 }

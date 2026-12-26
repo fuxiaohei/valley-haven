@@ -14,7 +14,7 @@ func (a *valleyApp) randomizeSeed() {
 		// Regular games keep the seed chosen when the valley was generated.
 		return
 	}
-	a.closeBuildMenu()
+	a.Hud.CloseBuildMenu()
 	// Mix wall-clock time so repeated presses give different maps; the seed is
 	// still a normal deterministic map seed once chosen. Keep it within ten
 	// decimal digits so it fits the seed field without wrapping.
@@ -23,11 +23,11 @@ func (a *valleyApp) randomizeSeed() {
 	next = next%9_999_999_999 + 1
 	a.params.Seed = next
 	a.params.Sites = nil
-	a.cancelPlacementSelection()
+	a.Place.CancelSelection()
 	if a.seedInput != nil {
 		a.seedInput.Set(strconv.FormatUint(next, 10))
 	}
-	a.regenerate()
+	a.Gen.Regenerate()
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
@@ -42,8 +42,8 @@ func (a *valleyApp) applySeedInput() {
 	}
 	a.params.Seed = seed
 	a.params.Sites = nil
-	a.cancelPlacementSelection()
-	a.regenerate()
+	a.Place.CancelSelection()
+	a.Gen.Regenerate()
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
@@ -60,7 +60,7 @@ func (a *valleyApp) setParam(fn func(*mapgen.Params)) {
 			log.Printf("sites cleared: terrain parameters changed")
 		}
 		a.params.Sites = nil
-		a.cancelPlacementSelection()
+		a.Place.CancelSelection()
 	}
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })

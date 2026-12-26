@@ -1,4 +1,4 @@
-package app
+package settings
 
 import (
 	"fmt"
@@ -302,17 +302,17 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 
 // settingsToggleRow renders a full-width clickable row with a gold/green pill
 // switch and its state label, matching the reference panel's switches.
-func (g *valleyApp) settingsToggleRow(id, label string, glyph ui.Glyph, checked bool, labelWidth core.Points, onToggle func(bool)) core.Node {
+func (g *Controller) settingsToggleRow(id, label string, glyph ui.Glyph, checked bool, labelWidth core.Points, onToggle func(bool)) core.Node {
 	if labelWidth <= 0 {
 		labelWidth = 156
 	}
 	pillBg := core.RGB(0xc59f59)
 	justify := core.JustifyStart
-	state := g.t("settings.audio.off")
+	state := g.host.T("settings.audio.off")
 	if checked {
 		pillBg = core.RGB(0x3f806e)
 		justify = core.JustifyEnd
-		state = g.t("settings.audio.on")
+		state = g.host.T("settings.audio.on")
 	}
 	pill := core.View{
 		PointerEvents: core.PointerEventsNone,
@@ -444,10 +444,10 @@ func settingsBindingTokens(bindings []string) []string {
 	return out
 }
 
-func (g *valleyApp) settingsFooterButton(id, key string, glyph ui.Glyph, onPress func()) core.Node {
+func (g *Controller) settingsFooterButton(id, key string, glyph ui.Glyph, onPress func()) core.Node {
 	return base.Button{
 		TestID:    id,
-		LabelFunc: func() string { return g.t(key) },
+		LabelFunc: func() string { return g.host.T(key) },
 		OnPress:   func(core.PressEvent) { onPress() },
 		Style: core.Style{
 			FlexGrow:       1,
@@ -470,7 +470,7 @@ func (g *valleyApp) settingsFooterButton(id, key string, glyph ui.Glyph, onPress
 		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 		Children: []core.Node{
 			glyph.Icon(19, setInk),
-			core.Text{ContentFunc: func() string { return g.t(key) }, Style: core.Style{Color: core.RGB(setInk), FontSize: 14, FontWeight: core.FontWeightMedium}},
+			core.Text{ContentFunc: func() string { return g.host.T(key) }, Style: core.Style{Color: core.RGB(setInk), FontSize: 14, FontWeight: core.FontWeightMedium}},
 		},
 	}
 }

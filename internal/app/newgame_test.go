@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"testing"
 	"time"
+	"valleyhaven/internal/app/newgame"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -56,17 +57,17 @@ func TestNewGameSetupDefaultsAndBack(t *testing.T) {
 	if app.Exists("id:new-game-overwrite") {
 		t.Fatal("overwrite notice shown without a save")
 	}
-	if a.newGamePreset != 0 {
-		t.Fatalf("default preset = %d, want default valley", a.newGamePreset)
+	if a.NewGame.Preset != 0 {
+		t.Fatalf("default preset = %d, want default valley", a.NewGame.Preset)
 	}
-	for i, lv := range a.newGameLevels {
-		if lv != terrainDefaultStep {
+	for i, lv := range a.NewGame.Levels {
+		if lv != newgame.TerrainDefaultStep {
 			t.Fatalf("default level[%d] = %d, want medium", i, lv)
 		}
 	}
 	// Medium on every option must match mapgen.DefaultParams terrain values.
 	want := mapgen.DefaultParams()
-	got := a.newGameParams(427, a.newGameLevels)
+	got := newgame.Params(427, a.NewGame.Levels)
 	if got.ValleySize != want.ValleySize || got.MountainHeight != want.MountainHeight ||
 		got.WaterLevel != want.WaterLevel || got.ValleyRelief != want.ValleyRelief ||
 		got.ForestDensity != want.ForestDensity {
@@ -76,14 +77,14 @@ func TestNewGameSetupDefaultsAndBack(t *testing.T) {
 		t.Fatalf("new game profile season=%v seed=%d, want spring and 427", got.Season, got.Seed)
 	}
 
-	seed0 := a.newGameSeed
+	seed0 := a.NewGame.Seed
 	app.Press("id:new-game-random-seed")
 	app.Advance(16 * time.Millisecond)
-	if a.newGameSeed == seed0 || a.newGameSeed == 0 {
-		t.Fatalf("random seed did not change: %d -> %d", seed0, a.newGameSeed)
+	if a.NewGame.Seed == seed0 || a.NewGame.Seed == 0 {
+		t.Fatalf("random seed did not change: %d -> %d", seed0, a.NewGame.Seed)
 	}
-	if text := app.Find("id:new-game-seed-text").Text; text != strconv.FormatUint(a.newGameSeed, 10) {
-		t.Fatalf("seed text = %q, want %d", text, a.newGameSeed)
+	if text := app.Find("id:new-game-seed-text").Text; text != strconv.FormatUint(a.NewGame.Seed, 10) {
+		t.Fatalf("seed text = %q, want %d", text, a.NewGame.Seed)
 	}
 
 	// Back returns to the title card and leaves saves untouched.
@@ -105,7 +106,7 @@ func TestNewGameSetupDefaultsAndBack(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	keyStep(app, "escape")
 	app.Find("id:title-card")
-	if a.newGameOpen.GetUntracked() {
+	if a.NewGame.Open.GetUntracked() {
 		t.Fatal("Escape did not close new game setup")
 	}
 }
@@ -119,7 +120,7 @@ func TestNewGameSeedEditingAndValidation(t *testing.T) {
 
 	app.PressAt("id:new-game-seed-field", core.Point{X: 30, Y: 15})
 	app.Advance(16 * time.Millisecond)
-	if !a.newGameSeedFocused.GetUntracked() {
+	if !a.NewGame.SeedFocused.GetUntracked() {
 		t.Fatal("clicking the seed field did not focus it")
 	}
 	for _, d := range []string{"1", "2", "3", "4", "5"} {
@@ -129,8 +130,8 @@ func TestNewGameSeedEditingAndValidation(t *testing.T) {
 		t.Fatalf("seed text while editing = %q, want 12345|", got)
 	}
 	keyStep(app, "enter")
-	if a.newGameSeedFocused.GetUntracked() || a.newGameSeed != 12345 || a.newGameSeedInput.GetUntracked() != "12345" {
-		t.Fatalf("seed after Enter = focused:%v seed:%d text:%q", a.newGameSeedFocused.GetUntracked(), a.newGameSeed, a.newGameSeedInput.GetUntracked())
+	if a.NewGame.SeedFocused.GetUntracked() || a.NewGame.Seed != 12345 || a.NewGame.SeedInput.GetUntracked() != "12345" {
+		t.Fatalf("seed after Enter = focused:%v seed:%d text:%q", a.NewGame.SeedFocused.GetUntracked(), a.NewGame.Seed, a.NewGame.SeedInput.GetUntracked())
 	}
 
 	// Escape while editing restores the committed seed without leaving setup.
@@ -138,10 +139,10 @@ func TestNewGameSeedEditingAndValidation(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	keyStep(app, "9")
 	keyStep(app, "escape")
-	if a.newGameSeedFocused.GetUntracked() || a.newGameSeed != 12345 || a.newGameSeedInput.GetUntracked() != "12345" {
-		t.Fatalf("seed after edit Escape = focused:%v seed:%d text:%q", a.newGameSeedFocused.GetUntracked(), a.newGameSeed, a.newGameSeedInput.GetUntracked())
+	if a.NewGame.SeedFocused.GetUntracked() || a.NewGame.Seed != 12345 || a.NewGame.SeedInput.GetUntracked() != "12345" {
+		t.Fatalf("seed after edit Escape = focused:%v seed:%d text:%q", a.NewGame.SeedFocused.GetUntracked(), a.NewGame.Seed, a.NewGame.SeedInput.GetUntracked())
 	}
-	if !a.newGameOpen.GetUntracked() {
+	if !a.NewGame.Open.GetUntracked() {
 		t.Fatal("Escape while editing closed the setup")
 	}
 
@@ -152,7 +153,7 @@ func TestNewGameSeedEditingAndValidation(t *testing.T) {
 	app.Press("id:new-game-start")
 	app.Advance(16 * time.Millisecond)
 	app.Find("id:new-game-error")
-	if !a.newGameOpen.GetUntracked() || !a.onTitleScreen() {
+	if !a.NewGame.Open.GetUntracked() || !a.onTitleScreen() {
 		t.Fatal("invalid seed unexpectedly started a game")
 	}
 	// Typing replaces the invalid zero; then start succeeds.
@@ -171,32 +172,32 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
-	seed := a.newGameSeed
+	seed := a.NewGame.Seed
 
 	app.Press("id:new-game-preset-high")
 	app.Advance(16 * time.Millisecond)
-	if a.newGamePreset != 2 || a.newGameLevels != [terrainLevelCount]int{2, 4, 2, 3, 2} {
-		t.Fatalf("high preset = %d levels=%v", a.newGamePreset, a.newGameLevels)
+	if a.NewGame.Preset != 2 || a.NewGame.Levels != [newgame.TerrainLevelCount]int{2, 4, 2, 3, 2} {
+		t.Fatalf("high preset = %d levels=%v", a.NewGame.Preset, a.NewGame.Levels)
 	}
 	// Editing one level deselects the preset; the map is not generated yet.
 	rev := a.mapRev
 	app.Press("id:new-game-level-forest-density-0")
 	app.Advance(16 * time.Millisecond)
-	if a.newGamePreset != -1 || a.newGameLevels[4] != 0 {
-		t.Fatalf("manual level = preset:%d levels:%v", a.newGamePreset, a.newGameLevels)
+	if a.NewGame.Preset != -1 || a.NewGame.Levels[4] != 0 {
+		t.Fatalf("manual level = preset:%d levels:%v", a.NewGame.Preset, a.NewGame.Levels)
 	}
 	if a.mapRev != rev {
 		t.Fatal("new game setup regenerated the backdrop map before starting")
 	}
 	app.Press("id:new-game-preset-open")
 	app.Advance(16 * time.Millisecond)
-	if a.newGameLevels != [terrainLevelCount]int{4, 1, 2, 1, 2} {
-		t.Fatalf("open preset levels = %v", a.newGameLevels)
+	if a.NewGame.Levels != [newgame.TerrainLevelCount]int{4, 1, 2, 1, 2} {
+		t.Fatalf("open preset levels = %v", a.NewGame.Levels)
 	}
 	app.Press("id:new-game-level-water-level-4")
 	app.Advance(16 * time.Millisecond)
-	if a.newGameLevels[2] != 4 || a.newGamePreset != -1 {
-		t.Fatalf("water level override = levels:%v preset:%d", a.newGameLevels, a.newGamePreset)
+	if a.NewGame.Levels[2] != 4 || a.NewGame.Preset != -1 {
+		t.Fatalf("water level override = levels:%v preset:%d", a.NewGame.Levels, a.NewGame.Preset)
 	}
 
 	app.Press("id:new-game-start")
@@ -250,15 +251,15 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 	if !a.isTimePlaying() {
 		t.Fatal("regular game time toggle did not resume")
 	}
-	a.switchSeason(mapgen.SeasonSummer)
+	a.Gen.SwitchSeason(mapgen.SeasonSummer)
 	if a.params.Season != mapgen.SeasonSpring {
 		t.Fatalf("regular game allowed season switch to %d", a.params.Season)
 	}
-	a.showPanel(panelSeason)
+	a.Hud.ShowPanel(panelSeason)
 	if a.panel.GetUntracked() != panelNone {
 		t.Fatal("regular game opened the season panel")
 	}
-	a.showPanel(panelTerrain)
+	a.Hud.ShowPanel(panelTerrain)
 	if a.panel.GetUntracked() != panelNone {
 		t.Fatal("regular game opened the terrain panel")
 	}
@@ -278,7 +279,7 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 	if a.isTimePlaying() {
 		t.Fatal("sandbox time toggle did not pause")
 	}
-	a.switchSeason(mapgen.SeasonSummer)
+	a.Gen.SwitchSeason(mapgen.SeasonSummer)
 	if a.params.Season != mapgen.SeasonSummer {
 		t.Fatalf("sandbox season switch = %d, want summer", a.params.Season)
 	}
@@ -312,7 +313,7 @@ func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 	app.Find("id:new-game-overwrite")
 	app.Press("id:new-game-random-seed")
 	app.Advance(16 * time.Millisecond)
-	newSeed := a.newGameSeed
+	newSeed := a.NewGame.Seed
 	if newSeed == 427 {
 		t.Fatal("random seed did not change from saved seed")
 	}

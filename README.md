@@ -100,6 +100,12 @@ internal/ui/                         纸质主题 tokens、按钮/切换/滑杆�
 internal/app/                        应用装配：循环、输入、种子/滑杆流程、铺设工具、HUD、设置、文案
   launch/                            纯标准库启动参数解析
   worldname/                         山谷名值与校验、预设池与按种子选择
+  newgame/                           新游戏设置状态、地形预设与表单视图
+  settings/                          设置控制器、面板控件与样式
+  placement/                         建造工具状态机、提示与选区叠层
+  session/                           存档数据结构、游戏模式与旧档世界名回退规则
+  generation/                        后台地图生成 worker、预览调度、取消与季节过渡状态
+  hud/                               顶栏、底栏/建造菜单、沙盒面板与状态提示
 internal/artreview/                  可选美术评审场景、动作/截图测试（含 TestValleyRenders）与公共夹具
 internal/perfcheck/                  可选性能路线/场景与增量性能测试
   strings/                           中英文 UI 文案（嵌入 app）

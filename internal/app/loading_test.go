@@ -19,7 +19,7 @@ func TestLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:new-game-preset-lake")
 	app.Advance(16 * time.Millisecond)
-	seed := a.newGameSeed
+	seed := a.NewGame.Seed
 
 	app.Press("id:new-game-start")
 	app.Advance(16 * time.Millisecond)
@@ -154,9 +154,9 @@ func TestLoadingCancelPreservesSetupAndSave(t *testing.T) {
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:new-game-level-forest-density-0")
 	app.Advance(16 * time.Millisecond)
-	seed := a.newGameSeed
-	preset := a.newGamePreset
-	levels := a.newGameLevels
+	seed := a.NewGame.Seed
+	preset := a.NewGame.Preset
+	levels := a.NewGame.Levels
 	if levels[4] != 0 || preset != -1 {
 		t.Fatalf("setup level override did not apply: preset=%d levels=%v", preset, levels)
 	}
@@ -173,11 +173,11 @@ func TestLoadingCancelPreservesSetupAndSave(t *testing.T) {
 		t.Fatal("loading overlay remained after cancel")
 	}
 	app.Find("id:new-game-card")
-	if !a.onTitleScreen() || !a.newGameOpen.GetUntracked() {
-		t.Fatalf("cancel state title:%v newGame:%v", a.onTitleScreen(), a.newGameOpen.GetUntracked())
+	if !a.onTitleScreen() || !a.NewGame.Open.GetUntracked() {
+		t.Fatalf("cancel state title:%v newGame:%v", a.onTitleScreen(), a.NewGame.Open.GetUntracked())
 	}
-	if a.newGameSeed != seed || a.newGamePreset != preset || a.newGameLevels != levels {
-		t.Fatalf("cancel changed setup: seed:%d preset:%d levels:%v", a.newGameSeed, a.newGamePreset, a.newGameLevels)
+	if a.NewGame.Seed != seed || a.NewGame.Preset != preset || a.NewGame.Levels != levels {
+		t.Fatalf("cancel changed setup: seed:%d preset:%d levels:%v", a.NewGame.Seed, a.NewGame.Preset, a.NewGame.Levels)
 	}
 	if _, h, ok := a.continueSlot(); !ok || h.Seed != 427 {
 		t.Fatalf("cancel changed existing save: ok:%v %+v", ok, h)
@@ -187,8 +187,8 @@ func TestLoadingCancelPreservesSetupAndSave(t *testing.T) {
 	app.Press("id:new-game-start")
 	app.Advance(16 * time.Millisecond)
 	keyStep(app, "escape")
-	if a.loadingActive || !a.newGameOpen.GetUntracked() || a.newGameSeed != seed || a.newGameLevels != levels {
-		t.Fatalf("Esc cancel state loading:%v newGame:%v seed:%d levels:%v", a.loadingActive, a.newGameOpen.GetUntracked(), a.newGameSeed, a.newGameLevels)
+	if a.loadingActive || !a.NewGame.Open.GetUntracked() || a.NewGame.Seed != seed || a.NewGame.Levels != levels {
+		t.Fatalf("Esc cancel state loading:%v newGame:%v seed:%d levels:%v", a.loadingActive, a.NewGame.Open.GetUntracked(), a.NewGame.Seed, a.NewGame.Levels)
 	}
 	app.Find("id:new-game-card")
 	if _, h, ok := a.continueSlot(); !ok || h.Seed != 427 {
@@ -205,9 +205,9 @@ func TestLoadingFailureReturnsToSetup(t *testing.T) {
 	app.Press("id:new-game-preset-forest")
 	app.Press("id:new-game-level-water-level-0")
 	app.Advance(16 * time.Millisecond)
-	seed := a.newGameSeed
-	preset := a.newGamePreset
-	levels := a.newGameLevels
+	seed := a.NewGame.Seed
+	preset := a.NewGame.Preset
+	levels := a.NewGame.Levels
 	if preset != -1 {
 		t.Fatalf("manual level edit should deselect preset, got %d", preset)
 	}
@@ -227,11 +227,11 @@ func TestLoadingFailureReturnsToSetup(t *testing.T) {
 	}
 	app.Find("id:new-game-card")
 	app.Find("id:new-game-error")
-	if a.newGameError == "" || !a.newGameOpen.GetUntracked() || !a.onTitleScreen() {
-		t.Fatalf("failure state error:%q newGame:%v title:%v", a.newGameError, a.newGameOpen.GetUntracked(), a.onTitleScreen())
+	if a.NewGame.Err == "" || !a.NewGame.Open.GetUntracked() || !a.onTitleScreen() {
+		t.Fatalf("failure state error:%q newGame:%v title:%v", a.NewGame.Err, a.NewGame.Open.GetUntracked(), a.onTitleScreen())
 	}
-	if a.newGameSeed != seed || a.newGamePreset != preset || a.newGameLevels != levels {
-		t.Fatalf("failure changed setup: seed:%d preset:%d levels:%v", a.newGameSeed, a.newGamePreset, a.newGameLevels)
+	if a.NewGame.Seed != seed || a.NewGame.Preset != preset || a.NewGame.Levels != levels {
+		t.Fatalf("failure changed setup: seed:%d preset:%d levels:%v", a.NewGame.Seed, a.NewGame.Preset, a.NewGame.Levels)
 	}
 	if _, _, ok := a.continueSlot(); ok {
 		t.Fatal("failure created a save")
