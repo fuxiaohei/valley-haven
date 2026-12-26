@@ -18,6 +18,24 @@ const shadeRes = 256
 // bottoms out one step below the lawn and never turns into a black stain.
 const shadeDarken = 0.26
 
+// buildShadeGridForMap builds the current canopy shade coverage grid using the
+// renderer's shade-layer and Sdan tuning state, or nil when the shade layer is
+// disabled. Full uploads and incremental tree clearing share it so the shader
+// texture and tuft darkening stay in sync.
+func (r *Renderer) buildShadeGridForMap(m *mapgen.Map) []float32 {
+	strength := effectiveSdanTuning(r.sdan, r.sdanSet).ShadeStrength
+	if !r.ShadowLayers().Shade || strength <= 0 || m == nil {
+		return nil
+	}
+	shade := buildShadeMap(m)
+	if strength < 1 {
+		for i := range shade {
+			shade[i] *= strength
+		}
+	}
+	return shade
+}
+
 // buildShadeMap accumulates the 0.1.6 canopy shade layer over the world grid
 // from the LIVE tree instances: one soft disc per crown, overlapping coverage
 // clamped at full. Cleared trees leave the map (the caller rebuilds it with

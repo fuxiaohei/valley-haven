@@ -37,10 +37,13 @@ const (
 // naturalPropRecord is the immutable per-prop instance metadata kept from map
 // upload. Slot/material data is pre-packed into naturalPropCache.records.
 type naturalPropRecord struct {
-	farSlot  int32
-	nearSlot int32 // -1 when the prop has no detailed LOD variant
-	lodKind  uint8
-	lodIndex int32
+	farSlot    int32
+	nearSlot   int32 // -1 when the prop has no detailed LOD variant
+	lodKind    uint8
+	lodIndex   int32
+	sourceKey  uint64
+	posX, posZ float32
+	baseColor  [3]float32
 }
 
 // naturalVisibilityKey identifies the exact camera projection used to produce
@@ -56,6 +59,9 @@ type naturalPropCache struct {
 	ready        bool
 	props        []naturalPropRecord
 	records      []byte // len(props) * render3d.InstanceStride, packed once
+	alive        []bool // live-stable flags so incremental placements can retire cleared props
+	kindStart    [4]int // original first prop ID per kind: trees/bushes/rocks/tufts
+	kindLen      [4]int // original prop count per kind
 	maxSlotCount []int  // maximum simultaneous members per mesh slot
 	chunkBounds  []math3d.AABB
 	chunkProps   [][]int32
@@ -105,15 +111,20 @@ func chunkIndexFor(x, z float32) int {
 
 // addNaturalProp registers one natural prop into the cache and its spatial
 // chunk. localBounds is the union of the far/near mesh local bounds.
-func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot int, lodKind uint8, lodIndex int32, tf math3d.Mat4, color core.Color, localBounds math3d.AABB) int32 {
+func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot int, lodKind uint8, lodIndex int32, tf math3d.Mat4, color core.Color, baseColor [3]float32, sourceKey uint64, localBounds math3d.AABB) int32 {
 	material := layouts.naturalMaterial(farSlot)
 	id := int32(len(c.props))
 	c.props = append(c.props, naturalPropRecord{
-		farSlot:  int32(farSlot),
-		nearSlot: int32(nearSlot),
-		lodKind:  lodKind,
-		lodIndex: lodIndex,
+		farSlot:   int32(farSlot),
+		nearSlot:  int32(nearSlot),
+		lodKind:   lodKind,
+		lodIndex:  lodIndex,
+		sourceKey: sourceKey,
+		posX:      tf[12],
+		posZ:      tf[14],
+		baseColor: baseColor,
 	})
+	c.alive = append(c.alive, true)
 	c.records = appendNaturalInstanceRecord(c.records, tf, color, material)
 	c.maxSlotCount[farSlot]++
 	if nearSlot >= 0 {
@@ -172,6 +183,9 @@ func (c *naturalPropCache) gatherNaturalVisible(frustum math3d.Frustum, lod *nat
 			continue
 		}
 		for _, id := range ids {
+			if c.alive != nil && (int(id) >= len(c.alive) || !c.alive[id]) {
+				continue
+			}
 			p := &c.props[id]
 			slot := int(p.farSlot)
 			if p.nearSlot >= 0 && p.lodKind != naturalLodNone && naturalPropNear(lod, p.lodKind, p.lodIndex) {

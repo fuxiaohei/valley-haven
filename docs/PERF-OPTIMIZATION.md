@@ -1,4 +1,4 @@
-# 渲染性能优化记录（Phase 0–5）
+# 渲染性能优化记录（Phase 0–6）
 
 基线提交：`1497992`（优化前）。所有阶段在保持现有画质的前提下推进：分辨率、4x MSAA、阴影贴图 768²/2048²、LOD 阈值、素材精度、植被密度、地图生成结果、光照/季节/天气效果与玩法规则不变。
 
@@ -171,3 +171,75 @@ Phase 1 定向证据：
 - 分块包围盒由实际网格 AABB 变换并含 0.75m 余量；chunk 仅在不与视锥相交时整体剔除，静止/镜头移动/过渡旧图均验证无缺块。
 
 定向验证：`go tool nsgo test ./internal/render` 36 passed；`TestValleyRenders`、`TestSdanCompareRenders`（village/lake/edge）、`nsgo check`、`game check`、`game project check` 通过。
+
+
+## Phase 6 — 建造增量更新
+
+问题：Phase 5 后连续放置建筑/道路仍有明显尖峰。`build` 场景 18–19 次放置中，每帧 `map_update_ms` 合计约 268ms（每次约 14ms）、`inst_buffers=636`（每次放置重建全部可见自然物 slot 缓冲）、`contact_ms=85ms`，帧分配高达 **7.15MB/帧**、P95 47.7ms、P99 59.7ms。分项定位发现三处全量重建：
+
+1. **地图 albedo 重绘**：`PlaceStructure` 对受影响 tile 调用 `repaintTilesFresh`，整块 384×384 tile 重算地面 `groundStyle.pixel`（约 10ms）、全部庭院/农田/草丛阴影/道路 overlay（合计约 10ms），单次放置 `PlaceStructure` 耗时 17–44ms。
+2. **albedo mip 链**：`UpdateAlbedoTiles` 每次写完 tile 后调用 `writeMipChain` 重新生成并上传全部 11 级 mip（约 7.7–10ms CPU + 大量上传）。
+3. **自然物实例缓存**：`PropKey` 变化即触发 `uploadInstances` 全量重建 3.9 万条实例记录、清空并重建所有可见 slot 的 `InstanceBuffer`、重建树影贴图/自然物阴影/接触影（约 8ms 缓存 + 4ms 接触影 + 0.6ms 阴影）。
+
+Phase 6 按“只更新放置真正影响的数据”拆成三部分：
+
+### 1. 地图像素子矩形增量重绘（`internal/mapgen`）
+
+- `structureAlbedoBounds` 统一给出新结构（cottage/farm/road）的保守世界包围盒，边距 `structureAlbedoMargin=4.5m`，覆盖道路外缘/磨损、庭院/农田 overlay、被清除草丛残留软阴影及相邻道路的 gate seam。`structureAlbedoTiles` 仍返回需要 GPU 上传的 tile 列表。
+- `structureDirtyPixelRect` 把包围盒换算为裁剪后的 albedo 像素矩形；`repaintAlbedoRegion` 只对相交 tile 的脏子矩形按原顺序重绘：`base ground → yard → farm → remaining tuft shadows → roads/seams`，每个阶段都只处理子矩形。
+- `paintYardTileRegion` 复用原 `yardTileMask` 的距离变换，但把 mask 区域按 1.2m 距离上限扩展后再裁剪，使子矩形内像素与整 tile 重绘逐字节一致；`bucketTuftsByTile` 把草丛索引按 tile 预分桶（全量生成复用同一分桶），道路 `gateSeam.affectsWorldRect` 预过滤无法影响当前矩形的 seam，并在 `roadCoverage` 中当有符号距离 `d>0.35`（所有噪声/毛边项理论必为 0）时直接返回，避免对 near mask 外围像素做整套噪声。
+- 保留原整 tile 重绘语义的回归测试：连续放置 cottage+farm+6 段道路后的地图与重新 `Generate` 的地图 `digestMap` 逐字节一致（`TestSequentialPlacementsMatchFreshGeneration`）。
+
+### 2. 渲染器自然物缓存增量移除（`internal/render`）
+
+- `naturalPropRecord` 增加不可变 `sourceKey`（由种类、位置、缩放、旋转、颜色、变体哈希组成）、原始 `baseColor` 与缓存位置；`naturalPropCache` 增加 `alive []bool`、按 kind 的原始 `kindStart/kindLen`。放置只会清除自然物、且幸存物保持顺序与数值，因此新 map 属性序列必定是旧缓存的子序列。
+- `applyNaturalRemovals` 按 kind 做双指针子序列匹配：缺失旧记录置 `alive=false`，幸存记录原地保留 84 字节实例记录/槽位/chunk 成员并仅更新 `lodIndex` 映射；`gatherNaturalVisible` 跳过 retired ID；chunk 包围盒保持原保守值（移除不会扩大可视范围）。若非子序列（或表面/ForestDensity/season 变化）则回退到原 `uploadInstances` 全量路径。
+- 按受影响类别刷新派生层：
+  - 仅移除 tufts：只更新 alive 标记与可见实例缓冲，不重建阴影/接触影/树荫；
+  - 移除 trees：`buildShadeGridForMap` 重建 256² 树荫贴图并更新 `res.shadeBG`，`recolorTuftsForShade` 用缓存 `baseColor` 重新计算所有存活 tuft 的打包颜色，与全量上传结果一致；
+  - 移除 trees/bushes/rocks：`uploadNaturalShadowBatches` 复用现有 `res.shadows`/`res.smallShadows` 实例缓冲原地重写并递增 `shadowCasterVersion`；`updateMap` 仅在此条件下重建自然物接触影；建筑/农田 key 未变时不触碰院落/农田资源。
+  - 保留 `res.instances` 既有持久 GPU slot 缓冲，后续 Phase 5 可见性重建只做 `UploadBytes`，不再每帧创建/销毁缓冲。
+- `updateMap` 在 `!textures`、同 `ForestDensity`/`Season` 且自然物缓存 ready 时尝试增量路径；`res.lod` 重置语义与原全量重建一致，并置 `visKeyValid=false` 触发一次可见性重写。
+
+### 3. albedo mip 缓存与脏矩形更新（`internal/render`）
+
+- `albedoResource` 保留 `mipPixels`（level 1..mips-1 的 CPU 副本，约 12MB），`writeMipChain` 返回各级缓冲供后续 patch；完整上传仍并行逐级下采样，像素与旧算法逐字节一致。
+- `UpdateAlbedoTiles` 的脏 tile 列表映射为逐级 2× 下采样矩形：只在 `mipPixels` 中重算 2×2 足迹相交的输出像素（公式与全量相同），再用 `WriteTextureRegion` 上传各 mip 的脏子矩形；奇数小层级（3072 链末尾 3×3→1×1）整级重建；缓存不可用/尺寸不符时回退完整 `writeMipChain`。
+- 新增 `TestIncrementalAlbedoTilesMatchFullMipChain`：多轮、非相邻与相邻 tile 重绘后逐级 GPU readback 与全量 mip 链逐字节一致。
+
+### Phase 5 → Phase 6 同机对比（`all` 场景，同轮机器负载）
+
+除 `build` 外的静态/巡航场景不经过放置路径，三角形、drawcall、实例数与分配保持 Phase 5 水平（本轮帧时间受系统负载波动 ±1ms 内浮动，属噪声）。`build` 场景（连续 2 座 cottage + 道路放置）：
+
+| 指标 | Phase 5 | Phase 6 | 变化 |
+| --- | --- | --- | --- |
+| P50 帧间隔 | 8.55ms | **8.33ms** | 持平基线下限 |
+| P95 帧间隔 | 47.69ms | **13.75ms** | −71% |
+| P99 帧间隔 | 59.68ms | **16.41ms** | −73% |
+| max 帧间隔 | 63.39ms | **43.11ms** | −32% |
+| `map_updates` | 18 | 18 | — |
+| `map_update_ms` 合计 | 267.97ms | **30.37ms** | −89% |
+| `inst_buffers` | 636 | **4** | −99% |
+| `contact` 次数 / `contact_ms` | 22 / 84.70ms | **7 / 18.09ms** | −92% / −79% |
+| 帧分配 | 7.15MB | **0.77MB** | −89% |
+| GC 次数 | 3 | **0** | — |
+| 提交三角形中位 / Draw Call 中位 | 2.238M / 51 | 2.238M / 51 | 不变 |
+
+放置路径分项（临时微基准）：`UpdateAlbedoTiles` 从约 7.7–10ms 降到 **0.65–1.4ms**；`PlaceStructure` 从 **17–44ms** 降到 **4–11ms**（1×1 道路小矩形 base+overlay 重绘，含首次进入 tile 的 base 计算）；渲染器 `uploadInstances` 全量重建从约 8ms 降到增量更新 **<1ms**（仅道路清草时接近零）。
+
+正确性/视觉核对：
+- `internal/mapgen` 全量测试通过，含 `TestSequentialPlacementsMatchFreshGeneration` 逐字节 digest 与既有单次 cottage/farm/road digest 测试。
+- `internal/render` 39 passed，含新增 `TestIncrementalAlbedoTilesMatchFullMipChain`、`TestIncrementalNaturalRemovalsRetireAndRemap`、`TestIncrementalTuftRecolorMatchesFullUpload`。
+- `sdan-cottage-road`（含村庄连续放置）Phase 5 vs Phase 6 固定 elapsed 截图逐像素对比：**max diff 0，差异像素 0**；`sdan-village` / `sdan-edge` 静态对比 max 0；`sdan-lake` 仅 8 个 >2/255 的分散像素（风摆/时序抖动）。
+- `TestValleyRenders`、`TestPlaceRoad`、`go tool nsgo check`、`go tool game check`、`go tool game project check` 通过。
+
+验证命令：
+
+```bash
+go tool nsgo test ./internal/mapgen
+go tool nsgo test ./internal/render
+VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/x.png \
+  go tool nsgo test -target macos -run TestValleyRenders ./internal/app
+VALLEYHAVEN_SDAN_SCENE=sdan-cottage-road VALLEYHAVEN_SHOT=/tmp/sdan.png \
+  VALLEYHAVEN_ART017_NO_HUD=1 go tool nsgo test -target macos -run TestSdanCompareRenders ./internal/app
+```

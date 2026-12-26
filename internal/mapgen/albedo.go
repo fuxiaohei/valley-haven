@@ -53,22 +53,8 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	seams := activeGateSeams(m, roads)
 
 	// Tuft shadow indices bucketed by the tiles they can touch.
-	tuftByTile := make([][]int, tileCount)
+	tuftByTile := bucketTuftsByTile(m, grid)
 	shadowAngle := float32(math.Atan2(float64(SunDir[2]), float64(SunDir[0])))
-	for ti := range m.Tufts {
-		t := &m.Tufts[ti]
-		cx := t.Pos.X - 0.07
-		cz := t.Pos.Z + 0.10
-		radius := float32(0.24) * t.Scale
-		bound := radius*1.38*1.25 + 0.5
-		tx0, tx1 := tileRange(cx-bound, cx+bound, grid)
-		ty0, ty1 := tileRange(cz-bound, cz+bound, grid)
-		for ty := ty0; ty <= ty1; ty++ {
-			for tx := tx0; tx <= tx1; tx++ {
-				tuftByTile[ty*grid+tx] = append(tuftByTile[ty*grid+tx], ti)
-			}
-		}
-	}
 
 	workers := runtime.NumCPU()
 	if workers > 16 {
@@ -136,6 +122,29 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 		return
 	}
 	m.Albedo = albedo
+}
+
+// bucketTuftsByTile groups tuft indices by every albedo tile their baked soft
+// shadow can touch. Order inside each bucket follows map order, so painting a
+// bucket clipped to a tile/sub-rect reproduces the full-map paint order.
+func bucketTuftsByTile(m *Map, grid int) [][]int {
+	tileCount := grid * grid
+	buckets := make([][]int, tileCount)
+	for ti := range m.Tufts {
+		t := &m.Tufts[ti]
+		cx := t.Pos.X - 0.07
+		cz := t.Pos.Z + 0.10
+		radius := float32(0.24) * t.Scale
+		bound := radius*1.38*1.25 + 0.5
+		tx0, tx1 := tileRange(cx-bound, cx+bound, grid)
+		ty0, ty1 := tileRange(cz-bound, cz+bound, grid)
+		for ty := ty0; ty <= ty1; ty++ {
+			for tx := tx0; tx <= tx1; tx++ {
+				buckets[ty*grid+tx] = append(buckets[ty*grid+tx], ti)
+			}
+		}
+	}
+	return buckets
 }
 
 func tileRange(minV, maxV float32, grid int) (int, int) {

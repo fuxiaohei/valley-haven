@@ -142,6 +142,35 @@ func (s *gateSeam) containsCell(x, z float32) bool {
 }
 
 // seamWear returns 0..1 worn coverage for x,z inside one gate opening patch.
+// affectsWorldRect reports whether the conservative parallelogram where
+// seamWear can be non-zero intersects the given world XZ rectangle. Phase 6
+// uses it to skip seams that cannot touch a small repaint dirty rect.
+func (s *gateSeam) affectsWorldRect(minX, maxX, minZ, maxZ float32) bool {
+	const uMin, uMax = float32(-0.22), float32(1.55)
+	maxV := s.width*0.75 + 0.30
+	minX2, maxX2 := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	minZ2, maxZ2 := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	for _, u := range [2]float32{uMin, uMax} {
+		for _, v := range [2]float32{-maxV, maxV} {
+			x := s.center.X + u*s.outward.X + v*s.tangent.X
+			z := s.center.Z + u*s.outward.Z + v*s.tangent.Z
+			if x < minX2 {
+				minX2 = x
+			}
+			if x > maxX2 {
+				maxX2 = x
+			}
+			if z < minZ2 {
+				minZ2 = z
+			}
+			if z > maxZ2 {
+				maxZ2 = z
+			}
+		}
+	}
+	return !(maxX2 < minX || minX2 > maxX || maxZ2 < minZ || minZ2 > maxZ)
+}
+
 func (s *gateSeam) seamWear(x, z float32) float32 {
 	dx, dz := x-s.center.X, z-s.center.Z
 	u := dx*s.outward.X + dz*s.outward.Z
@@ -195,6 +224,12 @@ func roadCoverage(x, z float32, roads map[build.GridCell]struct{}) (float32, flo
 	}
 	if !found {
 		return 0, 9
+	}
+	// Every ragged-edge / bristle / speck term is already zero once the signed
+	// distance exceeds 0.35m (max noise excursion 0.29 + core threshold 0.05),
+	// so skip the noise stack for the outer part of the near mask.
+	if d > 0.35 {
+		return 0, d
 	}
 
 	lobe := valueNoise(x*1.55+4.2, z*1.55+8.7, roadSeed)
@@ -283,6 +318,12 @@ func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, s
 	if len(local) == 0 {
 		return
 	}
+	localSeams := make([]*gateSeam, 0, len(seams))
+	for si := range seams {
+		if seams[si].affectsWorldRect(minX, maxX, minZ, maxZ) {
+			localSeams = append(localSeams, &seams[si])
+		}
+	}
 	w, h := px1-px0, py1-py0
 	near := make([]bool, w*h)
 	for _, c := range local {
@@ -310,11 +351,11 @@ func paintRoadTile(albedo []byte, size int, cells map[build.GridCell]struct{}, s
 			cov, d := roadCoverage(x, z, cells)
 			var seamMask float32
 			var seamCell bool
-			for si := range seams {
-				if w := seams[si].seamWear(x, z); w > seamMask {
+			for si := range localSeams {
+				if w := localSeams[si].seamWear(x, z); w > seamMask {
 					seamMask = w
 				}
-				if seamMask > 0 && !seamCell && seams[si].containsCell(x, z) {
+				if seamMask > 0 && !seamCell && localSeams[si].containsCell(x, z) {
 					seamCell = true
 				}
 			}

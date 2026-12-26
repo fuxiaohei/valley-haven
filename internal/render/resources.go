@@ -211,15 +211,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	// Build the cached natural-prop records and spatial chunks. GPU slot
 	// buffers are filled per visible frame by rebuildNaturalVisibility so
 	// offscreen props never reach the instance buffers or rasterizer.
-	var shade []float32
-	if strength := effectiveSdanTuning(r.sdan, r.sdanSet).ShadeStrength; r.ShadowLayers().Shade && strength > 0 {
-		shade = buildShadeMap(m)
-		if strength < 1 {
-			for i := range shade {
-				shade[i] *= strength
-			}
-		}
-	}
+	shade := r.buildShadeGridForMap(m)
 	totalProps := len(m.Trees) + len(m.Bushes) + len(m.Rocks) + len(m.Tufts)
 	nchunks := naturalChunkGrid * naturalChunkGrid
 	nc := naturalPropCache{
@@ -244,8 +236,8 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		}
 		return b
 	}
-	addNatural := func(farSlot, nearSlot int, kind uint8, lodIndex int32, tf math3d.Mat4, color core.Color) {
-		nc.addNaturalProp(r.layouts, farSlot, nearSlot, kind, lodIndex, tf, color, layoutBounds(farSlot, nearSlot))
+	addNatural := func(farSlot, nearSlot int, kind uint8, lodIndex int32, tf math3d.Mat4, color core.Color, baseColor [3]float32, sourceKey uint64) {
+		nc.addNaturalProp(r.layouts, farSlot, nearSlot, kind, lodIndex, tf, color, baseColor, sourceKey, layoutBounds(farSlot, nearSlot))
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -258,6 +250,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		}
 		return v
 	}
+	nc.kindStart[0] = len(nc.props)
 	for i := range m.Trees {
 		t := &m.Trees[i]
 		scale := treeInstanceScale(t)
@@ -265,21 +258,25 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
 			farSlot := r.layouts.coniferStart + v
 			nearSlot := r.layouts.lodConiferStart + v%r.layouts.lodConiferCount
-			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
+			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color), t.Color, treeSourceKey(t))
 		} else {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
 			farSlot := r.layouts.broadleafStart + v
 			nearSlot := r.layouts.lodBroadleafStart + v%r.layouts.lodBroadleafCount
-			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color))
+			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color), t.Color, treeSourceKey(t))
 		}
 	}
+	nc.kindLen[0] = len(nc.props) - nc.kindStart[0]
+	nc.kindStart[1] = len(nc.props)
 	for i := range m.Bushes {
 		b := &m.Bushes[i]
 		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
 		farSlot := r.layouts.bushStart + v
 		nearSlot := r.layouts.lodBushStart + v%r.layouts.lodBushCount
-		addNatural(farSlot, nearSlot, naturalLodBush, int32(i), makePropTransform(b.Pos, b.RotY, math3d.Vec3{X: b.Scale, Y: b.Scale, Z: b.Scale}), mesh.LinearInstanceColor(b.Color))
+		addNatural(farSlot, nearSlot, naturalLodBush, int32(i), makePropTransform(b.Pos, b.RotY, math3d.Vec3{X: b.Scale, Y: b.Scale, Z: b.Scale}), mesh.LinearInstanceColor(b.Color), b.Color, bushSourceKey(b))
 	}
+	nc.kindLen[1] = len(nc.props) - nc.kindStart[1]
+	nc.kindStart[2] = len(nc.props)
 	for i := range m.Rocks {
 		rk := &m.Rocks[i]
 		v := int(rk.Variant) % r.layouts.rockCount
@@ -289,8 +286,10 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		farSlot := r.layouts.rockStart + v
 		nearSlot := r.layouts.lodRockStart + v%r.layouts.lodRockCount
 		pos := geom.Vec3{X: rk.Pos.X, Y: rk.Pos.Y - 0.10*rk.Scale, Z: rk.Pos.Z}
-		addNatural(farSlot, nearSlot, naturalLodRock, int32(i), makePropTransform(pos, rk.RotY, math3d.Vec3{X: rk.Scale, Y: rk.Scale, Z: rk.Scale}), mesh.LinearInstanceColor(rk.Color))
+		addNatural(farSlot, nearSlot, naturalLodRock, int32(i), makePropTransform(pos, rk.RotY, math3d.Vec3{X: rk.Scale, Y: rk.Scale, Z: rk.Scale}), mesh.LinearInstanceColor(rk.Color), rk.Color, rockSourceKey(rk))
 	}
+	nc.kindLen[2] = len(nc.props) - nc.kindStart[2]
+	nc.kindStart[3] = len(nc.props)
 	for i := range m.Tufts {
 		tf := &m.Tufts[i]
 		// Ground cover under the canopy darkens with the shade layer so
@@ -299,14 +298,14 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		scale := math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}
 		switch tf.Kind {
 		case 0:
-			addNatural(r.layouts.grass, r.layouts.lodGrass, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col)
+			addNatural(r.layouts.grass, r.layouts.lodGrass, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
 		case 1:
-			addNatural(r.layouts.flower, r.layouts.lodFlower, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col)
+			addNatural(r.layouts.flower, r.layouts.lodFlower, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
 		default:
-			addNatural(r.layouts.stalk, -1, naturalLodNone, -1, makePropTransform(tf.Pos, tf.RotY, scale), col)
+			addNatural(r.layouts.stalk, -1, naturalLodNone, -1, makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
 		}
 	}
-
+	nc.kindLen[3] = len(nc.props) - nc.kindStart[3]
 	// 0.1.6 dir layer instances: custom = (castHeight, footU, footV, strength),
 	// color = (shape, corner/3, variant seed, 1). Shape 0 is the oriented
 	// rounded box for cottage roofs, 1 the small swept post disc, 2/3/4/5 the
@@ -318,53 +317,8 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	// terrain-grid receiver can pick a small grid for bushes/rocks/posts and a
 	// larger one only for tree crowns. Cottage roofs and cottage fence posts
 	// share the building buffer so their LOD refresh stays local.
-	var treeShadows, smallShadows shadowInstanceBatch
-	for i := range m.Trees {
-		t := &m.Trees[i]
-		ts := treeInstanceScale(t)
-		// Follow the tree's own height/width jitter and variant so the shadow
-		// silhouette belongs to the visible canopy.
-		hs := ts.Y
-		if t.Kind == mapgen.TreeConifer {
-			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
-			treeShadows.addShadow(t.Pos, t.RotY, 5.40*hs, 1.90*ts.X, 1.90*ts.Z, 0.22, 3, byte(v), 0)
-		} else {
-			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
-			treeShadows.addShadow(t.Pos, t.RotY, 4.90*hs, 2.45*ts.X, 2.45*ts.Z, 0.22, 2, byte(v), 0)
-		}
-	}
-	for i := range m.Bushes {
-		b := &m.Bushes[i]
-		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
-		smallShadows.addShadow(b.Pos, b.RotY, 0.82*b.Scale, 0.98*b.Scale, 0.98*b.Scale, 0.17, 4, byte(v), 0)
-	}
-	for i := range m.Rocks {
-		rk := &m.Rocks[i]
-		v := int(rk.Variant) % r.layouts.rockCount
-		if v < 0 {
-			v += r.layouts.rockCount
-		}
-		smallShadows.addShadow(rk.Pos, rk.RotY, 0.55*rk.Scale, 0.96*rk.Scale, 0.96*rk.Scale, 0.24, 5, byte(v), 0)
-	}
-	// Fence posts (farm + cottage) live in their own batch because thin post
-	// shadows use a separate higher-resolution mask (see uploadPostShadows).
-	if len(treeShadows.transforms) > 0 {
-		r.perf.instanceBuffersCreated.Add(1)
-	}
-	if buf, count, err := treeShadows.upload(r.cx, dev, "valley.shadows"); err != nil {
+	if err := r.uploadNaturalShadowBatches(dev, m, res); err != nil {
 		setErr(err)
-	} else if buf != nil {
-		res.shadows = buf
-		res.shadowCount = count
-	}
-	if len(smallShadows.transforms) > 0 {
-		r.perf.instanceBuffersCreated.Add(1)
-	}
-	if buf, count, err := smallShadows.upload(r.cx, dev, "valley.small_shadows"); err != nil {
-		setErr(err)
-	} else if buf != nil {
-		res.smallShadows = buf
-		res.smallShadowCount = count
 	}
 	res.instances = make([]*render3d.InstanceBuffer, r.layouts.total)
 	res.instCounts = make([]uint32, r.layouts.total)
@@ -693,6 +647,57 @@ func buildBuildingShadowBatch(m *mapgen.Map, near []bool) shadowInstanceBatch {
 	return batch
 }
 
+// buildNaturalShadowBatches collects the directional-mask caster instances
+// for natural props: trees go into the larger-grid mask batch, bushes and rocks
+// into the small-grid mask batch. Shared by full uploads and incremental
+// placements so clearing props rebuilds the exact same caster set.
+func (r *Renderer) buildNaturalShadowBatches(m *mapgen.Map) (treeShadows, smallShadows shadowInstanceBatch) {
+	pick := func(x, z float32, n int) int {
+		return pickPropVariant(x, z, n)
+	}
+	for i := range m.Trees {
+		t := &m.Trees[i]
+		ts := treeInstanceScale(t)
+		// Follow the tree's own height/width jitter and variant so the shadow
+		// silhouette belongs to the visible canopy.
+		hs := ts.Y
+		if t.Kind == mapgen.TreeConifer {
+			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
+			treeShadows.addShadow(t.Pos, t.RotY, 5.40*hs, 1.90*ts.X, 1.90*ts.Z, 0.22, 3, byte(v), 0)
+		} else {
+			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
+			treeShadows.addShadow(t.Pos, t.RotY, 4.90*hs, 2.45*ts.X, 2.45*ts.Z, 0.22, 2, byte(v), 0)
+		}
+	}
+	for i := range m.Bushes {
+		b := &m.Bushes[i]
+		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
+		smallShadows.addShadow(b.Pos, b.RotY, 0.82*b.Scale, 0.98*b.Scale, 0.98*b.Scale, 0.17, 4, byte(v), 0)
+	}
+	for i := range m.Rocks {
+		rk := &m.Rocks[i]
+		v := int(rk.Variant) % r.layouts.rockCount
+		if v < 0 {
+			v += r.layouts.rockCount
+		}
+		smallShadows.addShadow(rk.Pos, rk.RotY, 0.55*rk.Scale, 0.96*rk.Scale, 0.96*rk.Scale, 0.24, 5, byte(v), 0)
+	}
+	return treeShadows, smallShadows
+}
+
+// uploadNaturalShadowBatches publishes the current natural caster batches,
+// reusing the existing GPU instance buffers when present.
+func (r *Renderer) uploadNaturalShadowBatches(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	treeShadows, smallShadows := r.buildNaturalShadowBatches(m)
+	if err := r.uploadShadowBatch(dev, &res.shadows, &res.shadowCount, "valley.shadows", treeShadows); err != nil {
+		return err
+	}
+	if err := r.uploadShadowBatch(dev, &res.smallShadows, &res.smallShadowCount, "valley.small_shadows", smallShadows); err != nil {
+		return err
+	}
+	return nil
+}
+
 // buildPostShadowBatch collects every fence post shadow (cottage yards follow
 // the building LOD spacing; farm fences are always coarse). They are drawn
 // into the high-resolution post mask so thin shadows stay crisp (r02 R2).
@@ -871,14 +876,34 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 		r.discardAlbedoStream()
 	}
 	rebuilt := false
+	naturalContactDirty := false
 	if r.current.propKey != props {
-		if err := r.uploadInstances(dev, m, &r.current); err != nil {
-			r.lastErr = err
-			log.Printf("map instance update failed: rev=%d %v", rev, err)
-			return false
+		incremental := false
+		if !textures && r.current.natural.ready && len(r.current.instances) == r.layouts.total &&
+			r.current.params.ForestDensity == m.Params.ForestDensity && r.current.params.Season == m.Params.Season {
+			change, ok, err := r.updateNaturalPropsIncremental(dev, m, &r.current)
+			if err != nil {
+				r.lastErr = err
+				log.Printf("map natural incremental update failed: rev=%d %v", rev, err)
+				return false
+			}
+			if ok {
+				r.current.propKey = props
+				rebuilt = true
+				incremental = true
+				naturalContactDirty = change.contact()
+			}
 		}
-		r.current.propKey = props
-		rebuilt = true
+		if !incremental {
+			if err := r.uploadInstances(dev, m, &r.current); err != nil {
+				r.lastErr = err
+				log.Printf("map instance update failed: rev=%d %v", rev, err)
+				return false
+			}
+			r.current.propKey = props
+			rebuilt = true
+			naturalContactDirty = true
+		}
 	}
 	buildings := false
 	if r.current.buildingKey != m.StructureKey(build.StructureCottage) {
@@ -900,7 +925,7 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 	}
 	// Natural contact only follows natural props; structure contact and fence
 	// post shadows only follow structure/farm changes.
-	if rebuilt {
+	if naturalContactDirty {
 		if err := r.uploadNaturalContactShadows(dev, m, &r.current); err != nil {
 			r.lastErr = err
 			log.Printf("map natural contact update failed: rev=%d %v", rev, err)

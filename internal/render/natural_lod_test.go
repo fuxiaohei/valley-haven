@@ -72,8 +72,8 @@ func TestNaturalPropCacheChunkCullingAndLOD(t *testing.T) {
 	}
 	tfVisible := math3d.TRS(math3d.Vec3{X: 5, Y: 0, Z: 5}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
 	tfHidden := math3d.TRS(math3d.Vec3{X: 100, Y: 0, Z: 100}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
-	c.addNaturalProp(layouts, 0, 1, naturalLodTree, 0, tfVisible, core.RGBA(0xff0000ff, 1), local)
-	c.addNaturalProp(layouts, 0, 1, naturalLodTree, 1, tfHidden, core.RGBA(0x00ff00ff, 1), local)
+	c.addNaturalProp(layouts, 0, 1, naturalLodTree, 0, tfVisible, core.RGBA(0xff0000ff, 1), [3]float32{1, 0, 0}, 101, local)
+	c.addNaturalProp(layouts, 0, 1, naturalLodTree, 1, tfHidden, core.RGBA(0x00ff00ff, 1), [3]float32{0, 1, 0}, 102, local)
 	if len(c.props) != 2 || len(c.records) != 2*render3d.InstanceStride {
 		t.Fatalf("cache props=%d records=%d", len(c.props), len(c.records))
 	}

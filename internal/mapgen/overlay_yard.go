@@ -382,26 +382,56 @@ func yardTileMask(poly []Vec2, size, px0, py0, px1, py1 int) (inside []bool, dis
 // called in the shared full-generation / incremental order before farm
 // painting, remaining tuft shadows and roads.
 func paintYardTile(albedo []byte, size int, m *Map, fields []yardField, px0, py0, px1, py1 int) {
+	paintYardTileRegion(albedo, size, m, fields, px0, py0, px1, py1, px0, py0, px1, py1)
+}
+
+// paintYardTileRegion computes the same per-tile yard masks as the full tile
+// painter and writes only the half-open clip rectangle [clipX0,clipX1) ×
+// [clipY0,clipY1). Expanding the mask region by the 1.2m distance cap keeps
+// the clipped pixels byte-identical to a full-tile repaint; Phase 6 uses this
+// for small placement dirty rects.
+func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, tilePx0, tilePy0, tilePx1, tilePy1, clipPx0, clipPy0, clipPx1, clipPy1 int) {
+	pxM := WorldSize / float32(size)
+	maskMargin := int(math.Ceil(float64(1.2/pxM))) + 2
 	for fi := range fields {
 		yf := &fields[fi]
-		if yf.px0 >= px1 || yf.px1 < px0 || yf.pz0 >= py1 || yf.pz1 < py0 {
+		if yf.px0 >= tilePx1 || yf.px1 < tilePx0 || yf.pz0 >= tilePy1 || yf.pz1 < tilePy0 {
 			continue
 		}
 		plan := yf.plan
 		st := plan.st
-		ypx0 := max(yf.px0, px0)
-		ypx1 := min(yf.px1, px1-1)
-		ypz0 := max(yf.pz0, py0)
-		ypz1 := min(yf.pz1, py1-1)
-		maskInside, maskDist, maskW, _ := yardTileMask(st.Poly, size, ypx0, ypz0, ypx1, ypz1)
+		// Full-tile field clip, matching the original paintYardTile bounds.
+		fpx0 := max(yf.px0, tilePx0)
+		fpx1 := min(yf.px1, tilePx1-1)
+		fpz0 := max(yf.pz0, tilePy0)
+		fpz1 := min(yf.pz1, tilePy1-1)
+		if fpx0 > fpx1 || fpz0 > fpz1 {
+			continue
+		}
+		// Clip to the region actually being repainted.
+		cpx0 := max(fpx0, clipPx0)
+		cpx1 := min(fpx1, clipPx1-1)
+		cpz0 := max(fpz0, clipPy0)
+		cpz1 := min(fpz1, clipPy1-1)
+		if cpx0 > cpx1 || cpz0 > cpz1 {
+			continue
+		}
+		// Expand the mask area by the distance cap so relaxation boundaries
+		// cannot change inside the clip, but never beyond the original tile
+		// field bounds (whose clipped edges define the full-tile result).
+		ex0 := max(fpx0, cpx0-maskMargin)
+		ex1 := min(fpx1, cpx1+maskMargin)
+		ez0 := max(fpz0, cpz0-maskMargin)
+		ez1 := min(fpz1, cpz1+maskMargin)
+		maskInside, maskDist, maskW, _ := yardTileMask(st.Poly, size, ex0, ez0, ex1, ez1)
 		if maskW == 0 {
 			continue
 		}
-		for py := ypz0; py <= ypz1; py++ {
+		for py := cpz0; py <= cpz1; py++ {
 			z := ((float32(py)+0.5)/float32(size)*2 - 1) * WorldHalf
-			row := (py - ypz0) * maskW
-			for px := ypx0; px <= ypx1; px++ {
-				maskIdx := row + px - ypx0
+			row := (py - ez0) * maskW
+			for px := cpx0; px <= cpx1; px++ {
+				maskIdx := row + px - ex0
 				if !maskInside[maskIdx] {
 					continue
 				}
