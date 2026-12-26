@@ -173,16 +173,24 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 	}
 	// 0.1.6 contact layer: static terrain-conforming foot darkening, drawn
 	// under the moving projection so the two can be toggled per the shadow
-	// layer switch without rebuilding anything.
+	// layer switch without rebuilding anything. Natural prop feet and
+	// structure feet live in separate meshes so building LOD switches only
+	// refresh the small structure half; both write the same MAX alpha mask.
 	if layers.Contact && r.contactPipe != nil && r.contactPipe.Valid() &&
-		res.contactMesh != nil && res.contactMesh.Valid() &&
+		(res.contactNatural != nil || res.contactStructure != nil) &&
 		res.heightBG != nil && res.heightBG.Valid() {
 		pass.SetPipeline(r.contactPipe)
 		pass.SetBindGroup(0, r.camBuf.BindGroup())
 		pass.SetBindGroup(1, sceneGroup)
 		pass.SetBindGroup(2, res.heightBG)
-		res.contactMesh.Draw(pass)
-		r.countDraw(int(res.contactMesh.Triangles()), 0)
+		if res.contactNatural != nil && res.contactNatural.Valid() {
+			res.contactNatural.Draw(pass)
+			r.countDraw(int(res.contactNatural.Triangles()), 0)
+		}
+		if res.contactStructure != nil && res.contactStructure.Valid() {
+			res.contactStructure.Draw(pass)
+			r.countDraw(int(res.contactStructure.Triangles()), 0)
+		}
 	}
 	// 0.1.6 r02 directional projection: the terrain mesh is drawn again as a
 	// depth-equal coverage receiver sampling the world-space shadow mask at

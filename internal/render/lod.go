@@ -462,22 +462,19 @@ func (r *Renderer) updateBuildingLOD(dev *gpu.Device, m *mapgen.Map, res *mapRes
 	}
 	rebuildStart := time.Now()
 	next := r.lod.buildingScratch
-	if err := r.uploadBuildingLODBatches(dev, m, res, next); err != nil {
+	// Swap cached per-yard LOD meshes; roof shadows do not depend on LOD and
+	// stay untouched. Only the switched yard recomputes its fence post list,
+	// and only the small structure contact half is re-uploaded.
+	if err := r.updateBuildingYardLOD(dev, m, res, next); err != nil {
 		return err
 	}
 	old := res.buildingLOD
 	res.buildingLOD = next
 	r.lod.buildingScratch = old
-	// Fence post shadows and foot contacts follow the same LOD spacing as the
-	// yard mesh; otherwise a distant yard's coarse fence would still cast a
-	// dense row of LOD0 post shadows (r01 R2).
-	if err := r.uploadBuildingShadows(dev, m, res, next); err != nil {
-		return err
-	}
 	if _, err := r.uploadPostShadows(dev, m, res, next); err != nil {
 		return err
 	}
-	if err := r.uploadContactShadows(dev, m, res); err != nil {
+	if err := r.uploadStructureContactShadows(dev, m, res); err != nil {
 		return err
 	}
 	if keyValid {

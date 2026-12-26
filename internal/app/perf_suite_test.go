@@ -24,6 +24,7 @@ import (
 //	forest_near    forest framing, close camera, paused clock
 //	village_dense  dense village (extra cottages), wide framing, paused clock
 //	orbit          continuous zoom + rotate + pan around the village
+//	building_zoom  continuous dolly crossing the 95/72 px yard LOD thresholds
 //	build          continuous incremental building + road placement
 //	time_flow      static village camera with the clock running
 //	season_switch  static village camera with one live season transition
@@ -47,7 +48,7 @@ func TestPerfSuite(t *testing.T) {
 	if round == "" {
 		round = "1"
 	}
-	scenes := []string{"forest_far", "forest_near", "village_dense", "orbit", "build", "time_flow", "season_switch", "paused_static"}
+	scenes := []string{"forest_far", "forest_near", "village_dense", "orbit", "building_zoom", "build", "time_flow", "season_switch", "paused_static"}
 	if scene == "all" {
 		for _, name := range scenes {
 			name := name
@@ -105,7 +106,7 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		}
 	}
 
-	withVillage := scene == "village_dense" || scene == "orbit" || scene == "build" || scene == "time_flow" || scene == "season_switch" || scene == "paused_static"
+	withVillage := scene == "village_dense" || scene == "orbit" || scene == "building_zoom" || scene == "build" || scene == "time_flow" || scene == "season_switch" || scene == "paused_static"
 	extraVillage := 0
 	if withVillage {
 		art017PlaceSpecs(t, app, a, artVillageSpecs())
@@ -183,6 +184,8 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		setCam(-2, 19, 84, -0.62, 0.78)
 	case "orbit":
 		setCam(-2, 19, 56, -0.62, 0.78)
+	case "building_zoom":
+		setCam(-2, 19, 170, -0.62, 0.78)
 	case "build":
 		setCam(-2, 19, 56, -0.62, 0.78)
 	case "time_flow":
@@ -225,6 +228,19 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 			a.cam.Yaw = base.yaw + 0.62*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
 			a.cam.TargetX = base.targetX + 4.0*float32(math.Sin(float64(phase*2*math.Pi*0.5)))
 			a.cam.TargetZ = base.targetZ + 3.0*float32(math.Cos(float64(phase*2*math.Pi*0.5)))
+			a.cam.Clamp()
+			app.Advance(16 * time.Millisecond)
+		}
+	case "building_zoom":
+		base := artScenes["village"]
+		start := time.Now()
+		for time.Since(start) < perfSuiteSample {
+			phase := float32(time.Since(start).Seconds() / perfSuiteSample.Seconds())
+			// Oscillate across the building LOD enter/exit band (95/72 px)
+			// twice per window: 170 +/- 110 m, clamped to 28..330 m.
+			a.cam.Dist = 170 + 110*float32(math.Sin(float64(phase*2*math.Pi*2)))
+			a.cam.TargetX, a.cam.TargetZ = base.targetX, base.targetZ
+			a.cam.Yaw, a.cam.Pitch = base.yaw, base.pitch
 			a.cam.Clamp()
 			app.Advance(16 * time.Millisecond)
 		}

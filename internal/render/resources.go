@@ -36,7 +36,9 @@ type mapResources struct {
 	smallShadowCount uint32
 	postShadows      *render3d.InstanceBuffer
 	postShadowCount  uint32
-	contactMesh      *render3d.GPUMesh // 0.1.6 contact layer: baked foot darkening
+	postShadowCache  []postShadowEntry
+	contactNatural   *render3d.GPUMesh // 0.1.6 contact layer: natural prop foot darkening
+	contactStructure *render3d.GPUMesh // 0.1.6 contact layer: hut walls + fence posts
 	shadeGrid        []float32         // 0.1.6 shade layer: canopy coverage, shadeRes²
 	shadeTex         *render3d.GPUTexture
 	shadeBG          *gpu.BindGroup
@@ -50,6 +52,7 @@ type mapResources struct {
 	buildingKey         uint64
 	buildingLOD         []bool
 	buildingLODReady    bool
+	yards               []yardMeshCache
 	rev                 uint64
 	season              int
 	params              mapgen.Params
@@ -92,8 +95,11 @@ func (m *mapResources) close() {
 	if m.postShadows != nil {
 		_ = m.postShadows.Close()
 	}
-	if m.contactMesh != nil {
-		_ = m.contactMesh.Close()
+	if m.contactNatural != nil {
+		_ = m.contactNatural.Close()
+	}
+	if m.contactStructure != nil {
+		_ = m.contactStructure.Close()
 	}
 	if m.shadeTex != nil {
 		_ = m.shadeTex.Close()
@@ -101,27 +107,11 @@ func (m *mapResources) close() {
 	if m.heightTex != nil {
 		_ = m.heightTex.Close()
 	}
-	for _, c := range m.buildings {
-		c.close()
-	}
+	m.closeYardCache()
 	if m.buildingShadows != nil {
 		_ = m.buildingShadows.Close()
 	}
 	*m = mapResources{}
-}
-
-func clearBuildingResources(res *mapResources) {
-	for _, c := range res.buildings {
-		c.close()
-	}
-	res.buildings = nil
-	if res.buildingShadows != nil {
-		_ = res.buildingShadows.Close()
-		res.buildingShadows = nil
-	}
-	res.buildingShadowCount = 0
-	res.buildingLOD = nil
-	res.buildingLODReady = false
 }
 
 // uploadSurfaceTextures creates the albedo (sRGB, mipmapped) and water-map
@@ -466,30 +456,49 @@ func (r *Renderer) uploadShadeMap(dev *gpu.Device, m *mapgen.Map, res *mapResour
 	return nil
 }
 
-// uploadContactShadows rebuilds the baked 0.1.6 contact layer (terrain-
-// conforming foot darkening) from the current map. Natural props, buildings
-// and fences all feed it, so every path that rebuilds one of those batches
-// rebuilds it too: clearing a tree, placing a cottage or repainting a farm
-// never leaves a stale foot behind. Terrain, textures and prop instances are
-// untouched.
-func (r *Renderer) uploadContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
-	rebuildStart := time.Now()
-	cm := buildContactMeshStyled(m, res.buildingLOD, r.yardStyle.Fence)
+// uploadContactPart replaces one half of the baked 0.1.6 contact layer and
+// records its rebuild cost. An empty mesh closes any previous buffer.
+func (r *Renderer) uploadContactPart(dev *gpu.Device, label string, cm render3d.Mesh, slot **render3d.GPUMesh) error {
 	if len(cm.Indices) == 0 {
-		if res.contactMesh != nil {
-			_ = res.contactMesh.Close()
-			res.contactMesh = nil
+		if *slot != nil {
+			_ = (*slot).Close()
+			*slot = nil
 		}
 		return nil
 	}
-	gm, err := render3d.UploadMesh(r.cx, dev, cm, render3d.MeshUpload{Label: "valley.contact", Retained: true})
+	gm, err := render3d.UploadMesh(r.cx, dev, cm, render3d.MeshUpload{Label: label, Retained: true})
 	if err != nil {
-		return fmt.Errorf("contact mesh: %w", err)
+		return fmt.Errorf("contact mesh %s: %w", label, err)
 	}
-	if res.contactMesh != nil {
-		_ = res.contactMesh.Close()
+	if *slot != nil {
+		_ = (*slot).Close()
 	}
-	res.contactMesh = gm
+	*slot = gm
+	return nil
+}
+
+// uploadNaturalContactShadows rebuilds only the natural-prop contact patches
+// (trees, bushes, rocks). Natural contact never depends on building LOD, so a
+// yard switching LOD never touches it.
+func (r *Renderer) uploadNaturalContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	rebuildStart := time.Now()
+	if err := r.uploadContactPart(dev, "valley.contact_natural", buildNaturalContactMesh(m), &res.contactNatural); err != nil {
+		return err
+	}
+	r.perf.contactRebuilds.Add(1)
+	r.perf.contactRebuildNanos.Add(time.Since(rebuildStart).Nanoseconds())
+	return nil
+}
+
+// uploadStructureContactShadows rebuilds only the structure contact patches
+// (hut wall bases and fence-post feet), whose spacing follows the current
+// cottage LOD. It is the only contact half refreshed on a building LOD change.
+func (r *Renderer) uploadStructureContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
+	rebuildStart := time.Now()
+	cm := buildStructureContactMeshStyled(m, res.buildingLOD, r.yardStyle.Fence)
+	if err := r.uploadContactPart(dev, "valley.contact_structure", cm, &res.contactStructure); err != nil {
+		return err
+	}
 	r.perf.contactRebuilds.Add(1)
 	r.perf.contactRebuildNanos.Add(time.Since(rebuildStart).Nanoseconds())
 	return nil
@@ -578,25 +587,33 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 	return firstErr
 }
 
-// The same grid shape can have different bends and elevations in different
-// places. Batch yards in world space and cast a shadow per roof, not per plot.
+// uploadBuildingResources reconciles the cottage overlays after the set of
+// cottage structures changes. Existing per-yard cached meshes are reused; only
+// new or changed yards generate geometry (LOD1 for the current far state) and
+// roof shadows rebuild because the roof set changed. Ordinary LOD switches go
+// through updateBuildingYardLOD instead and leave roof shadows untouched.
 func (r *Renderer) uploadBuildingResources(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
-	clearBuildingResources(res)
 	var firstErr error
 	setErr := func(err error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	if err := r.uploadBuildingShadows(dev, m, res, nil); err != nil {
+	if err := r.uploadBuildingShadows(dev, m, res, res.buildingLOD); err != nil {
 		setErr(err)
 	}
-	if err := r.uploadBuildingLODBatches(dev, m, res, nil); err != nil {
-		setErr(err)
-	}
-	res.buildingLOD = make([]bool, len(m.Structures))
+	// Preserve the near/far LOD state of existing cottages when a new yard is
+	// added; new structures start on the far LOD and are selected on the next
+	// Draw with the same hysteresis rules.
+	oldLOD := res.buildingLOD
+	nextLOD := make([]bool, len(m.Structures))
+	copy(nextLOD, oldLOD)
+	res.buildingLOD = nextLOD
 	res.buildingLODReady = true
 	res.buildingKey = m.StructureKey(build.StructureCottage)
+	if err := r.updateBuildingYardLOD(dev, m, res, res.buildingLOD); err != nil {
+		setErr(err)
+	}
 	return firstErr
 }
 
@@ -664,48 +681,23 @@ func buildPostShadowBatchStyled(m *mapgen.Map, near []bool, fence buildmesh.Fenc
 }
 
 // uploadPostShadows replaces the fence post shadow instances. It is called
-// whenever structures, LOD or farm state changes.
+// whenever structures, LOD or farm state changes; per-structure cached posts
+// mean only a yard whose LOD actually toggled recomputes its fence post list,
+// and the existing instance buffer is rewritten in place when possible.
 func (r *Renderer) uploadPostShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) (int, error) {
-	if res.postShadows != nil {
-		_ = res.postShadows.Close()
-		res.postShadows = nil
-	}
-	res.postShadowCount = 0
-	batch, posts := buildPostShadowBatchStyled(m, near, r.yardStyle.Fence)
-	if len(batch.transforms) > 0 {
-		r.perf.instanceBuffersCreated.Add(1)
-	}
-	buf, count, err := batch.upload(r.cx, dev, "valley.post_shadows")
-	if err != nil {
+	batch, posts := r.buildPostShadowBatchCached(m, res, near)
+	if err := r.uploadShadowBatch(dev, &res.postShadows, &res.postShadowCount, "valley.post_shadows", batch); err != nil {
 		return 0, err
-	}
-	if buf != nil {
-		res.postShadows = buf
-		res.postShadowCount = count
 	}
 	return posts, nil
 }
 
-// uploadBuildingShadows replaces the cottage roof shadow instances.
+// uploadBuildingShadows replaces the cottage roof shadow instances. Roof
+// shadows depend only on the hut structures, never on yard LOD, so this runs
+// when the building set changes rather than on LOD switches.
 func (r *Renderer) uploadBuildingShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) error {
-	if res.buildingShadows != nil {
-		_ = res.buildingShadows.Close()
-		res.buildingShadows = nil
-	}
-	res.buildingShadowCount = 0
 	batch := buildBuildingShadowBatch(m, near)
-	if len(batch.transforms) > 0 {
-		r.perf.instanceBuffersCreated.Add(1)
-	}
-	buf, count, err := batch.upload(r.cx, dev, "valley.building_shadows")
-	if err != nil {
-		return err
-	}
-	if buf != nil {
-		res.buildingShadows = buf
-		res.buildingShadowCount = count
-	}
-	return nil
+	return r.uploadShadowBatch(dev, &res.buildingShadows, &res.buildingShadowCount, "valley.building_shadows", batch)
 }
 
 // shadowStyleColor packs a directional-shadow instance style into its color
@@ -734,41 +726,6 @@ func hutShadowTransform(h build.Cottage) math3d.Mat4 {
 		math3d.Vec4{X: -rz, Y: 0, Z: rx, W: 0},
 		math3d.Vec4{X: h.Pos.X, Y: h.Pos.Y, Z: h.Pos.Z, W: 1},
 	)
-}
-
-// uploadBuildingLODBatches rebuilds only the cottage yard mesh batches:
-// structures selected in near use the detailed LOD0 mesh, all others keep
-// LOD1. The caller refreshes building shadows and foot contacts with the same
-// near set in updateBuildingLOD; natural prop instance buffers are untouched.
-func (r *Renderer) uploadBuildingLODBatches(dev *gpu.Device, m *mapgen.Map, res *mapResources, near []bool) error {
-	for _, c := range res.buildings {
-		c.close()
-	}
-	res.buildings = nil
-	yards := &mesh.PropMesh{}
-	for i := range m.Structures {
-		b := &m.Structures[i]
-		if b.Kind != build.StructureCottage {
-			continue
-		}
-		if i < len(near) && near[i] {
-			buildmesh.AppendYardStyled(yards, b, m.HeightAt, true, r.yardStyle)
-		} else {
-			buildmesh.AppendYardStyled(yards, b, m.HeightAt, false, r.yardStyle)
-		}
-	}
-	if len(yards.Indices) == 0 {
-		return nil
-	}
-	white := mesh.LinearInstanceColor([3]float32{1, 1, 1})
-	structureMaterial := math3d.Vec4{Z: 1, W: 1} // snow receiver, yard with material/roof codes
-	identity := math3d.TRS(math3d.Vec3{}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
-	cp, err := r.uploadCustomProp(dev, "valley.yards", yards, []math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{structureMaterial})
-	if err != nil {
-		return err
-	}
-	res.buildings = append(res.buildings, cp)
-	return nil
 }
 
 // uploadCustomProp uploads a map-dependent structure mesh and its instance
@@ -877,12 +834,19 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 		}
 		farms = true
 	}
-	// The contact mesh spans natural props, buildings and farm posts. Rebuild
-	// it once after the per-layer updates instead of once per updated layer.
-	if rebuilt || buildings || farms {
-		if err := r.uploadContactShadows(dev, m, &r.current); err != nil {
+	// Natural contact only follows natural props; structure contact and fence
+	// post shadows only follow structure/farm changes.
+	if rebuilt {
+		if err := r.uploadNaturalContactShadows(dev, m, &r.current); err != nil {
 			r.lastErr = err
-			log.Printf("map contact update failed: rev=%d %v", rev, err)
+			log.Printf("map natural contact update failed: rev=%d %v", rev, err)
+			return false
+		}
+	}
+	if buildings || farms {
+		if err := r.uploadStructureContactShadows(dev, m, &r.current); err != nil {
+			r.lastErr = err
+			log.Printf("map structure contact update failed: rev=%d %v", rev, err)
 			return false
 		}
 		if _, err := r.uploadPostShadows(dev, m, &r.current, r.current.buildingLOD); err != nil {
@@ -966,7 +930,8 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 	if err := r.uploadFarmResources(dev, m, res); err != nil {
 		setErr(err)
 	}
-	setErr(r.uploadContactShadows(dev, m, res))
+	setErr(r.uploadNaturalContactShadows(dev, m, res))
+	setErr(r.uploadStructureContactShadows(dev, m, res))
 	if _, err := r.uploadPostShadows(dev, m, res, res.buildingLOD); err != nil {
 		setErr(err)
 	}
