@@ -59,18 +59,22 @@ type mapResources struct {
 	buildingLODReady    bool
 	yards               []yardMeshCache
 	natural             naturalPropCache
-	rev                 uint64
-	season              int
-	params              mapgen.Params
-	geometryKey         uint64
-	surfaceKey          uint64
-	propKey             uint64
-	albedoRes           int
-	waterMapRes         int
-	waterY              float32
-	riverX              float32
-	riverZ              float32
-	lod                 naturalLODState
+	// falling caches the season's petals/leaves and structure-cell occupancy
+	// with this map; previous/current maps keep independent caches across a
+	// season crossfade.
+	falling     fallingCache
+	rev         uint64
+	season      int
+	params      mapgen.Params
+	geometryKey uint64
+	surfaceKey  uint64
+	propKey     uint64
+	albedoRes   int
+	waterMapRes int
+	waterY      float32
+	riverX      float32
+	riverZ      float32
+	lod         naturalLODState
 }
 
 func (m *mapResources) close() {
@@ -195,6 +199,7 @@ func clearInstances(res *mapResources) {
 	res.postShadowCount = 0
 	res.lod = naturalLODState{}
 	res.natural = naturalPropCache{}
+	res.falling = fallingCache{}
 }
 
 // uploadInstances rebuilds the prop instance buffers and dynamic shadow
@@ -260,12 +265,12 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
 			farSlot := r.layouts.coniferStart + v
 			nearSlot := r.layouts.lodConiferStart + v%r.layouts.lodConiferCount
-			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color), t.Color, treeSourceKey(t))
+			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), treeInstanceColor(t), t.Color, treeSourceKey(t))
 		} else {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
 			farSlot := r.layouts.broadleafStart + v
 			nearSlot := r.layouts.lodBroadleafStart + v%r.layouts.lodBroadleafCount
-			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), mesh.LinearInstanceColor(t.Color), t.Color, treeSourceKey(t))
+			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), treeInstanceColor(t), t.Color, treeSourceKey(t))
 		}
 	}
 	nc.kindLen[0] = len(nc.props) - nc.kindStart[0]
@@ -341,6 +346,9 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	}
 	// Directional caster batches were replaced; invalidate mask caches.
 	r.shadowCasterVersion++
+	// 0.2.4 falling sources follow this map's eligible trees and chunks. The
+	// cache is only rebuilt on full prop uploads, never per frame.
+	res.falling = buildFallingCache(m)
 
 	return firstErr
 }
@@ -1054,6 +1062,18 @@ func treeInstanceScale(t *mapgen.Tree) math3d.Vec3 {
 		Y: height,
 		Z: width * (1.07 - 0.14*b),
 	}
+}
+
+// treeInstanceColor packs the tree's linear foliage tint with an alpha marker
+// used only by the 0.2.4 wind vertex path: broadleaf keeps alpha 1.0, conifer
+// stores 0.5 so the shader can halve its crown sway without adding another
+// instance attribute. Alpha is never used for tree tinting or opacity.
+func treeInstanceColor(t *mapgen.Tree) core.Color {
+	col := mesh.LinearInstanceColor(t.Color)
+	if t.Kind == mapgen.TreeConifer {
+		col = (col & 0xffffff00) | 0x80
+	}
+	return col
 }
 
 func pickVariantHash(x, z float32) float64 {

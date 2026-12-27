@@ -366,7 +366,7 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		"alloc_bytes_per_frame=%.0f allocs_per_frame=%.1f gc=%d "+
 		"map_uploads=%d map_updates=%d inst_buffers=%d natural_lod=%d building_lod=%d contact=%d shadow_masks=%d visibility=%d "+
 		"map_update_ms=%.2f natural_lod_ms=%.2f building_lod_ms=%.2f contact_ms=%.2f visibility_ms=%.2f "+
-		"village_extra_cottages=%d time_delta=%.5f weather_start=%s weather_end=%s "+
+		"village_extra_cottages=%d falling_peak=%d falling_draw_frames=%d time_delta=%.5f weather_start=%s weather_end=%s "+
 		"cloud_start=%.2f cloud_end=%.2f fog_start=%.2f fog_end=%.2f precip_start=%.2f precip_end=%.2f wet_start=%.2f wet_end=%.2f fresh_start=%.2f fresh_end=%.2f "+
 		"cloud_shadow_start=%.3f cloud_shadow_end=%.3f low_fog_start=%.3f low_fog_end=%.3f cloud_offset_start=(%.2f,%.2f) cloud_offset_end=(%.2f,%.2f)",
 		scene, round, frames, sum/float64(frames), quantile(0.50), quantile(0.95), quantile(0.99), ms[frames-1],
@@ -385,7 +385,7 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		msDelta(perfAfter.BuildingLODRebuildNanos, perfBefore.BuildingLODRebuildNanos),
 		msDelta(perfAfter.ContactRebuildNanos, perfBefore.ContactRebuildNanos),
 		msDelta(perfAfter.VisibilityRebuildNanos, perfBefore.VisibilityRebuildNanos),
-		extraVillage, float32(timeAfter-timeBefore),
+		extraVillage, perfAfter.FallingPeak, perfAfter.FallingDrawFrames, float32(timeAfter-timeBefore),
 		weatherStart, weatherEnd, cloudStart, cloudEnd, fogStart, fogEnd, precipStart, precipEnd,
 		wetStart, wetEnd, freshStart, freshEnd,
 		cloudShadowStart, cloudShadowEnd, lowFogStart, lowFogEnd,

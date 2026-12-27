@@ -65,20 +65,50 @@ func atmosphereUnit(h uint64) float64 {
 	return float64(h>>11) / float64(uint64(1)<<53)
 }
 
+// cloudDriftAngle is the seed's fixed cloud-shadow drift direction. The wind
+// main axis (see WindAt) is its opposite: the shaders sample
+// world_pos.xz + cloud offset, so the shadow pattern itself moves along the
+// opposite of the offset delta. Keeping this extraction here preserves the
+// 0.2.3 starting phase, speed and map reproduction.
+func cloudDriftAngle(seed uint64) float64 {
+	return atmosphereUnit(atmosphereLattice(seed, 0x11)) * 2 * math.Pi
+}
+
+func cloudDriftSpeed(seed uint64) float64 {
+	return atmosphereCloudSpeedMin +
+		(atmosphereCloudSpeedMax-atmosphereCloudSpeedMin)*atmosphereUnit(atmosphereLattice(seed, 0x23))
+}
+
+func cloudStart(seed uint64) (float64, float64) {
+	phaseX := atmosphereCloudOriginX + (atmosphereUnit(atmosphereLattice(seed, 0x37))-0.5)*420
+	phaseZ := atmosphereCloudOriginZ + (atmosphereUnit(atmosphereLattice(seed, 0x4b))-0.5)*420
+	return phaseX, phaseZ
+}
+
 // CloudOffsetAt returns the world-space cloud-shadow advection at worldUS.
 // The offset uses float64 for the accumulated travel so crossing midnight
 // never resets it; only the final value is narrowed for the GPU uniform.
 // The seed fixes the direction, initial phase and a speed inside 0.6..1.0 m
 // per real second (1x day length).
 func CloudOffsetAt(seed uint64, worldUS int64) (float32, float32) {
+	return CloudOffsetAtMode(seed, worldUS, WindModeAuto)
+}
+
+// CloudOffsetAtMode is CloudOffsetAt with the optional developer wind
+// direction override. East and gust force the main wind to +X; because the
+// shader samples world_pos.xz + offset, the offset delta must point to -X so
+// the cloud shadows themselves travel toward +X. The seed still fixes the
+// starting phase, speed and (unless overridden) direction.
+func CloudOffsetAtMode(seed uint64, worldUS int64, mode WindMode) (float32, float32) {
 	if worldUS < 0 {
 		worldUS = 0
 	}
-	angle := atmosphereUnit(atmosphereLattice(seed, 0x11)) * 2 * math.Pi
-	speed := atmosphereCloudSpeedMin +
-		(atmosphereCloudSpeedMax-atmosphereCloudSpeedMin)*atmosphereUnit(atmosphereLattice(seed, 0x23))
-	phaseX := atmosphereCloudOriginX + (atmosphereUnit(atmosphereLattice(seed, 0x37))-0.5)*420
-	phaseZ := atmosphereCloudOriginZ + (atmosphereUnit(atmosphereLattice(seed, 0x4b))-0.5)*420
+	angle := cloudDriftAngle(seed)
+	if mode == WindModeEast || mode == WindModeGust {
+		angle = math.Pi
+	}
+	speed := cloudDriftSpeed(seed)
+	phaseX, phaseZ := cloudStart(seed)
 	seconds := float64(worldUS) / float64(atmosphereUSPerRealSecond)
 	travel := seconds * speed
 	return float32(phaseX + math.Cos(angle)*travel), float32(phaseZ + math.Sin(angle)*travel)
@@ -122,7 +152,14 @@ func atmosphereCloudCurve(cloud float32) float32 {
 // damped by active precipitation; weather fog and sunrise fog take the
 // stronger value, with rain/snow suppressing the extra morning fog.
 func AtmosphereAt(seed uint64, worldUS int64, season int, weather WeatherState, daylight DayLighting) Atmosphere {
-	ox, oz := CloudOffsetAt(seed, worldUS)
+	return AtmosphereAtMode(seed, worldUS, season, weather, daylight, WindModeAuto)
+}
+
+// AtmosphereAtMode is AtmosphereAt with the developer wind-direction
+// override applied to the cloud field. Climate, fog and cloud-shadow strength
+// are unchanged; only the cloud drift sign follows east/gust.
+func AtmosphereAtMode(seed uint64, worldUS int64, season int, weather WeatherState, daylight DayLighting, mode WindMode) Atmosphere {
+	ox, oz := CloudOffsetAtMode(seed, worldUS, mode)
 	precip := clamp01(weather.PrecipIntensity)
 	cloud := atmosphereCloudCurve(weather.Cloud)
 	if cloud > 0 && precip > 0 {

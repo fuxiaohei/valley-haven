@@ -1,6 +1,6 @@
 name: Valleyhaven
 id: dev.valleyhaven.app
-version: 0.2.3
+version: 0.2.4
 game: true
 # Match the first frame so iOS and Android 12+ do not flash a platform default splash.
 launch_screen:

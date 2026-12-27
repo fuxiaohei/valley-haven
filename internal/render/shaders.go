@@ -6,8 +6,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
-// sceneUniformSize is the byte size of sceneUniform: twelve vec4<f32>.
-const sceneUniformSize = 192
+// sceneUniformSize is the byte size of sceneUniform: thirteen vec4<f32>.
+const sceneUniformSize = 208
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -26,6 +26,7 @@ struct SceneUniform {
 	day_shadow: vec4<f32>,
 	surface: vec4<f32>,
 	atmosphere: vec4<f32>,
+	wind: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -118,6 +119,56 @@ fn cloud_shadow_direct(world_pos: vec3<f32>) -> f32 {
 	let detail = value_noise2(field * 2.17 + vec2<f32>(17.3, 5.1));
 	let cover = smoothstep(0.44, 0.62, large * 0.78 + detail * 0.22);
 	return 1.0 - strength * cover;
+}
+
+// 0.2.4 shared wind helpers. scene.wind = (main axis X, main axis Z, base
+// strength, gust phase seed); day_shadow.z carries the slowly turning local
+// deflection (radians). The main axis is fixed for the map/override, so the
+// cloud field and travelling gust front never rotate with the local sway.
+const WIND_GUST_PERIOD: f32 = 16.0;
+const WIND_GUST_SPEED: f32 = 6.5;
+
+fn wind_main_axis() -> vec2<f32> {
+	let a = scene.wind.xy;
+	let l = length(a);
+	if (l < 0.001) {
+		// Previews and zero-value fixtures have no wind vector; keep the old
+		// water ripple axis as a safe fixed fallback so sampling never goes
+		// degenerate, while zero strength still removes all new sway.
+		return vec2<f32>(0.81, 0.59);
+	}
+	return a / l;
+}
+
+fn wind_local_dir() -> vec2<f32> {
+	let c = cos(scene.day_shadow.z);
+	let s = sin(scene.day_shadow.z);
+	return vec2<f32>(
+		scene.wind.x * c - scene.wind.y * s,
+		scene.wind.x * s + scene.wind.y * c,
+	);
+}
+
+// wind_gust_at is the travelling envelope in animation seconds. Along-axis
+// distance delays the front by along/WIND_GUST_SPEED; the small per-instance
+// phase_jitter only staggers the exact peak and never turns the front.
+fn wind_gust_at(world_xz: vec2<f32>, t: f32, phase_jitter: f32) -> f32 {
+	let along = dot(world_xz, scene.wind.xy);
+	var phase = (t - along / WIND_GUST_SPEED) / WIND_GUST_PERIOD + scene.wind.w + phase_jitter;
+	phase = phase - floor(phase);
+	return smoothstep(0.36, 0.50, phase) * (1.0 - smoothstep(0.50, 0.64, phase));
+}
+
+// wind_strength_at returns the 0..1 ground response used by all swaying
+// materials. Background periods keep a quiet share (0.28); the passing gust
+// opens the remainder. Zero base strength returns exactly zero so calm has no
+// lateral movement anywhere.
+fn wind_strength_at(world_xz: vec2<f32>, t: f32, phase_jitter: f32) -> f32 {
+	let base = clamp(scene.wind.z, 0.0, 1.0);
+	if (base <= 0.0005) {
+		return 0.0;
+	}
+	return base * (0.28 + 0.72 * wind_gust_at(world_xz, t, phase_jitter));
 }
 
 // low_fog_density is the 0.2.3 valley fog band: it fills below 1 m above the
@@ -464,9 +515,11 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 		let frost = value_noise2(wp * 0.44 + vec2<f32>(2.8, 9.1));
 		let bloomFrost = smoothstep(0.48, 0.80, 0.52 * value_noise2(wp * 0.31 + vec2<f32>(5.1, 2.2)) + 0.48 * frost) * (1.0 - iceT * 0.50);
 		ice = mix(ice, vec3<f32>(0.58, 0.73, 0.80), bloomFrost * 0.36);
-		// Wind-aligned snow drifts elongated along the prevailing wind; they
-		// gather against the banks and leave broad clear-ice windows open.
-		let wAxis = vec2<f32>(dot(wp, vec2<f32>(0.81, 0.59)), dot(wp, vec2<f32>(-0.59, 0.81)));
+		// Wind-aligned snow drifts elongated along the fixed main wind axis;
+		// they gather against the banks and leave broad clear-ice windows open.
+		// Deep winter stays static: no flowing ripple phase is added here.
+		let iceAxis = wind_main_axis();
+		let wAxis = vec2<f32>(dot(wp, iceAxis), dot(wp, vec2<f32>(-iceAxis.y, iceAxis.x)));
 		let driftA = 0.62 * value_noise2(wAxis * vec2<f32>(0.11, 0.34) + vec2<f32>(2.3, 7.1)) + 0.38 * value_noise2(wAxis * vec2<f32>(0.27, 0.86) + vec2<f32>(6.6, 3.9));
 		let driftB = value_noise2(wAxis * vec2<f32>(0.36, 1.25) + vec2<f32>(9.2, 1.4));
 		let snowGrain = value_noise2(wAxis * vec2<f32>(1.35, 4.4) + vec2<f32>(4.8, 3.3));
@@ -497,18 +550,25 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	var col = mix(vec3<f32>(0.045,0.17,0.115), pool, smoothstep(0.12,0.93,water));
 	col = mix(col, vec3<f32>(0.16,0.30,0.20), (1.0-smoothstep(0.0,0.135,water))*0.22);
 
-	// Short wind-aligned ripples. Break the glints into dashes with a second,
+	// Short wind-aligned ripples follow the fixed main axis (never the slowly
+	// turning local deflection), so their phase does not rotate or jump. The
+	// travelling gust modulates their amplitude and glints; it never feeds the
+	// time term of the coordinate. Break the glints into dashes with a second,
 	// slower wave instead of a single broad specular spot over the lake.
-	let axis = vec2<f32>(dot(wp,vec2<f32>(0.81,0.59)),dot(wp,vec2<f32>(-0.59,0.81)));
+	let windAxis = wind_main_axis();
+	let windCross = vec2<f32>(-windAxis.y, windAxis.x);
+	let windNow = wind_strength_at(wp, t, 0.0);
+	let axis = vec2<f32>(dot(wp, windAxis), dot(wp, windCross));
 	let q = axis * vec2<f32>(1.55,7.5) + vec2<f32>(-0.18*t,0.73*t+surface*1.8);
 	let wave = value_noise2(q);
 	let chop = value_noise2(q * 0.51 + vec2<f32>(0.42*t,-0.6*t));
 	let v = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 	let fresnel = pow(1.0-clamp(v.y,0.0,1.0),3.0);
-	let glint = smoothstep(0.86,0.97,0.72*wave+0.28*chop) * (1.0 - 0.55*smoothstep(4.2, 4.9, season));
-	col *= 0.88 + 0.14*surface + 0.11*wave;
+	let waveGain = 0.72 + 0.58 * windNow;
+	let glint = smoothstep(0.86 - 0.028*windNow, 0.97, 0.72*wave+0.28*chop) * (1.0 - 0.55*smoothstep(4.2, 4.9, season));
+	col *= 0.88 + 0.14*surface + 0.11*wave*waveGain;
 	col = mix(col, mix(scene.sky.rgb, vec3<f32>(0.10,0.20,0.19), 0.45), fresnel*(0.22+0.16*chop));
-	col += vec3<f32>(0.76,0.96,1.0) * (0.20*glint + 0.010*smoothstep(0.70,0.94,wave));
+	col += vec3<f32>(0.76,0.96,1.0) * (0.20*glint*(0.78+0.35*windNow) + 0.010*smoothstep(0.70,0.94,wave));
 	let wash = abs(depth - 0.047 - 0.038*surface - 0.015*sin(2.0*t+4.0*surface));
 	let foam = (1.0 - smoothstep(0.001,0.021,wash))*smoothstep(0.32,0.76,chop)*shore;
 	col = mix(col, vec3<f32>(0.83,0.98,0.91), foam*0.30);
@@ -610,27 +670,82 @@ fn vs_main(in: PropIn) -> PropOut {
 	let m3 = vec4<f32>(in.m4.y, in.m4.z, in.m4.w, 1.0);
 	let model = mat4x4<f32>(m0, m1, m2, m3);
 	var world = model * vec4<f32>(in.pos, 1.0);
-	if (in.custom.y > 0.001) {
-		if (in.custom.y < 0.5) {
-			// Farm wheat: most clumps stay still while a sparse subset takes a
-			// slow, individual breath of wind. The phase and direction come
-			// from each clump's own position, so the field does not sway as one
-			// coherent wave.
-			let clump = m3.xz;
-			let phase = hash21(clump * 0.37 + vec2<f32>(3.1, 7.7)) * 6.2831853;
-			let t = scene.misc.x;
-			let rarity = hash21(clump * 1.13 + vec2<f32>(9.4, 1.7));
-			let breath = 0.5 + 0.5*sin(0.31*t + phase*1.8);
-			let active = smoothstep(0.72, 1.05, rarity*0.60 + breath*0.50);
-			let sway = 0.68*sin(0.43*t + phase*2.6) + 0.32*sin(0.19*t + phase*0.7);
-			let swayDir = vec2<f32>(cos(phase*1.7), sin(phase*1.7));
-			let offset = swayDir * (0.14 * in.custom.y * active * sway * max(in.pos.y, 0.0) * in.pos.y);
-			world.x += offset.x;
-			world.z += offset.y;
-		} else {
-			// Meadow tufts, flowers and tall stalks keep their light shared sway.
-			let wind = sin(1.75*scene.misc.x + dot(m3.xz,vec2<f32>(0.87,0.45)));
-			world.x += 0.14 * in.custom.y * wind * max(in.pos.y,0.0) * in.pos.y;
+	let wind_dir = wind_local_dir();
+	let wind_cross = vec2<f32>(-wind_dir.y, wind_dir.x);
+	let t = scene.misc.x;
+	let is_wheat = in.custom.y > 0.001 && in.custom.y < 0.5;
+	let is_meadow = in.custom.y >= 0.5;
+	// Trees are the only natural slot with all custom flags clear: rocks use
+	// custom.z, buildings use custom.w, grass/wheat use custom.y and fences use
+	// the stone flag. Bushes share the tree material but have zero height
+	// weight below their low crown, so their roots and leaves stay still.
+	let is_tree = in.custom.y <= 0.001 && in.custom.z < 0.5 && in.custom.w < 0.5;
+	if (is_wheat) {
+		// Farm wheat: most clumps stay quiet in the background; the passing
+		// gust opens the sparse subset to a shared downwind bow. The phase and
+		// direction come from the clump root, while the fixed main axis makes
+		// adjacent rows meet the same front in order.
+		let clump = m3.xz;
+		let phase = hash21(clump * 0.37 + vec2<f32>(3.1, 7.7)) * 6.2831853;
+		let rarity = hash21(clump * 1.13 + vec2<f32>(9.4, 1.7));
+		let breath = 0.5 + 0.5*sin(0.31*t + phase*1.8);
+		let gust = wind_strength_at(clump, t - 0.12, phase*0.012);
+		let active = smoothstep(0.62, 1.02, rarity*0.58 + breath*0.22 + gust*0.82);
+		let sway = 0.80 + 0.20*sin(2.0*t + phase*2.6);
+		let y = max(in.pos.y, 0.0);
+		let bow = (0.86 * in.custom.y * active * gust * sway * y * y);
+		let flutter = 0.14 * in.custom.y * active * gust * sin(1.25*t + phase*4.1) * y * y;
+		let wheat_delta = wind_dir * bow + wind_cross * flutter;
+		world.x += wheat_delta.x;
+		world.z += wheat_delta.y;
+	} else if (is_meadow) {
+		// Grass, flowers and tall stalks: tips move quickly along the wind,
+		// roots stay at zero because the weight starts at the local base. A
+		// small cross-axis flutter is phase-lagged behind the shared bow.
+		let root = m3.xz;
+		let phase = hash21(root * 0.71 + vec2<f32>(5.3, 2.9)) * 6.2831853;
+		let activity = mix(0.26, 1.0, smoothstep(0.18, 0.86, hash21(root * 1.37 + vec2<f32>(1.7, 8.4))));
+		let gust = wind_strength_at(root, t, phase*0.018);
+		let y = max(in.pos.y, 0.0);
+		let bend = 0.56 + 0.22*sin(2.35*t + phase*6.283) + 0.10*sin(4.1*t + phase*2.7);
+		let offset = wind_dir * (0.24 * in.custom.y * activity * gust * bend * y * y)
+			+ wind_cross * (0.055 * in.custom.y * activity * gust * sin(2.9*t + phase*5.1) * y * y);
+		world.x += offset.x;
+		world.z += offset.y;
+	} else if (is_tree) {
+		// Broadleaf and conifer crowns share one continuous height weight: the
+		// trunk base stays fixed, branches bend gradually and the crown top
+		// carries the full stroke. A delayed gust sample makes the canopy
+		// return a beat after the grass/wheat has already recovered. The
+		// conifer instance alpha marker (0.5 vs 1.0) halves its amplitude.
+		let root = m3.xz;
+		let phase = hash21(root * 0.173 + vec2<f32>(3.1, 7.7)) * 6.2831853;
+		let t0 = t - 0.42;
+		let gust = wind_strength_at(root, t0, phase*0.012);
+		let height_scale = length(vec3<f32>(m1.x, m1.y, m1.z));
+		let weight = smoothstep(1.20, 8.60, max(in.pos.y, 0.0));
+		let conifer = 1.0 - smoothstep(0.70, 0.98, in.inst_color.a);
+		let id = hash21(root * 0.61 + vec2<f32>(8.4, 4.2));
+		// World-metre amplitude. height_scale is the length of the model
+		// matrix's Y basis (the instance's vertical scale, ~1.0 for these
+		// trees); the clear-weather gust envelope at the peak is ~0.51 for the
+		// review seed. With 0.15 the median broadleaf crown-top amplitude is
+		// ~7 cm (~0.8% of its ~8.5 m height; p90 ~8.8 cm) at that gust peak,
+		// and the conifer instance marker (alpha 0.5) halves it. The height
+		// weight keeps the root at zero and ramps branches up to the crown top.
+		let amplitude = 0.15 * height_scale * (0.85 + 0.30 * id) * gust * weight * mix(1.0, 0.5, conifer);
+		let sway = 0.80 + 0.20*sin(1.05*t0 + phase*1.4) + 0.07*sin(2.35*t0 + phase*3.7);
+		let tree_delta = wind_dir * (amplitude * sway)
+			+ wind_cross * (amplitude * 0.17 * sin(1.7*t0 + phase*3.1));
+		world.x += tree_delta.x;
+		world.z += tree_delta.y;
+		if (in.color.a * in.custom.x > 0.5) {
+			// Let the outer leaf tips carry a little extra flutter (cross and
+			// along the wind) without opening seams at the weight transition.
+			let tip_delta = wind_cross * (amplitude * 0.12 * sin(2.9*t0 + phase*5.3))
+				+ wind_dir * (amplitude * 0.06 * sin(4.3*t0 + phase*2.2));
+			world.x += tip_delta.x;
+			world.z += tip_delta.y;
 		}
 	}
 	var out: PropOut;
@@ -1213,6 +1328,7 @@ struct SceneUniform {
 	day_shadow: vec4<f32>,
 	surface: vec4<f32>,
 	atmosphere: vec4<f32>,
+	wind: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1263,6 +1379,7 @@ struct SceneUniform {
 	day_shadow: vec4<f32>,
 	surface: vec4<f32>,
 	atmosphere: vec4<f32>,
+	wind: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;

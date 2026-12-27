@@ -30,6 +30,12 @@ type RenderPerfStats struct {
 	BuildingLODRebuildNanos int64
 	ContactRebuildNanos     int64
 	VisibilityRebuildNanos  int64
+
+	// 0.2.4 falling petals/leaves: peak submitted instance count and number
+	// of frames that submitted at least one falling instance since the last
+	// ResetPerfCounters. Diagnostic only; the draw path does not read them.
+	FallingPeak       int64
+	FallingDrawFrames int64
 }
 
 type renderPerfCounters struct {
@@ -51,6 +57,9 @@ type renderPerfCounters struct {
 	buildingLODRebuildNanos atomic.Int64
 	contactRebuildNanos     atomic.Int64
 	visibilityRebuildNanos  atomic.Int64
+
+	fallingPeak       atomic.Int64
+	fallingDrawFrames atomic.Int64
 }
 
 // beginFrameWork resets the per-frame submitted work counters at the start of
@@ -105,6 +114,22 @@ func (r *Renderer) PerfStats() RenderPerfStats {
 		BuildingLODRebuildNanos: r.perf.buildingLODRebuildNanos.Load(),
 		ContactRebuildNanos:     r.perf.contactRebuildNanos.Load(),
 		VisibilityRebuildNanos:  r.perf.visibilityRebuildNanos.Load(),
+		FallingPeak:             r.perf.fallingPeak.Load(),
+		FallingDrawFrames:       r.perf.fallingDrawFrames.Load(),
+	}
+}
+
+// recordFalling notes one submitted falling batch for the perf counters.
+func (r *Renderer) recordFalling(count int) {
+	if r == nil || count <= 0 {
+		return
+	}
+	r.perf.fallingDrawFrames.Add(1)
+	for {
+		cur := r.perf.fallingPeak.Load()
+		if int64(count) <= cur || r.perf.fallingPeak.CompareAndSwap(cur, int64(count)) {
+			return
+		}
 	}
 }
 
@@ -127,4 +152,6 @@ func (r *Renderer) ResetPerfCounters() {
 	r.perf.buildingLODRebuildNanos.Store(0)
 	r.perf.contactRebuildNanos.Store(0)
 	r.perf.visibilityRebuildNanos.Store(0)
+	r.perf.fallingPeak.Store(0)
+	r.perf.fallingDrawFrames.Store(0)
 }

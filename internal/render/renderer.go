@@ -150,6 +150,14 @@ type Renderer struct {
 	precipPipe    *gpu.Pipeline
 	precipBufs    [2]*gpu.Buffer
 	precipScratch []byte
+	// 0.2.4 seasonal petals/leaves: one transparent instanced pipeline and two
+	// upload slots (main/previous and next crossfade side). CPU instance
+	// scratch and candidate scratch are reused every frame.
+	fallingPipe       *gpu.Pipeline
+	fallingBufs       [2]*gpu.Buffer
+	fallingScratch    []byte
+	fallingCandidates []fallingCandidate
+	fallingLastCount  int
 	// 0.2.3 art-fixture switch only: non-nil forces one atmosphere state for
 	// both season sides so a review shot can isolate the cloud timing or
 	// reproduce the pre-0.2.3 baseline. Production never sets it.
@@ -383,6 +391,18 @@ func (r *Renderer) closeAll() {
 		}
 	}
 	r.precipScratch = nil
+	if r.fallingPipe != nil {
+		_ = r.fallingPipe.Close()
+		r.fallingPipe = nil
+	}
+	for i := range r.fallingBufs {
+		if r.fallingBufs[i] != nil {
+			_ = r.fallingBufs[i].Close()
+			r.fallingBufs[i] = nil
+		}
+	}
+	r.fallingScratch = nil
+	r.fallingCandidates = nil
 	if r.compositeVB != nil {
 		_ = r.compositeVB.Close()
 		r.compositeVB = nil
@@ -974,6 +994,40 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		})
 		if err != nil {
 			return fmt.Errorf("precip instance buffer %d: %w", i, err)
+		}
+	}
+
+	// 0.2.4 seasonal falling petals/leaves: one extra transparent instanced
+	// batch, depth-tested against opaque vegetation, drawn before precipitation.
+	fallingMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.falling", Source: render3d.CameraWGSL + commonWGSL + fallingWGSL})
+	if err != nil {
+		return fmt.Errorf("falling shader: %w", err)
+	}
+	fallingDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
+	r.fallingPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         "valley.falling",
+		Vertex:        gpu.ShaderStage{Module: fallingMod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: fallingMod, EntryPoint: "fs_main"},
+		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		VertexBuffers: []gpu.VertexBufferLayout{fallingInstanceLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil:  fallingDepth,
+		Targets:       []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}},
+		SampleCount:   r.samples,
+		Retained:      true,
+	})
+	if err != nil {
+		return fmt.Errorf("falling pipeline: %w", err)
+	}
+	for i := range r.fallingBufs {
+		r.fallingBufs[i], err = dev.CreateBuffer(cx, gpu.BufferDesc{
+			Label:    fmt.Sprintf("valley.falling_instances_%d", i),
+			Size:     fallingMaxInstances * fallingInstanceStride,
+			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+			Retained: true,
+		})
+		if err != nil {
+			return fmt.Errorf("falling instance buffer %d: %w", i, err)
 		}
 	}
 

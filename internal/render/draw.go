@@ -30,6 +30,13 @@ type sceneState struct {
 	light      environment.DayLighting
 	precip     [4]float32
 	atmosphere [4]float32
+	// wind is the packed scene.wind uniform (main axis X/Z, base strength,
+	// gust phase seed). windState keeps the full CPU wind for precipitation
+	// and falling particles; both sides of a transition share the axis,
+	// gust seed and local turn while each season side samples its own
+	// weather-boosted strength.
+	wind      [4]float32
+	windState environment.Wind
 	// aerial is the 0.2.3 aerial-perspective gate (1 = on). Zero keeps the
 	// pre-0.2.3 baseline for previews and the art-review effects-off fixture.
 	aerial float32
@@ -81,7 +88,7 @@ func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed
 	// contact shadows but draws zero directional coverage. y gates the 0.2.3
 	// extra aerial perspective: 1 in the live scene, 0 for previews and the
 	// art-review effects-off fixture (the zero-value sceneState).
-	put4(144, light.DayShadow, st.aerial, 0, 0)
+	put4(144, light.DayShadow, st.aerial, st.windState.LocalTurn, 0)
 	// Surface response: current rain/snow intensity, accumulated wetness and
 	// fresh snow (0..1). Never part of the shadow cache key or map revision.
 	put4(160, st.precip[0], st.precip[1], st.precip[2], st.precip[3])
@@ -89,6 +96,10 @@ func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed
 	// low-valley fog strength. Presentation only: never in the shadow-mask
 	// cache key, map revision or any generation input.
 	put4(176, st.atmosphere[0], st.atmosphere[1], st.atmosphere[2], st.atmosphere[3])
+	// 0.2.4 wind: fixed main axis X/Z, base strength, gust phase seed.
+	// day_shadow.z carries the slow local deflection angle in radians so the
+	// shaders and CPU particle helpers consume the same direction.
+	put4(192, st.wind[0], st.wind[1], st.wind[2], st.wind[3])
 	dev.WriteBuffer(buf, 0, data[:])
 }
 
@@ -124,6 +135,17 @@ func packSceneAtmosphere(a environment.Atmosphere) [4]float32 {
 		a.CloudOffsetZ,
 		clamp01F32(a.CloudShadow),
 		clamp01F32(a.LowFog),
+	}
+}
+
+// packSceneWind builds scene.wind: fixed main axis X/Z, base strength and
+// gust phase seed. The slow local turn rides in day_shadow.z.
+func packSceneWind(w environment.Wind) [4]float32 {
+	return [4]float32{
+		w.AxisX,
+		w.AxisZ,
+		clamp01F32(w.Strength),
+		clamp01F32(w.GustSeed),
 	}
 }
 
@@ -390,6 +412,10 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			r.countDraw(int(cp.indexCount/3)*int(cp.count), int(cp.count))
 		}
 	}
+	// 0.2.4 seasonal petals/leaves draw after opaque vegetation and before
+	// precipitation. They are depth-tested against roofs/trees/terrain, still
+	// inside the scene pass so post/season compositing covers them exactly once.
+	r.drawFalling(pass, sceneGroup, res, precip)
 	// Nearby rain/snow particles draw after opaque geometry, still inside the
 	// scene pass so depth occludes them behind roofs/terrain and the existing
 	// post/season-composite path handles them exactly once.
@@ -530,7 +556,7 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	return nil
 }
 
-func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousState, currentState sceneState, cam *scene3d.Camera, hidePrecip bool, frustum math3d.Frustum) error {
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousState, currentState sceneState, cam *scene3d.Camera, hidePrecip, fallingOK, lowSpec bool, frustum math3d.Frustum) error {
 	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
 		return errors.New("valley: transition composite pipeline unavailable")
 	}
@@ -580,7 +606,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if oldPass == nil {
 		return errors.New("valley: begin old transition pass failed")
 	}
-	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: previousState.precip, slot: 0, hide: hidePrecip})
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: previousState.precip, slot: 0, hide: hidePrecip, wind: previousState.windState, falling: fallingOK, lowSpec: lowSpec})
 	oldPass.End()
 
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
@@ -603,7 +629,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if newPass == nil {
 		return errors.New("valley: begin new transition pass failed")
 	}
-	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentState.precip, slot: 1, hide: hidePrecip})
+	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentState.precip, slot: 1, hide: hidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: lowSpec})
 	newPass.End()
 
 	compAttachments := []gpu.ColorAttachment{{
@@ -675,6 +701,17 @@ type FrameTime struct {
 	// HidePrecip suppresses nearby particles for loading/title surfaces while
 	// still rendering the map and its surface response.
 	HidePrecip bool
+	// WindMode is the optional developer wind override. It is presentation
+	// only (never saved): calm stops the new sway and horizontal drift, east
+	// locks the main axis to +X and gust also pins the gust starting phase.
+	WindMode environment.WindMode
+	// FallingOff disables petals/leaves (VALLEYHAVEN_FALLING=off or a loading
+	// surface). Title/loading also set HidePrecip, which suppresses falling
+	// independently of this flag.
+	FallingOff bool
+	// LowSpec selects the smaller falling budget and shorter fade range. It
+	// never lowers wind sway, which stays a shared scene response.
+	LowSpec bool
 }
 
 func (t FrameTime) weatherAt(season int) environment.WeatherState {
@@ -704,7 +741,15 @@ func (t FrameTime) surfaceAt(season int) environment.SurfaceState {
 // season crossfade uses its own sunrise window and weather strengths while
 // sharing the same world-time cloud position.
 func (t FrameTime) atmosphereAt(season int, weather environment.WeatherState, base environment.DayLighting) environment.Atmosphere {
-	return environment.AtmosphereAt(t.Seed, t.WorldUS, season, weather, base)
+	return environment.AtmosphereAtMode(t.Seed, t.WorldUS, season, weather, base, t.WindMode)
+}
+
+// windAt derives the per-frame wind for one season side from the same seed,
+// accumulated world time and already-sampled weather. Both sides of a
+// crossfade share the fixed axis, slow local turn and gust seed while each
+// weather side keeps its own base strength.
+func (t FrameTime) windAt(weather environment.WeatherState) environment.Wind {
+	return environment.WindAtMode(t.Seed, t.WorldUS, weather, t.WindMode)
 }
 
 // SetAtmosphereFixture forces one atmosphere state for both season sides, or
@@ -725,10 +770,13 @@ func (r *Renderer) SetAtmosphereFixture(a *environment.Atmosphere) {
 // the computed values; its zero value also turns the aerial-perspective gate
 // off so the baseline matches 0.2.2.
 func (r *Renderer) sceneStateAt(ft FrameTime, season int, weather environment.WeatherState, surface environment.SurfaceState, base environment.DayLighting) sceneState {
+	wind := ft.windAt(weather)
 	st := sceneState{
-		light:  environment.ApplyWeather(base, weather),
-		precip: packSceneSurface(weather, surface),
-		aerial: 1,
+		light:     environment.ApplyWeather(base, weather),
+		precip:    packSceneSurface(weather, surface),
+		wind:      packSceneWind(wind),
+		windState: wind,
+		aerial:    1,
 	}
 	if r.atmosphereFixture != nil {
 		st.atmosphere = packSceneAtmosphere(*r.atmosphereFixture)
@@ -843,12 +891,13 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	currentState := r.sceneStateAt(ft, r.current.season, currentWeather, currentSurface, currentBase)
 	currentLight := currentState.light
 	currentPrecip := currentState.precip
+	fallingOK := !ft.HidePrecip && !ft.FallingOff
 	if fade < 1 && r.hasPrevious {
 		previousWeather := ft.weatherAt(r.previous.season)
 		previousSurface := ft.surfaceAt(r.previous.season)
 		previousBase := environment.LightingAt(tod, r.previous.season)
 		previousState := r.sceneStateAt(ft, r.previous.season, previousWeather, previousSurface, previousBase)
-		if err := r.drawTransition(frame, w, h, elapsed, fade, previousState, currentState, cam, ft.HidePrecip, frustum); err == nil {
+		if err := r.drawTransition(frame, w, h, elapsed, fade, previousState, currentState, cam, ft.HidePrecip, fallingOK, ft.LowSpec, frustum); err == nil {
 			return nil
 		} else {
 			r.lastErr = err
@@ -884,7 +933,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		if pass == nil {
 			return errors.New("valley: begin render pass failed")
 		}
-		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip})
+		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: ft.LowSpec})
 		pass.End()
 		if err := r.drawPostPass(frame); err != nil {
 			return err
@@ -899,7 +948,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	pass.ClearColor(core.RGBA(currentLight.ClearColor, 0))
 	pass.ClearDepth(1)
-	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip})
+	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: ft.LowSpec})
 	pass.End()
 	frame.Submit()
 	r.frames++

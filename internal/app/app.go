@@ -248,6 +248,11 @@ type valleyApp struct {
 	weatherManualKind      environment.WeatherKind
 	weatherManualStartUS   int64
 	weatherManualStart     environment.SurfaceState
+	// 0.2.4 developer wind / falling overrides (VALLEYHAVEN_WIND,
+	// VALLEYHAVEN_FALLING). Presentation only; never stored or applied to
+	// regular gameplay state.
+	windEnvMode   environment.WindMode
+	fallingEnvOff bool
 
 	// Frame-rate counter refreshed once per second from the game loop's real
 	// frame durations (frame time excludes time spent in the background).
@@ -388,6 +393,7 @@ func newValleyApp(cfg Config) *valleyApp {
 	a.clock.SetMinute(minuteOfTimeOfDay(baseTime))
 	a.lastTimeMinute = a.clock.MinuteOfDay()
 	a.parseWeatherOverrideEnv()
+	a.parseWindOverrideEnv()
 	if v := strings.TrimSpace(strings.ToLower(os.Getenv("VALLEYHAVEN_TIME_PLAY"))); v != "" {
 		switch v {
 		case "0", "false", "off", "no":

@@ -6,16 +6,24 @@ import (
 
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
 )
 
 const (
 	precipMaxInstances   = 1000
-	precipInstanceStride = 32 // pos vec4 + misc vec4
+	precipInstanceStride = 48 // pos vec4 + misc vec4 + world velocity vec4
 	precipCellSize       = 2.4
 	precipLayers         = 2
 	precipFieldHeight    = 16.0
 	precipFieldBottom    = -1.0
+	// 0.2.4 bounded wind drift: rain moves a little over its short fall, snow
+	// drifts farther over its longer one. Both are capped so a looping
+	// particle cannot leave its world cell behind.
+	precipRainDriftPerSecond = float32(0.85)
+	precipSnowDriftPerSecond = float32(0.32)
+	precipRainMaxDrift       = float32(1.40)
+	precipSnowMaxDrift       = float32(3.20)
 )
 
 // precipDraw carries the per-pass particle inputs. slot 0 is used by the main
@@ -27,6 +35,9 @@ type precipDraw struct {
 	surface [4]float32 // rain intensity, snow intensity, wetness, fresh snow
 	slot    int
 	hide    bool
+	wind    environment.Wind
+	falling bool
+	lowSpec bool
 }
 
 func precipInstanceLayout() gpu.VertexBufferLayout {
@@ -36,6 +47,7 @@ func precipInstanceLayout() gpu.VertexBufferLayout {
 		Attributes: []gpu.VertexAttribute{
 			{Format: gpu.VertexFloat32x4, Offset: 0, Location: 0},
 			{Format: gpu.VertexFloat32x4, Offset: 16, Location: 1},
+			{Format: gpu.VertexFloat32x4, Offset: 32, Location: 2},
 		},
 	}
 }
@@ -87,6 +99,13 @@ func precipViewFocus(cam *scene3d.Camera) (float32, float32, float32) {
 // reused between frames; the returned slice has count*precipInstanceStride
 // bytes and count is hard-capped by both intensity and the viewport budget.
 func buildPrecipInstances(dst []byte, cam *scene3d.Camera, seed uint64, elapsed float32, surface [4]float32, width, height int) ([]byte, int) {
+	return buildPrecipInstancesWithWind(dst, cam, seed, elapsed, surface, width, height, environment.Wind{})
+}
+
+// buildPrecipInstancesWithWind extends buildPrecipInstances with the shared
+// wind. It is the production path; the windless wrapper above keeps the
+// existing pure tests and deterministic cell behavior intact.
+func buildPrecipInstancesWithWind(dst []byte, cam *scene3d.Camera, seed uint64, elapsed float32, surface [4]float32, width, height int, wind environment.Wind) ([]byte, int) {
 	if cam == nil || width <= 0 || height <= 0 {
 		return dst[:0], 0
 	}
@@ -172,27 +191,67 @@ func buildPrecipInstances(dst []byte, cam *scene3d.Camera, seed uint64, elapsed 
 				halpha := precipHashFB(seed, cx, cz, layer, 0xa7)
 				x := (float32(cx) + hx) * precipCellSize
 				z := (float32(cz) + hz) * precipCellSize
+				baseX, baseZ := x, z
 				var speed, size, length, alpha float32
+				var driftPerSecond float32
 				if kind < 0.5 {
 					speed = 7.5 + 4.5*hspd
 					size = 0.026 + 0.020*hsize
 					length = 0.36 + 0.26*precipHashFB(seed, cx, cz, layer, 0xb1)
 					alpha = 0.34 + 0.24*halpha
+					driftPerSecond = precipRainDriftPerSecond
 				} else {
 					speed = 1.05 + 0.65*hspd
 					size = 0.050 + 0.040*hsize
 					length = 0.0
 					alpha = 0.50 + 0.26*halpha
-					// Light snow gets a gentle lateral sway. Reserve real
-					// wind-vector coupling for 0.2.4.
-					sway := math.Sin(float64(elapsed)*1.15+float64(phase)*6.2831853+float64(hx)*4.7) * 0.24
-					x += float32(sway)
-					z += float32(math.Cos(float64(elapsed)*0.83+float64(hz)*5.1) * 0.10)
+					driftPerSecond = precipSnowDriftPerSecond
 				}
 				fall := elapsed * speed / precipFieldHeight
 				yFrac := phase - fall
 				yFrac = yFrac - float32(math.Floor(float64(yFrac)))
 				y := precipFieldBottom + yFrac*precipFieldHeight
+				// One fall's age: 0 at the top, 1 at the bottom. Bounded
+				// downwind displacement grows with this age and the shared
+				// local wind envelope, not with accumulated world time; a
+				// paused camera turn therefore keeps every particle's path.
+				ageFrac := 1 - yFrac
+				cycleSeconds := precipFieldHeight / speed
+				// One fall's horizontal displacement is fixed at its birth: the
+				// shared gust envelope is sampled when this fall started, not
+				// at the current frame. A fading gust then adds no further
+				// drift without pulling a particle that has already moved
+				// downwind back upwind. The streak velocity below is the exact
+				// derivative of this displacement (zero once the drift cap is
+				// reached), so the projected rain direction matches the path.
+				birthTime := elapsed - ageFrac*cycleSeconds
+				envBirth := environment.WindEnvelopeAt(wind, birthTime, baseX, baseZ)
+				wdx, wdz := wind.LocalDir()
+				driftSpeed := driftPerSecond * envBirth
+				drift := driftSpeed * ageFrac * cycleSeconds
+				maxDrift := precipRainMaxDrift
+				if kind >= 0.5 {
+					maxDrift = precipSnowMaxDrift
+				}
+				clamped := false
+				if drift > maxDrift {
+					drift = maxDrift
+					clamped = true
+				}
+				velX, velZ := wdx*driftSpeed, wdz*driftSpeed
+				if clamped {
+					velX, velZ = 0, 0
+				}
+				x = baseX + wdx*drift
+				z = baseZ + wdz*drift
+				if kind >= 0.5 {
+					// Keep the old gentle snow wobble as a small secondary
+					// motion on top of the shared wind drift; calm removes the
+					// wind displacement but not this existing flutter.
+					sway := math.Sin(float64(elapsed)*1.15+float64(phase)*6.2831853+float64(hx)*4.7) * 0.20
+					x += float32(sway)
+					z += float32(math.Cos(float64(elapsed)*0.83+float64(hz)*5.1) * 0.08)
+				}
 				off := count * precipInstanceStride
 				putPrecip4 := func(at int, a, b, c, d float32) {
 					binary.LittleEndian.PutUint32(dst[at+0:], math.Float32bits(a))
@@ -202,6 +261,10 @@ func buildPrecipInstances(dst []byte, cam *scene3d.Camera, seed uint64, elapsed 
 				}
 				putPrecip4(off, x, y, z, kind)
 				putPrecip4(off+16, size, length, alpha, phase)
+				// World velocity is the same trajectory derivative used for
+				// the drift above, so rain streaks can project the actual
+				// fall+wind direction in the vertex shader.
+				putPrecip4(off+32, velX, -speed, velZ, 0)
 				count++
 			}
 		}
@@ -228,7 +291,7 @@ func (r *Renderer) drawPrecipitation(pass *gpu.RenderPass, sceneGroup *gpu.BindG
 		seed = uint64(mapgen.WorldHalf)
 	}
 	var count int
-	r.precipScratch, count = buildPrecipInstances(r.precipScratch, p.cam, seed, p.elapsed, p.surface, r.width, r.height)
+	r.precipScratch, count = buildPrecipInstancesWithWind(r.precipScratch, p.cam, seed, p.elapsed, p.surface, r.width, r.height, p.wind)
 	if count == 0 {
 		return
 	}
@@ -250,6 +313,7 @@ const precipWGSL = `
 struct PrecipIn {
 	@location(0) pos: vec4<f32>,
 	@location(1) misc: vec4<f32>,
+	@location(2) vel: vec4<f32>,
 }
 
 struct PrecipOut {
@@ -268,18 +332,28 @@ fn vs_main(@builtin(vertex_index) vid: u32, in: PrecipIn) -> PrecipOut {
 	let corner = corners[vid];
 	let kind = in.pos.w;
 	let size = in.misc.x;
-	let length = in.misc.y;
+	let streak = in.misc.y;
 	let alpha = in.misc.z;
 	let seed = in.misc.w;
 	let center_view = camera.view * vec4<f32>(in.pos.xyz, 1.0);
 	var offset = vec2<f32>(0.0);
 	if (kind < 0.5) {
-		// Thin rain streak: short, almost vertical, with a subtle shared slant.
-		let slant = 0.18 + 0.06 * sin(seed * 12.3);
-		offset.x = corner.x * size + corner.y * length * slant * 0.5;
-		offset.y = corner.y * length * 0.5;
+		// Project the actual world fall+wind velocity into view space and
+		// orient the streak along it. When the camera looks nearly straight
+		// down the trajectory, the projected 2D length collapses; fall back to
+		// a short, gently tilted vertical dash rather than normalising zero.
+		let vel_view = camera.view * vec4<f32>(in.vel.xyz, 0.0);
+		let planar = length(vel_view.xy);
+		let fallback = normalize(vec2<f32>(0.12, 1.0));
+		let facing = smoothstep(0.55, 2.20, planar);
+		let projected = select(fallback, vel_view.xy / max(planar, 0.0001), planar > 0.0001);
+		let dir = normalize(mix(fallback, projected, facing));
+		let perp = vec2<f32>(-dir.y, dir.x);
+		let streak_len = streak * mix(0.42, 1.0, facing);
+		offset = dir * (corner.y * streak_len * 0.5) + perp * (corner.x * size);
 	} else {
-		// Small low-alpha snow flake with a gentle lateral wobble.
+		// Small low-alpha snow flake with a gentle lateral wobble. The shared
+		// wind drift is already baked into in.pos.xz.
 		let wobble = 0.14 * sin(seed * 31.0 + scene.misc.x * 1.7);
 		offset.x = (corner.x + corner.y * wobble) * size;
 		offset.y = corner.y * size * 0.92;

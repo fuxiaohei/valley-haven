@@ -93,6 +93,13 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 - 2026-12-24 至 26 日完成[场景美术改造](plans/SCENE-ART.md)（0.1.4–0.1.9，含 0.1.9-2），统一植被、水岸、村庄与六季光照，调整正式游戏的默认取景。
 
+- 2026-12-27：完成 [0.2.4 风场与飘落物](plans/0.2.4.md)（已完成；版本 `0.2.4`）：
+  - `environment/wind.go` 统一风场：主轴取云影漂移反方向、局地慢偏转 ±10°（3–5 游戏小时）、强度随晴雨 0.34–0.78；16 s 周期 / 6.5 m/s 波前阵风 `WindGustAt/WindEnvelopeAt`。`Wind{auth}` 经 `scene.wind`（`SceneUniform` 208 字节）供 shader 共用；app 开发覆盖 `VALLEYHAVEN_WIND=auto|calm|east|gust`、`VALLEYHAVEN_FALLING=auto|off`。
+  - 麦穗、草花、树冠、湖面短波与雨雪漂移同风：草尖先动，树冠慢 0.42 s 回正；树冠按真实树高（`weight` 1.2→8.6 m）与振幅 `0.15*height_scale*(0.85+0.30id)*gust*weight` 摆动（seed 427 晴阵风峰实测冠顶中位 6.9 cm / p90 8.8 cm），针叶减半；雨雪按出生时刻阵风包络漂移，阵风衰减不回退。
+  - `render/falling.go` + `assets/crown.go`：春/初秋/深秋季节性落物（粉白花瓣、橙黄落叶），用实测阔叶变体树冠（顶高/外缘半径）与顺风权重在树冠外壳出生；真实景深下自然遮挡，硬上限 32 / 低画质 12 / 雨雪减量；新 instanced 批次在 opaque 后、降水前，清树与建筑/道路增量同步来源/占用。
+  - 验收：四格图 `.shots/0.2.4/compare/wind-r03.png`、8 FPS 运动记录 `.shots/0.2.4/r03/motion/wind-motion-8fps.mp4`、落物近景 `.shots/0.2.4/r03/raw/wind-late-leaves.png`、定向测试 `environment` / `app` / render `Wind|Falling|Atmosphere|Precip` **21 passed**、性能 `time_flow` cloudy 基线 `d5f8b82` p50 13.126→13.734 ms（+4.6%）/ p95 21.396→21.118 ms（−1.3%）/ drawcalls 52→53，候选 `falling_peak=4`。详见[计划回填](plans/0.2.4.md)。
+  - 美术评审 r02（8.0/10，建议返工）：P2-1 树冠响应、P2-2 落物深度偏置、P2-3 雨雪回退；r03 撤销 0.8 视图空间深度偏置、改用实测树冠外壳出生（真实景深），雨雪改出生时刻包络，树冠振幅抬升；r04 按第二轮评审（8.5/10）把 `height_scale` 改回模型矩阵 Y 轴基向量长度（≈1.0）并把系数 0.055→0.15（哨兵单测用真实 `treeInstanceScale` + `WindEnvelopeAt`），复审 5 s / 8 FPS 运动记录；评审通过后版本号 `0.2.3`→`0.2.4`，按交付规则全量检查通过并合并为单一提交。
+
 - 2026-12-27：完成 [0.2.3 云影、雾气与大气](plans/0.2.3.md)（已完成；版本 `0.2.3`）：
   - `environment/atmosphere.go` 新增纯函数 `AtmosphereAt` 与 `CloudOffsetAt`：复用已采样天气与晴空 `DayShadow`，云量 0.10→0.55 增强、0.65→0.90 退到全阴零，峰值削弱 30% 局部直射光并乘白昼与降水衰减；云影以种子固定方向/相位和 0.6–1.0 m/s 随累计世界时间 float64 推进，跨午夜连续、暂停冻结、跳时/读档复现、切季共享位置。
   - `render` 用 `sceneState` 共享每季光照/降水/大气：`SceneUniform.atmosphere`（`sceneUniformSize=192`）带云影偏移、强度与低地雾强度，`day_shadow.y` 只做额外空气透视门；`commonWGSL` 的 `cloud_shadow_direct`、`low_fog_density` 与 `sky_fog_mix` 统一处理云影、低地雾和远景增量（焦点上限 0.10、湖面约 0.15，保留原 fogStart 距离雾、14 m 边缘带与深冬冰面规则），terrain/props/water 的直射项各乘一次；不写阴影缓存键、不改地图/albedo、不增绘制批次。`Renderer.SetAtmosphereFixture` 仅评审夹具用（零值复现 0.2.2 基线；证据只推进 +15 s 云偏移）。

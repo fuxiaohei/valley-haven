@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/quality"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/render"
 )
@@ -26,6 +27,37 @@ func (a *valleyApp) parseWeatherOverrideEnv() {
 	a.weatherEnvKind = kind
 	a.weatherEnvSet = true
 	log.Printf("weather override: %s", kind)
+}
+
+// parseWindOverrideEnv reads the optional 0.2.4 developer overrides once at
+// startup. Values are presentation-only and never touch saves or generation:
+//
+//	VALLEYHAVEN_WIND=auto|calm|east|gust
+//	VALLEYHAVEN_FALLING=auto|off
+//
+// Unknown wind values fall back to automatic wind with a notice; an unknown
+// falling value keeps automatic falling (off is the only disabling spelling).
+func (a *valleyApp) parseWindOverrideEnv() {
+	mode, err := environment.ParseWindMode(os.Getenv("VALLEYHAVEN_WIND"))
+	if err != nil {
+		log.Printf("wind override ignored: %v; using automatic wind", err)
+		mode = environment.WindModeAuto
+	}
+	a.windEnvMode = mode
+	if mode != environment.WindModeAuto {
+		log.Printf("wind override: %s", mode)
+	}
+	falling := strings.ToLower(strings.TrimSpace(os.Getenv("VALLEYHAVEN_FALLING")))
+	switch falling {
+	case "", "auto":
+		a.fallingEnvOff = false
+	case "off":
+		a.fallingEnvOff = true
+		log.Printf("falling override: off")
+	default:
+		a.fallingEnvOff = false
+		log.Printf("falling override ignored: %q; want auto or off, using automatic falling", falling)
+	}
 }
 
 func (a *valleyApp) displayedWeatherSeason() int {
@@ -222,6 +254,11 @@ func (a *valleyApp) renderFrameTime() render.FrameTime {
 		WorldUS:    a.clock.Microseconds(),
 		Seed:       a.displayedWeatherSeed(),
 		HidePrecip: a.loadingActive || a.onTitleScreen(),
+		WindMode:   a.windEnvMode,
+		FallingOff: a.fallingEnvOff,
+		// Low-quality profiles keep the wind response but reduce the falling
+		// budget (12) and fade range in render.
+		LowSpec: a.quality != nil && a.quality.Level() == quality.Low,
 	}
 	if kind, ok := a.envWeatherLock(season); ok {
 		ft.WeatherOverride = kind

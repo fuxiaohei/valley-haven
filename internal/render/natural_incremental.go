@@ -225,6 +225,17 @@ func (r *Renderer) updateNaturalPropsIncremental(dev *gpu.Device, m *mapgen.Map,
 	if !ok {
 		return naturalPropChange{}, false, nil
 	}
+	// 0.2.4: every successful incremental placement refreshes falling state.
+	// Cleared trees drop their sources (and therefore every in-flight petal or
+	// leaf from them) immediately; a new cottage, yard or road refreshes the
+	// occupied cell cache even when no tree was removed, so a previously open
+	// landing path now ends/fades at the structure.
+	if res.falling.ready {
+		if change.trees {
+			res.falling.retainSources(m)
+		}
+		res.falling.refreshOccupancy(m)
+	}
 	if !change.any() {
 		return change, true, nil
 	}
