@@ -253,6 +253,10 @@ type valleyApp struct {
 	// regular gameplay state.
 	windEnvMode   environment.WindMode
 	fallingEnvOff bool
+	// 0.2.5 developer fauna / night overrides (VALLEYHAVEN_FAUNA,
+	// VALLEYHAVEN_NIGHT). Presentation only; never stored.
+	faunaEnvMode environment.FaunaMode
+	nightEnvMode environment.NightMode
 
 	// Frame-rate counter refreshed once per second from the game loop's real
 	// frame durations (frame time excludes time spent in the background).
@@ -394,6 +398,7 @@ func newValleyApp(cfg Config) *valleyApp {
 	a.lastTimeMinute = a.clock.MinuteOfDay()
 	a.parseWeatherOverrideEnv()
 	a.parseWindOverrideEnv()
+	a.parseAmbientLifeOverrideEnv()
 	if v := strings.TrimSpace(strings.ToLower(os.Getenv("VALLEYHAVEN_TIME_PLAY"))); v != "" {
 		switch v {
 		case "0", "false", "off", "no":

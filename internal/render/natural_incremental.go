@@ -22,6 +22,10 @@ import (
 type naturalPropChange struct {
 	trees, bushes, rocks, tufts                             bool
 	removedTrees, removedBushes, removedRocks, removedTufts int
+	// removedTuftSites carries the cleared flower/grass tufts' stable keys and
+	// old positions so the 0.2.5 life caches can retire their home points
+	// without scanning the whole map.
+	removedTuftSites []lifeRemovedTuft
 }
 
 func (c naturalPropChange) any() bool {
@@ -103,7 +107,7 @@ func writeNaturalRecordColor(rec []byte, col core.Color) {
 // records get their lodIndex remapped to the new map slice index. On false the
 // caller falls back to a full instance rebuild (the cache may be partially
 // mutated, which the fallback discards).
-func (c *naturalPropCache) matchNaturalKind(kind, newLen int, keyAt func(int) uint64) (removed int, ok bool) {
+func (c *naturalPropCache) matchNaturalKind(kind, newLen int, keyAt func(int) uint64, onRemoved func(*naturalPropRecord)) (removed int, ok bool) {
 	if kind < 0 || kind >= len(c.kindStart) {
 		return 0, false
 	}
@@ -132,6 +136,9 @@ func (c *naturalPropCache) matchNaturalKind(kind, newLen int, keyAt func(int) ui
 			}
 			// This old prop is not in the new map: retire it before matching
 			// the next surviving prop in order.
+			if c.alive[i] && onRemoved != nil {
+				onRemoved(&c.props[i])
+			}
 			c.alive[i] = false
 			i++
 		}
@@ -145,6 +152,9 @@ func (c *naturalPropCache) matchNaturalKind(kind, newLen int, keyAt func(int) ui
 	}
 	for ; i < end; i++ {
 		if c.alive[i] {
+			if onRemoved != nil {
+				onRemoved(&c.props[i])
+			}
 			c.alive[i] = false
 		}
 	}
@@ -164,22 +174,26 @@ func (c *naturalPropCache) applyNaturalRemovals(m *mapgen.Map) (naturalPropChang
 		return change, false
 	}
 	var ok bool
-	change.removedTrees, ok = c.matchNaturalKind(0, len(m.Trees), func(j int) uint64 { return treeSourceKey(&m.Trees[j]) })
+	change.removedTrees, ok = c.matchNaturalKind(0, len(m.Trees), func(j int) uint64 { return treeSourceKey(&m.Trees[j]) }, nil)
 	if !ok {
 		return naturalPropChange{}, false
 	}
-	change.removedBushes, ok = c.matchNaturalKind(1, len(m.Bushes), func(j int) uint64 { return bushSourceKey(&m.Bushes[j]) })
+	change.removedBushes, ok = c.matchNaturalKind(1, len(m.Bushes), func(j int) uint64 { return bushSourceKey(&m.Bushes[j]) }, nil)
 	if !ok {
 		return naturalPropChange{}, false
 	}
-	change.removedRocks, ok = c.matchNaturalKind(2, len(m.Rocks), func(j int) uint64 { return rockSourceKey(&m.Rocks[j]) })
+	change.removedRocks, ok = c.matchNaturalKind(2, len(m.Rocks), func(j int) uint64 { return rockSourceKey(&m.Rocks[j]) }, nil)
 	if !ok {
 		return naturalPropChange{}, false
 	}
-	change.removedTufts, ok = c.matchNaturalKind(3, len(m.Tufts), func(j int) uint64 { return tuftSourceKey(&m.Tufts[j]) })
+	var removedSites []lifeRemovedTuft
+	change.removedTufts, ok = c.matchNaturalKind(3, len(m.Tufts), func(j int) uint64 { return tuftSourceKey(&m.Tufts[j]) }, func(rec *naturalPropRecord) {
+		removedSites = append(removedSites, lifeRemovedTuft{key: rec.sourceKey, x: rec.posX, z: rec.posZ})
+	})
 	if !ok {
 		return naturalPropChange{}, false
 	}
+	change.removedTuftSites = removedSites
 	change.trees = change.removedTrees > 0
 	change.bushes = change.removedBushes > 0
 	change.rocks = change.removedRocks > 0
@@ -235,6 +249,16 @@ func (r *Renderer) updateNaturalPropsIncremental(dev *gpu.Device, m *mapgen.Map,
 			res.falling.retainSources(m)
 		}
 		res.falling.refreshOccupancy(m)
+	}
+	// 0.2.5: every successful placement retires cleared grass/flower home
+	// points (promoting a surviving candidate in the same 5 m cell where one
+	// exists) and refreshes structure-cell occupancy for the current-position
+	// water/yard/road checks.
+	if res.life.ready {
+		if len(change.removedTuftSites) > 0 {
+			res.life.removeTufts(change.removedTuftSites)
+		}
+		res.life.refreshOccupancy(m)
 	}
 	if !change.any() {
 		return change, true, nil

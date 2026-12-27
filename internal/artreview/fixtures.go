@@ -209,7 +209,7 @@ var artEnvCleared = []string{
 	"VALLEYHAVEN_SETTINGS_TAB", "VALLEYHAVEN_PANEL", "VALLEYHAVEN_BUILD_MENU", "VALLEYHAVEN_BUILD_TOOL",
 	"VALLEYHAVEN_DEMO_SITES", "VALLEYHAVEN_DEMO_ROAD", "VALLEYHAVEN_DEMO_HOVER", "VALLEYHAVEN_CAM",
 	"VALLEYHAVEN_RELIEF", "VALLEYHAVEN_LOADING_PREVIEW",
-	"VALLEYHAVEN_WIND", "VALLEYHAVEN_FALLING",
+	"VALLEYHAVEN_WIND", "VALLEYHAVEN_FALLING", "VALLEYHAVEN_FAUNA", "VALLEYHAVEN_NIGHT",
 }
 
 // artLockEnv pins the fixed scene inputs (seed, season, the 10:05 clock,
@@ -553,6 +553,13 @@ func (s artStructureSpec) Cells() []build.GridCell   { return s.cells }
 // is evaluated from the fixed seed and clock.
 func LockEnv(t *testing.T, shotPath string) {
 	artLockEnvAt(t, shotPath, "10:05")
+	t.Setenv("VALLEYHAVEN_WEATHER", "")
+}
+
+// LockEnvAt is LockEnv with an explicit clock time, used only by the optional
+// 0.2.5 summer-night perf sampling (VALLEYHAVEN_PERF_TIME).
+func LockEnvAt(t *testing.T, shotPath, timeHHMM string) {
+	artLockEnvAt(t, shotPath, timeHHMM)
 	t.Setenv("VALLEYHAVEN_WEATHER", "")
 }
 

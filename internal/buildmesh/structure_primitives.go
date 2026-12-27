@@ -1,7 +1,10 @@
 package buildmesh
 
 import (
+	"math"
+
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"valleyhaven/internal/build"
 	"valleyhaven/internal/mesh"
 )
 
@@ -10,19 +13,83 @@ import (
 // Untinted yard batches reuse alpha as a material tag (wood, stone, glazing)
 // or as the roof coordinate of thatch, preserving it across world batching.
 const (
-	matDefault = float32(0)
-	matStone   = float32(0.10)
-	matWood    = float32(0.20)
-	matPlaster = float32(0.28)
-	matPane    = float32(0.36)
-	matRope    = float32(0.4375)
-	matGrass   = float32(0.46875)
+	matDefault   = float32(0)
+	matStone     = float32(0.10)
+	matWood      = float32(0.20)
+	matPlaster   = float32(0.28)
+	matVestibule = float32(0.33)
+	matPane      = float32(0.36)
+	matRope      = float32(0.4375)
+	matGrass     = float32(0.46875)
 )
 
+// 0.2.5 window light. Glass panes and the recessed vestibule backing keep
+// their material role and additionally carry a quantized per-yard lamp onset
+// step in a narrow band above the base tag. Vertex colour alpha is an exact
+// float32 on the wire (the prop vertex stride is 40 bytes with a float32x4
+// colour), so a 0.001 step is far above packing precision. The bands stay
+// inside the existing >0.30 window branch, below the 0.4375 rope and 0.46875
+// grass tags, and never touch plaster (0.28) or timber (0.20).
+const (
+	// LampSteps is the number of quantized per-yard window onset phases.
+	LampSteps = 8
+	// LampTagStep is the alpha increment per offset step.
+	LampTagStep = float32(0.001)
+	// LampPaneBase is the unshifted glass material tag (matPane).
+	LampPaneBase = float32(0.36)
+	// LampVestibuleBase is the unshifted vestibule backing tag (matVestibule).
+	LampVestibuleBase = float32(0.33)
+)
+
+// LampTag encodes a quantized yard lamp step into a window or vestibule
+// material tag. step is clamped to 0..LampSteps-1.
+func LampTag(base float32, step int) float32 {
+	if step < 0 {
+		step = 0
+	}
+	if step >= LampSteps {
+		step = LampSteps - 1
+	}
+	return base + float32(step)*LampTagStep
+}
+
+// YardLampStep derives a stable 0..LampSteps-1 window onset phase from fields
+// of the yard itself (seed, position, kind). Adding a neighbour, changing LOD
+// detail or rebuilding the mesh therefore never moves an existing house's
+// lamp time.
+func YardLampStep(st *build.Structure) int {
+	if st == nil {
+		return 0
+	}
+	h := uint64(0xcbf29ce484222325) ^ st.Seed
+	mix := func(v uint64) {
+		h ^= v
+		h *= 0x100000001b3
+		h ^= h >> 29
+	}
+	mix(uint64(st.Kind))
+	mix(uint64(math.Float32bits(st.Pos.X)))
+	mix(uint64(math.Float32bits(st.Pos.Z)))
+	// Fixed salt chosen in the 0.2.5 first-round tuning so the review village's
+	// three yards land on steps 7 / 6 / 2 (0 号院两间同 7): the first window
+	// lights ~13 minutes into the hour, the last after ~45 minutes. Changing the
+	// salt re-times every yard but keeps all rules and stability.
+	mix(3)
+	step := int(mesh.Hash(h) * LampSteps)
+	if step < 0 {
+		step = 0
+	}
+	if step >= LampSteps {
+		step = LampSteps - 1
+	}
+	return step
+}
+
 type structureBuilder struct {
-	m      *mesh.PropMesh
-	detail bool // near-camera LOD0: finer courses, boards, thatch and fence spacing
-	style  YardStyle
+	m        *mesh.PropMesh
+	detail   bool // near-camera LOD0: finer courses, boards, thatch and fence spacing
+	style    YardStyle
+	lampStep int // 0.2.5 quantized per-yard window onset step, stable across LODs
 }
 
 // tintLin scales linear RGB per channel, allowing warm highlights and cool

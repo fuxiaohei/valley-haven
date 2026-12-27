@@ -158,6 +158,15 @@ type Renderer struct {
 	fallingScratch    []byte
 	fallingCandidates []fallingCandidate
 	fallingLastCount  int
+	// 0.2.5 ambient life (fireflies, butterflies, one bird flock): one shared
+	// transparent instanced pipeline and two upload slots for the crossfade
+	// sides. Scratch buffers are reused every frame.
+	lifePipe       *gpu.Pipeline
+	lifeBufs       [2]*gpu.Buffer
+	lifeScratch    []byte
+	lifeCandidates []lifeCandidate
+	lifeEligible   []lifeEligible
+	lifeLast       lifeCounts
 	// 0.2.3 art-fixture switch only: non-nil forces one atmosphere state for
 	// both season sides so a review shot can isolate the cloud timing or
 	// reproduce the pre-0.2.3 baseline. Production never sets it.
@@ -403,6 +412,19 @@ func (r *Renderer) closeAll() {
 	}
 	r.fallingScratch = nil
 	r.fallingCandidates = nil
+	if r.lifePipe != nil {
+		_ = r.lifePipe.Close()
+		r.lifePipe = nil
+	}
+	for i := range r.lifeBufs {
+		if r.lifeBufs[i] != nil {
+			_ = r.lifeBufs[i].Close()
+			r.lifeBufs[i] = nil
+		}
+	}
+	r.lifeScratch = nil
+	r.lifeCandidates = nil
+	r.lifeEligible = nil
 	if r.compositeVB != nil {
 		_ = r.compositeVB.Close()
 		r.compositeVB = nil
@@ -1028,6 +1050,41 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		})
 		if err != nil {
 			return fmt.Errorf("falling instance buffer %d: %w", i, err)
+		}
+	}
+
+	// 0.2.5 ambient life: one extra transparent instanced batch for fireflies,
+	// butterflies and the single bird flock, depth-tested against the scene and
+	// drawn after falling leaves / before precipitation.
+	lifeMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.life", Source: render3d.CameraWGSL + commonWGSL + lifeWGSL})
+	if err != nil {
+		return fmt.Errorf("ambient life shader: %w", err)
+	}
+	lifeDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
+	r.lifePipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         "valley.life",
+		Vertex:        gpu.ShaderStage{Module: lifeMod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: lifeMod, EntryPoint: "fs_main"},
+		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		VertexBuffers: []gpu.VertexBufferLayout{lifeInstanceLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil:  lifeDepth,
+		Targets:       []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}},
+		SampleCount:   r.samples,
+		Retained:      true,
+	})
+	if err != nil {
+		return fmt.Errorf("ambient life pipeline: %w", err)
+	}
+	for i := range r.lifeBufs {
+		r.lifeBufs[i], err = dev.CreateBuffer(cx, gpu.BufferDesc{
+			Label:    fmt.Sprintf("valley.life_instances_%d", i),
+			Size:     (lifeFireflyMax + lifeButterflyMax + lifeBirdMax) * lifeInstanceStride,
+			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+			Retained: true,
+		})
+		if err != nil {
+			return fmt.Errorf("ambient life instance buffer %d: %w", i, err)
 		}
 	}
 

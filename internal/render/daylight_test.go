@@ -81,8 +81,8 @@ func TestMixClearColorFollowsTransitionFade(t *testing.T) {
 }
 
 func TestShadowMaskWGWLUsesIndependentDaylightWeight(t *testing.T) {
-	if sceneUniformSize != 208 {
-		t.Fatalf("sceneUniformSize = %d, want 208 for day_shadow + surface + atmosphere + wind vec4s", sceneUniformSize)
+	if sceneUniformSize != 224 {
+		t.Fatalf("sceneUniformSize = %d, want 224 for day_shadow + surface + atmosphere + wind + night vec4s", sceneUniformSize)
 	}
 	for name, src := range map[string]string{
 		"common":    commonWGSL,

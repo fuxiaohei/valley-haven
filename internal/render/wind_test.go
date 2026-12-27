@@ -27,9 +27,9 @@ func TestWindUniformPackingAndPreviewCalm(t *testing.T) {
 	if st.wind != ([4]float32{}) || st.windState != (environment.Wind{}) || st.windState.LocalTurn != 0 {
 		t.Fatalf("preview wind = %v/%+v, want zero/calm", st.wind, st.windState)
 	}
-	// The uniform grew by one trailing vec4: 208 bytes, wind written at 192.
-	if sceneUniformSize != 208 {
-		t.Fatalf("sceneUniformSize = %d, want 208", sceneUniformSize)
+	// 0.2.5 appended the night vec4 after wind: 224 bytes, wind at 192, night at 208.
+	if sceneUniformSize != 224 {
+		t.Fatalf("sceneUniformSize = %d, want 224", sceneUniformSize)
 	}
 	for name, src := range map[string]string{"common": commonWGSL, "composite": compositeWGSL, "post": postWGSL} {
 		if !strings.Contains(src, "wind: vec4<f32>,") {

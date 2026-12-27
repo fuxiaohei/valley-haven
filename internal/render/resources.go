@@ -62,7 +62,10 @@ type mapResources struct {
 	// falling caches the season's petals/leaves and structure-cell occupancy
 	// with this map; previous/current maps keep independent caches across a
 	// season crossfade.
-	falling     fallingCache
+	falling fallingCache
+	// life holds the 0.2.5 merged firefly/butterfly home points and bird route
+	// catalog with this map; previous/current maps keep independent caches.
+	life        lifeCache
 	rev         uint64
 	season      int
 	params      mapgen.Params
@@ -200,6 +203,7 @@ func clearInstances(res *mapResources) {
 	res.lod = naturalLODState{}
 	res.natural = naturalPropCache{}
 	res.falling = fallingCache{}
+	res.life = lifeCache{}
 }
 
 // uploadInstances rebuilds the prop instance buffers and dynamic shadow
@@ -349,6 +353,9 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	// 0.2.4 falling sources follow this map's eligible trees and chunks. The
 	// cache is only rebuilt on full prop uploads, never per frame.
 	res.falling = buildFallingCache(m)
+	// 0.2.5 ambient-life home points and bird corridors are built with the map
+	// and then updated incrementally by natural_incremental.go.
+	res.life = buildLifeCache(m)
 
 	return firstErr
 }

@@ -6,8 +6,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
-// sceneUniformSize is the byte size of sceneUniform: thirteen vec4<f32>.
-const sceneUniformSize = 208
+// sceneUniformSize is the byte size of sceneUniform: fourteen vec4<f32>.
+const sceneUniformSize = 224
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -27,6 +27,7 @@ struct SceneUniform {
 	surface: vec4<f32>,
 	atmosphere: vec4<f32>,
 	wind: vec4<f32>,
+	night: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -190,6 +191,20 @@ fn low_fog_density(world_pos: vec3<f32>) -> f32 {
 	let breakup = value_noise2(p * 2.6 + vec2<f32>(8.1, 3.3));
 	let density = 0.34 + 0.66 * smoothstep(0.28, 0.72, band * 0.66 + breakup * 0.34);
 	return strength * altitude * density;
+}
+
+// 0.2.5 window light. scene.night = (sunset window progress, sunrise window
+// progress, rainy-night warmth, star visibility). A per-house offset (0..1,
+// carried in the glass/vestibule material tag) staggers a 15-minute fade
+// inside the one-hour dusk or dawn window. Dusk stays 1 through the following
+// dawn window, so the (1 - dawn) factor turns the lights off in the morning
+// and the product is exactly 0 throughout the day.
+fn window_lamp_weight(house_offset: f32) -> f32 {
+	let o = clamp(house_offset, 0.0, 1.0);
+	let start = o * 0.75;
+	let dusk = smoothstep(start, start + 0.25, clamp(scene.night.x, 0.0, 1.0));
+	let dawn = smoothstep(start, start + 0.25, clamp(scene.night.y, 0.0, 1.0));
+	return dusk * (1.0 - dawn);
 }
 
 fn sky_fog_mix(lit: vec3<f32>, world_pos: vec3<f32>, water_boost: f32) -> vec3<f32> {
@@ -774,6 +789,9 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let wet = clamp(scene.surface.z, 0.0, 1.0);
 	let fresh = clamp(scene.surface.w, 0.0, 1.0);
 	let thatch_roof = in.yard > 0.5 && yardMat > 0.6;
+	// 0.2.5 window light state, filled only by the glass/vestibule branch.
+	var lamp_offset = 0.0;
+	var lamp_strength = 0.0;
 	if (PROP_MODE == 0 && in.yard > 0.5) {
 		let p = in.world_pos;
 		if (yardMat > 0.6) {
@@ -825,7 +843,16 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			lit *= 0.95 + 0.18*(strand-0.5);
 			lit *= vec3<f32>(1.07,1.02,0.90);
 		} else if (yardMat > 0.30) {
-			// Deep window panes and the vestibule: soft reflected sky sheen.
+			// Deep window panes and the vestibule: soft reflected sky sheen by
+			// day; the warm self-lit contribution is added after wet/snow and
+			// before distance fog below. Glass tags sit at 0.360 + step*0.001
+			// and vestibule tags at 0.330 + step*0.001 (0..7), so the narrow
+			// band stays inside this branch and never reaches plaster, rope,
+			// grass or timber.
+			let is_glass = yardMat >= 0.345;
+			let lamp_index = round(select((yardMat - 0.33) * 1000.0, (yardMat - 0.36) * 1000.0, is_glass));
+			lamp_offset = clamp(lamp_index / 7.0, 0.0, 1.0);
+			lamp_strength = select(0.20, 1.0, is_glass);
 			let sheen = value_noise2(vec2<f32>(p.x*2.4+p.z*1.6, p.y*4.2+p.z*0.8));
 			let glint = smoothstep(0.62, 0.88, sheen);
 			lit += vec3<f32>(0.040,0.036,0.030) * glint;
@@ -957,6 +984,17 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let snow_col = mix(vec3<f32>(0.80, 0.86, 0.92), vec3<f32>(0.92, 0.95, 0.98), snow_field);
 		let snow_lit = stylized_light(snow_col, n, 0.12, 0.03, cloud_direct);
 		lit = mix(lit, snow_lit, snow_cover);
+	}
+	if (PROP_MODE == 0 && lamp_strength > 0.01) {
+		// 0.2.5 window light: a restrained linear self-glow on the glass and a
+		// dimmer version on the recessed vestibule. Added after wet/snow so
+		// weather never removes it, and before distance fog so far haze still
+		// softens it. Timber, plaster and fences keep their original colour.
+		let lamp = window_lamp_weight(lamp_offset);
+		let warm = clamp(scene.night.z, 0.0, 1.0);
+		let amber = mix(vec3<f32>(1.0, 0.72, 0.40), vec3<f32>(1.0, 0.56, 0.25), warm);
+		let glow = amber * (lamp * lamp_strength * 0.62 * (1.0 - 0.12 * warm));
+		lit += glow;
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
@@ -1329,6 +1367,7 @@ struct SceneUniform {
 	surface: vec4<f32>,
 	atmosphere: vec4<f32>,
 	wind: vec4<f32>,
+	night: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1380,6 +1419,7 @@ struct SceneUniform {
 	surface: vec4<f32>,
 	atmosphere: vec4<f32>,
 	wind: vec4<f32>,
+	night: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;

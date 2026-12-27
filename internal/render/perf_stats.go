@@ -36,6 +36,13 @@ type RenderPerfStats struct {
 	// ResetPerfCounters. Diagnostic only; the draw path does not read them.
 	FallingPeak       int64
 	FallingDrawFrames int64
+
+	// 0.2.5 ambient life: per-kind peak submitted instance counts and the
+	// number of frames that submitted at least one life sprite.
+	LifeFireflyPeak   int64
+	LifeButterflyPeak int64
+	LifeBirdPeak      int64
+	LifeDrawFrames    int64
 }
 
 type renderPerfCounters struct {
@@ -60,6 +67,11 @@ type renderPerfCounters struct {
 
 	fallingPeak       atomic.Int64
 	fallingDrawFrames atomic.Int64
+
+	lifeFireflyPeak   atomic.Int64
+	lifeButterflyPeak atomic.Int64
+	lifeBirdPeak      atomic.Int64
+	lifeDrawFrames    atomic.Int64
 }
 
 // beginFrameWork resets the per-frame submitted work counters at the start of
@@ -116,10 +128,30 @@ func (r *Renderer) PerfStats() RenderPerfStats {
 		VisibilityRebuildNanos:  r.perf.visibilityRebuildNanos.Load(),
 		FallingPeak:             r.perf.fallingPeak.Load(),
 		FallingDrawFrames:       r.perf.fallingDrawFrames.Load(),
+		LifeFireflyPeak:         r.perf.lifeFireflyPeak.Load(),
+		LifeButterflyPeak:       r.perf.lifeButterflyPeak.Load(),
+		LifeBirdPeak:            r.perf.lifeBirdPeak.Load(),
+		LifeDrawFrames:          r.perf.lifeDrawFrames.Load(),
 	}
 }
 
 // recordFalling notes one submitted falling batch for the perf counters.
+// recordLife notes one submitted ambient-life batch for the perf counters.
+func (r *Renderer) recordLife(c lifeCounts) {
+	r.perf.lifeDrawFrames.Add(1)
+	bump := func(counter *atomic.Int64, v int) {
+		for {
+			cur := counter.Load()
+			if int64(v) <= cur || counter.CompareAndSwap(cur, int64(v)) {
+				return
+			}
+		}
+	}
+	bump(&r.perf.lifeFireflyPeak, c.fireflies)
+	bump(&r.perf.lifeButterflyPeak, c.butterflies)
+	bump(&r.perf.lifeBirdPeak, c.birds)
+}
+
 func (r *Renderer) recordFalling(count int) {
 	if r == nil || count <= 0 {
 		return
@@ -154,4 +186,8 @@ func (r *Renderer) ResetPerfCounters() {
 	r.perf.visibilityRebuildNanos.Store(0)
 	r.perf.fallingPeak.Store(0)
 	r.perf.fallingDrawFrames.Store(0)
+	r.perf.lifeFireflyPeak.Store(0)
+	r.perf.lifeButterflyPeak.Store(0)
+	r.perf.lifeBirdPeak.Store(0)
+	r.perf.lifeDrawFrames.Store(0)
 }

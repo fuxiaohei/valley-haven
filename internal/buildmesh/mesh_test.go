@@ -209,7 +209,7 @@ func TestHallEntrancesAcrossLODs(t *testing.T) {
 				if z > 1.10 && v.Pos.Y < .15 {
 					steps[i] = true
 				}
-				if v.Color.W == matPane && mesh.Abs32(z-.609) < .001 {
+				if v.Color.W >= matVestibule && v.Color.W < matVestibule+float32(LampSteps)*LampTagStep && mesh.Abs32(z-.609) < .001 {
 					doors[i] = true
 				}
 			}

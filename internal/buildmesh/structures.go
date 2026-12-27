@@ -39,7 +39,7 @@ func AppendYardStyled(mesh *mesh.PropMesh, st *build.Structure, heightAt func(fl
 }
 
 func appendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32, detail bool, style YardStyle) {
-	b := structureBuilder{m: mesh, detail: detail, style: style}
+	b := structureBuilder{m: mesh, detail: detail, style: style, lampStep: YardLampStep(st)}
 	poly := make([][2]float32, len(st.Poly))
 	for i, p := range st.Poly {
 		poly[i] = [2]float32{p.X, p.Z}
@@ -573,7 +573,7 @@ func (f facade) window(u float32) {
 		f.point(u+0.232, 0.722, 0.036), f.point(u-0.232, 0.722, 0.036), normal,
 		top, top, bottom, bottom,
 	)
-	f.b.mark(pane, len(f.b.m.Vertices), matPane)
+	f.b.mark(pane, len(f.b.m.Vertices), LampTag(matPane, f.b.lampStep))
 	for _, x := range []float32{u - 0.262, u + 0.262} {
 		f.box(x-0.030, 0.69, x+0.030, 1.19, 0.085, wood)
 	}
@@ -665,7 +665,7 @@ func (b *structureBuilder) entrance() {
 		math3d.Vec3{X: 0.325, Y: sill, Z: 0.609}, math3d.Vec3{X: -0.325, Y: sill, Z: 0.609}, math3d.Vec3{Z: 1},
 		mesh.HexLinear(0x20242b), mesh.HexLinear(0x20242b), mesh.HexLinear(0x4a3224), mesh.HexLinear(0x4a3224),
 	)
-	b.mark(back, len(b.m.Vertices), matPane)
+	b.mark(back, len(b.m.Vertices), LampTag(matVestibule, b.lampStep))
 	// A second, deeper gradient gives the middle of the room its own shadow.
 	mid := len(b.m.Vertices)
 	b.quadGrad(
@@ -673,7 +673,7 @@ func (b *structureBuilder) entrance() {
 		math3d.Vec3{X: 0.24, Y: 0.38, Z: 0.606}, math3d.Vec3{X: -0.24, Y: 0.38, Z: 0.606}, math3d.Vec3{Z: 1},
 		mesh.HexLinear(0x2d241f), mesh.HexLinear(0x2d241f), mesh.HexLinear(0x3d2b21), mesh.HexLinear(0x3d2b21),
 	)
-	b.mark(mid, len(b.m.Vertices), matPane)
+	b.mark(mid, len(b.m.Vertices), LampTag(matVestibule, b.lampStep))
 	// Planked door leaf swung inward against the left jamb.
 	leafBoards := 3
 	leafStep := float32(0.032)

@@ -102,8 +102,8 @@ func TestAtmosphereFrameTimePerSeasonAndFixtureSwitch(t *testing.T) {
 }
 
 func TestAtmosphereShaderGuards(t *testing.T) {
-	if sceneUniformSize != 208 {
-		t.Fatalf("sceneUniformSize = %d, want 208 with the appended wind vec4", sceneUniformSize)
+	if sceneUniformSize != 224 {
+		t.Fatalf("sceneUniformSize = %d, want 224 with the appended wind + night vec4s", sceneUniformSize)
 	}
 	for name, src := range map[string]string{"common": commonWGSL, "composite": compositeWGSL, "post": postWGSL} {
 		if !strings.Contains(src, "atmosphere: vec4<f32>") {

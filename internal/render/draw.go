@@ -37,6 +37,12 @@ type sceneState struct {
 	// weather-boosted strength.
 	wind      [4]float32
 	windState environment.Wind
+	// night is the appended 0.2.5 vec4: sunset window progress, sunrise
+	// window progress, rainy-night warmth and star visibility. life carries
+	// the resolved ambient-life weights for this season side (birds,
+	// butterflies, fireflies); the build-preview rule already lives in them.
+	night [4]float32
+	life  environment.AmbientLife
 	// aerial is the 0.2.3 aerial-perspective gate (1 = on). Zero keeps the
 	// pre-0.2.3 baseline for previews and the art-review effects-off fixture.
 	aerial float32
@@ -100,6 +106,10 @@ func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed
 	// day_shadow.z carries the slow local deflection angle in radians so the
 	// shaders and CPU particle helpers consume the same direction.
 	put4(192, st.wind[0], st.wind[1], st.wind[2], st.wind[3])
+	// 0.2.5 night: sunset/dawn window progress, rainy-night amber weight and
+	// star visibility. Presentation only; never in the shadow cache key,
+	// map revision or any generation input.
+	put4(208, st.night[0], st.night[1], st.night[2], st.night[3])
 	dev.WriteBuffer(buf, 0, data[:])
 }
 
@@ -135,6 +145,17 @@ func packSceneAtmosphere(a environment.Atmosphere) [4]float32 {
 		a.CloudOffsetZ,
 		clamp01F32(a.CloudShadow),
 		clamp01F32(a.LowFog),
+	}
+}
+
+// packSceneNight builds scene.night: sunset-window progress, sunrise-window
+// progress, rainy-night warmth and star visibility, all clamped 0..1.
+func packSceneNight(l environment.AmbientLife) [4]float32 {
+	return [4]float32{
+		clamp01F32(l.WindowDusk),
+		clamp01F32(l.WindowDawn),
+		clamp01F32(l.RainWarm),
+		clamp01F32(l.Starlight),
 	}
 }
 
@@ -416,6 +437,9 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 	// precipitation. They are depth-tested against roofs/trees/terrain, still
 	// inside the scene pass so post/season compositing covers them exactly once.
 	r.drawFalling(pass, sceneGroup, res, precip)
+	// 0.2.5 ambient life (fireflies, birds, butterflies) shares one transparent
+	// instanced batch between opaque vegetation and precipitation.
+	r.drawAmbientLife(pass, sceneGroup, res, precip)
 	// Nearby rain/snow particles draw after opaque geometry, still inside the
 	// scene pass so depth occludes them behind roofs/terrain and the existing
 	// post/season-composite path handles them exactly once.
@@ -556,7 +580,7 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	return nil
 }
 
-func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousState, currentState sceneState, cam *scene3d.Camera, hidePrecip, fallingOK, lowSpec bool, frustum math3d.Frustum) error {
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousState, currentState sceneState, cam *scene3d.Camera, hidePrecip, fallingOK, lowSpec bool, frustum math3d.Frustum, worldUS int64) error {
 	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
 		return errors.New("valley: transition composite pipeline unavailable")
 	}
@@ -606,7 +630,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if oldPass == nil {
 		return errors.New("valley: begin old transition pass failed")
 	}
-	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: previousState.precip, slot: 0, hide: hidePrecip, wind: previousState.windState, falling: fallingOK, lowSpec: lowSpec})
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: previousState.precip, slot: 0, hide: hidePrecip, wind: previousState.windState, falling: fallingOK, lowSpec: lowSpec, life: previousState.life, worldUS: worldUS})
 	oldPass.End()
 
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
@@ -629,7 +653,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if newPass == nil {
 		return errors.New("valley: begin new transition pass failed")
 	}
-	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentState.precip, slot: 1, hide: hidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: lowSpec})
+	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentState.precip, slot: 1, hide: hidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: lowSpec, life: currentState.life, worldUS: worldUS})
 	newPass.End()
 
 	compAttachments := []gpu.ColorAttachment{{
@@ -699,7 +723,8 @@ type FrameTime struct {
 	HasManualSurface bool
 	ManualSurface    environment.ManualSurface
 	// HidePrecip suppresses nearby particles for loading/title surfaces while
-	// still rendering the map and its surface response.
+	// still rendering the map and its surface response. 0.2.5 also uses it to
+	// turn off the whole new ambient-life/window-light set on those surfaces.
 	HidePrecip bool
 	// WindMode is the optional developer wind override. It is presentation
 	// only (never saved): calm stops the new sway and horizontal drift, east
@@ -712,6 +737,17 @@ type FrameTime struct {
 	// LowSpec selects the smaller falling budget and shorter fade range. It
 	// never lowers wind sway, which stays a shared scene response.
 	LowSpec bool
+	// FaunaMode is the optional VALLEYHAVEN_FAUNA developer filter: auto,
+	// off, or one species class. It only filters which ambient-life classes
+	// render; time, weather and placement rules still apply.
+	FaunaMode environment.FaunaMode
+	// NightMode is the optional VALLEYHAVEN_NIGHT override. Off removes only
+	// the new window light and star/moon visibility for same-frame comparison.
+	NightMode environment.NightMode
+	// HideLife is the active-build-preview rule: the near-ground fauna
+	// (butterflies, fireflies) fades out, while the sky bird flock keeps flying
+	// and window light stays on. Presentation only.
+	HideLife bool
 }
 
 func (t FrameTime) weatherAt(season int) environment.WeatherState {
@@ -752,6 +788,38 @@ func (t FrameTime) windAt(weather environment.WeatherState) environment.Wind {
 	return environment.WindAtMode(t.Seed, t.WorldUS, weather, t.WindMode)
 }
 
+// ambientLifeAt resolves one season side's ambient-life weights from the
+// shared clock, season and weather, then applies the developer overrides.
+// Night=off removes only window light/starlight; the fauna filter only
+// removes classes and leaves time/weather/placement rules intact.
+func (t FrameTime) ambientLifeAt(season int, weather environment.WeatherState) environment.AmbientLife {
+	life := environment.AmbientLifeAt(t.Seed, t.WorldUS, season, weather)
+	if t.NightMode == environment.NightModeOff {
+		life.WindowDusk, life.WindowDawn, life.RainWarm, life.Starlight = 0, 0, 0, 0
+	}
+	if !t.FaunaMode.Allows(environment.FaunaBirds) {
+		life.BirdActivity = 0
+	}
+	if !t.FaunaMode.Allows(environment.FaunaButterflies) {
+		life.ButterflyActivity = 0
+	}
+	if !t.FaunaMode.Allows(environment.FaunaFireflies) {
+		life.FireflyActivity = 0
+	}
+	// Title/loading reuse the existing HidePrecip flag for the whole 0.2.5
+	// effect set (window light, stars and fauna stay exactly as 0.2.4 there).
+	// An active build preview (HideLife) only fades the near-ground fauna
+	// (butterflies + fireflies); the sky bird flock keeps flying, and window
+	// light keeps working while the player chooses a site.
+	if t.HidePrecip {
+		return environment.AmbientLife{}
+	}
+	if t.HideLife {
+		life.ButterflyActivity, life.FireflyActivity = 0, 0
+	}
+	return life
+}
+
 // SetAtmosphereFixture forces one atmosphere state for both season sides, or
 // nil restores the state derived from the frame snapshot. A zero Atmosphere
 // renders the pre-0.2.3 baseline: no cloud shadow, no low fog and no extra
@@ -771,11 +839,14 @@ func (r *Renderer) SetAtmosphereFixture(a *environment.Atmosphere) {
 // off so the baseline matches 0.2.2.
 func (r *Renderer) sceneStateAt(ft FrameTime, season int, weather environment.WeatherState, surface environment.SurfaceState, base environment.DayLighting) sceneState {
 	wind := ft.windAt(weather)
+	life := ft.ambientLifeAt(season, weather)
 	st := sceneState{
 		light:     environment.ApplyWeather(base, weather),
 		precip:    packSceneSurface(weather, surface),
 		wind:      packSceneWind(wind),
 		windState: wind,
+		night:     packSceneNight(life),
+		life:      life,
 		aerial:    1,
 	}
 	if r.atmosphereFixture != nil {
@@ -871,6 +942,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	r.fogStart = distToTarget + 22
 	frustum := cam.Frustum()
+	worldUS := ft.WorldUS
 	r.camBuf.WriteCamera(cam)
 	r.writeShadowMaskMapping(dev, cam, w, h, r.current.params.Layout().Half)
 	if err := r.ensureTerrainShadowBG(dev, &r.current); err != nil {
@@ -897,7 +969,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		previousSurface := ft.surfaceAt(r.previous.season)
 		previousBase := environment.LightingAt(tod, r.previous.season)
 		previousState := r.sceneStateAt(ft, r.previous.season, previousWeather, previousSurface, previousBase)
-		if err := r.drawTransition(frame, w, h, elapsed, fade, previousState, currentState, cam, ft.HidePrecip, fallingOK, ft.LowSpec, frustum); err == nil {
+		if err := r.drawTransition(frame, w, h, elapsed, fade, previousState, currentState, cam, ft.HidePrecip, fallingOK, ft.LowSpec, frustum, ft.WorldUS); err == nil {
 			return nil
 		} else {
 			r.lastErr = err
@@ -933,7 +1005,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		if pass == nil {
 			return errors.New("valley: begin render pass failed")
 		}
-		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: ft.LowSpec})
+		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: ft.LowSpec, life: currentState.life, worldUS: worldUS})
 		pass.End()
 		if err := r.drawPostPass(frame); err != nil {
 			return err
@@ -948,7 +1020,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	pass.ClearColor(core.RGBA(currentLight.ClearColor, 0))
 	pass.ClearDepth(1)
-	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: ft.LowSpec})
+	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip, wind: currentState.windState, falling: fallingOK, lowSpec: ft.LowSpec, life: currentState.life, worldUS: worldUS})
 	pass.End()
 	frame.Submit()
 	r.frames++

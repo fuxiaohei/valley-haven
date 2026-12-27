@@ -38,6 +38,13 @@ type precipDraw struct {
 	wind    environment.Wind
 	falling bool
 	lowSpec bool
+	// 0.2.5 ambient life: this season side's resolved activity weights (the
+	// build-preview rule is already folded into them). Drawn after falling and
+	// before precipitation in the same scene pass.
+	life environment.AmbientLife
+	// worldUS is the shared world clock for the bird day/slot schedule (both
+	// sides of a season crossfade use the same instant).
+	worldUS int64
 }
 
 func precipInstanceLayout() gpu.VertexBufferLayout {

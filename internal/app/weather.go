@@ -60,6 +60,35 @@ func (a *valleyApp) parseWindOverrideEnv() {
 	}
 }
 
+// parseAmbientLifeOverrideEnv reads the optional 0.2.5 developer overrides
+// once at startup:
+//
+//	VALLEYHAVEN_FAUNA=auto|off|birds|butterflies|fireflies
+//	VALLEYHAVEN_NIGHT=auto|off
+//
+// They are presentation-only: never saved, never part of the UI or map keys.
+// Invalid values log a notice and fall back to automatic.
+func (a *valleyApp) parseAmbientLifeOverrideEnv() {
+	mode, err := environment.ParseFaunaMode(os.Getenv("VALLEYHAVEN_FAUNA"))
+	if err != nil {
+		log.Printf("fauna override ignored: %v; using automatic fauna", err)
+		mode = environment.FaunaModeAuto
+	}
+	a.faunaEnvMode = mode
+	if mode != environment.FaunaModeAuto {
+		log.Printf("fauna override: %s", mode)
+	}
+	night, err := environment.ParseNightMode(os.Getenv("VALLEYHAVEN_NIGHT"))
+	if err != nil {
+		log.Printf("night override ignored: %v; using automatic night", err)
+		night = environment.NightModeAuto
+	}
+	a.nightEnvMode = night
+	if night != environment.NightModeAuto {
+		log.Printf("night override: %s", night)
+	}
+}
+
 func (a *valleyApp) displayedWeatherSeason() int {
 	if a.mapData != nil {
 		return a.mapData.Params.Season
@@ -256,6 +285,11 @@ func (a *valleyApp) renderFrameTime() render.FrameTime {
 		HidePrecip: a.loadingActive || a.onTitleScreen(),
 		WindMode:   a.windEnvMode,
 		FallingOff: a.fallingEnvOff,
+		FaunaMode:  a.faunaEnvMode,
+		NightMode:  a.nightEnvMode,
+		// An active build tool fades the near-ground fauna while window light
+		// keeps working; title/loading reuse HidePrecip for the same purpose.
+		HideLife: a.Place != nil && a.Place.Active,
 		// Low-quality profiles keep the wind response but reduce the falling
 		// budget (12) and fade range in render.
 		LowSpec: a.quality != nil && a.quality.Level() == quality.Low,

@@ -93,6 +93,13 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 - 2026-12-24 至 26 日完成[场景美术改造](plans/SCENE-ART.md)（0.1.4–0.1.9，含 0.1.9-2），统一植被、水岸、村庄与六季光照，调整正式游戏的默认取景。
 
+- 2026-12-27：完成 [0.2.5 环境生命与夜色](plans/0.2.5.md)（已完成；版本 `0.2.5`）：
+  - `environment/ambient_life.go` 新增 `AmbientLifeAt(seed, worldUS, season, weather)`：复用 `DaylightWindow`/`SolarAt`/`DayFraction`，连续输出黄昏/清晨一小时窗进度、雨夜暖色权重、星月可见度与鸟/蝶/萤活跃度（六季、跨午夜、天气平滑门控）；`VALLEYHAVEN_FAUNA=auto|off|birds|butterflies|fireflies`、`VALLEYHAVEN_NIGHT=auto|off` 开发覆盖。
+  - 窗光：`buildmesh` 新增 `matVestibule=0.33`，玻璃/门廊按 8 档稳定院落相位把灯时写入材质 alpha 窄带；`propsWGSL` 每户 15 分钟渐变、一小时窗内错峰（seed 427 三户 7/6/2）、清晨反向熄灭，门廊约 20% 亮度、雨夜偏琥珀，只在湿润覆雪后/距离雾前加线性暖光，无动态光源/泛光。`SceneUniform` 208→224（末尾 `night` vec4）。
+  - 环境生物：`render/ambient_life.go` 以 5 m 合并草/花来源（树荫 2.6 m 内排除、清场补选）、4 条固定走廊（首条主湖）、seed+日+3 游戏小时时隙（45 s 机会、30–60 分错开、路线长度/16 m/s → 7.5–8.5 s）、32 点树冠净空路线；三类共用一个透明实例批次（48 B，3×3 网格；鸟翼尖 `abs(corner.y)` 独立抬落、机身固定），上限 12/5、5/2、6/3，标题/加载隐藏全部、建造预览只隐藏蝶+萤（鸟照飞、窗光保留）；阶段统计 `Life*Peak/LifeDrawFrames`。
+  - 验收：`compare/night.png`、`compare/fauna-day.png`、8 FPS 运动 `compare/life-motion-8fps.mp4` 与 r02 鸟群 6.0 s `compare/life-motion-r02-8fps.mp4`、星月可见性 `r01/sky/`；定向 `AmbientLife|WindowLight|Fauna|NightSky` 22 passed、render 84 passed / 1 skipped；性能单轮 `time_flow` 春 cloudy p50 8.331→8.187 ms（−1.7%）/ p95 11.201→10.535（−5.9%），夏夜 p50 8.337→8.341（+0.05%）/ p95 11.579→11.103（−4.1%），`life_firefly_peak=5`。
+  - 美术评审 r01 8.6/10：窗光、萤火虫、蝴蝶、星空月亮延期通过；r02 修 P2-1 鸟群振翅几何（6 顶点四边形 `corner.y²` 恒 1 → 3×3 顶点网格，翼尖相对固定机身抬落）与 P2-2 建造隐藏规则（`HideLife` 仅蝶/萤；删除整批 early-out），复审通过；版本号 `0.2.4`→`0.2.5`，合并为单一提交。可见星月/流云过月按计划延期（合法俯角内无真实天空）；全量测试、设备重建与 0.2.x 出口检查按用户指示未继续补跑。
+
 - 2026-12-27：完成 [0.2.4 风场与飘落物](plans/0.2.4.md)（已完成；版本 `0.2.4`）：
   - `environment/wind.go` 统一风场：主轴取云影漂移反方向、局地慢偏转 ±10°（3–5 游戏小时）、强度随晴雨 0.34–0.78；16 s 周期 / 6.5 m/s 波前阵风 `WindGustAt/WindEnvelopeAt`。`Wind{auth}` 经 `scene.wind`（`SceneUniform` 208 字节）供 shader 共用；app 开发覆盖 `VALLEYHAVEN_WIND=auto|calm|east|gust`、`VALLEYHAVEN_FALLING=auto|off`。
   - 麦穗、草花、树冠、湖面短波与雨雪漂移同风：草尖先动，树冠慢 0.42 s 回正；树冠按真实树高（`weight` 1.2→8.6 m）与振幅 `0.15*height_scale*(0.85+0.30id)*gust*weight` 摆动（seed 427 晴阵风峰实测冠顶中位 6.9 cm / p90 8.8 cm），针叶减半；雨雪按出生时刻阵风包络漂移，阵风衰减不回退。
