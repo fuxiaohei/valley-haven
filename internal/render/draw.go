@@ -22,7 +22,7 @@ const (
 	edgeFogStrength = float32(0.55)
 )
 
-func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade float32, light environment.DayLighting, fogStart float32) {
+func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade float32, light environment.DayLighting, precip [4]float32, fogStart float32) {
 	var data [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
 		binary.LittleEndian.PutUint32(data[off+0:], math.Float32bits(x))
@@ -66,7 +66,34 @@ func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed
 	// Daylight-only directional shadow weight; moonlight keeps lighting and
 	// contact shadows but draws zero directional coverage.
 	put4(144, light.DayShadow, 0, 0, 0)
+	// Surface response: current rain/snow intensity, accumulated wetness and
+	// fresh snow (0..1). Never part of the shadow cache key or map revision.
+	put4(160, precip[0], precip[1], precip[2], precip[3])
 	dev.WriteBuffer(buf, 0, data[:])
+}
+
+// packSceneSurface builds the scene.surface vec4: current rain intensity,
+// current snow intensity, ground wetness and fresh snow. Precipitation comes
+// from WeatherState.Precip/PrecipIntensity (not the HUD icon thresholds).
+func packSceneSurface(w environment.WeatherState, s environment.SurfaceState) [4]float32 {
+	var rain, snow float32
+	switch w.Precip {
+	case environment.PrecipitationRain:
+		rain = w.PrecipIntensity
+	case environment.PrecipitationSnow:
+		snow = w.PrecipIntensity
+	}
+	return [4]float32{clamp01F32(rain), clamp01F32(snow), clamp01F32(s.Wetness), clamp01F32(s.FreshSnow)}
+}
+
+func clamp01F32(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 // writeScene evaluates one season's lighting for the asset preview and any
@@ -74,7 +101,7 @@ func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed
 // once and calls writeSceneWithLight so uniform, clear and shadow keys share
 // the same sample.
 func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod, fogStart float32) {
-	r.writeSceneWithLight(dev, buf, elapsed, res, fade, environment.LightingAt(tod, res.season), fogStart)
+	r.writeSceneWithLight(dev, buf, elapsed, res, fade, environment.LightingAt(tod, res.season), [4]float32{}, fogStart)
 }
 
 // BeginTransition keeps the currently uploaded map GPU resources alive when
@@ -200,7 +227,7 @@ func (r *Renderer) drawShadowMaskPass(frame *gpu.Frame, sceneGroup *gpu.BindGrou
 	return nil
 }
 
-func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup, maskBG *gpu.BindGroup, frustum math3d.Frustum) {
+func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup, maskBG *gpu.BindGroup, frustum math3d.Frustum, precip precipDraw) {
 	layers := r.ShadowLayers()
 	// Terrain (opaque, writes depth). It also samples the directional shadow
 	// masks at each visible terrain fragment and writes coverage into the scene
@@ -325,6 +352,10 @@ func (r *Renderer) drawScene(pass *gpu.RenderPass, res *mapResources, sceneGroup
 			r.countDraw(int(cp.indexCount/3)*int(cp.count), int(cp.count))
 		}
 	}
+	// Nearby rain/snow particles draw after opaque geometry, still inside the
+	// scene pass so depth occludes them behind roofs/terrain and the existing
+	// post/season-composite path handles them exactly once.
+	r.drawPrecipitation(pass, sceneGroup, res, precip)
 }
 
 func (r *Renderer) postAvailable() bool {
@@ -461,7 +492,7 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	return nil
 }
 
-func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousLight, currentLight environment.DayLighting, frustum math3d.Frustum) error {
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousLight, currentLight environment.DayLighting, previousPrecip, currentPrecip [4]float32, cam *scene3d.Camera, hidePrecip bool, frustum math3d.Frustum) error {
 	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
 		return errors.New("valley: transition composite pipeline unavailable")
 	}
@@ -482,8 +513,8 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	clearMixed := core.RGBA(mixClearColor(previousLight.ClearColor, currentLight.ClearColor, fade), 0)
 	// The fog start comes from the current camera focus and is reused for both
 	// sides of the season crossfade.
-	r.writeSceneWithLight(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, previousLight, r.fogStart)
-	r.writeSceneWithLight(r.dev, r.sceneBuf, elapsed, &r.current, fade, currentLight, r.fogStart)
+	r.writeSceneWithLight(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, previousLight, previousPrecip, r.fogStart)
+	r.writeSceneWithLight(r.dev, r.sceneBuf, elapsed, &r.current, fade, currentLight, currentPrecip, r.fogStart)
 	if err := r.renderShadowMask(frame, &r.previous, r.prevSceneGroup, 0, previousLight); err != nil {
 		return err
 	}
@@ -511,7 +542,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if oldPass == nil {
 		return errors.New("valley: begin old transition pass failed")
 	}
-	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum)
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: previousPrecip, slot: 0, hide: hidePrecip})
 	oldPass.End()
 
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
@@ -534,7 +565,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if newPass == nil {
 		return errors.New("valley: begin new transition pass failed")
 	}
-	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum)
+	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 1, hide: hidePrecip})
 	newPass.End()
 
 	compAttachments := []gpu.ColorAttachment{{
@@ -598,13 +629,36 @@ type FrameTime struct {
 	Seed               uint64
 	WeatherOverride    environment.WeatherKind
 	HasWeatherOverride bool
+	// HasManualSurface carries a sandbox hand-selection's surface origin so
+	// wetness/snow ramp from the recorded snapshot toward the selected weather.
+	// Developer env overrides leave it false and use the fixed steady surface.
+	HasManualSurface bool
+	ManualSurface    environment.ManualSurface
+	// HidePrecip suppresses nearby particles for loading/title surfaces while
+	// still rendering the map and its surface response.
+	HidePrecip bool
 }
 
 func (t FrameTime) weatherAt(season int) environment.WeatherState {
-	if t.HasWeatherOverride {
+	if t.HasWeatherOverride && environment.WeatherKindAllowed(t.WeatherOverride, season) {
 		return environment.WeatherLocked(t.WeatherOverride)
 	}
 	return environment.WeatherAt(t.Seed, t.WorldUS, season)
+}
+
+// surfaceAt resolves the ground response for one side of a frame. Each
+// season side validates its own weather kind, so a snow hand-lock fading into
+// spring never freezes the previous side into a disallowed snow state.
+func (t FrameTime) surfaceAt(season int) environment.SurfaceState {
+	if t.HasManualSurface && t.HasWeatherOverride &&
+		t.ManualSurface.Kind == t.WeatherOverride &&
+		environment.WeatherKindAllowed(t.ManualSurface.Kind, season) {
+		return environment.ManualSurfaceAt(t.ManualSurface, t.WorldUS, season)
+	}
+	if t.HasWeatherOverride && environment.WeatherKindAllowed(t.WeatherOverride, season) {
+		return environment.SurfaceSteady(t.WeatherOverride)
+	}
+	return environment.SurfaceAt(t.Seed, t.WorldUS, season)
 }
 
 // Draw renders one frame of the valley. elapsed is the animation clock and m
@@ -703,17 +757,23 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 
 	tod := environment.DayFraction(ft.WorldUS)
-	currentLight := environment.ApplyWeather(environment.LightingAt(tod, r.current.season), ft.weatherAt(r.current.season))
+	currentWeather := ft.weatherAt(r.current.season)
+	currentSurface := ft.surfaceAt(r.current.season)
+	currentPrecip := packSceneSurface(currentWeather, currentSurface)
+	currentLight := environment.ApplyWeather(environment.LightingAt(tod, r.current.season), currentWeather)
 	if fade < 1 && r.hasPrevious {
-		previousLight := environment.ApplyWeather(environment.LightingAt(tod, r.previous.season), ft.weatherAt(r.previous.season))
-		if err := r.drawTransition(frame, w, h, elapsed, fade, previousLight, currentLight, frustum); err == nil {
+		previousWeather := ft.weatherAt(r.previous.season)
+		previousSurface := ft.surfaceAt(r.previous.season)
+		previousPrecip := packSceneSurface(previousWeather, previousSurface)
+		previousLight := environment.ApplyWeather(environment.LightingAt(tod, r.previous.season), previousWeather)
+		if err := r.drawTransition(frame, w, h, elapsed, fade, previousLight, currentLight, previousPrecip, currentPrecip, cam, ft.HidePrecip, frustum); err == nil {
 			return nil
 		} else {
 			r.lastErr = err
 		}
 	}
 
-	r.writeSceneWithLight(dev, r.sceneBuf, elapsed, &r.current, 1, currentLight, r.fogStart)
+	r.writeSceneWithLight(dev, r.sceneBuf, elapsed, &r.current, 1, currentLight, currentPrecip, r.fogStart)
 	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 0, currentLight); err != nil {
 		return err
 	}
@@ -742,7 +802,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		if pass == nil {
 			return errors.New("valley: begin render pass failed")
 		}
-		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum)
+		r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip})
 		pass.End()
 		if err := r.drawPostPass(frame); err != nil {
 			return err
@@ -757,7 +817,7 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	}
 	pass.ClearColor(core.RGBA(currentLight.ClearColor, 0))
 	pass.ClearDepth(1)
-	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum)
+	r.drawScene(pass, &r.current, r.sceneGroup, r.current.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 0, hide: ft.HidePrecip})
 	pass.End()
 	frame.Submit()
 	r.frames++

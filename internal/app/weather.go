@@ -42,25 +42,45 @@ func (a *valleyApp) displayedWeatherSeed() uint64 {
 	return a.params.Seed
 }
 
-// weatherLock resolves the explicit weather override in priority order:
-// developer env, sandbox hand selection, otherwise automatic timeline. Snow
-// kinds are ignored outside the winter seasons even if a stale lock survived.
-func (a *valleyApp) weatherLock(season int) (environment.WeatherKind, bool) {
+// envWeatherLock resolves the developer weather override for season. Invalid
+// seasonal kinds are ignored (with one notice) so the automatic timeline and
+// manual selection keep their normal priority below the env source.
+func (a *valleyApp) envWeatherLock(season int) (environment.WeatherKind, bool) {
+	if !a.weatherEnvSet {
+		return 0, false
+	}
+	if environment.WeatherKindAllowed(a.weatherEnvKind, season) {
+		return a.weatherEnvKind, true
+	}
+	if !a.weatherEnvSeasonWarned {
+		a.weatherEnvSeasonWarned = true
+		log.Printf("weather override %s unavailable in %s; using automatic weather",
+			a.weatherEnvKind, seasonName(season))
+	}
+	return 0, false
+}
+
+// manualWeatherLock returns the sandbox hand selection when it is valid for
+// season. The developer env override takes precedence when present, even if
+// that override is unavailable this season (it then falls through to auto).
+func (a *valleyApp) manualWeatherLock(season int) (environment.WeatherKind, bool) {
 	if a.weatherEnvSet {
-		if environment.WeatherKindAllowed(a.weatherEnvKind, season) {
-			return a.weatherEnvKind, true
-		}
-		if !a.weatherEnvSeasonWarned {
-			a.weatherEnvSeasonWarned = true
-			log.Printf("weather override %s unavailable in %s; using automatic weather",
-				a.weatherEnvKind, seasonName(season))
-		}
 		return 0, false
 	}
 	if a.weatherManualSet && environment.WeatherKindAllowed(a.weatherManualKind, season) {
 		return a.weatherManualKind, true
 	}
 	return 0, false
+}
+
+// weatherLock resolves the explicit weather override in priority order:
+// developer env, sandbox hand selection, otherwise automatic timeline. Snow
+// kinds are ignored outside the winter seasons even if a stale lock survived.
+func (a *valleyApp) weatherLock(season int) (environment.WeatherKind, bool) {
+	if kind, ok := a.envWeatherLock(season); ok {
+		return kind, true
+	}
+	return a.manualWeatherLock(season)
 }
 
 // currentWeatherState is the single snapshot shared by HUD and renderers.
@@ -70,6 +90,54 @@ func (a *valleyApp) currentWeatherState() environment.WeatherState {
 		return environment.WeatherLocked(kind)
 	}
 	return environment.WeatherAt(a.displayedWeatherSeed(), a.clock.Microseconds(), season)
+}
+
+// manualSurfaceSnapshot packages the current sandbox selection for the render
+// snapshot; callers check weatherManualSet first.
+func (a *valleyApp) manualSurfaceSnapshot() environment.ManualSurface {
+	return environment.ManualSurface{
+		Kind:      a.weatherManualKind,
+		StartUS:   a.weatherManualStartUS,
+		Wetness:   a.weatherManualStart.Wetness,
+		FreshSnow: a.weatherManualStart.FreshSnow,
+	}
+}
+
+// syncWeatherManualTimeline resets the manual surface origin when the world
+// clock is scrubbed before the selection time: the new origin samples the
+// automatic historical surface at that earlier time so the terrain response
+// never extrapolates from a future snapshot. Forward jumps simply evaluate
+// the elapsed gradient (clamped to its target).
+func (a *valleyApp) syncWeatherManualTimeline() {
+	if !a.weatherManualSet {
+		return
+	}
+	now := a.clock.Microseconds()
+	if now >= a.weatherManualStartUS {
+		return
+	}
+	season := a.displayedWeatherSeason()
+	a.weatherManualStartUS = now
+	a.weatherManualStart = environment.SurfaceAt(a.displayedWeatherSeed(), now, season)
+	log.Printf("weather manual surface origin reset: time=%s origin=%d wet=%.3f snow=%.3f",
+		a.clock.ClockString(), now, a.weatherManualStart.Wetness, a.weatherManualStart.FreshSnow)
+}
+
+// currentSurfaceState mirrors currentWeatherState for the ground response:
+// env locks use their fixed steady surface, a sandbox hand selection follows
+// its recorded gradient, and automatic weather rebuilds recent history.
+func (a *valleyApp) currentSurfaceState() environment.SurfaceState {
+	season := a.displayedWeatherSeason()
+	if kind, ok := a.envWeatherLock(season); ok {
+		return environment.SurfaceSteady(kind)
+	}
+	if kind, ok := a.manualWeatherLock(season); ok {
+		a.syncWeatherManualTimeline()
+		snap := a.manualSurfaceSnapshot()
+		snap.Kind = kind
+		return environment.ManualSurfaceAt(snap, a.clock.Microseconds(), season)
+	}
+	return environment.SurfaceAt(a.displayedWeatherSeed(), a.clock.Microseconds(), season)
 }
 
 func (a *valleyApp) weatherSelection() (environment.WeatherKind, bool) {
@@ -87,8 +155,7 @@ func (a *valleyApp) setWeather(kind environment.WeatherKind, auto bool) bool {
 		if !a.weatherManualSet {
 			return true
 		}
-		a.weatherManualSet = false
-		a.weatherManualKind = 0
+		a.resetWeatherManual()
 		log.Printf("weather selection: auto")
 		a.refreshTimeTick()
 		return true
@@ -101,43 +168,74 @@ func (a *valleyApp) setWeather(kind environment.WeatherKind, auto bool) bool {
 		a.refreshTimeTick()
 		return true
 	}
+	// Record the visible surface at the switch instant so hand-selected
+	// weather starts from the current wetness/snow rather than resetting.
+	startSurface := a.currentSurfaceState()
+	startUS := a.clock.Microseconds()
 	a.weatherManualSet = true
 	a.weatherManualKind = kind
-	log.Printf("weather selection: %s", kind)
+	a.weatherManualStartUS = startUS
+	a.weatherManualStart = startSurface
+	log.Printf("weather selection: %s start=%d wet=%.3f snow=%.3f", kind, startUS, startSurface.Wetness, startSurface.FreshSnow)
 	a.refreshTimeTick()
 	return true
 }
 
-// syncWeatherManualSeason clears a sandbox snow hand-lock when the season
-// leaves winter so stale snow can never survive into spring/summer/autumn.
-func (a *valleyApp) syncWeatherManualSeason() {
+// syncWeatherManualSeason clears a sandbox hand-lock when the season leaves
+// the kinds it allows so stale snow can never survive into spring/summer/autumn.
+// When the hand-lock remains valid across a season change, its surface origin
+// is recalculated from the new season's automatic history: the first surface
+// implementation intentionally does not carry a historical season window.
+func (a *valleyApp) syncWeatherManualSeason(prevSeason int) {
 	if !a.weatherManualSet {
 		return
 	}
 	if !environment.WeatherKindAllowed(a.weatherManualKind, a.params.Season) {
 		log.Printf("weather selection cleared: %s not allowed in %s", a.weatherManualKind, seasonName(a.params.Season))
-		a.weatherManualSet = false
-		a.weatherManualKind = 0
+		a.resetWeatherManual()
 		a.refreshTimeTick()
+		return
+	}
+	if prevSeason != a.params.Season {
+		now := a.clock.Microseconds()
+		a.weatherManualStartUS = now
+		a.weatherManualStart = environment.SurfaceAt(a.displayedWeatherSeed(), now, a.params.Season)
+		log.Printf("weather manual surface season reset: %s->%s origin=%d wet=%.3f snow=%.3f",
+			seasonName(prevSeason), seasonName(a.params.Season), now,
+			a.weatherManualStart.Wetness, a.weatherManualStart.FreshSnow)
 	}
 }
 
 func (a *valleyApp) resetWeatherManual() {
 	a.weatherManualSet = false
 	a.weatherManualKind = 0
+	a.weatherManualStartUS = 0
+	a.weatherManualStart = environment.SurfaceState{}
 }
 
 // renderFrameTime builds the read-only time/seed/weather snapshot consumed by
 // render.Draw. Seed and season come from the displayed map so a pending
 // preview/season map does not change the weather before it is shown.
 func (a *valleyApp) renderFrameTime() render.FrameTime {
+	season := a.displayedWeatherSeason()
 	ft := render.FrameTime{
-		WorldUS: a.clock.Microseconds(),
-		Seed:    a.displayedWeatherSeed(),
+		WorldUS:    a.clock.Microseconds(),
+		Seed:       a.displayedWeatherSeed(),
+		HidePrecip: a.loadingActive || a.onTitleScreen(),
 	}
-	if kind, ok := a.weatherLock(a.displayedWeatherSeason()); ok {
+	if kind, ok := a.envWeatherLock(season); ok {
 		ft.WeatherOverride = kind
 		ft.HasWeatherOverride = true
+		return ft
+	}
+	if kind, ok := a.manualWeatherLock(season); ok {
+		a.syncWeatherManualTimeline()
+		snap := a.manualSurfaceSnapshot()
+		snap.Kind = kind
+		ft.WeatherOverride = kind
+		ft.HasWeatherOverride = true
+		ft.HasManualSurface = true
+		ft.ManualSurface = snap
 	}
 	return ft
 }

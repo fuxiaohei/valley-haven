@@ -246,6 +246,8 @@ type valleyApp struct {
 	weatherEnvSeasonWarned bool
 	weatherManualSet       bool
 	weatherManualKind      environment.WeatherKind
+	weatherManualStartUS   int64
+	weatherManualStart     environment.SurfaceState
 
 	// Frame-rate counter refreshed once per second from the game loop's real
 	// frame durations (frame time excludes time spent in the background).

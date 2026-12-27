@@ -100,6 +100,12 @@ func (t *TestApp) WeatherState() environment.WeatherState {
 func (t *TestApp) WeatherSelection() (environment.WeatherKind, bool) {
 	return t.app.weatherSelection()
 }
+func (t *TestApp) SurfaceState() environment.SurfaceState {
+	return t.app.currentSurfaceState()
+}
+func (t *TestApp) ManualSurface() environment.ManualSurface {
+	return t.app.manualSurfaceSnapshot()
+}
 func (t *TestApp) SetWeather(kind environment.WeatherKind, auto bool) bool {
 	return t.app.setWeather(kind, auto)
 }

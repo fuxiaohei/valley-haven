@@ -335,3 +335,99 @@ func maxF32(a, b float32) float32 {
 	}
 	return b
 }
+
+func TestWeatherSurfaceManualSnapshotAndAutoReset(t *testing.T) {
+	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
+	startUS := int64(11 * 60 * environment.MicrosecondsPerMinute)
+	a.clock.SetMicroseconds(startUS)
+	base := environment.SurfaceAt(427, startUS, mapgen.SeasonSpring)
+	a.weatherManualSet = false
+	if got := a.currentSurfaceState(); got != base {
+		t.Fatalf("auto surface = %+v, want %+v", got, base)
+	}
+	if !a.setWeather(environment.WeatherLightRain, false) {
+		t.Fatal("light rain selection rejected")
+	}
+	snap := a.manualSurfaceSnapshot()
+	if snap.Kind != environment.WeatherLightRain || snap.StartUS != startUS || snap.Wetness != base.Wetness || snap.FreshSnow != base.FreshSnow {
+		t.Fatalf("manual snapshot = %+v, want origin %d wet %.3f", snap, startUS, base.Wetness)
+	}
+	// Pausing does not accumulate; the surface stays at the origin value.
+	if got := a.currentSurfaceState(); got.Wetness != base.Wetness {
+		t.Fatalf("surface moved while paused: %+v -> %.3f", base, got.Wetness)
+	}
+	// One game hour later the wetness is halfway from the recorded origin to
+	// the selected light-rain target (0.38).
+	a.clock.SetMicroseconds(startUS + weatherHourUS())
+	half := a.currentSurfaceState()
+	wantHalf := base.Wetness + (0.38-base.Wetness)*0.5
+	if got := half.Wetness; got < wantHalf-1e-4 || got > wantHalf+1e-4 {
+		t.Fatalf("manual wetness after 1h = %.4f, want %.4f", got, wantHalf)
+	}
+	// Switching to clear freezes the current wetness at the switch instant and
+	// dries it over two game hours; particles stop because precip is zero.
+	a.setWeather(environment.WeatherClear, false)
+	if w := a.currentWeatherState(); w.Precip != environment.PrecipitationNone || w.PrecipIntensity != 0 {
+		t.Fatalf("clear weather still has precipitation: %+v", w)
+	}
+	if got := a.currentSurfaceState().Wetness; got < half.Wetness-1e-4 || got > half.Wetness+1e-4 {
+		t.Fatalf("switching to clear jumped wetness: %.4f -> %.4f", half.Wetness, got)
+	}
+	a.clock.SetMicroseconds(startUS + weatherHourUS() + 2*weatherHourUS())
+	if got := a.currentSurfaceState().Wetness; got > 1e-4 {
+		t.Fatalf("wetness after 2h clear = %.4f, want 0", got)
+	}
+	// Scrubbing earlier than the hand-selection origin resets the origin to the
+	// automatic historical surface at that earlier time.
+	a.setWeather(environment.WeatherHeavyRain, false)
+	origin := a.clock.Microseconds()
+	earlier := origin - 3*weatherHourUS()
+	a.clock.SetMicroseconds(earlier)
+	_ = a.currentSurfaceState()
+	if got := a.manualSurfaceSnapshot(); got.StartUS != earlier {
+		t.Fatalf("rewind did not reset origin: %d, want %d", got.StartUS, earlier)
+	}
+	wantOrigin := environment.SurfaceAt(427, earlier, mapgen.SeasonSpring)
+	if got := a.manualSurfaceSnapshot(); got.Wetness != wantOrigin.Wetness || got.FreshSnow != wantOrigin.FreshSnow {
+		t.Fatalf("rewind origin surface = %.3f/%.3f, want auto %.3f/%.3f",
+			got.Wetness, got.FreshSnow, wantOrigin.Wetness, wantOrigin.FreshSnow)
+	}
+	// Returning to automatic clears the hand record and rebuilds history now.
+	if !a.setWeather(0, true) {
+		t.Fatal("auto selection rejected")
+	}
+	if _, manual := a.weatherSelection(); manual {
+		t.Fatal("auto left manual weather set")
+	}
+	if got, want := a.currentSurfaceState(), environment.SurfaceAt(427, earlier, mapgen.SeasonSpring); got != want {
+		t.Fatalf("auto surface after reset = %+v, want %+v", got, want)
+	}
+	// A valid hand selection carried across a season change recalculates its
+	// surface origin from the new season's automatic history (no old-season
+	// snow window leaks into spring).
+	b := weatherTestApp(modeSandbox, 427, mapgen.SeasonDeepWinter)
+	winterAt := int64(12 * 60 * environment.MicrosecondsPerMinute)
+	b.clock.SetMicroseconds(winterAt)
+	if !b.setWeather(environment.WeatherClear, false) {
+		t.Fatal("winter clear selection rejected")
+	}
+	b.weatherManualStart = environment.SurfaceState{Wetness: 0.5, FreshSnow: 0.8}
+	b.params.Season = mapgen.SeasonSpring
+	b.mapData.Params.Season = mapgen.SeasonSpring
+	b.syncWeatherManualSeason(mapgen.SeasonDeepWinter)
+	if got := b.manualSurfaceSnapshot(); got.StartUS != winterAt || got.FreshSnow != 0 {
+		t.Fatalf("season change kept historical snow window: %+v", got)
+	}
+	b.clock.SetMicroseconds(winterAt + weatherHourUS())
+	if got := b.currentSurfaceState(); got.FreshSnow != 0 {
+		t.Fatalf("spring manual clear retained fresh snow: %+v", got)
+	}
+	// Developer env override uses a fixed steady surface and beats manual.
+	a.weatherEnvSet = true
+	a.weatherEnvKind = environment.WeatherHeavyRain
+	a.weatherEnvSeasonWarned = false
+	a.setWeather(environment.WeatherClear, false)
+	if got := a.currentSurfaceState(); got.Wetness != 0.85 || got.FreshSnow != 0 {
+		t.Fatalf("env heavy-rain steady surface = %+v, want wetness 0.85", got)
+	}
+}

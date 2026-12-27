@@ -27,6 +27,7 @@ func (a *valleyApp) randomizeSeed() {
 	if a.seedInput != nil {
 		a.seedInput.Set(strconv.FormatUint(next, 10))
 	}
+	a.resetWeatherManual()
 	a.Gen.Regenerate()
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
@@ -43,6 +44,7 @@ func (a *valleyApp) applySeedInput() {
 	a.params.Seed = seed
 	a.params.Sites = nil
 	a.Place.CancelSelection()
+	a.resetWeatherManual()
 	a.Gen.Regenerate()
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
@@ -65,7 +67,7 @@ func (a *valleyApp) setParam(fn func(*mapgen.Params)) {
 	if a.paramsTick != nil {
 		a.paramsTick.Update(func(n uint64) uint64 { return n + 1 })
 	}
-	a.syncWeatherManualSeason()
+	a.syncWeatherManualSeason(old.Season)
 }
 
 func geometryKeyChanged(old, next mapgen.Params) bool {

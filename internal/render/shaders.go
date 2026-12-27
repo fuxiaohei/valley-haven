@@ -6,8 +6,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
-// sceneUniformSize is the byte size of sceneUniform: ten vec4<f32>.
-const sceneUniformSize = 160
+// sceneUniformSize is the byte size of sceneUniform: eleven vec4<f32>.
+const sceneUniformSize = 176
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -24,6 +24,7 @@ struct SceneUniform {
 	fog_color: vec4<f32>,
 	layout: vec4<f32>,
 	day_shadow: vec4<f32>,
+	surface: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -223,6 +224,34 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 		let grit = value_noise2(rockUV*vec2<f32>(5.1,7.2));
 		base *= 1.0 + cliff*(0.28*(split-0.5)+0.17*(grit-0.5)-0.26*seam);
 	}
+	let wet = clamp(scene.surface.z, 0.0, 1.0);
+	let fresh = clamp(scene.surface.w, 0.0, 1.0);
+	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
+	let meadow_mask = clamp(texel.a, 0.0, 1.0);
+	let hard_surface = 1.0 - meadow_mask;
+	// Low-frequency world noise breaks wetness into damp/drier patches rather
+	// than a uniform screen tint. Dirt lanes, yards and shore sand (low detail
+	// alpha + warm albedo) darken into deep damp earth; grass keeps almost all
+	// its brightness with a slight deep-green cast. Snow still applies after
+	// the wet base and whitens upward slopes first.
+	let wet_patch = value_noise2(wp * 0.23 + vec2<f32>(4.3, 2.1)) * 0.62
+		+ value_noise2(wp * 0.71 + vec2<f32>(1.7, 8.4)) * 0.38;
+	let dirt_mask = hard_surface * smoothstep(0.10, 0.34, base.r - base.b);
+	let grass_wet = wet * meadow_mask;
+	let hard_wet = wet * hard_surface;
+	let dirt_wet = clamp(wet * dirt_mask * (0.55 + 0.45 * wet_patch) * 1.15, 0.0, 1.0);
+	base *= mix(vec3<f32>(1.0), vec3<f32>(0.94, 1.015, 0.89), grass_wet * 0.80);
+	base *= 1.0 - 0.10 * hard_wet * (0.65 + 0.35 * wet_patch);
+	base = mix(base, base * vec3<f32>(0.64, 0.58, 0.50), dirt_wet);
+	let low_snow = value_noise2(wp * 0.105 + vec2<f32>(3.1, 7.4)) * 0.64
+		+ value_noise2(wp * 0.37 + vec2<f32>(8.2, 1.6)) * 0.36;
+	let up_snow = smoothstep(0.30, 0.90, in.normal.y);
+	let snow_cap = select(mix(0.30, 0.64, meadow_mask), mix(0.22, 0.46, meadow_mask), season > 5.5);
+	let snow_cover = smoothstep(0.18, 0.94,
+		fresh * 1.18 + (low_snow - 0.50) * 0.38 + (up_snow - 0.72) * 0.32)
+		* up_snow * snow_cap;
+	let snow_col = mix(vec3<f32>(0.72, 0.79, 0.86), vec3<f32>(0.86, 0.90, 0.93), low_snow);
+	base = mix(base, snow_col * (0.94 + 0.10 * low_snow), snow_cover);
 	// 0.1.9-2 keeps the stylized 0.1.6 2D shadows: a restrained terrain wrap
 	// keeps slopes gentle while canopy shade and the directional mask carry
 	// the forest-floor contrast.
@@ -232,6 +261,12 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	// clamped, so dense forest bottoms out instead of staining black.
 	let shade = textureSample(shade_tex, shade_samp, in.uv).r;
 	lit *= 1.0 - 0.26 * shade;
+	let wet_sheen = pow(1.0 - clamp(dot(normalize(in.normal), view_dir), 0.0, 1.0), 2.0);
+	let sheen_light = scene.ambient.rgb * 0.55 + scene.sun_color.rgb * 0.30;
+	let sheen_amt = mix(0.016, 0.044, hard_surface)
+		+ dirt_mask * 0.035 * (0.45 + 0.55 * wet_patch);
+	lit += sheen_light * wet * sheen_amt * (0.35 + 0.65 * wet_sheen)
+		* (1.0 - 0.55 * snow_cover);
 	lit = sky_distance_fog(lit, in.world_pos);
 	// The scene alpha channel accumulates directional shadow coverage directly
 	// in the terrain pass (MAX blend); the contact layer MAX-blends its own
@@ -251,6 +286,46 @@ fn water_env_light() -> vec3<f32> {
 	let amb = scene.ambient.rgb;
 	let key = scene.sun_color.rgb;
 	return (amb * 0.85 + key * 0.62) * vec3<f32>(1.12, 1.18, 1.28);
+}
+
+// rain_ripples scatters short-lived expanding rings on a stable world XZ
+// grid. Each cycle picks a fresh bounded center/radius inside its cell, so a
+// ring always fades before reaching a cell edge and is never clipped. The
+// antialias width comes from continuous world-coordinate screen footprints
+// (never the varying distance-to-center footprint, which spikes when the
+// nearest cell center changes) and is clamped so distant pixels cannot bloom
+// into thick blobs.
+fn rain_ripples(wp: vec2<f32>, t: f32, rain: f32) -> f32 {
+	let pixel = clamp(max(fwidth(wp.x), fwidth(wp.y)), 0.0, 0.25);
+	if (rain <= 0.01) {
+		return 0.0;
+	}
+	let cell = vec2<f32>(1.6);
+	let id = floor(wp / cell);
+	let seed = hash22(id + vec2<f32>(11.3, 7.1));
+	let active_threshold = clamp(0.06 + 0.52 * rain, 0.0, 0.58);
+	let active = select(0.0, 1.0, seed.x < active_threshold);
+	if (active <= 0.0) {
+		return 0.0;
+	}
+	let life = mix(1.55, 1.02, rain) * (0.80 + 0.40 * seed.y);
+	let phase_time = t / life + seed.x * 13.7 + seed.y * 5.3;
+	let cycle = floor(phase_time);
+	let phase = fract(phase_time);
+	// Keep the hash argument small while still giving every cycle a distinct
+	// center, radius and lifetime offset.
+	let cyc = cycle - floor(cycle / 2048.0) * 2048.0;
+	let rnd = hash22(id * 1.37 + vec2<f32>(cyc * 3.71 + 2.4, cyc * 5.23 + 7.9));
+	let rnd2 = hash22(id + vec2<f32>(cyc * 1.31 + 8.6, cyc * 2.17 + 1.2));
+	let center = (id + vec2<f32>(0.5)) * cell + (rnd - vec2<f32>(0.5)) * vec2<f32>(0.56, 0.56);
+	let max_radius = 0.20 + 0.25 * rnd2.x;
+	let radius = (0.04 + 0.96 * phase) * max_radius;
+	let d = length(wp - center);
+	let edge_w = clamp(pixel * 1.25, 0.008, 0.022);
+	let ring = 1.0 - smoothstep(edge_w * 0.55, edge_w * 1.75, abs(d - radius));
+	let fade = smoothstep(0.0, 0.10, phase) * (1.0 - phase) * (1.0 - phase);
+	let far_fade = 1.0 - smoothstep(0.040, 0.115, pixel);
+	return active * ring * fade * far_fade;
 }
 
 struct WaterIn {
@@ -387,6 +462,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let white = run*(0.035+0.10*spray) + rapid*(0.21+0.65*spray);
 	col = mix(col,vec3<f32>(0.78,0.96,1.0),clamp(white,0.0,0.95));
 
+	var ripple_gain = 1.0;
 	if (WATER_MODE == 1) {
 		// Early winter: cold slate-blue water with a thin skim of ice along
 		// the shallow banks and duller highlights.
@@ -395,7 +471,18 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 		let skimNoise = value_noise2(wp * 0.9 + vec2<f32>(2.6, 5.8));
 		let skim = smoothstep(0.24, 0.76, shore + 0.24 * (depth - 0.3) + 0.16 * (skimNoise - 0.5));
 		col = mix(col, vec3<f32>(0.62, 0.78, 0.86), clamp(skim, 0.0, 1.0) * 0.78);
+		ripple_gain = 1.0 - clamp(skim, 0.0, 1.0) * 0.85;
 	}
+
+	// Open-water rain rings only: deep winter returned in the ice branch above,
+	// early-winter thin ice attenuates them, and a stopped rain (surface.x = 0)
+	// creates no new rings while wetness lingers. Rings mostly perturb the
+	// existing reflection/brightness instead of drawing bright white discs.
+	let rain_now = clamp(scene.surface.x, 0.0, 1.0);
+	let ripple = rain_ripples(wp, t, rain_now) * ripple_gain;
+	let ripple_tint = mix(vec3<f32>(0.52, 0.68, 0.78), scene.sky.rgb, 0.25);
+	col *= 1.0 + ripple * (0.04 + 0.045 * rain_now);
+	col += ripple_tint * ripple * (0.04 + 0.07 * rain_now);
 
 	col *= envLight;
 	col = sky_distance_fog(col, in.world_pos);
@@ -489,6 +576,9 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let season = scene.fade.y;
 	var lit = stylized_light(in.color, n, 0.12, 0.03);
 	let yardMat = in.straw_u;
+	let wet = clamp(scene.surface.z, 0.0, 1.0);
+	let fresh = clamp(scene.surface.w, 0.0, 1.0);
+	let thatch_roof = in.yard > 0.5 && yardMat > 0.6;
 	if (PROP_MODE == 0 && in.yard > 0.5) {
 		let p = in.world_pos;
 		if (yardMat > 0.6) {
@@ -511,6 +601,24 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 				+ 0.24*fibreFade*(fibre-0.5) + 0.07*fineFade*(fine-0.5)
 				- 0.08*groove*(0.5+0.5*(1.0-clump));
 			lit *= mix(vec3<f32>(1.04,0.99,0.88), vec3<f32>(1.04,1.02,0.97), smoothstep(0.25,0.82,clump));
+			// Thatch drinks rainwater and darkens toward a cooler tone without
+			// turning glossy; broad dry/wet patches keep the roof from reading
+			// as a single flat tint. Roofs also catch fresh snow first because
+			// their upward faces pass a lower threshold than ground or fences.
+			let roof_patch = smoothstep(0.24, 0.78,
+				value_noise2(vec2<f32>(u * 1.1 + along * 0.43 + 2.7, along * 0.75)));
+			let roof_wet = wet * mix(0.55, 1.18, roof_patch);
+			lit *= 1.0 - 0.36 * roof_wet * (0.62 + 0.38 * clump);
+			lit = mix(lit, lit * vec3<f32>(0.80, 0.88, 1.0), clamp(roof_wet, 0.0, 1.0) * 0.48);
+			if (fresh > 0.01) {
+				let snow_field = value_noise2(vec2<f32>(u * 3.4 + warp * 0.7, along * 1.5));
+				let snow_mask = smoothstep(0.06, 0.42,
+					fresh * 1.10 + (n.y - 0.48) * 0.36 + (snow_field - 0.5) * 0.18);
+				let snow_col = mix(vec3<f32>(0.80, 0.86, 0.92), vec3<f32>(0.94, 0.96, 0.98),
+					clamp(0.50 + 0.40 * (clump - 0.5) + 0.20 * (snow_field - 0.5), 0.0, 1.0));
+				let snow_lit = stylized_light(snow_col, n, 0.12, 0.03) * (0.94 + 0.08 * clump - 0.05 * groove);
+				lit = mix(lit, snow_lit, snow_mask * 0.94);
+			}
 		} else if (yardMat > 0.45) {
 			// Ridge sod: tiny chlorophyl variation, no timber grain.
 			let bladeN = value_noise2(vec2<f32>(p.x*38.0+p.z*19.0, p.y*22.0+p.z*37.0));
@@ -581,6 +689,12 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let moss = smoothstep(0.46, 0.74, mossNoise + 0.16 * n.y) * smoothstep(0.85, -0.35, sp.y) * 0.60;
 		let mossLight = (scene.ambient.rgb + scene.sun_color.rgb * 0.55);
 		lit = mix(lit, vec3<f32>(0.11, 0.21, 0.09) * mossLight, moss);
+		if (wet > 0.01) {
+			let rock_view = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
+			let rock_sheen = pow(1.0 - clamp(dot(n, rock_view), 0.0, 1.0), 3.0);
+			let rock_reflect = scene.sky.rgb * 0.45 + scene.ambient.rgb * 0.55;
+			lit += rock_reflect * wet * (0.030 + 0.080 * rock_sheen);
+		}
 	}
 	if (PROP_MODE != 2 && PROP_MODE != 3 && in.leaf > 0.5) {
 		// Soft, warm upper leaves over cooler undersides. Pigment marks use
@@ -622,6 +736,9 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 				leafBase = mix(leafBase, vec3<f32>(0.62, 0.72, 0.80), rime);
 			}
 		}
+		if (wet > 0.01) {
+			leafBase *= mix(vec3<f32>(1.0), vec3<f32>(0.87, 0.96, 0.85), wet * 0.80);
+		}
 		lit = leafBase * (leafLight * detail + vec3<f32>(0.17,0.115,0.045) * rim * sunAmt * rimGlow);
 	} else if (PROP_MODE != 1 && PROP_MODE != 3 && in.stone > 0.5 && season > 5.5) {
 		// Snow caps on boulders; trunks keep their bark color.
@@ -629,6 +746,22 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let cap = smoothstep(0.42, 0.88, n.y + 0.22 * (snowNoise - 0.5)) * 0.88;
 		let snowLit = stylized_light(vec3<f32>(0.70, 0.79, 0.89), n, 0.12, 0.03);
 		lit = mix(lit, snowLit, cap);
+	}
+	if (wet > 0.01 && !thatch_roof) {
+		// Walls, fences, rocks and grass darken only slightly when wet so
+		// timber does not mirror like the puddled ground.
+		lit *= 1.0 - 0.045 * wet;
+	}
+	if (fresh > 0.01 && !thatch_roof) {
+		// Outside roofs snow settles only on upward faces and stays sparse, so
+		// wall planes, windows and fence silhouettes keep their definition.
+		let snow_field = value_noise2(in.world_pos.xz * 1.9 + vec2<f32>(in.world_pos.y * 1.3, 4.7));
+		let up_face = smoothstep(0.50, 0.96, n.y + 0.12 * (snow_field - 0.5));
+		let snow_cover = smoothstep(0.12, 0.72,
+			fresh * 1.04 + (n.y - 0.78) * 0.32 + (snow_field - 0.5) * 0.18) * up_face * 0.42;
+		let snow_col = mix(vec3<f32>(0.80, 0.86, 0.92), vec3<f32>(0.92, 0.95, 0.98), snow_field);
+		let snow_lit = stylized_light(snow_col, n, 0.12, 0.03);
+		lit = mix(lit, snow_lit, snow_cover);
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
@@ -998,6 +1131,7 @@ struct SceneUniform {
 	fog_color: vec4<f32>,
 	layout: vec4<f32>,
 	day_shadow: vec4<f32>,
+	surface: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1046,6 +1180,7 @@ struct SceneUniform {
 	fog_color: vec4<f32>,
 	layout: vec4<f32>,
 	day_shadow: vec4<f32>,
+	surface: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;

@@ -93,6 +93,12 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 - 2026-12-24 至 26 日完成[场景美术改造](plans/SCENE-ART.md)（0.1.4–0.1.9，含 0.1.9-2），统一植被、水岸、村庄与六季光照，调整正式游戏的默认取景。
 
+- 2026-12-27：完成 [0.2.2 降水与积雪](plans/0.2.2.md)（已完成；版本 `0.2.2`）：
+  - `environment/surface.go` 新增自动地表响应：按最近 6 游戏小时 10 分钟切片的中点实际雨雪强度累计，雨 2 小时湿/雪 6 小时新雪线性衰减、完整窗口归一，非冬季新雪恒 0；仅缓存相邻两个整分钟并按秒插值。`SurfaceSteady`/`ManualSurfaceAt` 与 app 手选快照支持开发覆盖稳态、暂停冻结、前进按时间渐变、回拨重设起点，自动/换局/读档清除手选历史。
+  - `render` 的 `SceneUniform.surface` 传入雨强/雪强/湿度/新雪量（`sceneUniformSize=176`，不进阴影缓存键）：地面湿暗约 10% + 克制反光、按朝上法线和低频噪声渐白且深冬降上限；茅草屋顶先白并保留屋脊纹理，水面开放区域生成短命扩散涟漪（初冬衰减、深冬/停雨跳过）；新增单批透明实例化近景雨丝/雪片（固定世界网格、强度与窗口预算、硬限 1000、零降水跳过、暂停转镜头稳定、切季各场景合成一次、加载/预览不画）。
+  - 美术评审返工（P2）：湖面涟漪改用连续世界坐标导数、宽度封顶、每轮重选单元内中心/半径（0.20–0.45 m）并只轻扰反光，消除网格接缝与规则大圆圈；雨后草地保持亮度偏深绿、泥土道路加明显深褐湿斑、茅草屋顶加局部干湿变化、岩石加少量冷色反光。复审两图 `.shots/0.2.2/compare/precip-rework.png`（新春季大雨/雨后，原冬季图保留）；定向测试返工后 **7 passed / 0 failed / 0 skipped**，未重跑全量/性能。
+  - 验收：四格图 `.shots/0.2.2/compare/precip.png`、复审两图 `.shots/0.2.2/compare/precip-rework.png`、现场检查 `.shots/0.2.2/logs/precip-check.log`、性能 `.shots/0.2.2/perf/`（time_flow 同机大雨单轮：基线 `094065d` p50 8.403 ms / p95 14.086 ms / 52 drawcalls，候选 p50 8.377 ms / p95 13.882 ms / 53 drawcalls，p50 -0.3% / p95 -1.5%）。初版全量 `go tool nsgo test ./...` **289 passed / 0 failed / 31 skipped**；`nsgo check`、`game check`、`game project check` 通过。评审通过后已按交付规则同步版本号至 `0.2.2`，并将 0.2.2 相关提交合并为一个提交。详见 [计划回填](plans/0.2.2.md#执行者回填)。
+
 - 2026-12-27：完成 [0.2.1 天气系统基底](plans/0.2.1.md)（已完成；版本 `0.2.1`）：
   - `environment/weather.go` 新增纯 Go 确定性天气时间线：`WeatherAt(seed, worldUS, season)` 每天 04:00/12:00/20:00 三个锚点 ±1 游戏小时，1 游戏小时 smoothstep 过渡；晴转雨先增云后半段升雨量、雨停先减雨后散云，相邻同类合并，凌晨沿用前日末段，第 0 天午夜为确定稳态；初冬/深冬只出雪且不降雨，其他季节不出雪；`WeatherLocked` 固定覆盖、`WeatherSegments` 供近期历史查询。
   - `ApplyWeather` 叠加在 0.2.0 `LightingAt` 之后且晴天严格返回原值：云量削弱直射光、冷调、增漫射、减淡 `DayShadow`（保留 `ShadowOpacity`/接触阴影与既有阴影缓存键），同步 `Sky`/`FogRate`/`ShadowTint`/`ClearColor`，夜间限制压暗。`render.Draw` 改收 `FrameTime{WorldUS,Seed,WeatherOverride,HasWeatherOverride}`，切季前后季各自求天气光照；素材预览保持固定晴光。

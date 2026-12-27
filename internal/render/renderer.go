@@ -144,6 +144,11 @@ type Renderer struct {
 	// Test/art-fixture switch only. Zero value keeps the single production
 	// grade enabled; production code never turns it off or exposes an option.
 	postGradeDisabled bool
+	// 0.2.2 nearby precipitation particles: one transparent instanced pipeline
+	// and two upload slots (main/previous and next crossfade side).
+	precipPipe    *gpu.Pipeline
+	precipBufs    [2]*gpu.Buffer
+	precipScratch []byte
 	// 0.1.9-2 render-time style switches (zero value = production defaults).
 	sdan    SdanTuning
 	sdanSet bool
@@ -362,6 +367,17 @@ func (r *Renderer) closeAll() {
 		_ = r.postPipe.Close()
 		r.postPipe = nil
 	}
+	if r.precipPipe != nil {
+		_ = r.precipPipe.Close()
+		r.precipPipe = nil
+	}
+	for i := range r.precipBufs {
+		if r.precipBufs[i] != nil {
+			_ = r.precipBufs[i].Close()
+			r.precipBufs[i] = nil
+		}
+	}
+	r.precipScratch = nil
 	if r.compositeVB != nil {
 		_ = r.compositeVB.Close()
 		r.compositeVB = nil
@@ -919,6 +935,41 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	})
 	if err != nil {
 		return fmt.Errorf("post pipeline: %w", err)
+	}
+
+	// Nearby rain/snow particles: transparent instanced quads, depth-tested
+	// against the opaque scene without writing depth. They draw inside each
+	// scene/transition pass before the existing post/composite grade.
+	precipMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.precip", Source: render3d.CameraWGSL + commonWGSL + precipWGSL})
+	if err != nil {
+		return fmt.Errorf("precip shader: %w", err)
+	}
+	precipDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
+	r.precipPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         "valley.precip",
+		Vertex:        gpu.ShaderStage{Module: precipMod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: precipMod, EntryPoint: "fs_main"},
+		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
+		VertexBuffers: []gpu.VertexBufferLayout{precipInstanceLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil:  precipDepth,
+		Targets:       []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}},
+		SampleCount:   r.samples,
+		Retained:      true,
+	})
+	if err != nil {
+		return fmt.Errorf("precip pipeline: %w", err)
+	}
+	for i := range r.precipBufs {
+		r.precipBufs[i], err = dev.CreateBuffer(cx, gpu.BufferDesc{
+			Label:    fmt.Sprintf("valley.precip_instances_%d", i),
+			Size:     precipMaxInstances * precipInstanceStride,
+			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
+			Retained: true,
+		})
+		if err != nil {
+			return fmt.Errorf("precip instance buffer %d: %w", i, err)
+		}
 	}
 
 	// Static procedural prop meshes.
