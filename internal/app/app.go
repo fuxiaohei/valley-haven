@@ -238,6 +238,15 @@ type valleyApp struct {
 	timeTick           *core.Signal[uint64]
 	lastTimeMinute     int
 
+	// Weather override sources. The dev env lock wins over a sandbox hand
+	// selection, which wins over the deterministic weather timeline. Only the
+	// current sandbox session holds a manual selection and it is never saved.
+	weatherEnvSet          bool
+	weatherEnvKind         environment.WeatherKind
+	weatherEnvSeasonWarned bool
+	weatherManualSet       bool
+	weatherManualKind      environment.WeatherKind
+
 	// Frame-rate counter refreshed once per second from the game loop's real
 	// frame durations (frame time excludes time spent in the background).
 	fpsTick    *core.Signal[uint64]
@@ -376,6 +385,7 @@ func newValleyApp(cfg Config) *valleyApp {
 	}
 	a.clock.SetMinute(minuteOfTimeOfDay(baseTime))
 	a.lastTimeMinute = a.clock.MinuteOfDay()
+	a.parseWeatherOverrideEnv()
 	if v := strings.TrimSpace(strings.ToLower(os.Getenv("VALLEYHAVEN_TIME_PLAY"))); v != "" {
 		switch v {
 		case "0", "false", "off", "no":
@@ -632,3 +642,10 @@ func (h *hudHost) IsTimePlaying() bool                    { return h.a.isTimePla
 func (h *hudHost) IsTimePlayingReactive() bool            { return h.a.isTimePlayingReactive() }
 func (h *hudHost) ToggleTimePlay()                        { h.a.toggleTimePlay() }
 func (h *hudHost) SwitchSeason(v int)                     { h.a.Gen.SwitchSeason(v) }
+func (h *hudHost) WeatherState() environment.WeatherState { return h.a.currentWeatherState() }
+func (h *hudHost) WeatherSelection() (environment.WeatherKind, bool) {
+	return h.a.weatherSelection()
+}
+func (h *hudHost) SetWeather(kind environment.WeatherKind, auto bool) bool {
+	return h.a.setWeather(kind, auto)
+}

@@ -513,7 +513,7 @@ func TestArtEnvLockClearsHostOverrides(t *testing.T) {
 	for _, k := range []string{
 		"VALLEYHAVEN_RELIEF", "VALLEYHAVEN_SEED", "VALLEYHAVEN_SEASON", "VALLEYHAVEN_TIME",
 		"VALLEYHAVEN_TIME_PLAY", "VALLEYHAVEN_CAM", "VALLEYHAVEN_DEMO_SITES", "VALLEYHAVEN_TITLE",
-		"VALLEYHAVEN_LOADING_PREVIEW",
+		"VALLEYHAVEN_LOADING_PREVIEW", "VALLEYHAVEN_WEATHER",
 	} {
 		t.Setenv(k, "hostile")
 	}
@@ -530,6 +530,7 @@ func TestArtEnvLockClearsHostOverrides(t *testing.T) {
 		"VALLEYHAVEN_TIME":      "10:05",
 		"VALLEYHAVEN_TIME_PLAY": "0",
 		"VALLEYHAVEN_SHOT":      "/tmp/art-village.png",
+		"VALLEYHAVEN_WEATHER":   "clear",
 	} {
 		if got := os.Getenv(k); got != want {
 			t.Fatalf("artLockEnv %s=%q, want %q", k, got, want)

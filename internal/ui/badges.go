@@ -36,6 +36,14 @@ const (
 	Cottage
 	Farm
 	Road
+	WeatherFair
+	WeatherCloudy
+	WeatherOvercast
+	WeatherLightRain
+	WeatherHeavyRain
+	WeatherLightSnow
+	WeatherHeavySnow
+	WeatherFog
 )
 
 func (b Badge) Icon(size core.Points) core.Node {
@@ -49,6 +57,20 @@ func (b Badge) Icon(size core.Points) core.Node {
 			d.ClosePath().Fill()
 		}
 		dot := func(c uint32, x, y, r float32) { d.SetFillColor(core.RGB(c)).BeginPath().Ellipse(x, y, r, r).Fill() }
+		cloud := func(c uint32, x, y, s float32) {
+			dot(c, x-6*s, y+1.2*s, 3.2*s)
+			dot(c, x, y-1.0*s, 4.4*s)
+			dot(c, x+6*s, y+1.2*s, 3.4*s)
+			d.SetFillColor(core.RGB(c)).BeginPath().RoundRect(x-8.5*s, y+0.4*s, 17*s, 5.4*s, 2.5*s).Fill()
+		}
+		raindrop := func(c uint32, x, y, h float32) {
+			d.SetFillColor(core.RGB(c)).BeginPath().RoundRect(x-1.1, y, 2.2, h, 1.1).Fill()
+		}
+		snow := func(c uint32, x, y, r float32) {
+			d.SetFillColor(core.RGB(c))
+			d.FillRect(x-r, y-0.8, 2*r, 1.6)
+			d.FillRect(x-0.8, y-r, 1.6, 2*r)
+		}
 		const cream, sun, ink = 0xfff4cc, 0xffc35a, 0x25453e
 		switch b {
 		case Valley, Peaks:
@@ -206,6 +228,42 @@ func (b Badge) Icon(size core.Points) core.Node {
 			}
 			poly(0x8a6238, 1, 15, 31, 13, 31, 16, 1, 18)
 			poly(0x9c7446, 2, 22, 30, 20, 30, 23, 2, 25)
+		case WeatherFair:
+			dot(sun, 10, 10, 5.2)
+			dot(cream, 10, 10, 2.5)
+			cloud(0xfff4e4, 19, 16, 0.92)
+		case WeatherCloudy:
+			dot(sun, 9, 10, 4.4)
+			cloud(0xf1eee2, 17, 18, 1.08)
+		case WeatherOvercast:
+			cloud(0xaebbc2, 12, 13, 0.95)
+			cloud(0xdbe3e6, 19, 19, 1.05)
+		case WeatherLightRain:
+			cloud(0xd9e2e5, 16, 12, 1.15)
+			raindrop(0x7fd4ef, 10, 20, 5.5)
+			raindrop(0x7fd4ef, 21, 20, 5.5)
+		case WeatherHeavyRain:
+			cloud(0xb8c5ca, 16, 11, 1.2)
+			raindrop(0x7fd4ef, 8, 19, 6.5)
+			raindrop(0x9de2fa, 13, 21, 6.5)
+			raindrop(0x7fd4ef, 18, 19, 6.5)
+			raindrop(0x9de2fa, 23, 21, 6.5)
+		case WeatherLightSnow:
+			cloud(0xe1e8ea, 16, 12, 1.15)
+			snow(0xffffff, 11, 22, 3)
+			snow(0xffffff, 21, 22, 3)
+		case WeatherHeavySnow:
+			cloud(0xcfdade, 16, 11, 1.2)
+			snow(0xffffff, 8, 20, 2.8)
+			snow(0xffffff, 13, 24, 2.8)
+			snow(0xffffff, 19, 20, 2.8)
+			snow(0xffffff, 24, 24, 2.8)
+		case WeatherFog:
+			cloud(0xcbd7d8, 16, 10, 0.95)
+			d.SetFillColor(core.RGB(0xe8efec))
+			d.BeginPath().RoundRect(5, 17, 22, 2.8, 1.4).Fill()
+			d.BeginPath().RoundRect(8, 22, 18, 2.8, 1.4).Fill()
+			d.BeginPath().RoundRect(5, 27, 13, 2.4, 1.2).Fill()
 		}
 	}}
 }

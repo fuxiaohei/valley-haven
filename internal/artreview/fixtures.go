@@ -250,6 +250,9 @@ func artLockEnvAt(t *testing.T, shotPath, timeHHMM string) {
 	t.Setenv("VALLEYHAVEN_TIME", timeHHMM)
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
 	t.Setenv("VALLEYHAVEN_SHOT", shotPath)
+	// Old art baselines explicitly lock clear weather; generic fixtures use
+	// LockEnv below to clear the host override and follow the automatic timeline.
+	t.Setenv("VALLEYHAVEN_WEATHER", "clear")
 }
 
 // artSeasonRequest returns the season a run renders: the art baseline's
@@ -544,7 +547,13 @@ func (s artScene) Pitch() float32   { return s.pitch }
 func (s artStructureSpec) Kind() build.StructureKind { return s.kind }
 func (s artStructureSpec) Cells() []build.GridCell   { return s.cells }
 
-func LockEnv(t *testing.T, shotPath string) { artLockEnv(t, shotPath) }
+// LockEnv pins the fixed scene/timing for generic review and perf fixtures
+// while clearing any host weather override so the automatic weather timeline
+// is evaluated from the fixed seed and clock.
+func LockEnv(t *testing.T, shotPath string) {
+	artLockEnvAt(t, shotPath, "10:05")
+	t.Setenv("VALLEYHAVEN_WEATHER", "")
+}
 
 func CheckTerrain(t *testing.T, a *pkgapp.TestApp) mapgen.Params { return artCheckTerrain(t, a) }
 

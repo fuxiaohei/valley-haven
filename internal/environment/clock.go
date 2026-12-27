@@ -147,6 +147,11 @@ func dayFraction(us int64) float32 {
 	return f
 }
 
+// DayFraction converts an accumulated world time in game microseconds to the
+// same [0,1) time-of-day fraction used by Clock.Fraction, SolarAt, the HUD and
+// the shaders. Negative values wrap into the previous day.
+func DayFraction(us int64) float32 { return dayFraction(us) }
+
 // Fraction returns the current time of day as a 0..1 float for lighting and
 // rendering boundaries. It shares dayFraction with SolarAt and ParseTimeOfDay
 // so exact minute values agree across clock, HUD, sun trajectory and shaders.

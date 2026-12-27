@@ -28,6 +28,7 @@ const (
 	PanelNone Panel = iota
 	PanelTerrain
 	PanelSeason
+	PanelWeather
 	PanelHelp
 )
 
@@ -74,6 +75,9 @@ type Host interface {
 	BeginTimeScrub()
 	EndTimeScrub()
 	SwitchSeason(int)
+	WeatherState() environment.WeatherState
+	WeatherSelection() (environment.WeatherKind, bool)
+	SetWeather(kind environment.WeatherKind, auto bool) bool
 }
 
 type Controller struct {
@@ -87,7 +91,7 @@ func NewController(host Host) *Controller { return &Controller{host: host} }
 const TitleBarHeight core.Points = 48
 
 func (h *Controller) ShowPanel(p Panel) {
-	if h.host.IsGameMode() && (p == PanelSeason || p == PanelTerrain) {
+	if h.host.IsGameMode() && (p == PanelSeason || p == PanelTerrain || p == PanelWeather) {
 		// A regular game owns its world: seasons and terrain are fixed once the
 		// valley is generated.
 		return
@@ -228,6 +232,7 @@ func (h *Controller) TitleBar() core.Node {
 				if !h.host.IsGameMode() {
 					controls = append(controls, h.seasonTrigger(showLabels))
 				}
+				controls = append(controls, h.weatherIndicator())
 				controls = append(controls, h.timeToggle(showLabels))
 				if width >= 720 {
 					barWidth := timeBarWideWidth
@@ -307,6 +312,140 @@ func (h *Controller) statsBar(width core.Points) core.Node {
 		item(ui.Peaks, "peak", func() string { return fmt.Sprintf("%.0f m", h.host.Map().Stats.MaxHeight) }),
 		item(ui.Wheat, "fields", func() string { return strconv.Itoa(h.host.Map().Stats.Fields) }),
 	}}
+}
+
+// weatherBadge maps a canonical weather icon kind to its enamel badge.
+func weatherBadge(kind environment.WeatherKind) ui.Badge {
+	switch kind {
+	case environment.WeatherFair:
+		return ui.WeatherFair
+	case environment.WeatherCloudy:
+		return ui.WeatherCloudy
+	case environment.WeatherOvercast:
+		return ui.WeatherOvercast
+	case environment.WeatherLightRain:
+		return ui.WeatherLightRain
+	case environment.WeatherHeavyRain:
+		return ui.WeatherHeavyRain
+	case environment.WeatherLightSnow:
+		return ui.WeatherLightSnow
+	case environment.WeatherHeavySnow:
+		return ui.WeatherHeavySnow
+	case environment.WeatherFog:
+		return ui.WeatherFog
+	default:
+		return ui.Sun
+	}
+}
+
+// weatherKey returns the localized string key for a weather kind.
+func weatherKey(kind environment.WeatherKind) string {
+	switch kind {
+	case environment.WeatherFair:
+		return "weather.fair"
+	case environment.WeatherCloudy:
+		return "weather.cloudy"
+	case environment.WeatherOvercast:
+		return "weather.overcast"
+	case environment.WeatherLightRain:
+		return "weather.lightRain"
+	case environment.WeatherHeavyRain:
+		return "weather.heavyRain"
+	case environment.WeatherLightSnow:
+		return "weather.lightSnow"
+	case environment.WeatherHeavySnow:
+		return "weather.heavySnow"
+	case environment.WeatherFog:
+		return "weather.fog"
+	default:
+		return "weather.clear"
+	}
+}
+
+var weatherKinds = [...]environment.WeatherKind{
+	environment.WeatherClear,
+	environment.WeatherFair,
+	environment.WeatherCloudy,
+	environment.WeatherOvercast,
+	environment.WeatherLightRain,
+	environment.WeatherHeavyRain,
+	environment.WeatherLightSnow,
+	environment.WeatherHeavySnow,
+	environment.WeatherFog,
+}
+
+// weatherIndicator shows the current weather icon next to the clock. Sandbox
+// can open the picker; a formal game keeps it read-only (the button callback
+// still refuses modification).
+func (h *Controller) weatherIndicator() core.Node {
+	icon := core.Dynamic(func(*core.Scope) core.Node {
+		if h.host.TimeTickSignal() != nil {
+			_ = h.host.TimeTickSignal().Get()
+		}
+		if h.host.MapTickSignal() != nil {
+			_ = h.host.MapTickSignal().Get()
+		}
+		badge := weatherBadge(h.host.WeatherState().IconKind())
+		return core.View{TestID: "weather-icon", Style: row(0), Children: []core.Node{badge.Icon(21)}}
+	})
+	return h.barButton("weather-button", "label.weather", func() {
+		if h.host.IsGameMode() {
+			return
+		}
+		h.ShowPanel(PanelWeather)
+	}, icon)
+}
+
+// weatherOptionKinds returns the selectable weather kinds for season: snow
+// kinds only appear in early/deep winter.
+func weatherOptionKinds(season int) []environment.WeatherKind {
+	out := make([]environment.WeatherKind, 0, len(weatherKinds))
+	for _, kind := range weatherKinds {
+		if environment.WeatherKindAllowed(kind, season) {
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
+// weatherPanel lists automatic weather plus the season's legal weather kinds.
+// The selection applies only to the current sandbox session.
+func (h *Controller) weatherPanel() core.Node {
+	selected := func(kind environment.WeatherKind, auto bool) func() bool {
+		return func() bool {
+			if h.host.TimeTickSignal() != nil {
+				_ = h.host.TimeTickSignal().Get()
+			}
+			if h.host.MapTickSignal() != nil {
+				_ = h.host.MapTickSignal().Get()
+			}
+			cur, manual := h.host.WeatherSelection()
+			if auto {
+				return !manual
+			}
+			return manual && cur == kind
+		}
+	}
+	choices := []core.Node{ui.ToggleButton(ui.ToggleButtonConfig{
+		ID: "weather-auto", Label: func() string { return h.host.T("weather.auto") }, Icon: ui.Compass,
+		Selected: selected(0, true),
+		OnPress: func() {
+			h.ShowPanel(PanelNone)
+			h.host.SetWeather(0, true)
+		},
+	})}
+	for _, kind := range weatherOptionKinds(h.displayedSeason()) {
+		kind := kind
+		choices = append(choices, ui.ToggleButton(ui.ToggleButtonConfig{
+			ID: "weather-" + kind.String(), Label: func() string { return h.host.T(weatherKey(kind)) }, Icon: weatherBadge(kind),
+			Selected: selected(kind, false),
+			OnPress: func() {
+				h.ShowPanel(PanelNone)
+				h.host.SetWeather(kind, false)
+			},
+		}))
+	}
+	return h.popover("label.weather", choices...)
 }
 
 // fpsStat shows the current frame rate between the world stats and the season
@@ -448,6 +587,8 @@ func (h *Controller) View(cx *core.Scope) core.Node {
 				return h.controlPanel()
 			case PanelSeason:
 				return h.seasonPanel()
+			case PanelWeather:
+				return h.weatherPanel()
 			case PanelHelp:
 				return h.helpPanel()
 			}

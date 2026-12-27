@@ -248,6 +248,7 @@ func (a *valleyApp) installSessionMap(mode gameMode, m *mapgen.Map, genTime time
 	a.lastTimeMinute = a.clock.MinuteOfDay()
 	a.timeScrubbing = false
 	a.timeScrubDirty = false
+	a.resetWeatherManual()
 	playing := a.timePlayingDefault
 	if mode == modeGame {
 		playing = true
@@ -342,6 +343,7 @@ func (a *valleyApp) loadSave(slot string) error {
 	a.lastTimeMinute = a.clock.MinuteOfDay()
 	a.timeScrubbing = false
 	a.timeScrubDirty = false
+	a.resetWeatherManual()
 	playing := data.TimePlaying
 	if a.timePlaying != nil {
 		a.timePlaying.Set(playing)
@@ -390,6 +392,7 @@ func (a *valleyApp) returnToTitle() {
 		a.Settings.Close()
 	}
 	a.endTimeScrub()
+	a.resetWeatherManual()
 	if a.saveDirty {
 		_ = a.saveSession()
 	}

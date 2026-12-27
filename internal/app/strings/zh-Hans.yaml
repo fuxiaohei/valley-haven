@@ -17,6 +17,17 @@ strings:
   label.valleyRelief: 地形起伏
   label.forestDensity: 森林密度
   label.season: 季节
+  label.weather: 天气
+  weather.auto: 自动
+  weather.clear: 晴
+  weather.fair: 少云
+  weather.cloudy: 多云
+  weather.overcast: 阴
+  weather.lightRain: 小雨
+  weather.heavyRain: 大雨
+  weather.lightSnow: 小雪
+  weather.heavySnow: 大雪
+  weather.fog: 雾
   button.random: 随机山谷
   button.build: 建筑
   button.farm: 农田

@@ -588,10 +588,29 @@ func mixClearColor(prev, next uint32, t float32) uint32 {
 	return channel(16)<<16 | channel(8)<<8 | channel(0)
 }
 
+// FrameTime is the read-only world-time snapshot the app passes to Draw:
+// accumulated game microseconds, the displayed map seed and an optional
+// explicit weather override (developer env or sandbox hand selection). The
+// renderer derives both time of day and automatic weather from it so the
+// simulation clock, weather timeline and shaders always agree.
+type FrameTime struct {
+	WorldUS            int64
+	Seed               uint64
+	WeatherOverride    environment.WeatherKind
+	HasWeatherOverride bool
+}
+
+func (t FrameTime) weatherAt(season int) environment.WeatherState {
+	if t.HasWeatherOverride {
+		return environment.WeatherLocked(t.WeatherOverride)
+	}
+	return environment.WeatherAt(t.Seed, t.WorldUS, season)
+}
+
 // Draw renders one frame of the valley. elapsed is the animation clock and m
 // is the current generated map; rev lets the renderer avoid re-uploading the
 // same map twice. fade < 1 blends from the previously uploaded map to m.
-func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32, fade float32, tod float32) error {
+func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, rev uint64, elapsed float32, fade float32, ft FrameTime) error {
 	if r == nil || !r.ready || r.dev == nil || frame == nil || cam == nil || m == nil {
 		return nil
 	}
@@ -683,9 +702,10 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 		}
 	}
 
-	currentLight := environment.LightingAt(tod, r.current.season)
+	tod := environment.DayFraction(ft.WorldUS)
+	currentLight := environment.ApplyWeather(environment.LightingAt(tod, r.current.season), ft.weatherAt(r.current.season))
 	if fade < 1 && r.hasPrevious {
-		previousLight := environment.LightingAt(tod, r.previous.season)
+		previousLight := environment.ApplyWeather(environment.LightingAt(tod, r.previous.season), ft.weatherAt(r.previous.season))
 		if err := r.drawTransition(frame, w, h, elapsed, fade, previousLight, currentLight, frustum); err == nil {
 			return nil
 		} else {

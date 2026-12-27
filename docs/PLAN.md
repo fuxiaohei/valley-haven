@@ -93,6 +93,12 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 - 2026-12-24 至 26 日完成[场景美术改造](plans/SCENE-ART.md)（0.1.4–0.1.9，含 0.1.9-2），统一植被、水岸、村庄与六季光照，调整正式游戏的默认取景。
 
+- 2026-12-27：完成 [0.2.1 天气系统基底](plans/0.2.1.md)（已完成；版本 `0.2.1`）：
+  - `environment/weather.go` 新增纯 Go 确定性天气时间线：`WeatherAt(seed, worldUS, season)` 每天 04:00/12:00/20:00 三个锚点 ±1 游戏小时，1 游戏小时 smoothstep 过渡；晴转雨先增云后半段升雨量、雨停先减雨后散云，相邻同类合并，凌晨沿用前日末段，第 0 天午夜为确定稳态；初冬/深冬只出雪且不降雨，其他季节不出雪；`WeatherLocked` 固定覆盖、`WeatherSegments` 供近期历史查询。
+  - `ApplyWeather` 叠加在 0.2.0 `LightingAt` 之后且晴天严格返回原值：云量削弱直射光、冷调、增漫射、减淡 `DayShadow`（保留 `ShadowOpacity`/接触阴影与既有阴影缓存键），同步 `Sky`/`FogRate`/`ShadowTint`/`ClearColor`，夜间限制压暗。`render.Draw` 改收 `FrameTime{WorldUS,Seed,WeatherOverride,HasWeatherOverride}`，切季前后季各自求天气光照；素材预览保持固定晴光。
+  - app 天气优先级 `VALLEYHAVEN_WEATHER` 开发覆盖 > 沙盒手选 > 自动时间线；非法或当季不可用覆盖记提示回退自动，雪态只在冬季生效并随切出冬季清除手选雪锁，正式局只读，手选不写入存档。HUD 顶栏时钟旁新增天气图标与沙盒面板，中英文 `weather.*` 文案，按降水→明显雾→云量显示。
+  - 验收：对照图 `compare/weather.png`、过渡取证、测试日志与性能记录在 `.shots/0.2.1/`。`go tool nsgo test ./...` **280 passed / 0 failed / 29 skipped**；`nsgo check`、`game check`、`game project check` 通过。time_flow 单轮 p95 +19.5% 触发配对三轮：基线中位 p50 8.276 ms / p95 13.864 ms / shadow 182，候选 p50 8.270 ms / p95 13.547 ms / shadow 183（p50 -0.1%、p95 -2.3%）。评审通过后已按交付规则同步版本号至 `0.2.1`，并将 0.2.1 相关提交合并为一个提交。详见 [计划回填](plans/0.2.1.md#执行者回填)。
+
 - 2026-12-27：完成 [0.2.0 环境时间轴与昼夜光照](plans/0.2.0.md)（待美术复评 r02）：
   - `environment.Clock` 以游戏微秒累计世界时间，默认 360 秒/天；app 仅在活动会话播放时推进，HUD 统一整数分钟与每分钟通知；会话存档写入 `worldTimeUS` 并兼容旧 `timeOfDay`，自然跨日/拖动松手一次性标脏。
   - 新增 `DaylightWindow`/`SolarAt` 六季日照轨迹与 `DayShadow` 独立白昼投影权重；渲染每帧按地图季节求一次光照并为切季前后季分别求光，阴影缓存 key 纳入新权重；夜间保留月光照明与接触阴影。

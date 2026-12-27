@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/app/newgame"
 	"valleyhaven/internal/build"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/render/camera"
@@ -34,6 +35,7 @@ func RootForTest(cfg Config, ready func(*TestApp)) func(*core.Scope) core.Node {
 
 func (t *TestApp) Cam() *camera.Camera      { return t.app.cam }
 func (t *TestApp) Map() *mapgen.Map         { return t.app.mapData }
+func (t *TestApp) MapRev() uint64           { return t.app.mapRev }
 func (t *TestApp) Render() *render.Renderer { return &t.app.render }
 func (t *TestApp) ViewW() float32           { return t.app.viewW }
 func (t *TestApp) ViewH() float32           { return t.app.viewH }
@@ -92,6 +94,15 @@ func (t *TestApp) ReturnToTitle()             { t.app.returnToTitle() }
 func (t *TestApp) IsTimePlaying() bool        { return t.app.isTimePlaying() }
 func (t *TestApp) ToggleTimePlay()            { t.app.toggleTimePlay() }
 func (t *TestApp) SeasonFade() float32        { return t.app.Gen.SeasonFade() }
+func (t *TestApp) WeatherState() environment.WeatherState {
+	return t.app.currentWeatherState()
+}
+func (t *TestApp) WeatherSelection() (environment.WeatherKind, bool) {
+	return t.app.weatherSelection()
+}
+func (t *TestApp) SetWeather(kind environment.WeatherKind, auto bool) bool {
+	return t.app.setWeather(kind, auto)
+}
 
 // TestPresetIDs returns the ordered new-game terrain preset element IDs
 // (for example "new-game-preset-default").

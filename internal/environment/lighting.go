@@ -365,3 +365,88 @@ func ParseTimeOfDay(s string) (float32, error) {
 	}
 	return float32(f), nil
 }
+
+func lum3(c [3]float32) float32 {
+	return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2]
+}
+
+func tintPreserveLum(c, tint [3]float32, t float32) [3]float32 {
+	if t <= 0 {
+		return c
+	}
+	if t > 1 {
+		t = 1
+	}
+	lumC := lum3(c)
+	lumT := lum3(tint)
+	if lumT < 1e-5 {
+		return c
+	}
+	scaled := scale3(tint, lumC/lumT)
+	return mix3(c, scaled, t)
+}
+
+func tintAtLum(tint [3]float32, lum float32) [3]float32 {
+	lumT := lum3(tint)
+	if lumT < 1e-5 {
+		return tint
+	}
+	return scale3(tint, lum/lumT)
+}
+
+// ApplyWeather overlays the weather state's light character on the 0.2.0
+// time-of-day lighting. Clear weather returns base unchanged so the existing
+// clock grading stays exact. Cloud cover scatters and cools direct light,
+// raises diffuse ambient slightly while preserving contact shadows, and
+// shifts the sky/fog/water reflection toward a desaturated overcast tone;
+// night receives only a limited extra dimming so roads and yards stay readable.
+func ApplyWeather(base DayLighting, w WeatherState) DayLighting {
+	cloud := clamp01(w.Cloud)
+	fog := clamp01(w.Fog)
+	precip := clamp01(w.PrecipIntensity)
+	if cloud <= 0 && fog <= 0 && precip <= 0 {
+		return base
+	}
+	cloudSoft := smoothstepF(0.10, 0.90, cloud)
+	fogW := smoothstepF(0.05, 0.80, fog)
+	precipW := precip
+	dayW := smoothstepF(0.05, 0.55, base.DayShadow)
+	nightW := 1 - dayW
+
+	out := base
+	directRaw := 1 - 0.72*cloudSoft - 0.10*precipW - 0.08*fogW
+	if directRaw < 0.16 {
+		directRaw = 0.16
+	}
+	minDirect := 0.16 + 0.40*nightW
+	direct := directRaw
+	if direct < minDirect {
+		direct = minDirect
+	}
+	out.SunIntensity = base.SunIntensity * direct
+	out.SunColor = tintPreserveLum(base.SunColor, [3]float32{0.84, 0.92, 1.0}, 0.10*cloudSoft+0.05*fogW)
+
+	// Directional projection softens under cloud while ShadowOpacity (shared
+	// with the contact layer) keeps foot/contact darkening intact.
+	shadowSoft := 1 - 0.70*cloudSoft - 0.20*precipW - 0.15*fogW
+	if shadowSoft < 0.08 {
+		shadowSoft = 0.08
+	}
+	out.DayShadow = base.DayShadow * shadowSoft
+
+	ambGain := 1 + (0.22*cloudSoft+0.10*fogW)*(0.45+0.55*dayW)
+	amb := scale3(base.Ambient, ambGain)
+	out.Ambient = tintPreserveLum(amb, [3]float32{0.82, 0.90, 1.0}, 0.14*cloudSoft+0.08*fogW)
+
+	skyLum := lum3(base.Sky)
+	skyTargetLum := skyLum * (1 - 0.28*cloudSoft - 0.12*fogW)
+	if skyTargetLum < 0.015 {
+		skyTargetLum = 0.015
+	}
+	skyTinted := tintAtLum([3]float32{0.80, 0.88, 1.0}, skyTargetLum)
+	out.Sky = mix3(base.Sky, skyTinted, clamp01(0.68*cloudSoft+0.30*fogW))
+	out.FogRate = base.FogRate * (1 + 0.35*cloudSoft + 2.3*fogW + 0.35*precipW)
+	out.ShadowTint = tintPreserveLum(base.ShadowTint, [3]float32{0.80, 0.88, 1.0}, 0.22*cloudSoft+0.10*fogW)
+	out.ClearColor = rgbHex(out.Sky)
+	return out
+}

@@ -213,7 +213,13 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		a.Render().ResetPerfCounters()
 	})
 	var timeBefore float32
-	waitPost("read clock start", func() { timeBefore = a.TimeOfDay() })
+	var weatherStart, weatherEnd string
+	var cloudStart, cloudEnd, fogStart, fogEnd, precipStart, precipEnd float32
+	waitPost("read clock start", func() {
+		timeBefore = a.TimeOfDay()
+		ws := a.WeatherState()
+		weatherStart, cloudStart, fogStart, precipStart = ws.Kind.String(), ws.Cloud, ws.Fog, ws.PrecipIntensity
+	})
 	perfBefore := a.Render().PerfStats()
 	var memBefore runtime.MemStats
 	runtime.ReadMemStats(&memBefore)
@@ -272,7 +278,11 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 
 	report := vapp.TestStopFrameReport()
 	var timeAfter float32
-	waitPost("read clock end", func() { timeAfter = a.TimeOfDay() })
+	waitPost("read clock end", func() {
+		timeAfter = a.TimeOfDay()
+		ws := a.WeatherState()
+		weatherEnd, cloudEnd, fogEnd, precipEnd = ws.Kind.String(), ws.Cloud, ws.Fog, ws.PrecipIntensity
+	})
 	perfAfter := a.Render().PerfStats()
 	var memAfter runtime.MemStats
 	runtime.ReadMemStats(&memAfter)
@@ -321,7 +331,8 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		"alloc_bytes_per_frame=%.0f allocs_per_frame=%.1f gc=%d "+
 		"map_uploads=%d map_updates=%d inst_buffers=%d natural_lod=%d building_lod=%d contact=%d shadow_masks=%d visibility=%d "+
 		"map_update_ms=%.2f natural_lod_ms=%.2f building_lod_ms=%.2f contact_ms=%.2f visibility_ms=%.2f "+
-		"village_extra_cottages=%d time_delta=%.5f",
+		"village_extra_cottages=%d time_delta=%.5f weather_start=%s weather_end=%s "+
+		"cloud_start=%.2f cloud_end=%.2f fog_start=%.2f fog_end=%.2f precip_start=%.2f precip_end=%.2f",
 		scene, round, frames, sum/float64(frames), quantile(0.50), quantile(0.95), quantile(0.99), ms[frames-1],
 		drawMed, trisMed, trisMax, instMed,
 		allocPerFrame, allocsPerFrame, gcDelta,
@@ -338,5 +349,6 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		msDelta(perfAfter.BuildingLODRebuildNanos, perfBefore.BuildingLODRebuildNanos),
 		msDelta(perfAfter.ContactRebuildNanos, perfBefore.ContactRebuildNanos),
 		msDelta(perfAfter.VisibilityRebuildNanos, perfBefore.VisibilityRebuildNanos),
-		extraVillage, float32(timeAfter-timeBefore))
+		extraVillage, float32(timeAfter-timeBefore),
+		weatherStart, weatherEnd, cloudStart, cloudEnd, fogStart, fogEnd, precipStart, precipEnd)
 }

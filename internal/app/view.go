@@ -94,7 +94,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 				err = a.render.DrawAssetPreview(frame, cam, float32(a.elapsed.Seconds()), a.previewSeed, season, a.previewCategoryValue())
 			} else {
 				cam := a.cam.Frame(float32(w)/float32(h), a.viewW, a.viewH)
-				err = a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.animationTime.Seconds()), a.Gen.SeasonFade(), a.clock.Fraction())
+				err = a.render.Draw(frame, cam, a.mapData, a.mapRev, float32(a.animationTime.Seconds()), a.Gen.SeasonFade(), a.renderFrameTime())
 			}
 			if err != nil {
 				a.gpuStatus.Set(fmt.Sprintf("GPU draw: %v", err))

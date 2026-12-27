@@ -17,6 +17,17 @@ strings:
   label.valleyRelief: Valley Relief
   label.forestDensity: Forest Density
   label.season: Season
+  label.weather: Weather
+  weather.auto: Auto
+  weather.clear: Clear
+  weather.fair: Few Clouds
+  weather.cloudy: Cloudy
+  weather.overcast: Overcast
+  weather.lightRain: Light Rain
+  weather.heavyRain: Heavy Rain
+  weather.lightSnow: Light Snow
+  weather.heavySnow: Heavy Snow
+  weather.fog: Fog
   button.random: New Valley
   button.build: Build
   button.farm: Farm

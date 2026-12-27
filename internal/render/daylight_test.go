@@ -112,3 +112,27 @@ func TestLeafRimGlowFollowsDirectLightAtHandoff(t *testing.T) {
 		t.Fatal("leaf rim glow no longer scales from the premultiplied direct key light")
 	}
 }
+
+func TestWeatherLightingFeedsShadowMaskKeyAndClearKeepsBaseline(t *testing.T) {
+	r := &Renderer{}
+	r.shadowMapWritten = shadowMaskMapping{CenterX: 2, CenterZ: 3, Half: 60}
+	res := &mapResources{rev: 9, season: mapgen.SeasonSpring}
+	base := environment.LightingAt(0.42, res.season)
+	clear := environment.ApplyWeather(base, environment.WeatherLocked(environment.WeatherClear))
+	if clear != base {
+		t.Fatalf("clear weather altered 0.2.0 base lighting: %+v vs %+v", clear, base)
+	}
+	baseKey := r.shadowMaskKeyFor(res, clear)
+	cloudyKey := r.shadowMaskKeyFor(res, environment.ApplyWeather(base, environment.WeatherLocked(environment.WeatherCloudy)))
+	overcastKey := r.shadowMaskKeyFor(res, environment.ApplyWeather(base, environment.WeatherLocked(environment.WeatherOvercast)))
+	if baseKey == cloudyKey || cloudyKey == overcastKey || baseKey == overcastKey {
+		t.Fatal("weather did not participate in the existing shadow mask cache key")
+	}
+	if !(baseKey.dayShadow > cloudyKey.dayShadow && cloudyKey.dayShadow > overcastKey.dayShadow) {
+		t.Fatalf("weather shadow weights not ordered: clear=%v cloudy=%v overcast=%v",
+			baseKey.dayShadow, cloudyKey.dayShadow, overcastKey.dayShadow)
+	}
+	if cloudyKey.shadowOpacity != baseKey.shadowOpacity || overcastKey.shadowOpacity != baseKey.shadowOpacity {
+		t.Fatal("weather changed global shadow opacity shared with contact shadows")
+	}
+}
