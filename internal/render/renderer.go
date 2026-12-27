@@ -16,6 +16,7 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 	"valleyhaven/internal/assets"
 	"valleyhaven/internal/buildmesh"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mesh"
 )
 
@@ -149,6 +150,10 @@ type Renderer struct {
 	precipPipe    *gpu.Pipeline
 	precipBufs    [2]*gpu.Buffer
 	precipScratch []byte
+	// 0.2.3 art-fixture switch only: non-nil forces one atmosphere state for
+	// both season sides so a review shot can isolate the cloud timing or
+	// reproduce the pre-0.2.3 baseline. Production never sets it.
+	atmosphereFixture *environment.Atmosphere
 	// 0.1.9-2 render-time style switches (zero value = production defaults).
 	sdan    SdanTuning
 	sdanSet bool

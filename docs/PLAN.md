@@ -93,6 +93,12 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 - 2026-12-24 至 26 日完成[场景美术改造](plans/SCENE-ART.md)（0.1.4–0.1.9，含 0.1.9-2），统一植被、水岸、村庄与六季光照，调整正式游戏的默认取景。
 
+- 2026-12-27：完成 [0.2.3 云影、雾气与大气](plans/0.2.3.md)（已完成；版本 `0.2.3`）：
+  - `environment/atmosphere.go` 新增纯函数 `AtmosphereAt` 与 `CloudOffsetAt`：复用已采样天气与晴空 `DayShadow`，云量 0.10→0.55 增强、0.65→0.90 退到全阴零，峰值削弱 30% 局部直射光并乘白昼与降水衰减；云影以种子固定方向/相位和 0.6–1.0 m/s 随累计世界时间 float64 推进，跨午夜连续、暂停冻结、跳时/读档复现、切季共享位置。
+  - `render` 用 `sceneState` 共享每季光照/降水/大气：`SceneUniform.atmosphere`（`sceneUniformSize=192`）带云影偏移、强度与低地雾强度，`day_shadow.y` 只做额外空气透视门；`commonWGSL` 的 `cloud_shadow_direct`、`low_fog_density` 与 `sky_fog_mix` 统一处理云影、低地雾和远景增量（焦点上限 0.10、湖面约 0.15，保留原 fogStart 距离雾、14 m 边缘带与深冬冰面规则），terrain/props/water 的直射项各乘一次；不写阴影缓存键、不改地图/albedo、不增绘制批次。`Renderer.SetAtmosphereFixture` 仅评审夹具用（零值复现 0.2.2 基线；证据只推进 +15 s 云偏移）。
+  - 验收：四格图 `.shots/0.2.3/compare/atmosphere.png`（10:05 多云两云位 / 06:15 晨雾关开）、现场检查 `.shots/0.2.3/logs/atmosphere-check.log`、定向测试 `go test ./internal/environment` 与 render `Atmosphere|Precip|Daylight` **9 passed**、性能 `time_flow` cloudy 单轮基线 `231ff19` p50 8.157 ms / p95 11.536 ms / 52 drawcalls，候选 8.034 / 11.617 / 52（p50 −1.5%、p95 +0.7%）；详见 [计划回填](plans/0.2.3.md#执行者回填)；版本号待评审通过后更新；评审通过后已按交付规则更新版本号到 `0.2.3`，并将 0.2.3 相关提交合并为一个提交。
+  - 美术评审 r02（建议返工、暂缓通过，8/10）：P2-1 远景空气透视不再与距离雾取 max，而是 `distance_air = fog + aerial*(1-fog)`（上限 0.52）叠加，spring 0.00082、d=80 m 由 30.29%→34.36%（+4.08 点），d=200 m +3.64 点；P2-2 云影尺度 65→45 m、峰值 22%→30%（场原点随尺度校准），速度与 78/22 细节比不变。新增纯数值/守卫测试 `TestAtmosphereAerialAddsToDistanceFog`、`TestAtmosphereAerialShaderCompositeGuard`，复审定向 **11 passed / 0 failed / 0 skipped**。复审四格图 `.shots/0.2.3/compare/atmosphere-r02.png`（上排 10:05 多云两云位 / 下排 12:00 全景山脊空气透视关开），晨雾证据沿用 `r01`；按评审未重出晨雾、未重跑性能/全量。详见 [r02 返工](plans/0.2.3.md#美术评审返工r02)。
+
 - 2026-12-27：完成 [0.2.2 降水与积雪](plans/0.2.2.md)（已完成；版本 `0.2.2`）：
   - `environment/surface.go` 新增自动地表响应：按最近 6 游戏小时 10 分钟切片的中点实际雨雪强度累计，雨 2 小时湿/雪 6 小时新雪线性衰减、完整窗口归一，非冬季新雪恒 0；仅缓存相邻两个整分钟并按秒插值。`SurfaceSteady`/`ManualSurfaceAt` 与 app 手选快照支持开发覆盖稳态、暂停冻结、前进按时间渐变、回拨重设起点，自动/换局/读档清除手选历史。
   - `render` 的 `SceneUniform.surface` 传入雨强/雪强/湿度/新雪量（`sceneUniformSize=176`，不进阴影缓存键）：地面湿暗约 10% + 克制反光、按朝上法线和低频噪声渐白且深冬降上限；茅草屋顶先白并保留屋脊纹理，水面开放区域生成短命扩散涟漪（初冬衰减、深冬/停雨跳过）；新增单批透明实例化近景雨丝/雪片（固定世界网格、强度与窗口预算、硬限 1000、零降水跳过、暂停转镜头稳定、切季各场景合成一次、加载/预览不画）。

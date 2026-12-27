@@ -15,6 +15,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
+	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
 )
 
@@ -84,7 +85,17 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	if scene == "time_flow" {
 		// 0.2.2 performance acceptance locks heavy rain after LockEnv so the
 		// time_flow scene exercises wet ground, rain ripples and particles.
-		t.Setenv("VALLEYHAVEN_WEATHER", "heavy-rain")
+		// 0.2.3 keeps that default and lets a sampling run explicitly pass
+		// VALLEYHAVEN_PERF_WEATHER=cloudy so the same scene exercises the
+		// moving cloud shadow. Both baseline and candidate read the same value.
+		weather := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PERF_WEATHER"))
+		if weather == "" {
+			weather = "heavy-rain"
+		}
+		if _, err := environment.ParseWeatherKind(weather); err != nil {
+			t.Fatalf("VALLEYHAVEN_PERF_WEATHER=%q: %v", weather, err)
+		}
+		t.Setenv("VALLEYHAVEN_WEATHER", weather)
 	}
 	app, a := arreview.StartValley(t, nsgotest.Size(arreview.WindowW, arreview.WindowH), nsgotest.Measure())
 	defer vapp.TestStopFrameTimes()
@@ -221,12 +232,23 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 	var weatherStart, weatherEnd string
 	var cloudStart, cloudEnd, fogStart, fogEnd, precipStart, precipEnd float32
 	var wetStart, wetEnd, freshStart, freshEnd float32
+	var cloudShadowStart, cloudShadowEnd, lowFogStart, lowFogEnd float32
+	var cloudOffsetXStart, cloudOffsetZStart, cloudOffsetXEnd, cloudOffsetZEnd float32
+	atmosphereNow := func() environment.Atmosphere {
+		m := a.Map()
+		season := m.Params.Season
+		return environment.AtmosphereAt(m.Params.Seed, a.ClockMicroseconds(), season, a.WeatherState(),
+			environment.LightingAt(a.TimeOfDay(), season))
+	}
 	waitPost("read clock start", func() {
 		timeBefore = a.TimeOfDay()
 		ws := a.WeatherState()
 		st := a.SurfaceState()
 		weatherStart, cloudStart, fogStart, precipStart = ws.Kind.String(), ws.Cloud, ws.Fog, ws.PrecipIntensity
 		wetStart, freshStart = st.Wetness, st.FreshSnow
+		atm := atmosphereNow()
+		cloudShadowStart, lowFogStart = atm.CloudShadow, atm.LowFog
+		cloudOffsetXStart, cloudOffsetZStart = atm.CloudOffsetX, atm.CloudOffsetZ
 	})
 	perfBefore := a.Render().PerfStats()
 	var memBefore runtime.MemStats
@@ -292,6 +314,9 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		st := a.SurfaceState()
 		weatherEnd, cloudEnd, fogEnd, precipEnd = ws.Kind.String(), ws.Cloud, ws.Fog, ws.PrecipIntensity
 		wetEnd, freshEnd = st.Wetness, st.FreshSnow
+		atm := atmosphereNow()
+		cloudShadowEnd, lowFogEnd = atm.CloudShadow, atm.LowFog
+		cloudOffsetXEnd, cloudOffsetZEnd = atm.CloudOffsetX, atm.CloudOffsetZ
 	})
 	perfAfter := a.Render().PerfStats()
 	var memAfter runtime.MemStats
@@ -342,7 +367,8 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		"map_uploads=%d map_updates=%d inst_buffers=%d natural_lod=%d building_lod=%d contact=%d shadow_masks=%d visibility=%d "+
 		"map_update_ms=%.2f natural_lod_ms=%.2f building_lod_ms=%.2f contact_ms=%.2f visibility_ms=%.2f "+
 		"village_extra_cottages=%d time_delta=%.5f weather_start=%s weather_end=%s "+
-		"cloud_start=%.2f cloud_end=%.2f fog_start=%.2f fog_end=%.2f precip_start=%.2f precip_end=%.2f wet_start=%.2f wet_end=%.2f fresh_start=%.2f fresh_end=%.2f",
+		"cloud_start=%.2f cloud_end=%.2f fog_start=%.2f fog_end=%.2f precip_start=%.2f precip_end=%.2f wet_start=%.2f wet_end=%.2f fresh_start=%.2f fresh_end=%.2f "+
+		"cloud_shadow_start=%.3f cloud_shadow_end=%.3f low_fog_start=%.3f low_fog_end=%.3f cloud_offset_start=(%.2f,%.2f) cloud_offset_end=(%.2f,%.2f)",
 		scene, round, frames, sum/float64(frames), quantile(0.50), quantile(0.95), quantile(0.99), ms[frames-1],
 		drawMed, trisMed, trisMax, instMed,
 		allocPerFrame, allocsPerFrame, gcDelta,
@@ -361,5 +387,7 @@ func runPerfSuiteScene(t *testing.T, scene, round string) {
 		msDelta(perfAfter.VisibilityRebuildNanos, perfBefore.VisibilityRebuildNanos),
 		extraVillage, float32(timeAfter-timeBefore),
 		weatherStart, weatherEnd, cloudStart, cloudEnd, fogStart, fogEnd, precipStart, precipEnd,
-		wetStart, wetEnd, freshStart, freshEnd)
+		wetStart, wetEnd, freshStart, freshEnd,
+		cloudShadowStart, cloudShadowEnd, lowFogStart, lowFogEnd,
+		cloudOffsetXStart, cloudOffsetZStart, cloudOffsetXEnd, cloudOffsetZEnd)
 }

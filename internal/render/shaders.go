@@ -6,8 +6,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
-// sceneUniformSize is the byte size of sceneUniform: eleven vec4<f32>.
-const sceneUniformSize = 176
+// sceneUniformSize is the byte size of sceneUniform: twelve vec4<f32>.
+const sceneUniformSize = 192
 
 // commonWGSL is shared by the terrain, water and prop shaders. It declares the
 // per-frame scene uniform at @group(1), portable SRGB helpers, a small value
@@ -25,6 +25,7 @@ struct SceneUniform {
 	layout: vec4<f32>,
 	day_shadow: vec4<f32>,
 	surface: vec4<f32>,
+	atmosphere: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> scene: SceneUniform;
@@ -99,7 +100,48 @@ fn sky_fog_color() -> vec3<f32> {
 	return scene.fog_color.rgb;
 }
 
-fn sky_distance_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
+// cloud_shadow_direct is the 0.2.3 moving cloud-shadow field: a soft,
+// world-space-only value-noise mask that reduces direct light inside a cloud
+// and returns 1 outside it (or when the atmosphere strength is zero). The
+// same world XZ field is read by terrain, props and water, so the shade slides
+// across trees, roofs and the lake together and never follows the screen.
+// Strength arrives already gated by daylight and damped by precipitation;
+// at most it removes 30% of the direct term (r02 review range 26..30%), never
+// the ambient/contact layer.
+fn cloud_shadow_direct(world_pos: vec3<f32>) -> f32 {
+	let strength = clamp(scene.atmosphere.z, 0.0, 0.30);
+	if (strength <= 0.0005) {
+		return 1.0;
+	}
+	let field = (world_pos.xz + scene.atmosphere.xy) * (1.0 / 45.0);
+	let large = value_noise2(field);
+	let detail = value_noise2(field * 2.17 + vec2<f32>(17.3, 5.1));
+	let cover = smoothstep(0.44, 0.62, large * 0.78 + detail * 0.22);
+	return 1.0 - strength * cover;
+}
+
+// low_fog_density is the 0.2.3 valley fog band: it fills below 1 m above the
+// base water level and fades out by 7 m, broken up by low-frequency world
+// noise at a different scale from the cloud field. Higher creeks therefore
+// stay clear, while ground and roofs sink into the same band.
+fn low_fog_density(world_pos: vec3<f32>) -> f32 {
+	let strength = clamp(scene.atmosphere.w, 0.0, 1.0);
+	if (strength <= 0.0005) {
+		return 0.0;
+	}
+	let rise = world_pos.y - scene.misc.y;
+	let altitude = 1.0 - smoothstep(1.0, 7.0, rise);
+	if (altitude <= 0.0) {
+		return 0.0;
+	}
+	let p = world_pos.xz * 0.075;
+	let band = value_noise2(p + vec2<f32>(4.3, 1.9));
+	let breakup = value_noise2(p * 2.6 + vec2<f32>(8.1, 3.3));
+	let density = 0.34 + 0.66 * smoothstep(0.28, 0.72, band * 0.66 + breakup * 0.34);
+	return strength * altitude * density;
+}
+
+fn sky_fog_mix(lit: vec3<f32>, world_pos: vec3<f32>, water_boost: f32) -> vec3<f32> {
 	let to_eye = camera.eye.xyz - world_pos * camera.eye.w;
 	let dist = length(to_eye);
 	// scene.fade.z is the camera-target distance + ~22m set by the renderer, so
@@ -112,16 +154,41 @@ fn sky_distance_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
 	// haze so low camera pitches never expose a hard sand-table edge.
 	let edge = min(scene.layout.x - abs(world_pos.x), scene.layout.x - abs(world_pos.z));
 	let edge_fog = (1.0 - smoothstep(0.0, scene.layout.z, edge)) * scene.layout.w;
-	return mix(lit, sky_fog_color(), max(fog, edge_fog));
+	// 0.2.3: the added low fog and distant air stay capped near the operating
+	// focus (about 0.10 ground / 0.15 lake at the target) and open smoothly with
+	// distance. The original edge band still wins via the same final max.
+	let near_cap = mix(0.10, 0.22, smoothstep(0.0, 110.0, d)) * (1.0 + water_boost);
+	let local_cap = min(low_fog_density(world_pos) * near_cap, 0.34);
+	// r02: aerial perspective is a bounded ADDITIVE term on top of the existing
+	// distance fog. Taking max(fog, aerial) swallowed it completely (spring's
+	// 0.00082 fog rate at d=80 m: fog 30.29% > aerial 1.71%). Fold the aerial
+	// weight into the distance coverage instead; it still backs off when the
+	// weather fog is already thick (max 30% damping at the 0.48 fog cap). The
+	// day_shadow.y gate is 1 in the live scene and 0 for previews / the
+	// art-review effects-off fixture, keeping the pre-0.2.3 baseline intact.
+	let aerial = smoothstep(5.0, 120.0, d) * 0.10 * scene.day_shadow.y
+		* (1.0 - 0.30 * clamp(fog / 0.48, 0.0, 1.0));
+	let distance_air = min(fog + aerial * (1.0 - fog), 0.52);
+	let combined = max(distance_air, local_cap);
+	let final_fog = max(combined, edge_fog);
+	return mix(lit, sky_fog_color(), final_fog);
 }
 
-fn stylized_light(base: vec3<f32>, normal: vec3<f32>, wrap: f32, hemi_lift: f32) -> vec3<f32> {
+fn sky_distance_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
+	return sky_fog_mix(lit, world_pos, 0.0);
+}
+
+fn sky_distance_fog_water(lit: vec3<f32>, world_pos: vec3<f32>, boost: f32) -> vec3<f32> {
+	return sky_fog_mix(lit, world_pos, boost);
+}
+
+fn stylized_light(base: vec3<f32>, normal: vec3<f32>, wrap: f32, hemi_lift: f32, direct: f32) -> vec3<f32> {
 	let n = normalize(normal);
 	let l = normalize(scene.sun_dir.xyz);
 	let ndl = clamp((dot(n, l) + wrap) / (1.0 + wrap), 0.0, 1.0);
 	let hemi = mix(vec3<f32>(0.52, 0.58, 0.70), vec3<f32>(0.90, 0.92, 0.88), clamp(n.y * 0.5 + 0.5 + hemi_lift, 0.0, 1.0));
 	let ambient = scene.ambient.rgb * hemi;
-	let sun = scene.sun_color.rgb * ndl;
+	let sun = scene.sun_color.rgb * ndl * direct;
 	return base * (ambient + sun);
 }
 `
@@ -184,6 +251,7 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	let texel = textureSample(albedo_tex, albedo_samp, in.uv);
 	let painted = texel.rgb;
 	let wp = in.world_pos.xz;
+	let cloud_direct = cloud_shadow_direct(in.world_pos);
 	let fine = value_noise2(wp * 1.45) * 0.040 + value_noise2(wp * 0.42 + vec2<f32>(7.1, 3.7)) * 0.048;
 	// Keep the fine world-space micro mottling restrained so close zoom does
 	// not turn it into a sandpaper grain over the painted albedo.
@@ -255,14 +323,14 @@ fn fs_main(in: TerrainOut) -> @location(0) vec4<f32> {
 	// 0.1.9-2 keeps the stylized 0.1.6 2D shadows: a restrained terrain wrap
 	// keeps slopes gentle while canopy shade and the directional mask carry
 	// the forest-floor contrast.
-	var lit = stylized_light(base, in.normal, 0.10, 0.0);
+	var lit = stylized_light(base, in.normal, 0.10, 0.0, cloud_direct);
 	// 0.1.6 canopy shade layer: low-frequency coverage built from the live
 	// tree crowns darkens the forest floor one step below the lawn. The map is
 	// clamped, so dense forest bottoms out instead of staining black.
 	let shade = textureSample(shade_tex, shade_samp, in.uv).r;
 	lit *= 1.0 - 0.26 * shade;
 	let wet_sheen = pow(1.0 - clamp(dot(normalize(in.normal), view_dir), 0.0, 1.0), 2.0);
-	let sheen_light = scene.ambient.rgb * 0.55 + scene.sun_color.rgb * 0.30;
+	let sheen_light = scene.ambient.rgb * 0.55 + scene.sun_color.rgb * 0.30 * cloud_direct;
 	let sheen_amt = mix(0.016, 0.044, hard_surface)
 		+ dirt_mask * 0.035 * (0.45 + 0.55 * wet_patch);
 	lit += sheen_light * wet * sheen_amt * (0.35 + 0.65 * wet_sheen)
@@ -282,10 +350,10 @@ const WATER_MODE: i32 = 0;
 @group(2) @binding(0) var water_tex: texture_2d<f32>;
 @group(2) @binding(1) var water_samp: sampler;
 
-fn water_env_light() -> vec3<f32> {
+fn water_env_light(direct: f32) -> vec3<f32> {
 	let amb = scene.ambient.rgb;
 	let key = scene.sun_color.rgb;
-	return (amb * 0.85 + key * 0.62) * vec3<f32>(1.12, 1.18, 1.28);
+	return (amb * 0.85 + key * 0.62 * direct) * vec3<f32>(1.12, 1.18, 1.28);
 }
 
 // rain_ripples scatters short-lived expanding rings on a stable world XZ
@@ -360,7 +428,8 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	let season = scene.fade.y;
 	let t = scene.misc.x;
 	let wp = in.world_pos.xz;
-	let envLight = water_env_light();
+	let cloud_direct = cloud_shadow_direct(in.world_pos);
+	let envLight = water_env_light(cloud_direct);
 
 	if (WATER_MODE == 2) {
 		// Deep winter: a frozen lake built in layers — smooth depth-tinted ice,
@@ -463,6 +532,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	col = mix(col,vec3<f32>(0.78,0.96,1.0),clamp(white,0.0,0.95));
 
 	var ripple_gain = 1.0;
+	var mist_gain = 1.0;
 	if (WATER_MODE == 1) {
 		// Early winter: cold slate-blue water with a thin skim of ice along
 		// the shallow banks and duller highlights.
@@ -472,6 +542,7 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 		let skim = smoothstep(0.24, 0.76, shore + 0.24 * (depth - 0.3) + 0.16 * (skimNoise - 0.5));
 		col = mix(col, vec3<f32>(0.62, 0.78, 0.86), clamp(skim, 0.0, 1.0) * 0.78);
 		ripple_gain = 1.0 - clamp(skim, 0.0, 1.0) * 0.85;
+		mist_gain = 1.0 - clamp(skim, 0.0, 1.0) * 0.85;
 	}
 
 	// Open-water rain rings only: deep winter returned in the ice branch above,
@@ -485,7 +556,15 @@ fn fs_main(in: WaterOut) -> @location(0) vec4<f32> {
 	col += ripple_tint * ripple * (0.04 + 0.07 * rain_now);
 
 	col *= envLight;
-	col = sky_distance_fog(col, in.world_pos);
+	// 0.2.3 low fog: only open, low-elevation water gets a slightly stronger
+	// mist cap than the 0.10 ground ceiling (about 0.15 at the focus). Thin
+	// early-winter ice damps it and high creeks fade it by elevation; the deep
+	// winter ice branch returned above with no water-vapour boost.
+	let open_water = (1.0 - smoothstep(0.12, 0.62, shore))
+		* (0.35 + 0.65 * smoothstep(0.05, 0.55, depth));
+	let low_lake = 1.0 - smoothstep(0.4, 2.2, lift);
+	let water_boost = clamp(open_water * low_lake * mist_gain, 0.0, 1.0) * 0.5;
+	col = sky_distance_fog_water(col, in.world_pos, water_boost);
 	return vec4<f32>(linear_to_srgb(col), 0.0);
 }
 `
@@ -574,7 +653,8 @@ fn vs_main(in: PropIn) -> PropOut {
 fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 	let n = normalize(in.normal);
 	let season = scene.fade.y;
-	var lit = stylized_light(in.color, n, 0.12, 0.03);
+	let cloud_direct = cloud_shadow_direct(in.world_pos);
+	var lit = stylized_light(in.color, n, 0.12, 0.03, cloud_direct);
 	let yardMat = in.straw_u;
 	let wet = clamp(scene.surface.z, 0.0, 1.0);
 	let fresh = clamp(scene.surface.w, 0.0, 1.0);
@@ -616,7 +696,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 					fresh * 1.10 + (n.y - 0.48) * 0.36 + (snow_field - 0.5) * 0.18);
 				let snow_col = mix(vec3<f32>(0.80, 0.86, 0.92), vec3<f32>(0.94, 0.96, 0.98),
 					clamp(0.50 + 0.40 * (clump - 0.5) + 0.20 * (snow_field - 0.5), 0.0, 1.0));
-				let snow_lit = stylized_light(snow_col, n, 0.12, 0.03) * (0.94 + 0.08 * clump - 0.05 * groove);
+				let snow_lit = stylized_light(snow_col, n, 0.12, 0.03, cloud_direct) * (0.94 + 0.08 * clump - 0.05 * groove);
 				lit = mix(lit, snow_lit, snow_mask * 0.94);
 			}
 		} else if (yardMat > 0.45) {
@@ -687,7 +767,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		lit *= mix(0.78, 1.0, smoothstep(-0.5, 0.35, sp.y));
 		let mossNoise = value_noise2(sp.xz * 3.1 + vec2<f32>(sp.y * 4.3, 8.2));
 		let moss = smoothstep(0.46, 0.74, mossNoise + 0.16 * n.y) * smoothstep(0.85, -0.35, sp.y) * 0.60;
-		let mossLight = (scene.ambient.rgb + scene.sun_color.rgb * 0.55);
+		let mossLight = (scene.ambient.rgb + scene.sun_color.rgb * 0.55 * cloud_direct);
 		lit = mix(lit, vec3<f32>(0.11, 0.21, 0.09) * mossLight, moss);
 		if (wet > 0.01) {
 			let rock_view = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
@@ -709,7 +789,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let amb = scene.ambient.rgb;
 		let key = scene.sun_color.rgb;
 		let hemi = mix(vec3<f32>(0.42, 0.50, 0.66), vec3<f32>(1.0, 1.0, 0.98), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-		let leafLight = amb * hemi + key * ndl;
+		let leafLight = amb * hemi + key * ndl * cloud_direct;
 		let sunAmt = smoothstep(-0.55,0.91,dot(n,leafSunDir));
 		let detail = 0.86 + patch*0.12 + dabs*0.07;
 		let eye = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
@@ -739,12 +819,12 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		if (wet > 0.01) {
 			leafBase *= mix(vec3<f32>(1.0), vec3<f32>(0.87, 0.96, 0.85), wet * 0.80);
 		}
-		lit = leafBase * (leafLight * detail + vec3<f32>(0.17,0.115,0.045) * rim * sunAmt * rimGlow);
+		lit = leafBase * (leafLight * detail + vec3<f32>(0.17,0.115,0.045) * rim * sunAmt * rimGlow * cloud_direct);
 	} else if (PROP_MODE != 1 && PROP_MODE != 3 && in.stone > 0.5 && season > 5.5) {
 		// Snow caps on boulders; trunks keep their bark color.
 		let snowNoise = value_noise2(in.local.xz * 3.1 + vec2<f32>(in.local.y * 2.3, 1.7));
 		let cap = smoothstep(0.42, 0.88, n.y + 0.22 * (snowNoise - 0.5)) * 0.88;
-		let snowLit = stylized_light(vec3<f32>(0.70, 0.79, 0.89), n, 0.12, 0.03);
+		let snowLit = stylized_light(vec3<f32>(0.70, 0.79, 0.89), n, 0.12, 0.03, cloud_direct);
 		lit = mix(lit, snowLit, cap);
 	}
 	if (wet > 0.01 && !thatch_roof) {
@@ -760,7 +840,7 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 		let snow_cover = smoothstep(0.12, 0.72,
 			fresh * 1.04 + (n.y - 0.78) * 0.32 + (snow_field - 0.5) * 0.18) * up_face * 0.42;
 		let snow_col = mix(vec3<f32>(0.80, 0.86, 0.92), vec3<f32>(0.92, 0.95, 0.98), snow_field);
-		let snow_lit = stylized_light(snow_col, n, 0.12, 0.03);
+		let snow_lit = stylized_light(snow_col, n, 0.12, 0.03, cloud_direct);
 		lit = mix(lit, snow_lit, snow_cover);
 	}
 	lit = sky_distance_fog(lit, in.world_pos);
@@ -1132,6 +1212,7 @@ struct SceneUniform {
 	layout: vec4<f32>,
 	day_shadow: vec4<f32>,
 	surface: vec4<f32>,
+	atmosphere: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -1181,6 +1262,7 @@ struct SceneUniform {
 	layout: vec4<f32>,
 	day_shadow: vec4<f32>,
 	surface: vec4<f32>,
+	atmosphere: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: SceneUniform;

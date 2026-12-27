@@ -81,16 +81,16 @@ func TestMixClearColorFollowsTransitionFade(t *testing.T) {
 }
 
 func TestShadowMaskWGWLUsesIndependentDaylightWeight(t *testing.T) {
-	if sceneUniformSize != 176 {
-		t.Fatalf("sceneUniformSize = %d, want 176 for day_shadow + surface vec4s", sceneUniformSize)
+	if sceneUniformSize != 192 {
+		t.Fatalf("sceneUniformSize = %d, want 192 for day_shadow + surface + atmosphere vec4s", sceneUniformSize)
 	}
 	for name, src := range map[string]string{
 		"common":    commonWGSL,
 		"composite": compositeWGSL,
 		"post":      postWGSL,
 	} {
-		if !strings.Contains(src, "day_shadow: vec4<f32>") || !strings.Contains(src, "surface: vec4<f32>") {
-			t.Fatalf("%s WGSL missing day_shadow/surface uniform fields", name)
+		if !strings.Contains(src, "day_shadow: vec4<f32>") || !strings.Contains(src, "surface: vec4<f32>") || !strings.Contains(src, "atmosphere: vec4<f32>") {
+			t.Fatalf("%s WGSL missing day_shadow/surface/atmosphere uniform fields", name)
 		}
 	}
 	if !strings.Contains(shadowMaskWGSL, "scene.day_shadow.x") {

@@ -22,7 +22,20 @@ const (
 	edgeFogStrength = float32(0.55)
 )
 
-func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade float32, light environment.DayLighting, precip [4]float32, fogStart float32) {
+// sceneState bundles one season side's per-frame shading inputs. The main
+// scene, each side of a season crossfade and the asset preview all write the
+// same uniform layout from it, so the lighting, precipitation and atmosphere
+// samples can never drift apart.
+type sceneState struct {
+	light      environment.DayLighting
+	precip     [4]float32
+	atmosphere [4]float32
+	// aerial is the 0.2.3 aerial-perspective gate (1 = on). Zero keeps the
+	// pre-0.2.3 baseline for previews and the art-review effects-off fixture.
+	aerial float32
+}
+
+func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade float32, st sceneState, fogStart float32) {
 	var data [sceneUniformSize]byte
 	put4 := func(off int, x, y, z, w float32) {
 		binary.LittleEndian.PutUint32(data[off+0:], math.Float32bits(x))
@@ -30,6 +43,7 @@ func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed
 		binary.LittleEndian.PutUint32(data[off+8:], math.Float32bits(z))
 		binary.LittleEndian.PutUint32(data[off+12:], math.Float32bits(w))
 	}
+	light := st.light
 	tune := effectiveSdanTuning(r.sdan, r.sdanSet)
 	sunIntensity := light.SunIntensity * tune.SunScale
 	ambient := [3]float32{light.Ambient[0] * tune.AmbientScale, light.Ambient[1] * tune.AmbientScale, light.Ambient[2] * tune.AmbientScale}
@@ -64,11 +78,17 @@ func (r *Renderer) writeSceneWithLight(dev *gpu.Device, buf *gpu.Buffer, elapsed
 	layout := res.params.Layout()
 	put4(128, layout.Half, float32(layout.Cells), edgeFogBand, edgeFogStrength)
 	// Daylight-only directional shadow weight; moonlight keeps lighting and
-	// contact shadows but draws zero directional coverage.
-	put4(144, light.DayShadow, 0, 0, 0)
+	// contact shadows but draws zero directional coverage. y gates the 0.2.3
+	// extra aerial perspective: 1 in the live scene, 0 for previews and the
+	// art-review effects-off fixture (the zero-value sceneState).
+	put4(144, light.DayShadow, st.aerial, 0, 0)
 	// Surface response: current rain/snow intensity, accumulated wetness and
 	// fresh snow (0..1). Never part of the shadow cache key or map revision.
-	put4(160, precip[0], precip[1], precip[2], precip[3])
+	put4(160, st.precip[0], st.precip[1], st.precip[2], st.precip[3])
+	// 0.2.3 air: cloud-shadow field offset X/Z, peak direct-light reduction,
+	// low-valley fog strength. Presentation only: never in the shadow-mask
+	// cache key, map revision or any generation input.
+	put4(176, st.atmosphere[0], st.atmosphere[1], st.atmosphere[2], st.atmosphere[3])
 	dev.WriteBuffer(buf, 0, data[:])
 }
 
@@ -96,12 +116,30 @@ func clamp01F32(v float32) float32 {
 	return v
 }
 
+// packSceneAtmosphere builds scene.atmosphere: cloud-shadow offset X/Z, the
+// peak direct-light reduction (0..0.30) and low-valley fog strength 0..1.
+func packSceneAtmosphere(a environment.Atmosphere) [4]float32 {
+	return [4]float32{
+		a.CloudOffsetX,
+		a.CloudOffsetZ,
+		clamp01F32(a.CloudShadow),
+		clamp01F32(a.LowFog),
+	}
+}
+
+// previewSceneState builds the asset-preview shading inputs. The preview
+// keeps the old fixed light and zero precipitation/atmosphere (its old
+// writeScene wrapper default), so it never receives cloud shadows or fog.
+func previewSceneState(tod float32, season int) sceneState {
+	return sceneState{light: environment.LightingAt(tod, season)}
+}
+
 // writeScene evaluates one season's lighting for the asset preview and any
 // caller that only has a time-of-day; the main Draw path precomputes light
 // once and calls writeSceneWithLight so uniform, clear and shadow keys share
 // the same sample.
 func (r *Renderer) writeScene(dev *gpu.Device, buf *gpu.Buffer, elapsed float32, res *mapResources, fade, tod, fogStart float32) {
-	r.writeSceneWithLight(dev, buf, elapsed, res, fade, environment.LightingAt(tod, res.season), [4]float32{}, fogStart)
+	r.writeSceneWithLight(dev, buf, elapsed, res, fade, previewSceneState(tod, res.season), fogStart)
 }
 
 // BeginTransition keeps the currently uploaded map GPU resources alive when
@@ -492,7 +530,7 @@ func (r *Renderer) ensureTransitionTargets(w, h int) error {
 	return nil
 }
 
-func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousLight, currentLight environment.DayLighting, previousPrecip, currentPrecip [4]float32, cam *scene3d.Camera, hidePrecip bool, frustum math3d.Frustum) error {
+func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade float32, previousState, currentState sceneState, cam *scene3d.Camera, hidePrecip bool, frustum math3d.Frustum) error {
 	if r.compositePipe == nil || !r.compositePipe.Valid() || r.compositeVB == nil || !r.compositeVB.Valid() {
 		return errors.New("valley: transition composite pipeline unavailable")
 	}
@@ -508,17 +546,17 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	// Each side clears with its own season sky and samples the shared
 	// time-of-day with its own season lighting; the composite then blends
 	// colors and backgrounds by the existing fade weight.
-	clearOld := core.RGBA(previousLight.ClearColor, 0)
-	clearNew := core.RGBA(currentLight.ClearColor, 0)
-	clearMixed := core.RGBA(mixClearColor(previousLight.ClearColor, currentLight.ClearColor, fade), 0)
+	clearOld := core.RGBA(previousState.light.ClearColor, 0)
+	clearNew := core.RGBA(currentState.light.ClearColor, 0)
+	clearMixed := core.RGBA(mixClearColor(previousState.light.ClearColor, currentState.light.ClearColor, fade), 0)
 	// The fog start comes from the current camera focus and is reused for both
 	// sides of the season crossfade.
-	r.writeSceneWithLight(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, previousLight, previousPrecip, r.fogStart)
-	r.writeSceneWithLight(r.dev, r.sceneBuf, elapsed, &r.current, fade, currentLight, currentPrecip, r.fogStart)
-	if err := r.renderShadowMask(frame, &r.previous, r.prevSceneGroup, 0, previousLight); err != nil {
+	r.writeSceneWithLight(r.dev, r.prevSceneBuf, elapsed, &r.previous, 1, previousState, r.fogStart)
+	r.writeSceneWithLight(r.dev, r.sceneBuf, elapsed, &r.current, fade, currentState, r.fogStart)
+	if err := r.renderShadowMask(frame, &r.previous, r.prevSceneGroup, 0, previousState.light); err != nil {
 		return err
 	}
-	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 1, currentLight); err != nil {
+	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 1, currentState.light); err != nil {
 		return err
 	}
 
@@ -542,7 +580,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if oldPass == nil {
 		return errors.New("valley: begin old transition pass failed")
 	}
-	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: previousPrecip, slot: 0, hide: hidePrecip})
+	r.drawScene(oldPass, &r.previous, r.prevSceneGroup, r.previous.terrainShadowBG[0], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: previousState.precip, slot: 0, hide: hidePrecip})
 	oldPass.End()
 
 	newPass := frame.BeginRenderPass(gpu.RenderPassDesc{
@@ -565,7 +603,7 @@ func (r *Renderer) drawTransition(frame *gpu.Frame, w, h int, elapsed, fade floa
 	if newPass == nil {
 		return errors.New("valley: begin new transition pass failed")
 	}
-	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentPrecip, slot: 1, hide: hidePrecip})
+	r.drawScene(newPass, &r.current, r.sceneGroup, r.current.terrainShadowBG[1], frustum, precipDraw{cam: cam, elapsed: elapsed, surface: currentState.precip, slot: 1, hide: hidePrecip})
 	newPass.End()
 
 	compAttachments := []gpu.ColorAttachment{{
@@ -659,6 +697,48 @@ func (t FrameTime) surfaceAt(season int) environment.SurfaceState {
 		return environment.SurfaceSteady(t.WeatherOverride)
 	}
 	return environment.SurfaceAt(t.Seed, t.WorldUS, season)
+}
+
+// atmosphereAt derives one season side's cloud shadow and low fog from the
+// already-sampled weather and clear-sky LightingAt baseline. Each side of a
+// season crossfade uses its own sunrise window and weather strengths while
+// sharing the same world-time cloud position.
+func (t FrameTime) atmosphereAt(season int, weather environment.WeatherState, base environment.DayLighting) environment.Atmosphere {
+	return environment.AtmosphereAt(t.Seed, t.WorldUS, season, weather, base)
+}
+
+// SetAtmosphereFixture forces one atmosphere state for both season sides, or
+// nil restores the state derived from the frame snapshot. A zero Atmosphere
+// renders the pre-0.2.3 baseline: no cloud shadow, no low fog and no extra
+// aerial perspective. Test/art-fixture switch only; production never calls it.
+func (r *Renderer) SetAtmosphereFixture(a *environment.Atmosphere) {
+	if a == nil {
+		r.atmosphereFixture = nil
+		return
+	}
+	copied := *a
+	r.atmosphereFixture = &copied
+}
+
+// sceneStateAt combines one season side's light, precipitation and atmosphere
+// into the shared uniform state. The atmosphere fixture, when set, replaces
+// the computed values; its zero value also turns the aerial-perspective gate
+// off so the baseline matches 0.2.2.
+func (r *Renderer) sceneStateAt(ft FrameTime, season int, weather environment.WeatherState, surface environment.SurfaceState, base environment.DayLighting) sceneState {
+	st := sceneState{
+		light:  environment.ApplyWeather(base, weather),
+		precip: packSceneSurface(weather, surface),
+		aerial: 1,
+	}
+	if r.atmosphereFixture != nil {
+		st.atmosphere = packSceneAtmosphere(*r.atmosphereFixture)
+		if *r.atmosphereFixture == (environment.Atmosphere{}) {
+			st.aerial = 0
+		}
+		return st
+	}
+	st.atmosphere = packSceneAtmosphere(ft.atmosphereAt(season, weather, base))
+	return st
 }
 
 // Draw renders one frame of the valley. elapsed is the animation clock and m
@@ -759,21 +839,23 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	tod := environment.DayFraction(ft.WorldUS)
 	currentWeather := ft.weatherAt(r.current.season)
 	currentSurface := ft.surfaceAt(r.current.season)
-	currentPrecip := packSceneSurface(currentWeather, currentSurface)
-	currentLight := environment.ApplyWeather(environment.LightingAt(tod, r.current.season), currentWeather)
+	currentBase := environment.LightingAt(tod, r.current.season)
+	currentState := r.sceneStateAt(ft, r.current.season, currentWeather, currentSurface, currentBase)
+	currentLight := currentState.light
+	currentPrecip := currentState.precip
 	if fade < 1 && r.hasPrevious {
 		previousWeather := ft.weatherAt(r.previous.season)
 		previousSurface := ft.surfaceAt(r.previous.season)
-		previousPrecip := packSceneSurface(previousWeather, previousSurface)
-		previousLight := environment.ApplyWeather(environment.LightingAt(tod, r.previous.season), previousWeather)
-		if err := r.drawTransition(frame, w, h, elapsed, fade, previousLight, currentLight, previousPrecip, currentPrecip, cam, ft.HidePrecip, frustum); err == nil {
+		previousBase := environment.LightingAt(tod, r.previous.season)
+		previousState := r.sceneStateAt(ft, r.previous.season, previousWeather, previousSurface, previousBase)
+		if err := r.drawTransition(frame, w, h, elapsed, fade, previousState, currentState, cam, ft.HidePrecip, frustum); err == nil {
 			return nil
 		} else {
 			r.lastErr = err
 		}
 	}
 
-	r.writeSceneWithLight(dev, r.sceneBuf, elapsed, &r.current, 1, currentLight, currentPrecip, r.fogStart)
+	r.writeSceneWithLight(dev, r.sceneBuf, elapsed, &r.current, 1, currentState, r.fogStart)
 	if err := r.renderShadowMask(frame, &r.current, r.sceneGroup, 0, currentLight); err != nil {
 		return err
 	}
