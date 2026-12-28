@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -10,8 +11,7 @@ import (
 )
 
 func TestWorldClockTitlePauseAndAnimation(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
@@ -77,8 +77,7 @@ func TestWorldClockTitlePauseAndAnimation(t *testing.T) {
 }
 
 func TestWorldClockWaitsThroughLoadingAndCancel(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
 	app, a := startValleyWithArgs(t, []string{"--sandbox"}, nsgotest.Size(900, 640))
@@ -122,8 +121,7 @@ func TestWorldClockWaitsThroughLoadingAndCancel(t *testing.T) {
 }
 
 func TestClockMinuteTickFormattingAndRefresh(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
 	app, a := startValley(t, nsgotest.Size(1000, 700))
@@ -180,8 +178,7 @@ func TestClockMinuteTickFormattingAndRefresh(t *testing.T) {
 }
 
 func TestPausedSeasonSwitchRefreshesClockTick(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
 	app, a := startValley(t, nsgotest.Size(900, 640))
@@ -209,13 +206,46 @@ func TestPausedSeasonSwitchRefreshesClockTick(t *testing.T) {
 	}
 }
 
-func TestClockEnvParsesWholeMinutes(t *testing.T) {
-	t.Setenv("VALLEYHAVEN_TIME", "06:20")
-	a := newValleyApp(Config{})
-	if got := a.clock.MinuteOfDay(); got != 6*60+20 {
-		t.Fatalf("06:20 env minute = %d, want 380", got)
+func TestClockEnvParsesDefaultsAndWholeMinutes(t *testing.T) {
+	cases := []struct {
+		name        string
+		timeEnv     string
+		playEnv     string
+		wantMinute  int
+		wantClock   string
+		wantPlaying bool
+		wantDefault bool
+	}{
+		{name: "default paused", timeEnv: "", playEnv: "0", wantMinute: 10*60 + 5, wantPlaying: false, wantDefault: true},
+		{name: "fraction midday", timeEnv: "0.5", playEnv: "0", wantMinute: 12 * 60, wantPlaying: false},
+		{name: "whole minute", timeEnv: "06:20", playEnv: "", wantMinute: 6*60 + 20, wantClock: "06:20", wantPlaying: true},
 	}
-	if got := a.clock.ClockString(); got != "06:20" {
-		t.Fatalf("06:20 env clock = %q, want 06:20", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("VALLEYHAVEN_TIME", tc.timeEnv)
+			t.Setenv("VALLEYHAVEN_TIME_PLAY", tc.playEnv)
+			a := newValleyApp(Config{testInitialMap: cachedTestMap})
+			if got := a.clock.MinuteOfDay(); got != tc.wantMinute {
+				t.Fatalf("minute = %d, want %d", got, tc.wantMinute)
+			}
+			if tc.wantClock != "" {
+				if got := a.clock.ClockString(); got != tc.wantClock {
+					t.Fatalf("clock = %q, want %q", got, tc.wantClock)
+				}
+			}
+			if tc.wantDefault {
+				if a.baseTimeOfDay != environment.DefaultTimeOfDay {
+					t.Fatalf("base time = %v, want %v", a.baseTimeOfDay, environment.DefaultTimeOfDay)
+				}
+			}
+			if tc.timeEnv == "0.5" {
+				if math.Abs(float64(a.clock.Fraction()-0.5)) > 1e-6 {
+					t.Fatalf("env fraction = %v, want 0.5", a.clock.Fraction())
+				}
+			}
+			if got := a.isTimePlaying(); got != tc.wantPlaying {
+				t.Fatalf("playing = %v, want %v", got, tc.wantPlaying)
+			}
+		})
 	}
 }

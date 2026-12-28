@@ -20,8 +20,7 @@ func openTestSettings(t *testing.T, app *nsgotest.App) {
 }
 
 func TestSettingsScreenLayoutAndTabs(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1200, 760))
 	openTestSettings(t, app)
 
@@ -93,8 +92,7 @@ func TestSettingsScreenLayoutAndTabs(t *testing.T) {
 }
 
 func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1280, 800))
 	openTestSettings(t, app)
 
@@ -231,8 +229,7 @@ func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
 }
 
 func TestSettingsScreenSmallWindowAndScrolling(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, _ := startValley(t, nsgotest.Size(640, 480))
 	openTestSettings(t, app)
 	card := app.Find("id:settings-card").Bounds()

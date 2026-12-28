@@ -41,8 +41,7 @@ func TestWorldNameTranslationsBilingual(t *testing.T) {
 }
 
 func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
@@ -136,8 +135,7 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 }
 
 func TestNewGameCustomNameLoadingHUDAndSave(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1000, 700))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
@@ -195,8 +193,7 @@ func TestNewGameCustomNameLoadingHUDAndSave(t *testing.T) {
 }
 
 func TestNewGamePresetNameLocalizesInHUDAndSandboxLabel(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1000, 700))
 	app.Press("id:title-sandbox")
 	app.Advance(32 * time.Millisecond)
@@ -226,8 +223,7 @@ func TestNewGamePresetNameLocalizesInHUDAndSandboxLabel(t *testing.T) {
 }
 
 func TestWorldNameErrorSaveSummaryAndLongHUDFit(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	long := strings.Repeat("长", worldname.MaxRunes)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1000, 700))
 	app.Press("id:title-new-game")
@@ -262,8 +258,7 @@ func TestWorldNameErrorSaveSummaryAndLongHUDFit(t *testing.T) {
 }
 
 func TestOldSaveWithoutWorldNameGetsSeedFallback(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.worldName.Key == "" {
 		t.Fatal("CLI game did not assign a fallback world name")
@@ -318,8 +313,7 @@ func TestOldSaveWithoutWorldNameGetsSeedFallback(t *testing.T) {
 }
 
 func TestNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
@@ -372,8 +366,7 @@ func TestNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
 }
 
 func TestNewGameSeedFieldStillTypesWhileFocused(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)

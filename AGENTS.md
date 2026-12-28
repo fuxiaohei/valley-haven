@@ -4,6 +4,12 @@ Valleyhaven is an NSGo 0.7.0 procedural valley map generator. Keep the flat
 project root minimal (NSGo project files + entry) and grow features inside
 `internal/`.
 
+## Documentation
+
+- `README.md` is player-facing: game introduction, current playable content, screenshots, controls, status and credits only. Do not put build/debug commands, environment variables, package layout or implementation details there.
+- `DEVELOP.md` holds developer/debug content: run/check commands, test notes, implementation details, directory layout, screenshot scripts and env overrides. Keep it in sync when commands, structure or dev-only flags change.
+- Version plans live in `docs/plans/`; `AGENTS.md` is the agent/layering rulebook.
+
 ## Layout and layering
 
 ```text
@@ -85,7 +91,7 @@ Rules:
 
 - Run dev: `go tool nsgo dev` (or `-target web`).
 - Check: `go tool nsgo check`, `go tool game check`, `go tool game project check`.
-- Tests: `go tool nsgo test ./...`; ordinary logic tests (`internal/app`, pure subpackages, `mapgen`, `render`) are separate from heavy optional art/perf packages. `internal/artreview` hosts `TestValleyRenders` (software rasterizer/host screenshot fixtures) and art-review scenarios, with asset/perf scenario tests keeping their env gating; `internal/perfcheck` hosts perf route/suite/incrementality scenarios. Logic tests use `disableRenderForTest` via the narrow `internal/app/testbridge.go` bridge when run outside `app`.
+- Tests: `go tool nsgo test ./...`; app tests cache read-only base maps in `internal/app/fixture_test.go` and always hand out `mapgen.Map.Clone()` copies (`VALLEYHAVEN_TEST_MAP_CACHE=0` disables); keep `mapgen` determinism tests independent of that cache; ordinary logic tests (`internal/app`, pure subpackages, `mapgen`, `render`) are separate from heavy optional art/perf packages. `internal/artreview` hosts `TestValleyRenders` (software rasterizer/host screenshot fixtures) and art-review scenarios, with asset/perf scenario tests keeping their env gating; `internal/perfcheck` hosts perf route/suite/incrementality scenarios. Logic tests use `disableRenderForTest` via the narrow `internal/app/testbridge.go` bridge when run outside `app`.
 - Reproducible screenshot: `VALLEYHAVEN_SEED=427 VALLEYHAVEN_SEASON=3 VALLEYHAVEN_SHOT=/tmp/out.png go tool nsgo test -target macos -run TestValleyRenders ./internal/artreview`
 - Environment overrides: `VALLEYHAVEN_SEED`, `VALLEYHAVEN_SEASON` (1 summer, 2 early autumn, 3 deep autumn).
 - Screenshots: `scripts/shots.sh [name ...]` renders demo captures into the git-ignored `.shots/` directory. Keep `docs/screenshots/` to the curated core set (currently 6 hero images) and refresh it only for intentional visual/UI changes—do not commit throwaway screenshots on every change.

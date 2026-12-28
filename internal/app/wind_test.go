@@ -55,19 +55,3 @@ func TestInvalidWindAndFallingEnvFallBack(t *testing.T) {
 		t.Fatalf("invalid env frame = %s/%v, want auto/on", ft.WindMode, ft.FallingOff)
 	}
 }
-
-func TestEachWindEnvModeParses(t *testing.T) {
-	for raw, want := range map[string]environment.WindMode{
-		"": environment.WindModeAuto, "auto": environment.WindModeAuto,
-		"calm": environment.WindModeCalm, "east": environment.WindModeEast,
-		"gust": environment.WindModeGust,
-	} {
-		t.Setenv("VALLEYHAVEN_WIND", raw)
-		t.Setenv("VALLEYHAVEN_FALLING", "")
-		a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
-		a.parseWindOverrideEnv()
-		if a.windEnvMode != want || a.fallingEnvOff {
-			t.Fatalf("VALLEYHAVEN_WIND=%q -> %s/%v, want %s/on", raw, a.windEnvMode, a.fallingEnvOff, want)
-		}
-	}
-}

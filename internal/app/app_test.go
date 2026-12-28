@@ -13,10 +13,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"valleyhaven/internal/build"
-	"valleyhaven/internal/environment"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
-	"valleyhaven/internal/render"
 )
 
 var testIconPNG []byte
@@ -50,40 +48,6 @@ func registerTestFonts() {
 	}
 }
 
-func startValley(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *valleyApp) {
-	t.Helper()
-	var a *valleyApp
-	cfg := Config{Args: []string{"--sandbox"}, IconPNG: testIconPNG}
-	if os.Getenv("VALLEYHAVEN_TITLE") != "" {
-		cfg.Args = nil
-	}
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return root(cx, cfg, func(v *valleyApp) { a = v })
-	}, opts...)
-	if a == nil {
-		t.Fatal("the app did not start")
-	}
-	applyShadowLayersForTest(t, a)
-	applySdanTuningForTest(t, a)
-	if app.Exists("id:first-launch-continue") {
-		app.Press("id:first-launch-continue")
-		app.Advance(16 * time.Millisecond)
-	}
-	return app, a
-}
-
-// applyShadowLayersForTest applies the art-review ablation layer selection
-// from VALLEYHAVEN_SHADOW_LAYERS inside test fixtures only. Production code
-// never reads this env var and defaults to all layers on (r01 R3 / L0).
-func applyShadowLayersForTest(t *testing.T, a *valleyApp) {
-	t.Helper()
-	layers, err := render.ParseShadowLayers(os.Getenv("VALLEYHAVEN_SHADOW_LAYERS"))
-	if err != nil {
-		t.Fatalf("VALLEYHAVEN_SHADOW_LAYERS: %v", err)
-	}
-	a.render.SetShadowLayers(layers)
-}
-
 func keyStep(app *nsgotest.App, key string) {
 	app.KeyDown(key)
 	// Hold the key across at least one 60 Hz loop update (16.67 ms) so the
@@ -94,8 +58,7 @@ func keyStep(app *nsgotest.App, key string) {
 }
 
 func TestRandomSeedRegeneratesMap(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	seed0, rev0 := a.params.Seed, a.mapRev
 	app.Press("id:random-seed")
@@ -140,8 +103,7 @@ func TestRandomSeedRegeneratesMap(t *testing.T) {
 }
 
 func TestDayNightFlowAndTopBarToggle(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "6:00")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
 	app, a := startValley(t, nsgotest.Size(1000, 700))
@@ -206,29 +168,6 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 	}
 }
 
-func TestTimeEnvDefaults(t *testing.T) {
-	t.Setenv("VALLEYHAVEN_TIME", "")
-	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
-	a := newValleyApp(Config{})
-	if a.baseTimeOfDay != environment.DefaultTimeOfDay {
-		t.Fatalf("base time = %v, want %v", a.baseTimeOfDay, environment.DefaultTimeOfDay)
-	}
-	if got := a.clock.MinuteOfDay(); got != 10*60+5 {
-		t.Fatalf("default minute = %d, want 605 (10:05)", got)
-	}
-	if a.timePlayingDefault || a.isTimePlaying() {
-		t.Fatal("VALLEYHAVEN_TIME_PLAY=0 should start paused")
-	}
-	t.Setenv("VALLEYHAVEN_TIME", "0.5")
-	a = newValleyApp(Config{})
-	if got := a.clock.MinuteOfDay(); got != 12*60 {
-		t.Fatalf("env minute = %d, want 720", got)
-	}
-	if math.Abs(float64(a.clock.Fraction()-0.5)) > 1e-6 {
-		t.Fatalf("env fraction = %v, want 0.5", a.clock.Fraction())
-	}
-}
-
 func TestFPSObservation(t *testing.T) {
 	a := &valleyApp{fpsValue: -1}
 	for i := 0; i < 49; i++ {
@@ -253,7 +192,7 @@ func TestFPSObservation(t *testing.T) {
 
 func TestWinterSeasonEnvOverride(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_SEASON", "6")
-	a := newValleyApp(Config{})
+	a := newValleyApp(Config{testInitialMap: cachedTestMap})
 	if a.params.Season != mapgen.SeasonDeepWinter {
 		t.Fatalf("env season = %d, want deep winter", a.params.Season)
 	}
@@ -261,15 +200,14 @@ func TestWinterSeasonEnvOverride(t *testing.T) {
 		t.Fatalf("seasonName = %q", seasonName(a.params.Season))
 	}
 	t.Setenv("VALLEYHAVEN_SEASON", "5")
-	a = newValleyApp(Config{})
+	a = newValleyApp(Config{testInitialMap: cachedTestMap})
 	if a.params.Season != mapgen.SeasonEarlyWinter || seasonName(a.params.Season) != "early-winter" {
 		t.Fatalf("env season = %d (%q), want early winter", a.params.Season, seasonName(a.params.Season))
 	}
 }
 
 func TestSeasonSwitchCrossfades(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	app.Press("id:choose-season")
 	app.Advance(16 * time.Millisecond)
@@ -304,8 +242,7 @@ func TestSeasonSwitchCrossfades(t *testing.T) {
 }
 
 func TestSeedFieldTypesAndApplies(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	app.Press("id:edit-terrain")
 	app.Advance(16 * time.Millisecond)
@@ -324,8 +261,7 @@ func TestSeedFieldTypesAndApplies(t *testing.T) {
 }
 
 func TestValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 700))
 	app.Press("id:edit-terrain")
 	app.Advance(16 * time.Millisecond)
@@ -347,8 +283,7 @@ func TestValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
 }
 
 func TestSliderDragUpdatesParamAndRegenerates(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 700))
 	app.Press("id:edit-terrain")
 	app.Advance(16 * time.Millisecond)
@@ -678,9 +613,102 @@ func yardPropCounts(m *mapgen.Map, poly []geom.Vec2) (trees, bushes, rocks, flow
 	return
 }
 
+func paintStructureStroke(t *testing.T, app *nsgotest.App, a *valleyApp, buttonID string, kind build.StructureKind, cells []build.GridCell, exactHover bool) []core.Point {
+	t.Helper()
+	pressBuildTool(t, app, buttonID)
+	if !a.Place.Active || a.Place.Kind != kind {
+		t.Fatalf("%s tool = active:%v kind:%v, want %v active", buttonID, a.Place.Active, a.Place.Kind, kind)
+	}
+	app.Find("id:place-hint")
+	walk := paintWalk(cells)
+	pts := make([]core.Point, len(walk))
+	for i, c := range walk {
+		p, ok := cellScreenPoint(a, c)
+		if !ok {
+			t.Fatalf("%s cell %+v not visible", buttonID, c)
+		}
+		pts[i] = p
+	}
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(16 * time.Millisecond)
+	if !a.Place.HoverCellActive || a.Place.HoverCellBlocked {
+		t.Fatalf("%s hover = active:%v blocked:%v", buttonID, a.Place.HoverCellActive, a.Place.HoverCellBlocked)
+	}
+	if exactHover && a.Place.HoverCell != walk[0] {
+		t.Fatalf("%s hover cell = %+v, want %+v", buttonID, a.Place.HoverCell, walk[0])
+	}
+	app.Find("id:place-overlay")
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	if !a.Place.PaintActive || len(a.Place.PaintCells) != 4 {
+		t.Fatalf("%s paint start = active:%v cells:%d", buttonID, a.Place.PaintActive, len(a.Place.PaintCells))
+	}
+	for i, p := range pts[1:] {
+		app.HoverAt("id:valley-root", p)
+		app.Advance(8 * time.Millisecond)
+		if i == 0 && len(a.Place.PaintCells) != 6 {
+			t.Fatalf("%s drag did not grow selection: %d cell(s)", buttonID, len(a.Place.PaintCells))
+		}
+	}
+	if len(a.Place.PaintCells) != len(cells) {
+		t.Fatalf("%s painted %d cells, want %d", buttonID, len(a.Place.PaintCells), len(cells))
+	}
+	app.Find("id:place-overlay")
+	app.MouseUpAt("id:valley-root", pts[len(pts)-1], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	return pts
+}
+
+func assertOverlapStrokeRejected(t *testing.T, app *nsgotest.App, a *valleyApp, kind build.StructureKind, pts []core.Point) {
+	t.Helper()
+	before := len(structuresOf(a.mapData, kind))
+	// A single click on an existing structure is rejected.
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(16 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	app.MouseUpAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	if len(structuresOf(a.mapData, kind)) != before || a.Place.Error == "" {
+		t.Fatalf("overlapping stamp not rejected cleanly: err=%q", a.Place.Error)
+	}
+	// A longer stroke touching the same footprint is rejected as a whole.
+	app.HoverAt("id:valley-root", pts[0])
+	app.Advance(8 * time.Millisecond)
+	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
+	app.Advance(8 * time.Millisecond)
+	app.HoverAt("id:valley-root", pts[1])
+	app.Advance(8 * time.Millisecond)
+	app.MouseUpAt("id:valley-root", pts[1], core.MouseButtonLeft)
+	app.Advance(16 * time.Millisecond)
+	if len(structuresOf(a.mapData, kind)) != before || a.Place.Error == "" {
+		t.Fatalf("overlapping footprint not rejected cleanly: err=%q", a.Place.Error)
+	}
+}
+
+func assertIncrementalBump(t *testing.T, a *valleyApp, mapBefore *mapgen.Map, revBefore, seqBefore uint64, label string) {
+	t.Helper()
+	if a.mapData != mapBefore {
+		t.Fatalf("%s placement replaced the generated map", label)
+	}
+	if a.mapRev != revBefore+1 {
+		t.Fatalf("%s mapRev = %d, want one render-only bump after %d", label, a.mapRev, revBefore)
+	}
+	if a.Gen.GenSeq.Load() != seqBefore {
+		t.Fatalf("%s placement queued a background map regeneration", label)
+	}
+}
+
+func assertNoLaterRefresh(t *testing.T, app *nsgotest.App, a *valleyApp, mapBefore *mapgen.Map, rev, seqBefore uint64, label string) {
+	t.Helper()
+	app.Advance(120 * time.Millisecond)
+	if a.mapData != mapBefore || a.mapRev != rev+1 || a.Gen.GenSeq.Load() != seqBefore {
+		t.Fatalf("%s placement caused a later map refresh", label)
+	}
+}
+
 func TestPlaceBuildingAndFarm(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1000, 760))
 
 	bSite, fSite, found := findValidSites(a, false)
@@ -699,83 +727,18 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	// ---- Paint an irregular L-shaped (14-cell, 5x4 bbox) cottage footprint.
 	rev := a.mapRev
 	mapBefore := a.mapData
-	treesBefore := mapBefore.Stats.Trees
-	bushesBeforeBuild := mapBefore.Stats.Bushes
-	rocksBeforeBuild := mapBefore.Stats.Rocks
-	tuftsBeforeBuild := mapBefore.Stats.Tufts
-	fieldsBefore := mapBefore.Stats.Fields
-	yardPoly := build.StructurePolygonForCells(bSite.Cells, bSite.Boundary)
-	yardTrees, yardBushes, yardRocks, yardFlowers, yardWeeds := yardPropCounts(mapBefore, yardPoly)
-	if yardTrees+yardBushes+yardRocks+yardFlowers+yardWeeds == 0 {
-		t.Fatal("test yard had no natural props to filter")
-	}
-	if yardWeeds < 8 {
-		t.Fatalf("test yard has too few weeds (%d) to verify half-thinning", yardWeeds)
-	}
 	seqBefore := a.Gen.GenSeq.Load()
-	pressBuildTool(t, app, "place-building")
-	if !a.Place.Active || a.Place.Kind != build.StructureCottage {
-		t.Fatalf("building tool = active:%v kind:%v, want cottage active", a.Place.Active, a.Place.Kind)
-	}
-	app.Find("id:place-hint")
-	walk := paintWalk(bSite.Cells)
-	pts := make([]core.Point, len(walk))
-	for i, c := range walk {
-		p, ok := cellScreenPoint(a, c)
-		if !ok {
-			t.Fatalf("cell %+v not visible", c)
-		}
-		pts[i] = p
-	}
-	app.HoverAt("id:valley-root", pts[0])
-	app.Advance(16 * time.Millisecond)
-	if !a.Place.HoverCellActive || a.Place.HoverCellBlocked || a.Place.HoverCell != walk[0] {
-		t.Fatalf("hover cursor = active:%v blocked:%v cell:%+v, want %+v", a.Place.HoverCellActive, a.Place.HoverCellBlocked, a.Place.HoverCell, walk[0])
-	}
-	app.Find("id:place-overlay")
-	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
-	app.Advance(16 * time.Millisecond)
-	if !a.Place.PaintActive || len(a.Place.PaintCells) != 4 {
-		t.Fatalf("paint start = active:%v cells:%d", a.Place.PaintActive, len(a.Place.PaintCells))
-	}
-	seenMax := 4
-	for i, p := range pts[1:] {
-		app.HoverAt("id:valley-root", p)
-		app.Advance(8 * time.Millisecond)
-		if len(a.Place.PaintCells) > seenMax {
-			seenMax = len(a.Place.PaintCells)
-		}
-		if i == 0 && len(a.Place.PaintCells) != 6 {
-			t.Fatalf("dragging did not grow selection: %d cell(s)", len(a.Place.PaintCells))
-		}
-	}
-	if seenMax != len(bSite.Cells) || len(a.Place.PaintCells) != len(bSite.Cells) {
-		t.Fatalf("painted %d cells (max %d), want %d irregular cells", len(a.Place.PaintCells), seenMax, len(bSite.Cells))
-	}
-	app.Find("id:place-overlay")
-	app.MouseUpAt("id:valley-root", pts[len(pts)-1], core.MouseButtonLeft)
-	app.Advance(16 * time.Millisecond)
+	cottagePts := paintStructureStroke(t, app, a, "place-building", build.StructureCottage, bSite.Cells, true)
 
 	cottageSites := siteStructures(a.params.Sites, build.StructureCottage)
 	if len(cottageSites) != 1 {
 		t.Fatalf("sites cottages = %d, want one", len(cottageSites))
 	}
 	site := cottageSites[0]
-	if len(site.Cells) != len(bSite.Cells) || len(site.Cells) == 20 {
-		t.Fatalf("building cells = %d, want irregular %d cells", len(site.Cells), len(bSite.Cells))
+	if len(site.Cells) != len(bSite.Cells) || len(site.Cells) != 14 {
+		t.Fatalf("building cells = %d, want irregular %d cells (14)", len(site.Cells), len(bSite.Cells))
 	}
-	if len(site.Cells) != 14 {
-		t.Fatalf("L footprint cells = %d, want 14", len(site.Cells))
-	}
-	if a.mapData != mapBefore {
-		t.Fatal("building placement replaced the generated map")
-	}
-	if a.mapRev != rev+1 {
-		t.Fatalf("mapRev = %d, want one render-only bump after %d", a.mapRev, rev)
-	}
-	if a.Gen.GenSeq.Load() != seqBefore {
-		t.Fatal("building placement queued a background map regeneration")
-	}
+	assertIncrementalBump(t, a, mapBefore, rev, seqBefore, "building")
 	cottages := structuresOf(a.mapData, build.StructureCottage)
 	if len(cottages) != 1 || a.mapData.Stats.Buildings != 1 {
 		t.Fatalf("map cottages = %d stats=%d", len(cottages), a.mapData.Stats.Buildings)
@@ -784,135 +747,20 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if len(b.Cells) != 14 || b.Width != 7.5 || b.Depth != 6 {
 		t.Fatalf("resolved building = cells:%d bbox:%vx%v", len(b.Cells), b.Width, b.Depth)
 	}
-	leftTrees, leftBushes, leftRocks, leftFlowers, leftWeeds := yardPropCounts(a.mapData, b.Poly)
-	if leftTrees+leftBushes+leftRocks+leftFlowers != 0 {
-		t.Fatalf("placed yard still contains cleared classes: trees=%d bushes=%d rocks=%d flowers=%d", leftTrees, leftBushes, leftRocks, leftFlowers)
-	}
-	if leftWeeds == 0 || leftWeeds*3 < yardWeeds || leftWeeds*3 > 2*yardWeeds {
-		t.Fatalf("yard weeds should survive at about half: %d -> %d", yardWeeds, leftWeeds)
-	}
-	remainingTufts := tuftsBeforeBuild - yardFlowers - (yardWeeds - leftWeeds)
-	if a.mapData.Stats.Trees != treesBefore-yardTrees || a.mapData.Stats.Bushes != bushesBeforeBuild-yardBushes ||
-		a.mapData.Stats.Rocks != rocksBeforeBuild-yardRocks || a.mapData.Stats.Tufts != remainingTufts {
-		t.Fatalf("building yard stats mismatch: trees %d->%d (in %d) bushes %d->%d (in %d) rocks %d->%d (in %d) tufts %d->%d (weeds %d flowers %d kept %d)",
-			treesBefore, a.mapData.Stats.Trees, yardTrees, bushesBeforeBuild, a.mapData.Stats.Bushes, yardBushes,
-			rocksBeforeBuild, a.mapData.Stats.Rocks, yardRocks, tuftsBeforeBuild, a.mapData.Stats.Tufts, yardWeeds, yardFlowers, leftWeeds)
-	}
-	if a.mapData.Stats.Fields != fieldsBefore {
-		t.Fatalf("building placement changed fields: %d->%d", fieldsBefore, a.mapData.Stats.Fields)
-	}
-	postBuildingTrees := treesBefore - yardTrees
-	app.Advance(120 * time.Millisecond)
-	if a.mapData != mapBefore || a.mapRev != rev+1 || a.Gen.GenSeq.Load() != seqBefore || a.mapData.Stats.Trees != postBuildingTrees {
-		t.Fatal("building placement caused a later map refresh")
-	}
 	if !a.Place.Active || a.Place.Kind != build.StructureCottage {
 		t.Fatalf("building tool exited after placement: active=%v kind=%v", a.Place.Active, a.Place.Kind)
 	}
-
-	// Both single stamps and longer strokes reject overlaps.
-	app.HoverAt("id:valley-root", pts[0])
-	app.Advance(16 * time.Millisecond)
-	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
-	app.Advance(16 * time.Millisecond)
-	app.MouseUpAt("id:valley-root", pts[0], core.MouseButtonLeft)
-	app.Advance(16 * time.Millisecond)
-	if len(structuresOf(a.mapData, build.StructureCottage)) != 1 || a.Place.Error == "" {
-		t.Fatalf("overlapping stamp not rejected cleanly: err=%q", a.Place.Error)
-	}
-	app.HoverAt("id:valley-root", pts[0])
-	app.Advance(8 * time.Millisecond)
-	app.MouseDownAt("id:valley-root", pts[0], core.MouseButtonLeft)
-	app.Advance(8 * time.Millisecond)
-	app.HoverAt("id:valley-root", pts[1])
-	app.Advance(8 * time.Millisecond)
-	app.MouseUpAt("id:valley-root", pts[1], core.MouseButtonLeft)
-	app.Advance(16 * time.Millisecond)
-	if len(structuresOf(a.mapData, build.StructureCottage)) != 1 || a.Place.Error == "" {
-		t.Fatalf("overlapping footprint not rejected cleanly: err=%q", a.Place.Error)
-	}
+	assertNoLaterRefresh(t, app, a, mapBefore, rev, seqBefore, "building")
+	assertOverlapStrokeRejected(t, app, a, build.StructureCottage, cottagePts)
 
 	// ---- Paint an irregular farm with the same rounded tile overlay.
-	treesBefore = a.mapData.Stats.Trees
-	bushesBefore := a.mapData.Stats.Bushes
-	rocksBefore := a.mapData.Stats.Rocks
-	tuftsBefore := a.mapData.Stats.Tufts
-	fieldsBefore = a.mapData.Stats.Fields
-	farmPoly := build.StructurePolygonForCells(fSite.Cells, fSite.Boundary)
-	farmTrees, farmBushes, farmRocks, farmFlowers, farmWeeds := yardPropCounts(a.mapData, farmPoly)
-	if farmTrees+farmBushes+farmRocks+farmFlowers+farmWeeds == 0 {
-		t.Fatal("test farm had no natural props to replace")
-	}
-	fx, fz := mathgenCellCenter(fSite.Cells[0])
-	albedoBefore := albedoPixel(a.mapData, fx, fz)
 	rev = a.mapRev
 	seqBefore = a.Gen.GenSeq.Load()
-	pressBuildTool(t, app, "place-farm")
-	if !a.Place.Active || a.Place.Kind != build.StructureFarm {
-		t.Fatalf("farm tool = active:%v kind:%v, want farm active", a.Place.Active, a.Place.Kind)
-	}
-	farmWalk := paintWalk(fSite.Cells)
-	farmPts := make([]core.Point, len(farmWalk))
-	for i, c := range farmWalk {
-		p, ok := cellScreenPoint(a, c)
-		if !ok {
-			t.Fatalf("farm cell %+v not visible", c)
-		}
-		farmPts[i] = p
-	}
-	app.HoverAt("id:valley-root", farmPts[0])
-	app.Advance(16 * time.Millisecond)
-	if !a.Place.HoverCellActive || a.Place.HoverCellBlocked {
-		t.Fatalf("farm hover blocked unexpectedly at %+v", farmWalk[0])
-	}
-	app.Find("id:place-overlay")
-	app.MouseDownAt("id:valley-root", farmPts[0], core.MouseButtonLeft)
-	app.Advance(16 * time.Millisecond)
-	if !a.Place.PaintActive || len(a.Place.PaintCells) != 4 {
-		t.Fatalf("farm paint start = active:%v cells:%d", a.Place.PaintActive, len(a.Place.PaintCells))
-	}
-	for i, p := range farmPts[1:] {
-		app.HoverAt("id:valley-root", p)
-		app.Advance(8 * time.Millisecond)
-		if i == 0 && len(a.Place.PaintCells) != 6 {
-			t.Fatalf("farm drag did not grow selection: %d", len(a.Place.PaintCells))
-		}
-	}
-	if len(a.Place.PaintCells) != len(fSite.Cells) {
-		t.Fatalf("painted farm cells = %d, want %d", len(a.Place.PaintCells), len(fSite.Cells))
-	}
-	app.Find("id:place-overlay")
-	app.MouseUpAt("id:valley-root", farmPts[len(farmPts)-1], core.MouseButtonLeft)
-	app.Advance(16 * time.Millisecond)
-
+	farmPts := paintStructureStroke(t, app, a, "place-farm", build.StructureFarm, fSite.Cells, false)
 	if len(siteStructures(a.params.Sites, build.StructureFarm)) != 1 {
 		t.Fatalf("site farms = %d, want one", len(siteStructures(a.params.Sites, build.StructureFarm)))
 	}
-	if a.mapData != mapBefore {
-		t.Fatal("farm placement replaced the generated map")
-	}
-	if a.mapRev != rev+1 {
-		t.Fatalf("farm mapRev = %d, want one render bump after %d", a.mapRev, rev)
-	}
-	if a.Gen.GenSeq.Load() != seqBefore {
-		t.Fatal("farm placement queued a background map regeneration")
-	}
-	if a.mapData.Stats.Fields != fieldsBefore+1 {
-		t.Fatalf("fields = %d, want %d", a.mapData.Stats.Fields, fieldsBefore+1)
-	}
-	leftFarmTrees, leftFarmBushes, leftFarmRocks, leftFarmFlowers, leftFarmWeeds := yardPropCounts(a.mapData, farmPoly)
-	if leftFarmTrees+leftFarmBushes+leftFarmRocks+leftFarmFlowers+leftFarmWeeds != 0 {
-		t.Fatalf("placed farm still contains natural props: trees=%d bushes=%d rocks=%d flowers=%d weeds=%d",
-			leftFarmTrees, leftFarmBushes, leftFarmRocks, leftFarmFlowers, leftFarmWeeds)
-	}
-	remainingFarmTufts := tuftsBefore - farmFlowers - farmWeeds
-	if a.mapData.Stats.Trees != treesBefore-farmTrees || a.mapData.Stats.Bushes != bushesBefore-farmBushes ||
-		a.mapData.Stats.Rocks != rocksBefore-farmRocks || a.mapData.Stats.Tufts != remainingFarmTufts {
-		t.Fatalf("farm yard stats mismatch: trees %d->%d (in %d) bushes %d->%d (in %d) rocks %d->%d (in %d) tufts %d->%d (in %d)",
-			treesBefore, a.mapData.Stats.Trees, farmTrees, bushesBefore, a.mapData.Stats.Bushes, farmBushes,
-			rocksBefore, a.mapData.Stats.Rocks, farmRocks, tuftsBefore, a.mapData.Stats.Tufts, farmFlowers+farmWeeds)
-	}
-	postFarmTrees := treesBefore - farmTrees
+	assertIncrementalBump(t, a, mapBefore, rev, seqBefore, "farm")
 	if len(structuresOf(a.mapData, build.StructureCottage)) != 1 {
 		t.Fatalf("farm placement dropped the cottage: %d", len(structuresOf(a.mapData, build.StructureCottage)))
 	}
@@ -924,19 +772,13 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	if last.Kind != build.StructureFarm || len(last.Cells) != len(fSite.Cells) || len(last.Poly) < 4 {
 		t.Fatalf("farm structure missing irregular cell/polygon data: %+v", last)
 	}
-	if albedoPixel(a.mapData, fx, fz) == albedoBefore {
-		t.Fatal("farm placement did not paint wheat albedo")
-	}
 	// Hovering the placed farm now reports blocked (existing field).
 	app.HoverAt("id:valley-root", farmPts[0])
 	app.Advance(16 * time.Millisecond)
 	if !a.Place.HoverCellBlocked {
 		t.Fatal("placed farm cell should be blocked for another farm")
 	}
-	app.Advance(120 * time.Millisecond)
-	if a.mapData != mapBefore || a.mapRev != rev+1 || a.Gen.GenSeq.Load() != seqBefore || a.mapData.Stats.Trees != postFarmTrees {
-		t.Fatal("farm placement caused a later map refresh")
-	}
+	assertNoLaterRefresh(t, app, a, mapBefore, rev, seqBefore, "farm")
 
 	// Escape exits the placement tool and closes the hint/overlay.
 	keyStep(app, "escape")
@@ -968,26 +810,25 @@ func TestPlaceBuildingAndFarm(t *testing.T) {
 	}
 }
 
-func mathgenCellCenter(c build.GridCell) (float32, float32) {
-	return build.BuildingCellCenter(c)
-}
-
 // waitForMapRev pumps the app loop until a background generated map arrives.
 func waitForMapRev(t *testing.T, app *nsgotest.App, a *valleyApp, after uint64) {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
+	started := time.Now()
+	deadline := started.Add(8 * time.Second)
+	steps := 0
 	for a.mapRev <= after && time.Now().Before(deadline) {
 		app.Advance(32 * time.Millisecond)
 		time.Sleep(4 * time.Millisecond)
+		steps++
 	}
 	if a.mapRev <= after {
-		t.Fatalf("background map generation did not finish (rev still %d)", a.mapRev)
+		t.Fatalf("background map generation did not finish (rev still %d after %s/%d steps)", a.mapRev, time.Since(started).Round(time.Millisecond), steps)
 	}
+	t.Logf("[timing] waitForMapRev after=%d steps=%d elapsed=%s", after, steps, time.Since(started).Round(time.Millisecond))
 }
 
 func TestSliderPreviewUpgradesToFullQuality(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 700))
 	rev0 := a.mapRev
 	a.setParam(func(p *mapgen.Params) { p.MountainHeight = 32 })
@@ -1010,8 +851,7 @@ func TestSliderPreviewUpgradesToFullQuality(t *testing.T) {
 }
 
 func TestHudToggleAndSettings(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, _ := startValley(t, nsgotest.Size(640, 480))
 	keyStep(app, "h")
 	if app.Query("id:hud-overlay") != nil {
@@ -1035,8 +875,7 @@ func TestHudToggleAndSettings(t *testing.T) {
 }
 
 func TestRootTitlesTheWindow(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	want := "Valleyhaven Test Window"
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return root(cx, Config{Title: want}, nil) })
 	if app.Title != want {
@@ -1045,8 +884,7 @@ func TestRootTitlesTheWindow(t *testing.T) {
 }
 
 func TestWheelAndPinchZoom(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 
 	base := a.cam.Dist
@@ -1068,8 +906,7 @@ func TestWheelAndPinchZoom(t *testing.T) {
 }
 
 func TestWheelZoomIgnoresReleaseBounce(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	baseDist := a.cam.Dist
 
@@ -1108,8 +945,7 @@ func TestWheelZoomIgnoresReleaseBounce(t *testing.T) {
 // switched back to the still-live map season without regenerating or leaving a
 // pending transition behind.
 func TestSeasonSwitchAsyncCancel(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	origSeason := a.params.Season
 	origMap := a.mapData
@@ -1142,8 +978,7 @@ func TestSeasonSwitchAsyncCancel(t *testing.T) {
 // pending transition, resubmit the target season with the updated Sites
 // snapshot, and end with params/map season and structures in sync.
 func TestSeasonSwitchPlacementDuringPending(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	origSeason := a.params.Season
 	other := mapgen.SeasonSummer

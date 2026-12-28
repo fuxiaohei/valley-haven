@@ -3,7 +3,6 @@ package render
 import (
 	"encoding/binary"
 	"math"
-	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -26,27 +25,6 @@ func TestWindUniformPackingAndPreviewCalm(t *testing.T) {
 	st := previewSceneState(0.42, mapgen.SeasonSpring)
 	if st.wind != ([4]float32{}) || st.windState != (environment.Wind{}) || st.windState.LocalTurn != 0 {
 		t.Fatalf("preview wind = %v/%+v, want zero/calm", st.wind, st.windState)
-	}
-	// 0.2.5 appended the night vec4 after wind: 224 bytes, wind at 192, night at 208.
-	if sceneUniformSize != 224 {
-		t.Fatalf("sceneUniformSize = %d, want 224", sceneUniformSize)
-	}
-	for name, src := range map[string]string{"common": commonWGSL, "composite": compositeWGSL, "post": postWGSL} {
-		if !strings.Contains(src, "wind: vec4<f32>,") {
-			t.Fatalf("%s WGSL missing the appended wind vec4", name)
-		}
-	}
-	drawSrc, err := os.ReadFile("draw.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, need := range []string{
-		"put4(192, st.wind[0], st.wind[1], st.wind[2], st.wind[3])",
-		"put4(144, light.DayShadow, st.aerial, st.windState.LocalTurn, 0)",
-	} {
-		if !strings.Contains(string(drawSrc), need) {
-			t.Fatalf("scene uniform writer missing layout guard: %s", need)
-		}
 	}
 }
 

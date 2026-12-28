@@ -317,33 +317,34 @@ func TestPreviewDetailKeepsMapLayoutWithSmallerTextures(t *testing.T) {
 func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 	p1 := DefaultParams()
 	base := Generate(p1)
+	assertFromBase := func(t *testing.T, from *Map, p Params, label string) *Map {
+		t.Helper()
+		got, ok := GenerateFromBase(from, p, DetailFull, nil)
+		if !ok || got == nil {
+			t.Fatalf("%s: GenerateFromBase failed", label)
+		}
+		if fresh := Generate(p); digestMap(got) != digestMap(fresh) {
+			t.Fatalf("%s: GenerateFromBase differs from fresh Generate", label)
+		}
+		return got
+	}
 
 	// Forest-density-only change reuses terrain grids/textures and matches a
 	// fresh full generation byte-for-byte.
 	p2 := p1
 	p2.ForestDensity = 1.45
-	fast, ok := GenerateFromBase(base, p2, DetailFull, nil)
-	if !ok || fast == nil {
-		t.Fatal("forest-density fast path failed")
-	}
+	fast := assertFromBase(t, base, p2, "forest density")
 	if fast.AlbedoResolution() != AlbedoSize || fast.WaterMapResolution() != WaterMapSize {
 		t.Fatalf("fast path resolution changed: %d/%d", fast.AlbedoResolution(), fast.WaterMapResolution())
 	}
 	if &fast.Albedo[0] != &base.Albedo[0] {
 		t.Fatal("forest-density path should reuse the immutable albedo slice")
 	}
-	fresh := Generate(p2)
-	if digestMap(fast) != digestMap(fresh) {
-		t.Fatal("forest-density fast path differs from fresh Generate")
-	}
 
 	// Changing terrain params falls back to a full regeneration.
 	p3 := p1
 	p3.MountainHeight = 35
-	fast3, ok3 := GenerateFromBase(base, p3, DetailFull, nil)
-	if !ok3 || digestMap(fast3) != digestMap(Generate(p3)) {
-		t.Fatal("non-reusable params did not fall back to identical full generation")
-	}
+	assertFromBase(t, base, p3, "terrain fallback")
 	if p1.GeometryKey() != p2.GeometryKey() || p1.SurfaceKey() != p2.SurfaceKey() || p1.PropKey() == p2.PropKey() {
 		t.Fatal("parameter keys do not separate geometry/surface/props")
 	}
@@ -353,51 +354,40 @@ func TestGenerateFromBaseReusesLayersExactly(t *testing.T) {
 		t.Fatal("valley relief does not invalidate geometry/surface/prop keys")
 	}
 
-	// build.Cottage yards change natural props inside their fence, so adding sites
-	// must invalidate prop caching and regenerate clean yards at full quality.
-	bSite := findCottageSite(t, base)
-	pSite := p1
-	pSite.Sites = (&build.Sites{}).WithStructure(bSite)
-	withYard := Generate(pSite)
-	if pSite.PropKey() == p1.PropKey() {
-		t.Fatal("cottage yard site did not change PropKey")
+	// Site overlays change natural props inside their boundary; adding each
+	// kind must invalidate PropKey and match a fresh full generation.
+	siteCases := []struct {
+		name  string
+		site  func(t *testing.T, base *Map) build.StructureSite
+		extra func(*Params)
+	}{
+		{"cottage yard", func(t *testing.T, base *Map) build.StructureSite { return findCottageSite(t, base) }, nil},
+		{"farm", func(t *testing.T, base *Map) build.StructureSite { return findFarmSite(t, base) }, nil},
+		{"road", func(t *testing.T, base *Map) build.StructureSite { return findRoadSite(t, base) }, nil},
 	}
-	fromBase, ok := GenerateFromBase(base, pSite, DetailFull, nil)
-	if !ok || digestMap(fromBase) != digestMap(withYard) {
-		t.Fatal("adding a cottage site via GenerateFromBase differs from fresh Generate")
-	}
-	pSiteDensity := pSite
-	pSiteDensity.ForestDensity = 1.45
-	densityFast, ok := GenerateFromBase(withYard, pSiteDensity, DetailFull, nil)
-	if !ok || digestMap(densityFast) != digestMap(Generate(pSiteDensity)) {
-		t.Fatal("forest-density fast path with a cottage yard differs from fresh Generate")
-	}
-	fSite := findFarmSite(t, base)
-	pFarmSite := p1
-	pFarmSite.Sites = (&build.Sites{}).WithStructure(fSite)
-	if pFarmSite.PropKey() == p1.PropKey() {
-		t.Fatal("farm site did not change PropKey")
-	}
-	farmFresh := Generate(pFarmSite)
-	farmFromBase, ok := GenerateFromBase(base, pFarmSite, DetailFull, nil)
-	if !ok || digestMap(farmFromBase) != digestMap(farmFresh) {
-		t.Fatal("adding a farm site via GenerateFromBase differs from fresh Generate")
-	}
-	roadSite := findRoadSite(t, base)
-	pRoadSite := p1
-	pRoadSite.Sites = (&build.Sites{}).WithStructure(roadSite)
-	if pRoadSite.PropKey() == p1.PropKey() {
-		t.Fatal("road site did not change PropKey")
-	}
-	roadFresh := Generate(pRoadSite)
-	roadFromBase, ok := GenerateFromBase(base, pRoadSite, DetailFull, nil)
-	if !ok || digestMap(roadFromBase) != digestMap(roadFresh) {
-		t.Fatal("adding a road site via GenerateFromBase differs from fresh Generate")
+	for _, tc := range siteCases {
+		t.Run(tc.name, func(t *testing.T) {
+			site := tc.site(t, base)
+			p := p1
+			p.Sites = (&build.Sites{}).WithStructure(site)
+			if p.PropKey() == p1.PropKey() {
+				t.Fatalf("%s site did not change PropKey", tc.name)
+			}
+			withSite := assertFromBase(t, base, p, tc.name)
+			if tc.name == "cottage yard" {
+				// A density change on top of an existing yard still reuses the
+				// yard-overlaid base and matches a fresh generation.
+				pDensity := p
+				pDensity.ForestDensity = 1.45
+				assertFromBase(t, withSite, pDensity, "forest density with cottage yard")
+			}
+		})
 	}
 }
 
 func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
 	base := Generate(DefaultParams())
+	baseDigest := digestMap(base)
 	for _, change := range []struct {
 		name string
 		fn   func(*Params)
@@ -419,9 +409,12 @@ func TestIncrementalAlbedoReuseMatchesFresh(t *testing.T) {
 		}
 		t.Logf("%s: reused %d/64 tiles", change.name, incremental.AlbedoReusedTiles)
 	}
+	if digestMap(base) != baseDigest {
+		t.Fatal("incremental generation mutated the shared read-only base map")
+	}
 	// Streaming callbacks deliver all tiles in tight RGBA form; rebuilding the
 	// full image from callbacks must equal the map's final CPU albedo.
-	base2 := Generate(DefaultParams())
+	base2 := base
 	var count int
 	var size int
 	reconstructed := make([]byte, AlbedoSize*AlbedoSize*4)

@@ -13,8 +13,7 @@ func timeBarCameraState(a *valleyApp) [5]float32 {
 }
 
 func TestTimeBarRealEventsSandboxScrubAndSave(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
 	app, a := startValleyWithArgs(t, []string{"--sandbox=427", "--save=timebar-slot"}, nsgotest.Size(1000, 700))
@@ -146,8 +145,7 @@ func TestTimeBarRealEventsSandboxScrubAndSave(t *testing.T) {
 }
 
 func TestTimeBarFormalGameReadOnlyAndNarrowHUD(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(1000, 700))
@@ -196,8 +194,7 @@ func TestTimeBarFormalGameReadOnlyAndNarrowHUD(t *testing.T) {
 }
 
 func TestTimeBarFocusLossCancelsScrubInApp(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
 	app, a := startValleyWithArgs(t, []string{"--sandbox=427"}, nsgotest.Size(1000, 700))

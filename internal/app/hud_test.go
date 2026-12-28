@@ -9,8 +9,7 @@ import (
 )
 
 func TestWindowedHUD(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	env := core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Locale: "en", TitleBar: core.Edges{Top: TitleBarHeight, Left: 92}}
 	app, _ := startValley(t, nsgotest.Size(1440, 900), nsgotest.Environment(env))
 	if app.Exists("id:tool-panel") {
@@ -80,8 +79,7 @@ func TestWindowedHUD(t *testing.T) {
 }
 
 func TestSandboxTools(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 600))
 	press := func(id string) { app.Press("id:" + id); app.Advance(32 * time.Millisecond) }
 	press("edit-terrain")

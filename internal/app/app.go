@@ -81,6 +81,9 @@ type Config struct {
 	// IconPNG is the encoded application icon (assets/Icon.png), shown as the
 	// logo in the new-game loading overlay.
 	IconPNG []byte
+	// testInitialMap, when set by test fixtures, supplies the initial map
+	// instead of calling mapgen.Generate. Production leaves it nil.
+	testInitialMap func(params mapgen.Params, paint mapgen.PaintOptions) *mapgen.Map
 }
 
 func (c Config) normalized() Config {
@@ -447,7 +450,13 @@ func newValleyApp(cfg Config) *valleyApp {
 		return a
 	}
 	a.params = params
-	a.mapData = mapgen.Generate(params, a.paintOptions())
+	paint := a.paintOptions()
+	if cfg.testInitialMap != nil {
+		a.mapData = cfg.testInitialMap(params, paint)
+	}
+	if a.mapData == nil {
+		a.mapData = mapgen.Generate(params, paint)
+	}
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
 	a.mapRev = 1

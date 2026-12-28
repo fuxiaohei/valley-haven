@@ -495,6 +495,12 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	if dev.Features().MSAA4x {
 		r.samples = 4
 	}
+	ok := false
+	defer func() {
+		if !ok {
+			r.closeAll()
+		}
+	}()
 
 	var err error
 	if r.camBuf, err = render3d.NewCameraBuffer(cx, dev); err != nil {
@@ -1007,108 +1013,37 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return fmt.Errorf("post pipeline: %w", err)
 	}
 
-	// Nearby rain/snow particles: transparent instanced quads, depth-tested
-	// against the opaque scene without writing depth. They draw inside each
-	// scene/transition pass before the existing post/composite grade.
-	precipMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.precip", Source: render3d.CameraWGSL + commonWGSL + precipWGSL})
-	if err != nil {
-		return fmt.Errorf("precip shader: %w", err)
+	// Transparent depth-tested instanced passes. Each uses a shared transparent
+	// batch setup and its own double-slot instance buffers; precipitation draws
+	// last, after falling leaves and ambient life.
+	if r.precipPipe, r.precipBufs, err = r.setupTransparentBatch(cx, dev, transparentBatchSpec{
+		label:      "valley.precip",
+		errorName:  "precip",
+		wgsl:       precipWGSL,
+		layout:     precipInstanceLayout(),
+		bufferSize: precipMaxInstances * precipInstanceStride,
+	}); err != nil {
+		return err
 	}
-	precipDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
-	r.precipPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
-		Label:         "valley.precip",
-		Vertex:        gpu.ShaderStage{Module: precipMod, EntryPoint: "vs_main"},
-		Fragment:      gpu.ShaderStage{Module: precipMod, EntryPoint: "fs_main"},
-		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
-		VertexBuffers: []gpu.VertexBufferLayout{precipInstanceLayout()},
-		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
-		DepthStencil:  precipDepth,
-		Targets:       []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}},
-		SampleCount:   r.samples,
-		Retained:      true,
-	})
-	if err != nil {
-		return fmt.Errorf("precip pipeline: %w", err)
+	// 0.2.4 seasonal falling petals/leaves: drawn before precipitation.
+	if r.fallingPipe, r.fallingBufs, err = r.setupTransparentBatch(cx, dev, transparentBatchSpec{
+		label:      "valley.falling",
+		errorName:  "falling",
+		wgsl:       fallingWGSL,
+		layout:     fallingInstanceLayout(),
+		bufferSize: fallingMaxInstances * fallingInstanceStride,
+	}); err != nil {
+		return err
 	}
-	for i := range r.precipBufs {
-		r.precipBufs[i], err = dev.CreateBuffer(cx, gpu.BufferDesc{
-			Label:    fmt.Sprintf("valley.precip_instances_%d", i),
-			Size:     precipMaxInstances * precipInstanceStride,
-			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
-			Retained: true,
-		})
-		if err != nil {
-			return fmt.Errorf("precip instance buffer %d: %w", i, err)
-		}
-	}
-
-	// 0.2.4 seasonal falling petals/leaves: one extra transparent instanced
-	// batch, depth-tested against opaque vegetation, drawn before precipitation.
-	fallingMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.falling", Source: render3d.CameraWGSL + commonWGSL + fallingWGSL})
-	if err != nil {
-		return fmt.Errorf("falling shader: %w", err)
-	}
-	fallingDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
-	r.fallingPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
-		Label:         "valley.falling",
-		Vertex:        gpu.ShaderStage{Module: fallingMod, EntryPoint: "vs_main"},
-		Fragment:      gpu.ShaderStage{Module: fallingMod, EntryPoint: "fs_main"},
-		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
-		VertexBuffers: []gpu.VertexBufferLayout{fallingInstanceLayout()},
-		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
-		DepthStencil:  fallingDepth,
-		Targets:       []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}},
-		SampleCount:   r.samples,
-		Retained:      true,
-	})
-	if err != nil {
-		return fmt.Errorf("falling pipeline: %w", err)
-	}
-	for i := range r.fallingBufs {
-		r.fallingBufs[i], err = dev.CreateBuffer(cx, gpu.BufferDesc{
-			Label:    fmt.Sprintf("valley.falling_instances_%d", i),
-			Size:     fallingMaxInstances * fallingInstanceStride,
-			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
-			Retained: true,
-		})
-		if err != nil {
-			return fmt.Errorf("falling instance buffer %d: %w", i, err)
-		}
-	}
-
-	// 0.2.5 ambient life: one extra transparent instanced batch for fireflies,
-	// butterflies and the single bird flock, depth-tested against the scene and
-	// drawn after falling leaves / before precipitation.
-	lifeMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.life", Source: render3d.CameraWGSL + commonWGSL + lifeWGSL})
-	if err != nil {
-		return fmt.Errorf("ambient life shader: %w", err)
-	}
-	lifeDepth := &gpu.DepthStencilState{Format: DepthFormat, DepthWrite: false, DepthCompare: gpu.CompareLessEqual}
-	r.lifePipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
-		Label:         "valley.life",
-		Vertex:        gpu.ShaderStage{Module: lifeMod, EntryPoint: "vs_main"},
-		Fragment:      gpu.ShaderStage{Module: lifeMod, EntryPoint: "fs_main"},
-		Layouts:       []*gpu.BindGroupLayout{r.camBuf.Layout(), r.sceneLayout},
-		VertexBuffers: []gpu.VertexBufferLayout{lifeInstanceLayout()},
-		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
-		DepthStencil:  lifeDepth,
-		Targets:       []gpu.ColorTargetState{{Format: dev.SurfaceFormat(), Blend: gpu.BlendAlpha()}},
-		SampleCount:   r.samples,
-		Retained:      true,
-	})
-	if err != nil {
-		return fmt.Errorf("ambient life pipeline: %w", err)
-	}
-	for i := range r.lifeBufs {
-		r.lifeBufs[i], err = dev.CreateBuffer(cx, gpu.BufferDesc{
-			Label:    fmt.Sprintf("valley.life_instances_%d", i),
-			Size:     (lifeFireflyMax + lifeButterflyMax + lifeBirdMax) * lifeInstanceStride,
-			Usage:    gpu.UsageVertex | gpu.UsageCopyDst,
-			Retained: true,
-		})
-		if err != nil {
-			return fmt.Errorf("ambient life instance buffer %d: %w", i, err)
-		}
+	// 0.2.5 ambient life: drawn after falling leaves and before precipitation.
+	if r.lifePipe, r.lifeBufs, err = r.setupTransparentBatch(cx, dev, transparentBatchSpec{
+		label:      "valley.life",
+		errorName:  "ambient life",
+		wgsl:       lifeWGSL,
+		layout:     lifeInstanceLayout(),
+		bufferSize: (lifeFireflyMax + lifeButterflyMax + lifeBirdMax) * lifeInstanceStride,
+	}); err != nil {
+		return err
 	}
 
 	// Static procedural prop meshes.
@@ -1117,6 +1052,7 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	}
 	r.uploadedRev = 0
 	r.ready = true
+	ok = true
 	return nil
 }
 

@@ -8,8 +8,7 @@ import (
 )
 
 func TestStartupBackdropVeilWaitsForFirstFrameThenFades(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	if !a.onTitleScreen() {
 		t.Fatal("default launch should show the title screen")
@@ -50,8 +49,7 @@ func TestStartupBackdropVeilWaitsForFirstFrameThenFades(t *testing.T) {
 }
 
 func TestStartupBackdropVeilIsTitleOnly(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValleyWithArgs(t, []string{"--sandbox"}, nsgotest.Size(1280, 720))
 	if a.startupVeil {
 		t.Fatal("direct sandbox launch should not arm the startup backdrop veil")

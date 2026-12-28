@@ -102,14 +102,6 @@ func TestAtmosphereFrameTimePerSeasonAndFixtureSwitch(t *testing.T) {
 }
 
 func TestAtmosphereShaderGuards(t *testing.T) {
-	if sceneUniformSize != 224 {
-		t.Fatalf("sceneUniformSize = %d, want 224 with the appended wind + night vec4s", sceneUniformSize)
-	}
-	for name, src := range map[string]string{"common": commonWGSL, "composite": compositeWGSL, "post": postWGSL} {
-		if !strings.Contains(src, "atmosphere: vec4<f32>") {
-			t.Fatalf("%s WGSL missing atmosphere uniform field", name)
-		}
-	}
 	for _, need := range []string{
 		"fn cloud_shadow_direct(world_pos: vec3<f32>) -> f32",
 		"let field = (world_pos.xz + scene.atmosphere.xy) * (1.0 / 45.0);",

@@ -14,8 +14,7 @@ import (
 // pause -> save -> Continue -> resume while verifying that the restored date,
 // clock, pause state, structures and camera all survive.
 func TestWorldClockMidnightSaveContinueResume(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if !a.isTimePlaying() {
 		t.Fatal("new game should start playing")
@@ -114,8 +113,7 @@ func TestWorldClockMidnightSaveContinueResume(t *testing.T) {
 }
 
 func TestNaturalDayRolloverAutosavesSecondsAndCompatibilityTime(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.saveDirty {
 		t.Fatal("fresh game should not have a pending autosave")
@@ -156,8 +154,7 @@ func TestNaturalDayRolloverAutosavesSecondsAndCompatibilityTime(t *testing.T) {
 }
 
 func TestEphemeralSandboxDoesNotAutosaveOnRollover(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 640))
 	if a.saveSlot != "" {
 		t.Fatalf("sandbox test unexpectedly has slot %q", a.saveSlot)
@@ -174,8 +171,7 @@ func TestEphemeralSandboxDoesNotAutosaveOnRollover(t *testing.T) {
 }
 
 func TestLoadOldSaveTimeFieldsCompatibility(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	var data saveGame
 	if err := a.saveStore.Load(defaultSaveSlot, &data); err != nil {

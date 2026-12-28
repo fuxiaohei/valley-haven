@@ -357,6 +357,260 @@ type fallingCandidate struct {
 // structure cells, and fades them out before contact. The candidate slice is
 // reused by the renderer across frames; the returned count is the instance
 // count and dst holds count*fallingInstanceStride bytes.
+// fallingClipPath finds where the trajectory meets the ground/water surface or
+// a structure cell. It returns the clipped final height and fraction of the
+// path reached, mirroring the original sampling order.
+func fallingClipPath(c *fallingCache, horizontal func(float32) (float32, float32), sy float32) (endY, endFrac float32) {
+	endX, endZ := horizontal(1)
+	endY = fallingSurfaceY(c.terrain, endX, endZ)
+	endFrac = 1
+	blocked := false
+	const samples = 5
+	for si := 1; si <= samples; si++ {
+		sf := float32(si) / float32(samples)
+		px, pz := horizontal(sf)
+		if c.blockedAt(px, pz) {
+			endFrac = sf
+			blocked = true
+			break
+		}
+		if si == samples {
+			break
+		}
+		py := sy + (endY-sy)*float32(math.Pow(float64(sf), 1.32))
+		if py <= fallingSurfaceY(c.terrain, px, pz)+0.06 {
+			endFrac = sf
+			endY = fallingSurfaceY(c.terrain, px, pz)
+			break
+		}
+	}
+	if blocked {
+		baseEndY := fallingSurfaceY(c.terrain, endX, endZ)
+		endY = sy + (baseEndY-sy)*float32(math.Pow(float64(endFrac), 1.32))
+	}
+	return endY, endFrac
+}
+
+type fallingRand struct {
+	seed, key uint64
+}
+
+func (h fallingRand) unit(salt uint64) float32 {
+	return fallingHashUnit(h.seed, h.key, salt)
+}
+
+type fallingBuild struct {
+	c         *fallingCache
+	cam       *scene3d.Camera
+	elapsed   float32
+	wind      environment.Wind
+	lowSpec   bool
+	dirX      float32
+	dirZ      float32
+	perpX     float32
+	perpZ     float32
+	windTheta float64
+	focusX    float32
+	focusZ    float32
+	focusR2   float32
+	camX      float32
+	camY      float32
+	camZ      float32
+	fadeStart float32
+	fadeEnd   float32
+	viewW     float32
+	viewH     float32
+	marginX   float32
+	marginY   float32
+	budget    int
+}
+
+func (b *fallingBuild) sourceVisible(src *fallingSource, visibleChunks []bool) bool {
+	if len(visibleChunks) > 0 && (src.chunk < 0 || src.chunk >= len(visibleChunks) || !visibleChunks[src.chunk]) {
+		return false
+	}
+	dxF, dzF := src.x-b.focusX, src.z-b.focusZ
+	return dxF*dxF+dzF*dzF <= b.focusR2
+}
+
+// appendSource emits the cycles released by one canopy within the gust window
+// and keeps only candidates that survive landing, occlusion and screen tests.
+func (b *fallingBuild) appendSource(dst []fallingCandidate, src *fallingSource) []fallingCandidate {
+	period := environment.WindGustPeriodSeconds
+	// Each canopy releases its small flurry as the gust front reaches its
+	// own trunk: the event phase is aligned to the shared travelling
+	// envelope on the fixed main axis. This is what makes falling appear
+	// in short gusts rather than as an even per-tree trickle, and it stays
+	// deterministic and paused-safe because the phase depends only on the
+	// frozen wind state and the stable tree position.
+	along := src.x*b.wind.AxisX + src.z*b.wind.AxisZ
+	// The flurry starts a beat before the front's peak reaches the trunk:
+	// petals need that head start to fall clear of the canopy and be
+	// readable at the gust peak itself.
+	offset := (0.5-b.wind.GustSeed)*period + along/environment.WindGustSpeed - 1.0
+	offset -= float32(math.Floor(float64(offset/period))) * period
+	variants := fallingBurstVariants(b.c.season, fallingHashUnit(src.seed, 0x12, 0x3b))
+	cur := int64(math.Floor(float64((b.elapsed - offset) / period)))
+	for k := cur - 1; k <= cur+1; k++ {
+		if k < 0 {
+			continue
+		}
+		for vi := 0; vi < variants; vi++ {
+			key := uint64(k)*8 + uint64(vi)
+			// Variants are staggered by up to +/-1.2 s around the front so
+			// a single crown contributes a natural handful of petals or
+			// leaves instead of one lone sprite.
+			delay := (fallingHashUnit(src.seed, key, 0x29) - 0.5) * 2.4
+			birth := offset + float32(k)*period + delay
+			if birth < 0 || birth > b.elapsed {
+				continue
+			}
+			age := b.elapsed - birth
+			if age < 0 || age > 6.5 {
+				continue
+			}
+			envBirth := environment.WindEnvelopeAt(b.wind, birth, src.x, src.z)
+			h := fallingRand{seed: src.seed, key: key}
+			life := 3.2 + 2.4*h.unit(0x53)
+			if src.kind == fallingKindsLeaf {
+				life = 3.5 + 2.5*h.unit(0x53)
+			}
+			if age >= life {
+				continue
+			}
+			if cand, ok := b.candidate(src, key, age, envBirth, life, h); ok {
+				dst = append(dst, cand)
+			}
+		}
+	}
+	return dst
+}
+
+// candidate builds the spawn point, trajectory, landing/occupancy clip and
+// screen-budget checks for one petal or leaf. It returns false when the
+// particle is not visible in this frame.
+func (b *fallingBuild) candidate(src *fallingSource, key uint64, age, envBirth, life float32, h fallingRand) (fallingCandidate, bool) {
+	// Spawn on the measured outer crown shell of this tree's actual broadleaf
+	// variant (top height + outer foliage radius, scaled with the instance).
+	// Most petals/leaves start on the downwind side so the gust carries them
+	// off the branch tips; the rest spread around the whole crown. Real scene
+	// depth is kept, so at any instant some are naturally hidden behind foliage.
+	theta := b.windTheta + (float64(h.unit(0x61))-0.5)*2*math.Pi
+	if h.unit(0x65) < 0.64 {
+		theta = b.windTheta + (float64(h.unit(0x67))-0.5)*2.0
+	}
+	radius := src.crownRadius * (0.72 + 0.36*h.unit(0x69))
+	sx := src.x + float32(math.Cos(theta))*radius
+	sz := src.z + float32(math.Sin(theta))*radius
+	sy := src.y + src.crownTop*(0.50+0.46*h.unit(0x6d))
+	// Horizontal displacement is 1..4 m at normal wind and shrinks to a small
+	// swirl in calm; petals are a little lighter/slower than leaves.
+	driftBase := float32(0.95) + 1.65*h.unit(0x71)
+	if src.kind == fallingKindsLeaf {
+		driftBase = 1.35 + 2.55*h.unit(0x71)
+	}
+	drift := driftBase * (0.22 + 0.78*envBirth)
+	swirlAmp := (0.10 + 0.24*h.unit(0x79)) * (0.35 + 0.65*envBirth)
+	if src.kind == fallingKindsLeaf {
+		swirlAmp = (0.14 + 0.34*h.unit(0x79)) * (0.35 + 0.65*envBirth)
+	}
+	spinFreq := float32(0.8) + 1.4*h.unit(0x83)
+	spinPhase := float32(math.Pi*2) * h.unit(0x89)
+	if src.kind == fallingKindsLeaf {
+		spinFreq = 1.2 + 2.0*h.unit(0x83)
+	}
+	horizontal := func(s float32) (float32, float32) {
+		ang := spinPhase + spinFreq*(s*life)
+		sw := swirlAmp * float32(math.Sin(float64(ang)))
+		return sx + b.dirX*drift*s + b.perpX*sw, sz + b.dirZ*drift*s + b.perpZ*sw
+	}
+	// Sample landing and mid-path occupancy. The final height is the max of
+	// ground and water at the endpoint; a structure cell ends the path early
+	// (fade in air), so the leaf never crosses a wall.
+	endY, endFrac := fallingClipPath(b.c, horizontal, sy)
+	// A particle that only appears partway through its fade-in or is already
+	// beyond its shortened path is skipped.
+	nowFrac := age / life
+	if nowFrac >= endFrac {
+		return fallingCandidate{}, false
+	}
+	px, pz := horizontal(nowFrac)
+	ease := nowFrac / endFrac
+	py := sy + (endY-sy)*float32(math.Pow(float64(ease), 1.32))
+	fadeIn := smoothstepF32(0, 0.22, age)
+	endTime := endFrac * life
+	remain := endTime - age
+	fadeWin := float32(0.62)
+	if endTime*0.62 < fadeWin {
+		fadeWin = endTime * 0.62
+	}
+	if fadeWin < 0.12 {
+		fadeWin = 0.12
+	}
+	fadeOut := smoothstepF32(0, fadeWin, remain)
+	dist := float32(math.Sqrt(float64((px-b.camX)*(px-b.camX) + (py-b.camY)*(py-b.camY) + (pz-b.camZ)*(pz-b.camZ))))
+	farFade := 1 - smoothstepF32(b.fadeStart, b.fadeEnd, dist)
+	alpha := fadeIn * fadeOut * farFade
+	if alpha <= 0.012 {
+		return fallingCandidate{}, false
+	}
+	// Keep the hard budget for particles actually inside the frame;
+	// off-screen candidates must not steal instances from visible ones.
+	sp, _, inView := b.cam.WorldToScreen(math3d.Vec3{X: px, Y: py, Z: pz}, b.viewW, b.viewH)
+	if !inView || sp.X < b.marginX || sp.X > b.viewW-b.marginX ||
+		sp.Y < b.marginY || sp.Y > b.viewH-b.marginY {
+		return fallingCandidate{}, false
+	}
+	baseAlpha := float32(0.82) + 0.12*h.unit(0x9b)
+	alpha *= baseAlpha
+	if alpha <= 0.012 {
+		return fallingCandidate{}, false
+	}
+	size := float32(0.12) + 0.06*h.unit(0xa1)
+	if src.kind == fallingKindsLeaf {
+		size = 0.19 + 0.10*h.unit(0xa1)
+	}
+	rot := float32(math.Pi*2)*h.unit(0xa7) + (0.8+0.8*h.unit(0xad))*age
+	tumbleRate := 1.1 + 0.7*h.unit(0xb3)
+	if src.kind == fallingKindsLeaf {
+		tumbleRate = 2.3 + 2.2*h.unit(0xb3)
+	}
+	tumble := float32(math.Cos(float64(float32(math.Pi*2)*h.unit(0xb9) + tumbleRate*age)))
+	if b.lowSpec {
+		// Low quality drops far sources and leaf tumble detail first.
+		tumble = 1
+	}
+	col := mesh.SRGBLinear(src.tint)
+	r, g, bl := col.X, col.Y, col.Z
+	if src.kind == fallingKindsPetal {
+		// Pale petals keep the blossom family but read a little brighter than
+		// the canopy mass.
+		r = r*0.82 + 0.18
+		g = g*0.82 + 0.16
+		bl = bl*0.82 + 0.14
+	} else {
+		jitter := 0.86 + 0.26*h.unit(0xc1)
+		r, g, bl = r*jitter, g*jitter, bl*jitter
+	}
+	return fallingCandidate{
+		src:      src,
+		cycle:    int64(key),
+		priority: fallingHash(src.seed, key, 0xd1),
+		x:        px,
+		y:        py,
+		z:        pz,
+		size:     size,
+		rot:      rot,
+		tumble:   tumble,
+		alpha:    alpha,
+		seed:     h.unit(0xd7),
+		kind:     src.kind,
+		r:        r,
+		g:        g,
+		b:        bl,
+	}, true
+}
+
 func buildFallingInstances(dst []byte, candBuf []fallingCandidate, cam *scene3d.Camera, elapsed float32, wind environment.Wind, precip [4]float32, lowSpec bool, c *fallingCache, visibleChunks []bool, viewW, viewH int) ([]byte, []fallingCandidate, int) {
 	dst = dst[:0]
 	candBuf = candBuf[:0]
@@ -399,211 +653,24 @@ func buildFallingInstances(dst []byte, candBuf []fallingCandidate, cam *scene3d.
 	}
 
 	focusX, focusZ, _ := precipViewFocus(cam)
-	focusR2 := focusRadius * focusRadius
 	dirX, dirZ := wind.LocalDir()
-	perpX, perpZ := -dirZ, dirX
-	camX, camY, camZ := cam.Pos.X, cam.Pos.Y, cam.Pos.Z
+	b := fallingBuild{
+		c: c, cam: cam, elapsed: elapsed, wind: wind, lowSpec: lowSpec,
+		dirX: dirX, dirZ: dirZ, perpX: -dirZ, perpZ: dirX,
+		windTheta: float64(math.Atan2(float64(dirZ), float64(dirX))),
+		focusX:    focusX, focusZ: focusZ, focusR2: focusRadius * focusRadius,
+		camX: cam.Pos.X, camY: cam.Pos.Y, camZ: cam.Pos.Z,
+		fadeStart: fadeStart, fadeEnd: fadeEnd,
+		viewW: float32(viewW), viewH: float32(viewH),
+		marginX: viewMarginX, marginY: viewMarginY,
+		budget: budget,
+	}
 	for i := range c.sources {
 		src := &c.sources[i]
-		if len(visibleChunks) > 0 && (src.chunk < 0 || src.chunk >= len(visibleChunks) || !visibleChunks[src.chunk]) {
+		if !b.sourceVisible(src, visibleChunks) {
 			continue
 		}
-		dxF, dzF := src.x-focusX, src.z-focusZ
-		if dxF*dxF+dzF*dzF > focusR2 {
-			continue
-		}
-		period := environment.WindGustPeriodSeconds
-		// Each canopy releases its small flurry as the gust front reaches its
-		// own trunk: the event phase is aligned to the shared travelling
-		// envelope on the fixed main axis. This is what makes falling appear
-		// in short gusts rather than as an even per-tree trickle, and it stays
-		// deterministic and paused-safe because the phase depends only on the
-		// frozen wind state and the stable tree position.
-		along := src.x*wind.AxisX + src.z*wind.AxisZ
-		// The flurry starts a beat before the front's peak reaches the trunk:
-		// petals need that head start to fall clear of the canopy and be
-		// readable at the gust peak itself.
-		offset := (0.5-wind.GustSeed)*period + along/environment.WindGustSpeed - 1.0
-		offset -= float32(math.Floor(float64(offset/period))) * period
-		variants := fallingBurstVariants(c.season, fallingHashUnit(src.seed, 0x12, 0x3b))
-		cur := int64(math.Floor(float64((elapsed - offset) / period)))
-		for k := cur - 1; k <= cur+1; k++ {
-			if k < 0 {
-				continue
-			}
-			for vi := 0; vi < variants; vi++ {
-				key := uint64(k)*8 + uint64(vi)
-				// Variants are staggered by up to +/-1.2 s around the front so
-				// a single crown contributes a natural handful of petals or
-				// leaves instead of one lone sprite.
-				delay := (fallingHashUnit(src.seed, key, 0x29) - 0.5) * 2.4
-				birth := offset + float32(k)*period + delay
-				if birth < 0 || birth > elapsed {
-					continue
-				}
-				age := elapsed - birth
-				if age < 0 || age > 6.5 {
-					continue
-				}
-				envBirth := environment.WindEnvelopeAt(wind, birth, src.x, src.z)
-				h := func(salt uint64) float32 { return fallingHashUnit(src.seed, key, salt) }
-				life := 3.2 + 2.4*h(0x53)
-				if src.kind == fallingKindsLeaf {
-					life = 3.5 + 2.5*h(0x53)
-				}
-				if age >= life {
-					continue
-				}
-				// Spawn on the measured outer crown shell of this tree's actual
-				// broadleaf variant (top height + outer foliage radius, scaled
-				// with the instance). Most petals/leaves start on the downwind
-				// side so the gust carries them off the branch tips; the rest
-				// spread around the whole crown. Real scene depth is kept, so at
-				// any instant some are naturally hidden behind foliage.
-				windTheta := float64(math.Atan2(float64(dirZ), float64(dirX)))
-				theta := windTheta + (float64(h(0x61))-0.5)*2*math.Pi
-				if h(0x65) < 0.64 {
-					theta = windTheta + (float64(h(0x67))-0.5)*2.0
-				}
-				radius := src.crownRadius * (0.72 + 0.36*h(0x69))
-				sx := src.x + float32(math.Cos(theta))*radius
-				sz := src.z + float32(math.Sin(theta))*radius
-				sy := src.y + src.crownTop*(0.50+0.46*h(0x6d))
-				// Horizontal displacement is 1..4 m at normal wind and shrinks to
-				// a small swirl in calm; petals are a little lighter/slower than
-				// leaves. The trajectory is still deterministic at fixed time.
-				driftBase := float32(0.95) + 1.65*h(0x71)
-				if src.kind == fallingKindsLeaf {
-					driftBase = 1.35 + 2.55*h(0x71)
-				}
-				drift := driftBase * (0.22 + 0.78*envBirth)
-				swirlAmp := (0.10 + 0.24*h(0x79)) * (0.35 + 0.65*envBirth)
-				if src.kind == fallingKindsLeaf {
-					swirlAmp = (0.14 + 0.34*h(0x79)) * (0.35 + 0.65*envBirth)
-				}
-				spinFreq := float32(0.8) + 1.4*h(0x83)
-				spinPhase := float32(math.Pi*2) * h(0x89)
-				if src.kind == fallingKindsLeaf {
-					spinFreq = 1.2 + 2.0*h(0x83)
-				}
-				horizontal := func(s float32) (float32, float32) {
-					ang := spinPhase + spinFreq*(s*life)
-					sw := swirlAmp * float32(math.Sin(float64(ang)))
-					return sx + dirX*drift*s + perpX*sw, sz + dirZ*drift*s + perpZ*sw
-				}
-				// Sample landing and mid-path occupancy. The final height is the
-				// max of ground and water at the endpoint; a structure cell ends
-				// the path early (fade in air), so the leaf never crosses a wall.
-				endX, endZ := horizontal(1)
-				endY := fallingSurfaceY(c.terrain, endX, endZ)
-				endFrac := float32(1)
-				blocked := false
-				const samples = 5
-				for si := 1; si <= samples; si++ {
-					sf := float32(si) / float32(samples)
-					px, pz := horizontal(sf)
-					if c.blockedAt(px, pz) {
-						endFrac = sf
-						blocked = true
-						break
-					}
-					if si == samples {
-						break
-					}
-					py := sy + (endY-sy)*float32(math.Pow(float64(sf), 1.32))
-					if py <= fallingSurfaceY(c.terrain, px, pz)+0.06 {
-						endFrac = sf
-						endY = fallingSurfaceY(c.terrain, px, pz)
-						break
-					}
-				}
-				if blocked {
-					baseEndY := fallingSurfaceY(c.terrain, endX, endZ)
-					endY = sy + (baseEndY-sy)*float32(math.Pow(float64(endFrac), 1.32))
-				}
-				// A particle that only appears partway through its fade-in or is
-				// already beyond its shortened path is skipped.
-				nowFrac := age / life
-				if nowFrac >= endFrac {
-					continue
-				}
-				px, pz := horizontal(nowFrac)
-				ease := nowFrac / endFrac
-				py := sy + (endY-sy)*float32(math.Pow(float64(ease), 1.32))
-				fadeIn := smoothstepF32(0, 0.22, age)
-				endTime := endFrac * life
-				remain := endTime - age
-				fadeWin := float32(0.62)
-				if endTime*0.62 < fadeWin {
-					fadeWin = endTime * 0.62
-				}
-				if fadeWin < 0.12 {
-					fadeWin = 0.12
-				}
-				fadeOut := smoothstepF32(0, fadeWin, remain)
-				dist := float32(math.Sqrt(float64((px-camX)*(px-camX) + (py-camY)*(py-camY) + (pz-camZ)*(pz-camZ))))
-				farFade := 1 - smoothstepF32(fadeStart, fadeEnd, dist)
-				alpha := fadeIn * fadeOut * farFade
-				if alpha <= 0.012 {
-					continue
-				}
-				// Keep the hard budget for particles actually inside the frame;
-				// off-screen candidates must not steal instances from visible ones.
-				sp, _, inView := cam.WorldToScreen(math3d.Vec3{X: px, Y: py, Z: pz}, float32(viewW), float32(viewH))
-				if !inView || sp.X < viewMarginX || sp.X > float32(viewW)-viewMarginX ||
-					sp.Y < viewMarginY || sp.Y > float32(viewH)-viewMarginY {
-					continue
-				}
-				baseAlpha := float32(0.82) + 0.12*h(0x9b)
-				alpha *= baseAlpha
-				if alpha <= 0.012 {
-					continue
-				}
-				size := float32(0.12) + 0.06*h(0xa1)
-				if src.kind == fallingKindsLeaf {
-					size = 0.19 + 0.10*h(0xa1)
-				}
-				rot := float32(math.Pi*2)*h(0xa7) + (0.8+0.8*h(0xad))*age
-				tumbleRate := 1.1 + 0.7*h(0xb3)
-				if src.kind == fallingKindsLeaf {
-					tumbleRate = 2.3 + 2.2*h(0xb3)
-				}
-				tumble := float32(math.Cos(float64(float32(math.Pi*2)*h(0xb9) + tumbleRate*age)))
-				if lowSpec {
-					// Low quality drops far sources and leaf tumble detail first.
-					tumble = 1
-				}
-				col := mesh.SRGBLinear(src.tint)
-				r, g, b := col.X, col.Y, col.Z
-				if src.kind == fallingKindsPetal {
-					// Pale petals keep the blossom family but read a little
-					// brighter than the canopy mass.
-					r = r*0.82 + 0.18
-					g = g*0.82 + 0.16
-					b = b*0.82 + 0.14
-				} else {
-					jitter := 0.86 + 0.26*h(0xc1)
-					r, g, b = r*jitter, g*jitter, b*jitter
-				}
-				candBuf = append(candBuf, fallingCandidate{
-					src:      src,
-					cycle:    int64(key),
-					priority: fallingHash(src.seed, key, 0xd1),
-					x:        px,
-					y:        py,
-					z:        pz,
-					size:     size,
-					rot:      rot,
-					tumble:   tumble,
-					alpha:    alpha,
-					seed:     h(0xd7),
-					kind:     src.kind,
-					r:        r,
-					g:        g,
-					b:        b,
-				})
-			}
-		}
+		candBuf = b.appendSource(candBuf, src)
 	}
 	if len(candBuf) == 0 {
 		return dst, candBuf, 0

@@ -121,8 +121,7 @@ func TestWeatherFormalGameReadOnly(t *testing.T) {
 }
 
 func TestWeatherSandboxSwitchPauseAndMapRevision(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_WEATHER", "")
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
@@ -181,8 +180,7 @@ func TestWeatherSandboxSwitchPauseAndMapRevision(t *testing.T) {
 }
 
 func TestWeatherTransitionPlaybackPauseAutoAndMapStable(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_WEATHER", "")
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")

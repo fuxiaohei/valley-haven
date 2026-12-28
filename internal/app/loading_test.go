@@ -12,8 +12,7 @@ import (
 )
 
 func TestLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(16 * time.Millisecond)
@@ -46,13 +45,15 @@ func TestLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
 
 	// Let the real background result arrive without advancing simulated time,
 	// then consume it on the next loop tick while still under the 1s minimum.
-	deadline := time.Now().Add(10 * time.Second)
+	waitStarted := time.Now()
+	deadline := waitStarted.Add(10 * time.Second)
 	for len(a.loadingDone) == 0 && time.Now().Before(deadline) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	if len(a.loadingDone) == 0 {
 		t.Fatal("background generation did not finish")
 	}
+	t.Logf("[timing] loading background generation wait=%s", time.Since(waitStarted).Round(time.Millisecond))
 	app.Advance(16 * time.Millisecond)
 	if !a.loadingResultReady {
 		t.Fatal("loading result was not consumed")
@@ -113,21 +114,22 @@ func TestLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
 }
 
 func TestLoadingSlowGenerationDoesNotAddDelay(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(16 * time.Millisecond)
 	app.Press("id:new-game-start")
 	// Simulate a slow generation already past the minimum display window.
 	a.loadingStart = a.elapsed - loadingMinDuration - 100*time.Millisecond
-	deadline := time.Now().Add(10 * time.Second)
+	waitStarted := time.Now()
+	deadline := waitStarted.Add(10 * time.Second)
 	for len(a.loadingDone) == 0 && time.Now().Before(deadline) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	if len(a.loadingDone) == 0 {
 		t.Fatal("background generation did not finish")
 	}
+	t.Logf("[timing] loading slow-generation wait=%s", time.Since(waitStarted).Round(time.Millisecond))
 	app.Advance(16 * time.Millisecond)
 	if !a.loadingFading || !a.loadingActive {
 		t.Fatalf("slow generation should fade immediately when ready: active:%v fading:%v", a.loadingActive, a.loadingFading)
@@ -142,8 +144,7 @@ func TestLoadingSlowGenerationDoesNotAddDelay(t *testing.T) {
 }
 
 func TestLoadingCancelPreservesSetupAndSave(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	a.returnToTitle()
 	app.Advance(32 * time.Millisecond)
@@ -197,8 +198,7 @@ func TestLoadingCancelPreservesSetupAndSave(t *testing.T) {
 }
 
 func TestLoadingFailureReturnsToSetup(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(16 * time.Millisecond)

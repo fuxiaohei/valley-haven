@@ -7,8 +7,7 @@ import (
 )
 
 func TestTitleScreenLayoutFollowsStartupReference(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	if !a.onTitleScreen() {
 		t.Fatal("default launch should show the title screen")

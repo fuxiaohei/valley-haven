@@ -10,8 +10,7 @@ import (
 )
 
 func TestNewWorldUsesExpandedLayout(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(1440, 900))
 	if a.params.LayoutVersion != mapgen.Layout480 {
 		t.Fatalf("default app layout = %d, want %d", a.params.LayoutVersion, mapgen.Layout480)
@@ -36,8 +35,7 @@ func TestNewWorldUsesExpandedLayout(t *testing.T) {
 }
 
 func TestOldLayoutSaveRebuildsLegacyMapAndKeepsVersion(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(1440, 900))
 	slot := "layout-legacy-save"
 	a.saveSlot = slot
@@ -82,8 +80,7 @@ func TestOldLayoutSaveRebuildsLegacyMapAndKeepsVersion(t *testing.T) {
 }
 
 func TestUnknownLayoutVersionIsRejectedOnLoad(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(1440, 900))
 	slot := "layout-unknown-save"
 	a.saveSlot = slot

@@ -11,32 +11,8 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func startValleyWithArgs(t *testing.T, args []string, opts ...nsgotest.Option) (*nsgotest.App, *valleyApp) {
-	t.Helper()
-	var a *valleyApp
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return root(cx, Config{Args: args, IconPNG: testIconPNG}, func(v *valleyApp) { a = v })
-	}, opts...)
-	if a == nil {
-		t.Fatal("the app did not start")
-	}
-	applyShadowLayersForTest(t, a)
-	applySdanTuningForTest(t, a)
-	if app.Exists("id:first-launch-continue") {
-		app.Press("id:first-launch-continue")
-		app.Advance(16 * time.Millisecond)
-	}
-	if st := app.Query("id:gpu-status"); st != nil {
-		// Headless logic tests disable the GPU view; only report unexpected
-		// status cards when present.
-		_ = st
-	}
-	return app, a
-}
-
 func TestTitleScreenAndSessionFlow(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1100, 760))
 	if !a.onTitleScreen() {
 		t.Fatal("default launch did not show the title screen")
@@ -173,83 +149,89 @@ func captureStorage(a *valleyApp) map[string]string {
 }
 
 func TestCLIModesAndNamedSaveRoundTrip(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 
-	// --sandbox=SEED --save=SLOT creates a persistent named sandbox.
-	app, a := startValleyWithArgs(t, []string{"--sandbox=427", "--save=named-slot"}, nsgotest.Size(900, 640))
-	if a.onTitleScreen() || a.mode != modeSandbox || a.saveSlot != "named-slot" || a.params.Seed != 427 {
-		t.Fatalf("cli sandbox = title:%v mode:%v slot:%q seed:%d", a.onTitleScreen(), a.mode, a.saveSlot, a.params.Seed)
-	}
-	if !a.saveStore.Exists("named-slot") {
-		t.Fatal("named slot was not created")
-	}
-	bSite, _, found := findValidSites(a, false)
-	if !found || !a.placeStructureSite(bSite) {
-		t.Fatal("could not place a site for --save")
-	}
-	a.timePlaying.Set(false)
-	a.clock.SetMinute(634) // 10:34 ≈ 0.44
-	a.cam.TargetX, a.cam.Dist = -3.5, 55
-	if err := a.saveSession(); err != nil {
-		t.Fatalf("saveSession: %v", err)
-	}
-	entries := captureStorage(a)
-	app.Advance(16 * time.Millisecond)
-	_ = app
+	t.Run("named sandbox save round trip", func(t *testing.T) {
+		// --sandbox=SEED --save=SLOT creates a persistent named sandbox.
+		app, a := startValleyWithArgs(t, []string{"--sandbox=427", "--save=named-slot"}, nsgotest.Size(900, 640))
+		if a.onTitleScreen() || a.mode != modeSandbox || a.saveSlot != "named-slot" || a.params.Seed != 427 {
+			t.Fatalf("cli sandbox = title:%v mode:%v slot:%q seed:%d", a.onTitleScreen(), a.mode, a.saveSlot, a.params.Seed)
+		}
+		if !a.saveStore.Exists("named-slot") {
+			t.Fatal("named slot was not created")
+		}
+		bSite, _, found := findValidSites(a, false)
+		if !found || !a.placeStructureSite(bSite) {
+			t.Fatal("could not place a site for --save")
+		}
+		a.timePlaying.Set(false)
+		a.clock.SetMinute(634) // 10:34 ≈ 0.44
+		a.cam.TargetX, a.cam.Dist = -3.5, 55
+		if err := a.saveSession(); err != nil {
+			t.Fatalf("saveSession: %v", err)
+		}
+		entries := captureStorage(a)
+		app.Advance(16 * time.Millisecond)
+		_ = app
 
-	// A second launch with --save=SLOT loads it directly, bypassing the title.
-	_, reloaded := startValleyWithArgs(t, []string{"--save=named-slot"}, nsgotest.Storage(entries), nsgotest.Size(900, 640))
-	if reloaded.onTitleScreen() {
-		t.Fatal("--save did not enter the saved session directly")
-	}
-	if reloaded.mode != modeSandbox || reloaded.saveSlot != "named-slot" || reloaded.params.Seed != 427 {
-		t.Fatalf("loaded session = mode:%v slot:%q seed:%d", reloaded.mode, reloaded.saveSlot, reloaded.params.Seed)
-	}
-	if len(reloaded.mapData.Structures) != 1 || len(structuresOf(reloaded.mapData, build.StructureCottage)) != 1 {
-		t.Fatalf("loaded structures = %d", len(reloaded.mapData.Structures))
-	}
-	if got := reloaded.clock.Fraction(); got < 0.43 || got > 0.45 || reloaded.isTimePlaying() {
-		t.Fatalf("loaded time = %v playing=%v", got, reloaded.isTimePlaying())
-	}
-	if reloaded.cam.TargetX != -3.5 || reloaded.cam.Dist != 55 {
-		t.Fatalf("loaded camera target=%v dist=%v", reloaded.cam.TargetX, reloaded.cam.Dist)
-	}
+		// A second launch with --save=SLOT loads it directly, bypassing the title.
+		_, reloaded := startValleyWithArgs(t, []string{"--save=named-slot"}, nsgotest.Storage(entries), nsgotest.Size(900, 640))
+		if reloaded.onTitleScreen() {
+			t.Fatal("--save did not enter the saved session directly")
+		}
+		if reloaded.mode != modeSandbox || reloaded.saveSlot != "named-slot" || reloaded.params.Seed != 427 {
+			t.Fatalf("loaded session = mode:%v slot:%q seed:%d", reloaded.mode, reloaded.saveSlot, reloaded.params.Seed)
+		}
+		if len(reloaded.mapData.Structures) != 1 || len(structuresOf(reloaded.mapData, build.StructureCottage)) != 1 {
+			t.Fatalf("loaded structures = %d", len(reloaded.mapData.Structures))
+		}
+		if got := reloaded.clock.Fraction(); got < 0.43 || got > 0.45 || reloaded.isTimePlaying() {
+			t.Fatalf("loaded time = %v playing=%v", got, reloaded.isTimePlaying())
+		}
+		if reloaded.cam.TargetX != -3.5 || reloaded.cam.Dist != 55 {
+			t.Fatalf("loaded camera target=%v dist=%v", reloaded.cam.TargetX, reloaded.cam.Dist)
+		}
+	})
 
-	// --game=SEED starts a new autosaved game directly in spring with time flowing.
-	_, game := startValleyWithArgs(t, []string{"--game=12345"}, nsgotest.Size(900, 640))
-	if game.onTitleScreen() || game.mode != modeGame || game.params.Seed != 12345 || game.saveSlot != defaultSaveSlot {
-		t.Fatalf("cli game = title:%v mode:%v seed:%d slot:%q", game.onTitleScreen(), game.mode, game.params.Seed, game.saveSlot)
-	}
-	if game.params.Season != mapgen.SeasonSpring || !game.isTimePlaying() {
-		t.Fatalf("cli game season=%d playing=%v, want spring and playing", game.params.Season, game.isTimePlaying())
-	}
-	if !game.saveStore.Exists(defaultSaveSlot) {
-		t.Fatal("--game did not write initial autosave")
-	}
+	t.Run("game seed starts autosaved session", func(t *testing.T) {
+		// --game=SEED starts a new autosaved game directly in spring with time flowing.
+		_, game := startValleyWithArgs(t, []string{"--game=12345"}, nsgotest.Size(900, 640))
+		if game.onTitleScreen() || game.mode != modeGame || game.params.Seed != 12345 || game.saveSlot != defaultSaveSlot {
+			t.Fatalf("cli game = title:%v mode:%v seed:%d slot:%q", game.onTitleScreen(), game.mode, game.params.Seed, game.saveSlot)
+		}
+		if game.params.Season != mapgen.SeasonSpring || !game.isTimePlaying() {
+			t.Fatalf("cli game season=%d playing=%v, want spring and playing", game.params.Season, game.isTimePlaying())
+		}
+		if !game.saveStore.Exists(defaultSaveSlot) {
+			t.Fatal("--game did not write initial autosave")
+		}
+	})
 
-	// --game without a seed chooses a fresh nonzero seed.
-	_, auto := startValleyWithArgs(t, []string{"--game"}, nsgotest.Size(900, 640))
-	if auto.mode != modeGame || auto.params.Seed == 0 {
-		t.Fatalf("--game seed = %d mode=%v", auto.params.Seed, auto.mode)
-	}
+	t.Run("game without seed picks fresh seed", func(t *testing.T) {
+		// --game without a seed chooses a fresh nonzero seed.
+		_, auto := startValleyWithArgs(t, []string{"--game"}, nsgotest.Size(900, 640))
+		if auto.mode != modeGame || auto.params.Seed == 0 {
+			t.Fatalf("--game seed = %d mode=%v", auto.params.Seed, auto.mode)
+		}
+	})
 
-	// --save for a missing slot falls back to the title with a notice.
-	_, missing := startValleyWithArgs(t, []string{"--save=no-such-slot"}, nsgotest.Size(900, 640))
-	if !missing.onTitleScreen() || missing.mapData == nil {
-		t.Fatalf("missing save state title=%v map=%v", missing.onTitleScreen(), missing.mapData != nil)
-	}
-	if notice := missing.titleNotice.GetUntracked(); !strings.Contains(notice, "no-such-slot") {
-		t.Fatalf("missing save notice = %q", notice)
-	}
-	if missing.mode != modeSandbox || missing.saveSlot != "" {
-		t.Fatalf("missing save leaked state mode=%v slot=%q", missing.mode, missing.saveSlot)
-	}
+	t.Run("missing save falls back to title", func(t *testing.T) {
+		// --save for a missing slot falls back to the title with a notice.
+		_, missing := startValleyWithArgs(t, []string{"--save=no-such-slot"}, nsgotest.Size(900, 640))
+		if !missing.onTitleScreen() || missing.mapData == nil {
+			t.Fatalf("missing save state title=%v map=%v", missing.onTitleScreen(), missing.mapData != nil)
+		}
+		if notice := missing.titleNotice.GetUntracked(); !strings.Contains(notice, "no-such-slot") {
+			t.Fatalf("missing save notice = %q", notice)
+		}
+		if missing.mode != modeSandbox || missing.saveSlot != "" {
+			t.Fatalf("missing save leaked state mode=%v slot=%q", missing.mode, missing.saveSlot)
+		}
+	})
 }
 
 func TestSandboxTitleStartsDefaultSeedAndKeepsNoSave(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-sandbox")
 	app.Advance(32 * time.Millisecond)
@@ -269,8 +251,7 @@ func TestSandboxTitleStartsDefaultSeedAndKeepsNoSave(t *testing.T) {
 }
 
 func TestSettingsReturnHome(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.onTitleScreen() {
 		t.Fatal("--game should start in the valley")
@@ -306,8 +287,7 @@ func TestSettingsReturnHome(t *testing.T) {
 }
 
 func TestHoverStateClearsWhenLeavingTitle(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	if !a.onTitleScreen() {
 		t.Fatal("expected title screen")

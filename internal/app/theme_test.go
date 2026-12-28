@@ -15,8 +15,7 @@ import (
 )
 
 func TestSwitchThemeRebuildsSameWorld(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	seed := a.params.Seed
 	rev := a.mapRev
@@ -49,8 +48,7 @@ func TestSwitchThemeRebuildsSameWorld(t *testing.T) {
 }
 
 func TestSwitchThemeBackRestoresValley(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	baseline := append([]byte(nil), a.mapData.Albedo...)
 	hash := a.mapData.PaletteHash
@@ -72,8 +70,7 @@ func TestSwitchThemeBackRestoresValley(t *testing.T) {
 }
 
 func TestStoredThemeLoadsAtStartup(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	saved := nsgotest.Storage(map[string]string{themeStorageKey: string(theme.Proof)})
 
 	t.Run("ordinary launch ignores development theme", func(t *testing.T) {
@@ -98,8 +95,7 @@ func TestStoredThemeLoadsAtStartup(t *testing.T) {
 }
 
 func TestThemeEnvLocksSwitch(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_THEME", string(theme.Proof))
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	if a.themeID != theme.Proof || !a.themeEnvLocked {
@@ -114,8 +110,7 @@ func TestThemeEnvLocksSwitch(t *testing.T) {
 }
 
 func TestThemeNameKeysExist(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	for _, key := range []string{"theme.valley", "theme.proof", "settings.theme", "settings.theme.hint"} {
 		if a.t(key) == key {
@@ -125,8 +120,7 @@ func TestThemeNameKeysExist(t *testing.T) {
 }
 
 func TestSettingsThemeRowAppearsInDevMode(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	t.Setenv("VALLEYHAVEN_THEME_DEV", "1")
 	app, a := startValley(t, nsgotest.Size(1200, 760))
 	openTestSettings(t, app)
@@ -147,20 +141,23 @@ func TestSettingsThemeRowAppearsInDevMode(t *testing.T) {
 
 func waitTheme(t *testing.T, app *nsgotest.App, a *valleyApp, want theme.ID) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	started := time.Now()
+	deadline := started.Add(10 * time.Second)
+	steps := 0
 	for time.Now().Before(deadline) {
 		if a.themeID == want && a.themeSwitching == nil {
+			t.Logf("[timing] waitTheme want=%s steps=%d elapsed=%s", want, steps, time.Since(started).Round(time.Millisecond))
 			return
 		}
 		app.Advance(16 * time.Millisecond)
 		time.Sleep(10 * time.Millisecond)
+		steps++
 	}
-	t.Fatalf("theme %q did not finish; current %q pending=%v", want, a.themeID, a.themeSwitching != nil)
+	t.Fatalf("theme %q did not finish after %s/%d steps; current %q pending=%v", want, time.Since(started).Round(time.Millisecond), steps, a.themeID, a.themeSwitching != nil)
 }
 
 func TestAsyncThemeSwitchCancelsAndReplaces(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	if err := a.startThemeSwitch(theme.Proof); err != nil {
 		t.Fatal(err)
@@ -185,8 +182,7 @@ func TestAsyncThemeSwitchCancelsAndReplaces(t *testing.T) {
 }
 
 func TestThemeRowHiddenInPlayerMode(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1200, 760))
 	openTestSettings(t, app)
 	app.Press("id:settings-tab-5")
@@ -200,8 +196,7 @@ func TestThemeRowHiddenInPlayerMode(t *testing.T) {
 }
 
 func TestSwitchThemeAppliesUISkin(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	if ui.Accent != theme.ValleyUISkin().Accent || ui.Paper != theme.ValleyUISkin().Paper {
 		t.Fatal("startup UI skin is not valley")
@@ -222,8 +217,7 @@ func TestSwitchThemeAppliesUISkin(t *testing.T) {
 }
 
 func TestThemePersistFailureKeepsOldWorldAndCanRetry(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	oldMap, oldRev, oldTheme := a.mapData, a.mapRev, a.themeID
 	oldAccent := ui.Accent
@@ -248,8 +242,7 @@ func TestThemePersistFailureKeepsOldWorldAndCanRetry(t *testing.T) {
 }
 
 func TestAsyncThemePersistFailureClearsLoadingAndAllowsRetry(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	oldMap, oldTheme := a.mapData, a.themeID
 	tickBefore := a.mapTick.GetUntracked()
@@ -259,11 +252,13 @@ func TestAsyncThemePersistFailureClearsLoadingAndAllowsRetry(t *testing.T) {
 	if err := a.startThemeSwitch(theme.Proof); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	waitStarted := time.Now()
+	deadline := waitStarted.Add(10 * time.Second)
 	for time.Now().Before(deadline) && (a.themeSwitching != nil || !a.themeSwitchFailed) {
 		app.Advance(16 * time.Millisecond)
 		time.Sleep(10 * time.Millisecond)
 	}
+	t.Logf("[timing] theme failure wait=%s", time.Since(waitStarted).Round(time.Millisecond))
 	if a.themeSwitching != nil || !a.themeSwitchFailed {
 		t.Fatalf("async failure state: switching=%v failed=%v", a.themeSwitching != nil, a.themeSwitchFailed)
 	}
@@ -293,8 +288,7 @@ func TestAsyncThemePersistFailureClearsLoadingAndAllowsRetry(t *testing.T) {
 }
 
 func TestThemeSwitchBlockedDuringSeasonChange(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	origSeason := a.params.Season
 	other := mapgen.SeasonSummer
@@ -321,8 +315,7 @@ func TestThemeSwitchBlockedDuringSeasonChange(t *testing.T) {
 }
 
 func TestThemeSwitchBlockedByPreviewPaintAndParamMismatch(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	a.Gen.PreviewDirty = true
 	if err := a.startThemeSwitch(theme.Proof); err == nil {
@@ -346,8 +339,7 @@ func TestThemeSwitchBlockedByPreviewPaintAndParamMismatch(t *testing.T) {
 }
 
 func TestThemePrepareFailureBeforePersistKeepsCommitedTheme(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	oldMap, oldRev, oldTheme := a.mapData, a.mapRev, a.themeID
 	themePrepareFailure = func() error { return errors.New("candidate resource upload failed") }

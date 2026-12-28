@@ -10,8 +10,7 @@ import (
 )
 
 func TestToolbarDesignAndBuildMenu(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1280, 760))
 	// The dock keeps its classic action IDs and collapses build tools under
 	// the new Build button.
@@ -127,8 +126,7 @@ func TestToolbarDesignAndBuildMenu(t *testing.T) {
 }
 
 func TestBuildMenuFitsSmallWindow(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, _ := startValley(t, nsgotest.Size(640, 480))
 	app.Press("id:open-build-menu")
 	app.Advance(16 * time.Millisecond)

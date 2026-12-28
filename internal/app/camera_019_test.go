@@ -36,8 +36,7 @@ func art019AssertGameCam(t *testing.T, a *valleyApp, why string) {
 }
 
 func TestOperatingCameraModesResetAndSave(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	artLockEnv(t, "/tmp/art-019-camera.png")
 
 	// Direct --game is a regular game: operating camera at startup.
@@ -164,17 +163,16 @@ func TestOperatingCameraModesResetAndSave(t *testing.T) {
 	app.Advance(32 * time.Millisecond)
 	art019AssertLegacyCam(t, a, "new sandbox session")
 
-	// Sandbox keeps the legacy default and legacy reset.
-	sbApp, sb := startValley(t, nsgotest.Size(1440, 900))
-	art019AssertLegacyCam(t, sb, "sandbox start")
-	sbApp.Post(func() {
-		sb.cam.Pan(60, 20)
-		sb.resetCamera()
+	// Sandbox keeps the legacy default and legacy reset. Reuse the session
+	// above instead of generating another map just to exercise resetCamera.
+	app.Post(func() {
+		a.cam.Pan(60, 20)
+		a.resetCamera()
 	})
-	sbApp.Advance(32 * time.Millisecond)
-	art019AssertLegacyCam(t, sb, "sandbox reset")
-	if math.Abs(float64(sb.cam.Dist-camera.NewCamera().Dist)) > 1e-4 {
-		t.Fatalf("sandbox reset distance = %v, want original 84m framing", sb.cam.Dist)
+	app.Advance(32 * time.Millisecond)
+	art019AssertLegacyCam(t, a, "sandbox reset")
+	if math.Abs(float64(a.cam.Dist-camera.NewCamera().Dist)) > 1e-4 {
+		t.Fatalf("sandbox reset distance = %v, want original 84m framing", a.cam.Dist)
 	}
 }
 
@@ -310,8 +308,7 @@ func practicePanZoomInput(app *nsgotest.App) {
 // pan/zoom -> reset -> pause/resume -> hide HUD -> return/continue. It is a
 // logic (headless) companion to the screenshot motion fixtures.
 func TestFormalGamePracticeFlow(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	artLockEnv(t, "/tmp/art-019-practice.png")
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1440, 900))
 	if !a.onTitleScreen() {

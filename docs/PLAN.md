@@ -91,6 +91,14 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 ## 进度记录
 
+- 2026-12-28：完成 [0.2.7 代码复杂度与重复测试整理](plans/0.2.7.md)（已完成；版本 `0.2.7`）：
+  - A 批：合并 app 测试启动 helper（`fixture_test.go`）、`disableRender(t)` 统一 80 组手写开关、两个 placement 纯用例下沉到 `internal/app/placement`；`camera_019` 去掉多余整机启动，`TestCLIModes...` 拆子测试，mapgen 慢用例公共化并复用只读底图。
+  - B 批：时间 env 样本合并表驱动、风场全枚举归 `environment`；`SceneUniform` 布局断言集中到 `scene_uniform_test.go`；`TestPlaceBuildingAndFarm` 289→103 行并删除与 mapgen 下层重复的遍历；`TestFormalGamePracticeFlow` 保留。
+  - C 批：`transparent_batch.go` 合并三处透明实例管线初始化；`buildFallingInstances` 285→98 行分阶段且 `TestFallingInstancesDigest` 与重构前逐字节一致；`stepLoop` 178→37 行拆出按键/主题/加载/标题/游戏/镜头 helper，输入优先级与字幕/自动保存路径不变。
+  - 测试底图缓存：`Map.Clone` + app 测试只读底图 LRU（可 `VALLEYHAVEN_TEST_MAP_CACHE=0` 关闭），`internal/app` 测试 107.70→55.15s（约 −49%）；`-v` 保留 `[timing]` 日志定位慢流程。
+  - 文档：`README.md` 改为面向玩家的游戏介绍，开发/调试内容迁移到 `DEVELOP.md`；`AGENTS.md` 增加 README/DEVELOP 分工规则。
+  - 验证：`internal/app` 55.15s、`internal/render` 15.62s、`internal/environment` 0.53s 通过；`go tool nsgo test ./...` 全量 375 passed / 0 failed / 47 skipped（缓存前），缓存后 app/placement/mapgen/render/environment 均通过且 shuffle 验证；`nsgo check`、`game check`、`game project check` 通过；`game.yaml`/`nsgo.yaml` 升至 `0.2.7`。
+
 - 2026-12-28：完成 [0.2.6 主题层](plans/0.2.6.md)（已完成；版本 `0.2.6`）：
   - `internal/theme` 纯数据层：`Palette` 覆盖六季地面、草花、灌木、阔叶、针叶、道路、院地、芦苇、农田、预览色；`theme.UISkin` 与 `ui.ApplySkin` 管理界面语义 token（设置/新游戏命名色板已接入，少量装饰字面量留作后续）；`theme/kit` Bundle 绑定色板、自然物/建筑/农田提供者、四类 WGSL 基源与精确命中一次的材料 patch；`catalog` 只在 `VALLEYHAVEN_THEME_DEV=1` 时把 `proof` 列给设置页。
   - `mapgen.PaintOptions{ThemeID,Palette}` 贯穿所有生成入口；主题 ID/PaletteHash 不进 `Params`/`GeometryKey`，跨主题不复用旧瓦片；`FoliageClass`/`SourceColor` 稳定分类与来源键（花树、秋叶、落物、环境生命、缓存匹配、水摆），proof 把阔叶/针叶重新着色为蓝青仍保持行为。

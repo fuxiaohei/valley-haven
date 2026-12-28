@@ -15,21 +15,24 @@ import (
 // finished, the game session is installed and the title screen is gone.
 func waitForNewGameStarted(t *testing.T, app *nsgotest.App, a *valleyApp) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	started := time.Now()
+	deadline := started.Add(10 * time.Second)
+	steps := 0
 	for time.Now().Before(deadline) {
 		if !a.loadingActive && !a.onTitleScreen() && a.mode == modeGame {
+			t.Logf("[timing] waitForNewGameStarted steps=%d elapsed=%s", steps, time.Since(started).Round(time.Millisecond))
 			return
 		}
 		app.Advance(16 * time.Millisecond)
 		time.Sleep(2 * time.Millisecond)
+		steps++
 	}
-	t.Fatalf("new game did not finish loading: loading=%v fading=%v title=%v stage=%d progress=%.2f ready=%v",
-		a.loadingActive, a.loadingFading, a.onTitleScreen(), a.loadingStage, a.loadingProgress, a.loadingResultReady)
+	t.Fatalf("new game did not finish loading after %s/%d steps: loading=%v fading=%v title=%v stage=%d progress=%.2f ready=%v",
+		time.Since(started).Round(time.Millisecond), steps, a.loadingActive, a.loadingFading, a.onTitleScreen(), a.loadingStage, a.loadingProgress, a.loadingResultReady)
 }
 
 func TestNewGameSetupDefaultsAndBack(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	if !a.onTitleScreen() {
 		t.Fatal("default launch should show the title screen")
@@ -112,8 +115,7 @@ func TestNewGameSetupDefaultsAndBack(t *testing.T) {
 }
 
 func TestNewGameSeedEditingAndValidation(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
@@ -167,8 +169,7 @@ func TestNewGameSeedEditingAndValidation(t *testing.T) {
 }
 
 func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)
@@ -286,8 +287,7 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 }
 
 func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.params.Seed != 427 {
 		t.Fatalf("initial game seed = %d", a.params.Seed)
@@ -347,8 +347,7 @@ func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 }
 
 func TestNewGamePanelLayoutFollowsStartupReference(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, _ := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	app.Press("id:title-new-game")
 	app.Advance(32 * time.Millisecond)

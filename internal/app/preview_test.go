@@ -10,8 +10,7 @@ import (
 )
 
 func TestTitleAssetPreviewOpensAndReturns(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	if !a.onTitleScreen() || a.previewActive() {
 		t.Fatalf("initial title/preview = %v/%v", a.onTitleScreen(), a.previewActive())
@@ -136,8 +135,7 @@ func TestTitleAssetPreviewOpensAndReturns(t *testing.T) {
 }
 
 func TestPreviewCameraResetIsClamped(t *testing.T) {
-	disableRenderForTest = true
-	defer func() { disableRenderForTest = false }()
+	disableRender(t)
 	_, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	a.openAssetsPreview()
 	c := a.previewCam

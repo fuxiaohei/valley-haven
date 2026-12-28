@@ -551,15 +551,6 @@ func TestWindowLightUniformAndShaderGuards(t *testing.T) {
 		t.Fatalf("scene state did not apply night=off: %+v", st.life)
 	}
 
-	// Shader/uniform layout guards.
-	if sceneUniformSize != 224 {
-		t.Fatalf("sceneUniformSize = %d, want 224", sceneUniformSize)
-	}
-	for name, src := range map[string]string{"common": commonWGSL, "composite": compositeWGSL, "post": postWGSL} {
-		if !strings.Contains(src, "night: vec4<f32>,") {
-			t.Fatalf("%s WGSL missing the appended night vec4", name)
-		}
-	}
 	for _, need := range []string{
 		"fn window_lamp_weight(house_offset: f32) -> f32 {",
 		"let dusk = smoothstep(start, start + 0.25, clamp(scene.night.x, 0.0, 1.0));",
