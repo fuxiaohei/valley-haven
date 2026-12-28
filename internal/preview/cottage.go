@@ -75,7 +75,7 @@ func previewCottageStructure(seed uint64) build.Structure {
 	return st
 }
 
-func cottageScene(seed uint64, pal seasonPalette, structures kit.StructureSet) []Batch {
+func cottageYardMesh(seed uint64, structures kit.StructureSet) *mesh.PropMesh {
 	st := previewCottageStructure(seed)
 	yardMesh := &mesh.PropMesh{}
 	structures.AppendYard(yardMesh, &st, func(x, z float32) float32 { return 0 }, true)
@@ -84,6 +84,11 @@ func cottageScene(seed uint64, pal seasonPalette, structures kit.StructureSet) [
 		yardMesh.Vertices[i].Pos.X -= st.Pos.X
 		yardMesh.Vertices[i].Pos.Z -= st.Pos.Z
 	}
+	return yardMesh
+}
+
+func cottageScene(seed uint64, pal seasonPalette, structures kit.StructureSet) []Batch {
+	yardMesh := cottageYardMesh(seed, structures)
 	white := mesh.LinearInstanceColor([3]float32{1, 1, 1})
 	structureMat := math3d.Vec4{Z: 1, W: 1}
 	identity := identityTransform()

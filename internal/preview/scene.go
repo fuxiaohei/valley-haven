@@ -18,6 +18,7 @@ import (
 const (
 	CategoryMixed   = "mixed"
 	CategoryCottage = "cottage"
+	CategorySample  = "sample"
 )
 
 // Batch is one instanced preview mesh draw. It mirrors the prop pipeline's
@@ -88,9 +89,9 @@ func Scene(seed uint64, season int, category string) []Batch {
 	return SceneWithTheme(seed, season, category, defaultPreviewBundle())
 }
 
-// SceneWithTheme builds one preview diorama from the supplied theme: palette,
-// natural meshes, yard/fence providers all come from the same snapshot.
-func SceneWithTheme(seed uint64, season int, category string, bundle kit.Bundle) []Batch {
+// normalizePreviewInputs applies the shared seed/theme/season fallbacks used
+// by both static and animated preview builders.
+func normalizePreviewInputs(seed uint64, season int, bundle kit.Bundle) (uint64, int, kit.Bundle, seasonPalette) {
 	if seed == 0 {
 		seed = 1
 	}
@@ -104,7 +105,22 @@ func SceneWithTheme(seed uint64, season int, category string, bundle kit.Bundle)
 	if pp == (theme.PreviewPalette{}) {
 		pp = bundle.Palette.Preview[4]
 	}
-	pal := previewPaletteFor(pp)
+	return seed, season, bundle, previewPaletteFor(pp)
+}
+
+// SceneWithTheme builds one preview diorama from the supplied theme: palette,
+// natural meshes, yard/fence providers all come from the same snapshot. For
+// CategorySample this returns only the static batches; use
+// AnimatedSceneWithTheme to obtain actors and building animation descriptors.
+func SceneWithTheme(seed uint64, season int, category string, bundle kit.Bundle) []Batch {
+	seed, season, bundle, pal := normalizePreviewInputs(seed, season, bundle)
+	if category == CategorySample {
+		return sampleScene(seed, season, bundle, pal).Static
+	}
+	return staticSceneWithPalette(seed, season, category, bundle, pal)
+}
+
+func staticSceneWithPalette(seed uint64, season int, category string, bundle kit.Bundle, pal seasonPalette) []Batch {
 	switch category {
 	case CategoryCottage:
 		return cottageScene(seed, pal, bundle.Structures)
@@ -275,8 +291,10 @@ func shrubShadow(x, z, r float32) shadowSpec {
 
 // pairedGroundBatch builds the shared meadow pad from the scene's shadows.
 func pairedGroundBatch(shadows []shadowSpec, pal seasonPalette) Batch {
-	return Batch{
-		Label: "ground", Mesh: buildGround(shadows, pal),
+	return groundBatch(buildGround(shadows, pal))
+}
+func groundBatch(m *mesh.PropMesh) Batch {
+	return Batch{Label: "ground", Mesh: m,
 		Transforms: []math3d.Mat4{identityTransform()},
 		Colors:     []core.Color{core.Color(0xffffffff)}, Materials: []math3d.Vec4{{}},
 	}
@@ -287,8 +305,10 @@ func pairedGroundBatch(shadows []shadowSpec, pal seasonPalette) Batch {
 // stretch out to the fogged horizon. Lightning shadows are baked directly into
 // vertex colours — this preview does not use the game's 2D shadow layers.
 func buildGround(shadows []shadowSpec, pal seasonPalette) *mesh.PropMesh {
+	return meadowGrid(shadows, pal, 64, nil)
+}
+func meadowGrid(shadows []shadowSpec, pal seasonPalette, grid int, paint func(x, z float32, c math3d.Vec3) math3d.Vec3) *mesh.PropMesh {
 	m := &mesh.PropMesh{}
-	const grid = 64
 	const halfSize = 120.0
 	meadowA := pal.groundA
 	meadowB := pal.groundB
@@ -300,6 +320,9 @@ func buildGround(shadows []shadowSpec, pal seasonPalette) *mesh.PropMesh {
 	for iz := 0; iz < n; iz++ {
 		for ix := 0; ix < n; ix++ {
 			p, c := groundSample(ix, iz, grid, halfSize, meadowA, meadowB, meadowC, dirt, shadows)
+			if paint != nil {
+				c = paint(p.X, p.Z, c)
+			}
 			m.Vertices = append(m.Vertices, mesh.PropVertex{
 				Pos: p, Normal: up(),
 				Color: math3d.Vec4{X: c.X, Y: c.Y, Z: c.Z, W: 0},

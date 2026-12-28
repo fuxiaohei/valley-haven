@@ -6,10 +6,13 @@ package kit
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"valleyhaven/internal/animation"
 	"valleyhaven/internal/build"
+	"valleyhaven/internal/character"
 	"valleyhaven/internal/mesh"
 	"valleyhaven/internal/theme"
 )
@@ -60,6 +63,79 @@ type StructureSet struct {
 	Wheat func(stage build.CropStage) []*mesh.PropMesh
 }
 
+// BuildingStageMesh is one procedural stage component of a building asset.
+// Part matches a StageTimeline part; Ephemeral parts (blueprint lines,
+// scaffolding) are shown only during construction and are not part of the
+// finished mesh.
+type BuildingStageMesh struct {
+	Part      animation.PartID
+	Stage     animation.StageID
+	Mesh      *mesh.PropMesh
+	Ephemeral bool
+}
+
+// BuildingMount is a named attachment point on a building stage part for
+// later moving components (sails, signs, tarps, hanging lanterns...).
+type BuildingMount struct {
+	ID     string
+	Parent animation.PartID
+	Offset animation.Transform
+}
+
+// BuildingAsset is the theme-facing description of one building: finished
+// LOD0 mesh, construction/upgrade stage meshes with a shared stage timeline,
+// and moving-part mounts. It is pure data (no GPU objects).
+type BuildingAsset struct {
+	ID       string
+	Finished *mesh.PropMesh
+	Stages   []BuildingStageMesh
+	Timeline animation.StageTimeline
+	Mounts   []BuildingMount
+}
+
+// BuildingSet provides gameplay building assets by stable asset ID.
+type BuildingSet struct {
+	IDs    []string
+	Lookup func(id string) (BuildingAsset, bool)
+}
+
+// Find safely looks up a building asset; a nil Lookup returns not found.
+func (s BuildingSet) Find(id string) (BuildingAsset, bool) {
+	if s.Lookup == nil {
+		return BuildingAsset{}, false
+	}
+	return s.Lookup(id)
+}
+
+// ItemSet provides tool, item and stockpile meshes by stable asset ID.
+type ItemSet struct {
+	IDs    []string
+	Lookup func(id string) (*mesh.PropMesh, bool)
+}
+
+// Find safely looks up an item mesh; a nil Lookup returns not found.
+func (s ItemSet) Find(id string) (*mesh.PropMesh, bool) {
+	if s.Lookup == nil {
+		return nil, false
+	}
+	return s.Lookup(id)
+}
+
+// CharacterSet provides resident/livestock character models (parts, mounts
+// and clips) by stable asset ID.
+type CharacterSet struct {
+	IDs    []string
+	Lookup func(id string) (*character.Model, bool)
+}
+
+// Find safely looks up a character model; a nil Lookup returns not found.
+func (s CharacterSet) Find(id string) (*character.Model, bool) {
+	if s.Lookup == nil {
+		return nil, false
+	}
+	return s.Lookup(id)
+}
+
 // MaterialProfile describes how the render layer should shade a theme.
 // It intentionally carries no GPU objects: render compiles and owns them.
 type MaterialProfile struct {
@@ -95,6 +171,9 @@ type Bundle struct {
 	Palette    theme.Palette
 	Natural    NaturalSet
 	Structures StructureSet
+	Buildings  BuildingSet
+	Items      ItemSet
+	Characters CharacterSet
 	Materials  MaterialProfile
 	UI         theme.UISkin
 }
@@ -205,6 +284,9 @@ func (b Bundle) Validate() error {
 			}
 		}
 	}
+	if err := validateAssetProviders(b); err != nil {
+		return err
+	}
 	if b.Materials.ID == "" {
 		return fmt.Errorf("theme %q: missing material profile ID", b.ID)
 	}
@@ -284,6 +366,168 @@ func missingFoliageSlot(f theme.FoliagePalette, season int) string {
 	return ""
 }
 
+func validateAssetProviders(b Bundle) error {
+	if b.Buildings.Lookup == nil {
+		return fmt.Errorf("theme %q: missing building provider", b.ID)
+	}
+	if len(b.Buildings.IDs) == 0 {
+		return fmt.Errorf("theme %q: building provider has no assets", b.ID)
+	}
+	seenBuildings := make(map[string]bool, len(b.Buildings.IDs))
+	for _, id := range b.Buildings.IDs {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("theme %q: building provider has empty asset ID", b.ID)
+		}
+		if seenBuildings[id] {
+			return fmt.Errorf("theme %q: building %q listed twice", b.ID, id)
+		}
+		seenBuildings[id] = true
+		asset, ok := b.Buildings.Find(id)
+		if !ok {
+			return fmt.Errorf("theme %q: building %q missing from provider", b.ID, id)
+		}
+		if asset.ID != id {
+			return fmt.Errorf("theme %q: building %q provider returned ID %q", b.ID, id, asset.ID)
+		}
+		if err := validateBuildingAsset(asset); err != nil {
+			return fmt.Errorf("theme %q: building %q: %w", b.ID, id, err)
+		}
+	}
+	if b.Items.Lookup == nil {
+		return fmt.Errorf("theme %q: missing item provider", b.ID)
+	}
+	if len(b.Items.IDs) == 0 {
+		return fmt.Errorf("theme %q: item provider has no assets", b.ID)
+	}
+	seenItems := make(map[string]bool, len(b.Items.IDs))
+	for _, id := range b.Items.IDs {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("theme %q: item provider has empty asset ID", b.ID)
+		}
+		if seenItems[id] {
+			return fmt.Errorf("theme %q: item %q listed twice", b.ID, id)
+		}
+		seenItems[id] = true
+		m, ok := b.Items.Find(id)
+		if !ok {
+			return fmt.Errorf("theme %q: item %q missing from provider", b.ID, id)
+		}
+		if err := validateMesh(m); err != nil {
+			return fmt.Errorf("theme %q: item %q: %w", b.ID, id, err)
+		}
+	}
+	if b.Characters.Lookup == nil {
+		return fmt.Errorf("theme %q: missing character provider", b.ID)
+	}
+	if len(b.Characters.IDs) == 0 {
+		return fmt.Errorf("theme %q: character provider has no assets", b.ID)
+	}
+	seenCharacters := make(map[string]bool, len(b.Characters.IDs))
+	for _, id := range b.Characters.IDs {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("theme %q: character provider has empty asset ID", b.ID)
+		}
+		if seenCharacters[id] {
+			return fmt.Errorf("theme %q: character %q listed twice", b.ID, id)
+		}
+		seenCharacters[id] = true
+		model, ok := b.Characters.Find(id)
+		if !ok {
+			return fmt.Errorf("theme %q: character %q missing from provider", b.ID, id)
+		}
+		if model == nil {
+			return fmt.Errorf("theme %q: character %q returned nil model", b.ID, id)
+		}
+		if model.ID != id {
+			return fmt.Errorf("theme %q: character %q provider returned model ID %q", b.ID, id, model.ID)
+		}
+		if err := model.Validate(); err != nil {
+			return fmt.Errorf("theme %q: character %q: %w", b.ID, id, err)
+		}
+		if len(model.Clips) < 4 {
+			return fmt.Errorf("theme %q: character %q has %d clips, want at least 4", b.ID, id, len(model.Clips))
+		}
+		for cid, c := range model.Clips {
+			if !isFinite(c.Duration) || c.Duration <= 0 {
+				return fmt.Errorf("theme %q: character %q clip %q has invalid duration %v", b.ID, id, cid, c.Duration)
+			}
+		}
+	}
+	return nil
+}
+
+func validateBuildingAsset(a BuildingAsset) error {
+	if a.ID == "" {
+		return errors.New("empty asset ID")
+	}
+	if err := validateMesh(a.Finished); err != nil {
+		return fmt.Errorf("finished mesh: %w", err)
+	}
+	if len(a.Stages) == 0 {
+		return errors.New("no stage meshes")
+	}
+	if err := a.Timeline.Validate(); err != nil {
+		return fmt.Errorf("timeline: %w", err)
+	}
+	if len(a.Timeline.Parts) != len(a.Stages) {
+		return fmt.Errorf("%d stage meshes vs %d timeline parts", len(a.Stages), len(a.Timeline.Parts))
+	}
+	stages := make(map[animation.PartID]BuildingStageMesh, len(a.Stages))
+	for i, sm := range a.Stages {
+		if sm.Part == "" {
+			return fmt.Errorf("stage mesh %d has empty part ID", i)
+		}
+		if sm.Stage == "" {
+			return fmt.Errorf("stage mesh %q has empty stage", sm.Part)
+		}
+		if _, dup := stages[sm.Part]; dup {
+			return fmt.Errorf("duplicate stage mesh part %q", sm.Part)
+		}
+		if err := validateMesh(sm.Mesh); err != nil {
+			return fmt.Errorf("stage mesh %q: %w", sm.Part, err)
+		}
+		if sm.Ephemeral && !stageEndsBeforeDone(a.Timeline, sm.Part) {
+			return fmt.Errorf("ephemeral stage part %q must end before progress 1", sm.Part)
+		}
+		stages[sm.Part] = sm
+	}
+	for _, tp := range a.Timeline.Parts {
+		if _, ok := stages[tp.Part]; !ok {
+			return fmt.Errorf("timeline part %q has no stage mesh", tp.Part)
+		}
+	}
+	mounts := make(map[string]bool, len(a.Mounts))
+	for i, mt := range a.Mounts {
+		if mt.ID == "" {
+			return fmt.Errorf("mount %d has empty ID", i)
+		}
+		if mounts[mt.ID] {
+			return fmt.Errorf("duplicate mount %q", mt.ID)
+		}
+		mounts[mt.ID] = true
+		if _, ok := stages[mt.Parent]; !ok {
+			return fmt.Errorf("mount %q has unknown parent %q", mt.ID, mt.Parent)
+		}
+		if !mt.Offset.IsFinite() {
+			return fmt.Errorf("mount %q has non-finite offset", mt.ID)
+		}
+	}
+	return nil
+}
+
+func stageEndsBeforeDone(tl animation.StageTimeline, part animation.PartID) bool {
+	for _, tp := range tl.Parts {
+		if tp.Part == part {
+			return tp.End < 1
+		}
+	}
+	return false
+}
+
+func isFinite(v float32) bool {
+	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+}
+
 func validateMesh(m *mesh.PropMesh) error {
 	if m == nil {
 		return errors.New("nil mesh")
@@ -297,6 +541,17 @@ func validateMesh(m *mesh.PropMesh) error {
 	for _, idx := range m.Indices {
 		if int(idx) >= len(m.Vertices) {
 			return fmt.Errorf("index %d out of %d vertices", idx, len(m.Vertices))
+		}
+	}
+	for i, v := range m.Vertices {
+		for _, f := range []float32{
+			v.Pos.X, v.Pos.Y, v.Pos.Z,
+			v.Normal.X, v.Normal.Y, v.Normal.Z,
+			v.Color.X, v.Color.Y, v.Color.Z, v.Color.W,
+		} {
+			if !isFinite(f) {
+				return fmt.Errorf("vertex %d has non-finite component", i)
+			}
 		}
 	}
 	return nil

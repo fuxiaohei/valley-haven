@@ -77,6 +77,9 @@ type customProp struct {
 	// mode selects the specialized props pipeline (leaf/stone/simple) matching
 	// this batch's material flags; 0 keeps the general wood/yard/stone shader.
 	mode int
+	// alphaBlend routes preview-only dynamic parts with opacity < 1 through
+	// previewAlphaPipe (alpha-blended, depth-test no depth-write).
+	alphaBlend bool
 }
 
 func (c *customProp) close() {
@@ -123,21 +126,22 @@ type Renderer struct {
 	heightSampler  *render3d.GPUSampler
 	heightLayout   *gpu.BindGroupLayout
 
-	terrainPipe     *gpu.Pipeline
-	waterPipe       *gpu.Pipeline
-	waterEarlyPipe  *gpu.Pipeline
-	waterDeepPipe   *gpu.Pipeline
-	shadowMaskPipe  *gpu.Pipeline
-	shadowRoofPipe  *gpu.Pipeline
-	shadowPostPipe  *gpu.Pipeline
-	shadowTreePipe  *gpu.Pipeline
-	shadowSmallPipe *gpu.Pipeline
-	contactPipe     *gpu.Pipeline
-	shadowApplyPipe *gpu.Pipeline
-	propsPipe       *gpu.Pipeline
-	propsLeafPipe   *gpu.Pipeline
-	propsStonePipe  *gpu.Pipeline
-	propsSimplePipe *gpu.Pipeline
+	terrainPipe      *gpu.Pipeline
+	waterPipe        *gpu.Pipeline
+	waterEarlyPipe   *gpu.Pipeline
+	waterDeepPipe    *gpu.Pipeline
+	shadowMaskPipe   *gpu.Pipeline
+	shadowRoofPipe   *gpu.Pipeline
+	shadowPostPipe   *gpu.Pipeline
+	shadowTreePipe   *gpu.Pipeline
+	shadowSmallPipe  *gpu.Pipeline
+	contactPipe      *gpu.Pipeline
+	shadowApplyPipe  *gpu.Pipeline
+	propsPipe        *gpu.Pipeline
+	propsLeafPipe    *gpu.Pipeline
+	propsStonePipe   *gpu.Pipeline
+	propsSimplePipe  *gpu.Pipeline
+	previewAlphaPipe *gpu.Pipeline
 
 	// shadeOffBG is the 1x1 zero-coverage fallback bound for the terrain's
 	// canopy-shade group when the shade layer is toggled off: no shade means
@@ -213,9 +217,14 @@ type Renderer struct {
 	// Isolated title-screen asset preview diorama (branch/sprig prototypes).
 	// Built lazily on first use and kept out of mapResources so it never
 	// touches map upload, LOD or shadow caches.
-	previewBatches []*customProp
-	previewReady   bool
-	previewKey     string
+	previewBatches   []*customProp
+	previewActors    []previewActorGPU
+	previewBuildings []previewBuildingGPU
+	previewAnimTime  float32
+	previewLastTime  float32
+	previewHasTime   bool
+	previewReady     bool
+	previewKey       string
 
 	// 0.1.8 review style; the zero value is the production presentation
 	// (plaster facade, reduced layered thatch, light fence, extra props).
@@ -394,6 +403,10 @@ func (r *Renderer) closeAll() {
 	if r.propsSimplePipe != nil {
 		_ = r.propsSimplePipe.Close()
 		r.propsSimplePipe = nil
+	}
+	if r.previewAlphaPipe != nil {
+		_ = r.previewAlphaPipe.Close()
+		r.previewAlphaPipe = nil
 	}
 	if r.compositePipe != nil {
 		_ = r.compositePipe.Close()
@@ -795,6 +808,9 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return err
 	}
 	if r.propsSimplePipe, err = makePropsPipe(propModeSimple, "valley.props.simple"); err != nil {
+		return err
+	}
+	if err := r.setupPreviewAlphaPipe(cx, dev); err != nil {
 		return err
 	}
 

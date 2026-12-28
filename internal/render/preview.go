@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -23,6 +24,24 @@ func (r *Renderer) closePreview() {
 		b.close()
 	}
 	r.previewBatches = nil
+	for ai := range r.previewActors {
+		for pi := range r.previewActors[ai].parts {
+			r.previewActors[ai].parts[pi].close()
+		}
+		for pi := range r.previewActors[ai].attachments {
+			r.previewActors[ai].attachments[pi].close()
+		}
+	}
+	r.previewActors = nil
+	for bi := range r.previewBuildings {
+		for pi := range r.previewBuildings[bi].parts {
+			r.previewBuildings[bi].parts[pi].close()
+		}
+	}
+	r.previewBuildings = nil
+	r.previewAnimTime = 0
+	r.previewLastTime = 0
+	r.previewHasTime = false
 	r.previewReady = false
 	r.previewKey = ""
 }
@@ -37,14 +56,64 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, categ
 		return errors.New("valley preview: renderer not ready")
 	}
 	r.closePreview()
-	batches := preview.SceneWithTheme(seed, season, category, themeKey)
-	for _, b := range batches {
+	scene := preview.AnimatedSceneWithTheme(seed, season, category, themeKey)
+	for _, b := range scene.Static {
 		cp, err := r.uploadCustomProp(dev, "valley.preview."+b.Label, b.Mesh, b.Transforms, b.Colors, b.Materials)
 		if err != nil {
 			r.closePreview()
 			return fmt.Errorf("preview batch %s: %w", b.Label, err)
 		}
 		r.previewBatches = append(r.previewBatches, cp)
+	}
+	// Dynamic actor/building part meshes are uploaded once; only their
+	// one-instance buffers are rewritten per frame (see preview_anim.go).
+	// Material.W=1 selects the general shader without instance tint and keeps
+	// the vertex wind branch (is_tree) off for characters and buildings.
+	white := core.Color(0xffffffff)
+	dynamicMat := math3d.Vec4{W: 1}
+	identity := math3d.Mat4Identity()
+	for _, actorSpec := range scene.Actors {
+		r.previewActors = append(r.previewActors, previewActorGPU{spec: actorSpec})
+		ai := len(r.previewActors) - 1
+		if actorSpec.Model == nil {
+			continue
+		}
+		for _, part := range actorSpec.Model.Parts {
+			label := "valley.preview.actor." + actorSpec.Label + "." + string(part.ID)
+			cp, err := r.uploadCustomProp(dev, label, part.Mesh,
+				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
+			if err != nil {
+				r.closePreview()
+				return fmt.Errorf("preview actor %s part %s: %w", actorSpec.Label, part.ID, err)
+			}
+			r.previewActors[ai].parts = append(r.previewActors[ai].parts, previewPartGPU{part: part.ID, prop: cp})
+		}
+		for _, att := range actorSpec.Attachments {
+			label := "valley.preview.actor." + actorSpec.Label + ".attach." + att.ItemID
+			cp, err := r.uploadCustomProp(dev, label, att.Mesh,
+				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
+			if err != nil {
+				r.closePreview()
+				return fmt.Errorf("preview actor %s attachment %s: %w", actorSpec.Label, att.ItemID, err)
+			}
+			r.previewActors[ai].attachments = append(r.previewActors[ai].attachments, previewAttachmentGPU{
+				mount: att.Mount, local: att.Local, prop: cp,
+			})
+		}
+	}
+	for _, buildingSpec := range scene.Buildings {
+		r.previewBuildings = append(r.previewBuildings, previewBuildingGPU{spec: buildingSpec})
+		bi := len(r.previewBuildings) - 1
+		for _, sm := range buildingSpec.Asset.Stages {
+			label := "valley.preview.building." + buildingSpec.Label + "." + string(sm.Part)
+			cp, err := r.uploadCustomProp(dev, label, sm.Mesh,
+				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
+			if err != nil {
+				r.closePreview()
+				return fmt.Errorf("preview building %s part %s: %w", buildingSpec.Label, sm.Part, err)
+			}
+			r.previewBuildings[bi].parts = append(r.previewBuildings[bi].parts, previewPartGPU{part: sm.Part, prop: cp})
+		}
 	}
 	r.previewReady = true
 	r.previewKey = key
@@ -57,6 +126,13 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, categ
 // render path and its caches remain untouched. The next Draw call resumes the
 // valley exactly where it left off.
 func (r *Renderer) DrawAssetPreview(frame *gpu.Frame, cam *scene3d.Camera, elapsed float32, seed uint64, season int, category string) error {
+	return r.DrawAssetPreviewState(frame, cam, elapsed, seed, season, category, DefaultPreviewAnimState())
+}
+
+// DrawAssetPreviewState renders the preview with an explicit animation state
+// (clip, building mode, paused). Static dioramas ignore the state; the sample
+// category samples actor poses and building stage timelines per frame.
+func (r *Renderer) DrawAssetPreviewState(frame *gpu.Frame, cam *scene3d.Camera, elapsed float32, seed uint64, season int, category string, state PreviewAnimState) error {
 	if r == nil || !r.ready || r.dev == nil || frame == nil || cam == nil {
 		return nil
 	}
@@ -68,11 +144,20 @@ func (r *Renderer) DrawAssetPreview(frame *gpu.Frame, cam *scene3d.Camera, elaps
 	if w <= 0 || h <= 0 {
 		return nil
 	}
+	state = NormalizePreviewAnimState(state)
 	r.width, r.height = w, h
 	r.beginFrameWork()
 	if err := r.ensurePreview(dev, seed, season, category); err != nil {
 		return err
 	}
+	// Advance the preview animation clock (paused holds the sampled frame) and
+	// rewrite only actor/building dynamic instance buffers.
+	r.previewAnimTime, r.previewLastTime, r.previewHasTime = advancePreviewAnimTime(
+		r.previewAnimTime, r.previewLastTime, elapsed, state.Paused, r.previewHasTime)
+	if state.UseSampleTime && !state.Paused && previewFinite(state.SampleTime) {
+		r.previewAnimTime = max(0, state.SampleTime)
+	}
+	r.updatePreviewAnimation(state)
 	cam.SetViewport(float32(w), float32(h))
 	r.camBuf.WriteCamera(cam)
 	// A minimal season shell gives writeScene the lighting inputs; no map
@@ -135,14 +220,17 @@ func (r *Renderer) drawPreviewScene(pass *gpu.RenderPass) {
 	pass.SetBindGroup(0, r.camBuf.BindGroup())
 	pass.SetBindGroup(1, r.sceneGroup)
 	var activePipe *gpu.Pipeline
-	for _, b := range r.previewBatches {
+	draw := func(b *customProp) {
 		if b == nil || b.vb == nil || b.ib == nil || b.instances == nil || b.count == 0 {
-			continue
+			return
 		}
 		if !b.vb.Valid() || !b.ib.Valid() {
-			continue
+			return
 		}
 		pipe := r.propsPipelineForMode(b.mode)
+		if b.alphaBlend && r.previewAlphaPipe != nil && r.previewAlphaPipe.Valid() {
+			pipe = r.previewAlphaPipe
+		}
 		if pipe == nil || !pipe.Valid() {
 			pipe = r.propsPipe
 		}
@@ -155,6 +243,27 @@ func (r *Renderer) drawPreviewScene(pass *gpu.RenderPass) {
 		pass.SetIndexBuffer(b.ib, gpu.IndexUint32, 0)
 		pass.DrawIndexedInstanced(b.indexCount, b.count, 0, 0, 0)
 		r.countDraw(int(b.indexCount/3)*int(b.count), int(b.count))
+	}
+	for _, b := range r.previewBatches {
+		draw(b)
+	}
+	for ai := range r.previewActors {
+		for pi := range r.previewActors[ai].parts {
+			draw(r.previewActors[ai].parts[pi].prop)
+		}
+		for pi := range r.previewActors[ai].attachments {
+			draw(r.previewActors[ai].attachments[pi].prop)
+		}
+	}
+	// Draw solid walls before fading scaffolds, which do not write depth.
+	for _, blend := range []bool{false, true} {
+		for bi := range r.previewBuildings {
+			for _, part := range r.previewBuildings[bi].parts {
+				if part.prop != nil && part.prop.alphaBlend == blend {
+					draw(part.prop)
+				}
+			}
+		}
 	}
 }
 

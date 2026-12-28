@@ -91,6 +91,15 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 ## 进度记录
 
+- 2026-12-28：完成 [0.3.0 资产基准与角色动画原型](plans/0.3.0.md)（已完成；版本 `0.3.0`）：
+  - 新建 `docs/ASSETS.md`：素材目录/命名/比例/LOD 预算与硬性动画契约；先落地 0.3.0 样板条目与 0.3.2/0.3.3 建筑全量目录骨架（含必备/预留/可选）。
+  - 新建 `internal/animation`（确定性 clip/关键帧、阶段时间线、暂停/跳转/循环）；新建 `internal/character`（12 部件居民、982 tris、`idle`/`walk`/`carry-walk`/`chop` 四 clip 与 actor/mount 姿态合成）；新建 `internal/items`（简陋斧 108 tris、原木 116 tris）；`internal/mesh/shapes.go` 补盒体/收分棱柱/锥体/圆柱/屋面板等公共图元。
+  - `internal/buildmesh/sample_assets.go`：大屋 Lv1（5,480 tris/10 阶段件，9.03×7.33×5.51 m）、伐木场（2,186 tris/4 阶段件+2 挂点）、堆放院落（1,740 tris/4 阶段件+2 挂点），含 blueprint/frame/partial/done 阶段时间线。
+  - `internal/theme/kit` Bundle 扩展 `Buildings`/`Items`/`Characters` 提供者；valley 填入三座样板建筑、斧/原木、resident-base，proof 自动继承；`Validate` 校验网格/阶段时间线/挂点/至少 4 个 clip 时长。
+  - `internal/preview` 新增 `CategorySample` 与 `AnimatedSceneWithTheme`（静态 ground/grass/cottage/tree/log + 1 Actor（右手持斧）+ 3 BuildingSpec，seed 仅抖动布局）；`internal/render` 新增 `preview_anim.go`（网格只上传一次、每帧更新单实例缓冲；auto/idle/walk/carry/chop、build/done、暂停与未知回退、纯函数采样测试）。
+  - `internal/app` 标题页「预览素材」新增「角色样板」分类、sample 相机预设、动作/建筑动画两行切换按钮与当前名称显示、中英文文案；退出/切分类复位；补 `preview_test.go` 覆盖状态切换与回归。
+  - 验收：定向测试与 `go tool nsgo test ./...`、`nsgo check`、`game check`、`game project check` 通过；macos `TestValleyRenders` 截图确认 sample 分类（完工+chop 截图 `docs/screenshots/valley-preview-sample.webp`，同时实际查看建造中脚手架阶段）；`game.yaml`/`nsgo.yaml` 升至 `0.3.0`。
+
 - 2026-12-28：完成 [0.2.7 代码复杂度与重复测试整理](plans/0.2.7.md)（已完成；版本 `0.2.7`）：
   - A 批：合并 app 测试启动 helper（`fixture_test.go`）、`disableRender(t)` 统一 80 组手写开关、两个 placement 纯用例下沉到 `internal/app/placement`；`camera_019` 去掉多余整机启动，`TestCLIModes...` 拆子测试，mapgen 慢用例公共化并复用只读底图。
   - B 批：时间 env 样本合并表驱动、风场全枚举归 `environment`；`SceneUniform` 布局断言集中到 `scene_uniform_test.go`；`TestPlaceBuildingAndFarm` 289→103 行并删除与 mapgen 下层重复的遍历；`TestFormalGamePracticeFlow` 保留。

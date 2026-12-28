@@ -4,7 +4,7 @@ Valleyhaven 是一款慢节奏的山谷建造游戏：在群山环抱的谷地�
 
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
-[沙盒全景](docs/screenshots/valley-overview.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp)
+[沙盒全景](docs/screenshots/valley-overview.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp) · [角色样板预览](docs/screenshots/valley-preview-sample.webp)
 
 ## 现在能玩到什么
 
@@ -13,8 +13,9 @@ Valleyhaven 是一款慢节奏的山谷建造游戏：在群山环抱的谷地�
 - **两种游玩方式**：正式游戏从春季上午开始，时间自然流逝，可随时暂停，进度自动保存；沙盒模式可自由切换季节、调整时间与地形，还能改变山谷开阔度、山体高度、湖泊水位、地形起伏和森林密度。
 - **属于自己的世界**：开始新游戏时可以为世界命名（随机山谷名或自己填写），选择地形预设与五档地形偏好，再通过带进度动画的加载画面进入山谷。
 - **舒服的界面与设置**：纸质暖色 HUD 与深绿金边面板，支持中英文界面、音量、字幕、文字缩放、高对比度、减少动态效果等辅助功能。
+- **标题页「预览素材」**：除了树木与茅屋，新增「角色样板」分类：可预览居民待机/走路/负重走路/砍树动作、大屋建造动画、伐木场、堆放院落与工具物品（0.3.x 玩法素材准备的一部分，尚未接入正式玩法）。
 
-> 当前 0.2.7 仍是偏「看风景与自由建造」的版本；居民、职业、仓储、时代升级等经营玩法正在规划中，详见 [玩法设计讨论](docs/GAMEPLAY-DESIGN.md)。
+> 当前 0.3.0 仍是偏「看风景与自由建造」的版本；居民、职业、仓储、时代升级等经营玩法正在规划中，详见 [玩法设计讨论](docs/GAMEPLAY-DESIGN.md)。
 
 ## 操作
 
@@ -35,9 +36,9 @@ Valleyhaven 是一款慢节奏的山谷建造游戏：在群山环抱的谷地�
 
 ## 当前阶段
 
-- 最新版本：**0.2.7**（工程整理：测试去重、帧循环与渲染管线拆分、测试底图缓存）。
-- 已完成：0.1.x 场景与建造基础、0.2.0–0.2.6 环境时间轴/天气/降水/大气/风物/夜色/主题层。
-- 后续计划：0.3.x 先准备居民、建筑、资源、图标与动画等玩法素材；0.4.0 起接入存档栏位与正式玩法（居民、职业、建筑范围、仓储、时代升级等）。
+- 最新版本：**0.3.0**（标题页「预览素材」新增「角色样板」：居民会待机、走路、负重走路和砍树，还能观看大屋建造演示、伐木场、堆放院落与工具物品；经营玩法尚未接入）。
+- 已完成：0.1.x 场景与建造基础、0.2.0–0.2.7 环境时间轴/天气/降水/大气/风物/夜色/主题层/工程整理、0.3.0 玩法素材与角色样板准备。
+- 后续计划：0.3.1–0.3.6 继续准备居民/牲畜、分时代建筑、动画运行时与图标特效；0.4.0 起接入存档栏位与正式玩法（居民、职业、建筑范围、仓储、时代升级等）。
 - 想了解如何构建、调试、跑测试或查看代码结构，请阅读 [DEVELOP.md](DEVELOP.md) 与 [AGENTS.md](AGENTS.md)；版本计划见 [docs/plans/README.md](docs/plans/README.md)。
 
 ## 素材与许可

@@ -7,7 +7,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"valleyhaven/internal/app/hud"
+	"valleyhaven/internal/character"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render"
 	"valleyhaven/internal/render/camera"
 	"valleyhaven/internal/ui"
 )
@@ -28,6 +30,16 @@ type previewCameraPreset struct {
 const (
 	previewCategoryMixed   = "mixed"
 	previewCategoryCottage = "cottage"
+	previewCategorySample  = "sample"
+
+	previewClipAuto  = "auto"
+	previewClipIdle  = "idle"
+	previewClipWalk  = "walk"
+	previewClipCarry = "carry-walk"
+	previewClipChop  = "chop"
+
+	previewAnimBuild = "build"
+	previewAnimDone  = "done"
 )
 
 var previewCameras = map[string]previewCameraPreset{
@@ -40,6 +52,11 @@ var previewCameras = map[string]previewCameraPreset{
 		minDist: 9, maxDist: 75, focusY: 1.5,
 		targetX: 0, targetZ: 0, dist: 23, pitch: 0.62, yaw: 0,
 		panX: 9, panZ: 7,
+	},
+	previewCategorySample: {
+		minDist: 4, maxDist: 95, focusY: 1.1,
+		targetX: 0, targetZ: -1.0, dist: 31, pitch: 0.50, yaw: 0.10,
+		panX: 12, panZ: 9,
 	},
 }
 
@@ -98,16 +115,129 @@ func (a *valleyApp) clampPreviewCamera() {
 }
 
 func (a *valleyApp) setPreviewCategory(category string) {
-	if category != previewCategoryCottage {
+	switch category {
+	case previewCategoryMixed, previewCategoryCottage, previewCategorySample:
+	default:
 		category = previewCategoryMixed
 	}
 	if a.previewCategory != nil {
 		a.previewCategory.Set(category)
 	}
+	a.resetPreviewAnimation()
+	a.previewClockStart = a.elapsed
 	a.resetPreviewCamera()
 	a.dragging = false
 	a.pinchScale = 0
 	a.Hud.ClearUIHover()
+}
+
+func (a *valleyApp) previewClipValue() string {
+	if a.previewClip != nil {
+		if v := a.previewClip.GetUntracked(); v != "" {
+			return v
+		}
+	}
+	return previewClipAuto
+}
+
+func (a *valleyApp) previewBuildingModeValue() string {
+	if a.previewBuildingMode != nil {
+		if v := a.previewBuildingMode.GetUntracked(); v != "" {
+			return v
+		}
+	}
+	return previewAnimBuild
+}
+
+func (a *valleyApp) resetPreviewAnimation() {
+	if a.previewClip != nil && a.previewClip.GetUntracked() != previewClipAuto {
+		a.previewClip.Set(previewClipAuto)
+	}
+	if a.previewBuildingMode != nil && a.previewBuildingMode.GetUntracked() != previewAnimBuild {
+		a.previewBuildingMode.Set(previewAnimBuild)
+	}
+}
+
+func (a *valleyApp) setPreviewClip(clip string) {
+	switch clip {
+	case previewClipAuto, previewClipIdle, previewClipWalk, previewClipCarry, previewClipChop:
+	default:
+		clip = previewClipAuto
+	}
+	if a.previewClip != nil {
+		a.previewClip.Set(clip)
+	}
+	log.Printf("asset preview clip: %s", clip)
+}
+
+func (a *valleyApp) setPreviewBuildingMode(mode string) {
+	switch mode {
+	case previewAnimBuild, previewAnimDone:
+	default:
+		mode = previewAnimBuild
+	}
+	if a.previewBuildingMode != nil {
+		a.previewBuildingMode.Set(mode)
+	}
+	log.Printf("asset preview building: %s", mode)
+}
+
+// previewAnimState converts the app's preview button state into the renderer's
+// dynamic preview animation input. Pause is not exposed by the 0.3.0 panel.
+func (a *valleyApp) previewAnimState() render.PreviewAnimState {
+	return render.PreviewAnimState{
+		Clip:          a.previewClipValue(),
+		UseSampleTime: true,
+		SampleTime:    a.previewSeconds(),
+		BuildingMode:  a.previewBuildingModeValue(),
+	}
+}
+
+// previewSeconds is the shared UI and renderer preview animation
+// clock: it starts at 0 whenever the preview cache key resets (open, shuffle,
+// category or season switch) and advances with elapsed.
+func (a *valleyApp) previewSeconds() float32 {
+	d := a.elapsed - a.previewClockStart
+	if d < 0 {
+		d = 0
+	}
+	return float32(d.Seconds())
+}
+
+// previewCurrentClipValue returns the clip actually being sampled for the
+// resident. In auto mode it resolves the current cycle clip so the panel can
+// display the real action name while the Auto button stays highlighted.
+func (a *valleyApp) previewCurrentClipValue() string {
+	clip := a.previewClipValue()
+	if clip != previewClipAuto {
+		return clip
+	}
+	if id, _ := character.DefaultAutoClipAt(a.previewSeconds()); id != "" {
+		return string(id)
+	}
+	return previewClipIdle
+}
+
+func previewClipLabelKey(clip string) string {
+	switch clip {
+	case previewClipIdle:
+		return "preview.action.idle"
+	case previewClipWalk:
+		return "preview.action.walk"
+	case previewClipCarry:
+		return "preview.action.carry"
+	case previewClipChop:
+		return "preview.action.chop"
+	default:
+		return "preview.action.auto"
+	}
+}
+
+func previewBuildingLabelKey(mode string) string {
+	if mode == previewAnimDone {
+		return "preview.building.done"
+	}
+	return "preview.building.build"
 }
 
 func (a *valleyApp) openAssetsPreview() {
@@ -123,6 +253,8 @@ func (a *valleyApp) openAssetsPreview() {
 	if a.previewSeasonOpen != nil {
 		a.previewSeasonOpen.Set(false)
 	}
+	a.resetPreviewAnimation()
+	a.previewClockStart = a.elapsed
 	a.resetPreviewCamera()
 	a.previewOpen.Set(true)
 	log.Printf("asset preview opened: category=%s seed=%d season=%d", a.previewCategoryValue(), a.previewSeed, a.previewSeasonValue())
@@ -139,6 +271,7 @@ func (a *valleyApp) closeAssetsPreview() {
 		a.previewSeasonOpen.Set(false)
 	}
 	a.previewOpen.Set(false)
+	a.resetPreviewAnimation()
 	a.dragging = false
 	a.pinchScale = 0
 	a.Hud.ClearUIHover()
@@ -149,6 +282,9 @@ func (a *valleyApp) randomizePreview() {
 	if a.previewSeed == 0 {
 		a.previewSeed = 1
 	}
+	// Shuffle changes the preview cache key (seed), resetting the renderer's
+	// animation clock and our matching UI clock.
+	a.previewClockStart = a.elapsed
 	log.Printf("asset preview shuffled: category=%s seed=%d", a.previewCategoryValue(), a.previewSeed)
 }
 
@@ -166,6 +302,10 @@ func (a *valleyApp) setPreviewSeason(season int) {
 	if a.previewSeason != nil {
 		a.previewSeason.Set(season)
 	}
+	// Season changes the preview cache key (fresh renderer animation clock);
+	// reset manual action/building selections as required by the preview spec.
+	a.resetPreviewAnimation()
+	a.previewClockStart = a.elapsed
 	log.Printf("asset preview season: %d", season)
 }
 
@@ -341,8 +481,13 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 			subtitle := core.Text{
 				TestID: "preview-subtitle",
 				ContentFunc: func() string {
-					if a.previewCategory != nil && a.previewCategory.Get() == previewCategoryCottage {
-						return localized("preview.subtitle.cottage")
+					if a.previewCategory != nil {
+						switch a.previewCategory.Get() {
+						case previewCategoryCottage:
+							return localized("preview.subtitle.cottage")
+						case previewCategorySample:
+							return localized("preview.subtitle.sample")
+						}
 					}
 					return localized("preview.subtitle")
 				},
@@ -368,6 +513,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 			tabs := []tabDef{
 				{previewCategoryMixed, "preview.cat.mixed"},
 				{previewCategoryCottage, "preview.cat.cottage"},
+				{previewCategorySample, "preview.cat.sample"},
 			}
 			tabRow := core.Dynamic(func(cx *core.Scope) core.Node {
 				current := previewCategoryMixed
@@ -441,6 +587,123 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				}
 			})
 
+			// Sample-only animation controls: two rows of state buttons below
+			// the category tabs. Hidden completely for mixed/cottage so it takes
+			// no layout space there.
+			type previewStateDef struct{ id, value, labelKey string }
+			clipDefs := []previewStateDef{
+				{"preview-state-auto", previewClipAuto, "preview.action.auto"},
+				{"preview-state-idle", previewClipIdle, "preview.action.idle"},
+				{"preview-state-walk", previewClipWalk, "preview.action.walk"},
+				{"preview-state-carry", previewClipCarry, "preview.action.carry"},
+				{"preview-state-chop", previewClipChop, "preview.action.chop"},
+			}
+			animDefs := []previewStateDef{
+				{"preview-state-build", previewAnimBuild, "preview.building.build"},
+				{"preview-state-done", previewAnimDone, "preview.building.done"},
+			}
+			sampleControls := core.Show{
+				When: func() bool {
+					return a.previewCategory != nil && a.previewCategory.Get() == previewCategorySample
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.Dynamic(func(cx *core.Scope) core.Node {
+						clip := previewClipAuto
+						if a.previewClip != nil {
+							clip = a.previewClip.Get()
+						}
+						mode := previewAnimBuild
+						if a.previewBuildingMode != nil {
+							mode = a.previewBuildingMode.Get()
+						}
+						// Auto mode displays the clip actually being sampled; read
+						// the frame signal while auto is active so the label follows
+						// the animation cycle.
+						currentClip := clip
+						if clip == previewClipAuto {
+							_ = a.frame.Get()
+							currentClip = a.previewCurrentClipValue()
+						}
+						stateButton := func(d previewStateDef, active bool, onPress func()) core.Node {
+							st := core.Style{
+								Padding:      core.Symmetric(pt(3), pt(8)),
+								CornerRadius: pt(6),
+								Background:   core.RGBA(0xf5e5bc, 0.10),
+								BorderWidth:  pt(1),
+								BorderColor:  core.RGBA(0xe8dcc0, 0.20),
+								Hover:        &core.Style{Background: core.RGBA(0xf5e5bc, 0.20)},
+								Active:       &core.Style{Opacity: core.Alpha(0.82)},
+							}
+							fg := uint32(0xf2e8cf)
+							if active {
+								st.Background = core.RGBA(0xfad99b, 0.96)
+								st.BorderColor = core.RGBA(0xd3a24b, 0.95)
+								st.Hover = &core.Style{Background: core.RGB(0xffe5a8)}
+								fg = 0x1f4b3d
+							}
+							return base.Button{
+								TestID:    d.id,
+								LabelFunc: func() string { return localized(d.labelKey) },
+								OnPress:   func(core.PressEvent) { onPress() },
+								Style:     st,
+								Children: []core.Node{core.Text{
+									ContentFunc: func() string { return localized(d.labelKey) },
+									Style: core.Style{
+										Color:      core.RGB(fg),
+										FontSize:   sz(10.5),
+										FontWeight: core.FontWeightMedium,
+									},
+								}},
+							}
+						}
+						makeRow := func(testID, labelKey, currentID string, defs []previewStateDef, current, currentLabelKey string, onSelect func(string)) core.Node {
+							children := make([]core.Node, 0, len(defs)+2)
+							children = append(children, core.Text{
+								TestID:      testID + "-label",
+								ContentFunc: func() string { return localized(labelKey) },
+								Style: core.Style{
+									Color:      core.RGBA(0xf2e8cf, 0.78),
+									FontSize:   sz(10.0),
+									FontWeight: core.FontWeightMedium,
+								},
+							})
+							for _, def := range defs {
+								d := def
+								children = append(children, stateButton(d, current == d.value, func() { onSelect(d.value) }))
+							}
+							children = append(children, core.Text{
+								TestID:      currentID,
+								ContentFunc: func() string { return localized(currentLabelKey) },
+								Style: core.Style{
+									Color:    core.RGBA(0xfad99b, 0.94),
+									FontSize: sz(10.0),
+								},
+							})
+							return core.View{
+								TestID:   testID,
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, Gap: pt(4)},
+								Children: children,
+							}
+						}
+						actionRow := makeRow("preview-action-row", "preview.sample.action", "preview-current-action", clipDefs, clip, previewClipLabelKey(currentClip), a.setPreviewClip)
+						buildingRow := makeRow("preview-building-row", "preview.sample.building", "preview-current-building", animDefs, mode, previewBuildingLabelKey(mode), a.setPreviewBuildingMode)
+						return core.View{
+							TestID: "preview-sample-controls",
+							Style:  core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
+							Children: []core.Node{actionRow, buildingRow, core.View{Style: core.Style{Direction: core.Row, Gap: pt(4)}, Children: []core.Node{
+								stateButton(previewStateDef{id: "preview-focus-resident", labelKey: "preview.focus.resident"}, false, func() {
+									a.resetPreviewCamera()
+									a.previewCam.TargetX, a.previewCam.TargetZ = .5, 1
+									a.previewCam.Dist, a.previewCam.Pitch, a.previewCam.Yaw = 4.4, .42, -.23
+									a.clampPreviewCamera()
+								}),
+								stateButton(previewStateDef{id: "preview-focus-yard", labelKey: "preview.focus.yard"}, false, a.resetPreviewCamera),
+							}}},
+						}
+					})
+				},
+			}
+
 			hudStyle := core.Style{
 				Position:        core.Absolute,
 				Left:            core.Pt(pt(20)),
@@ -466,7 +729,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				},
 				Children: []core.Node{back, subtitle},
 			}
-			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, hint)
+			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, sampleControls, hint)
 
 			seasonPanel := core.Show{
 				When: func() bool {

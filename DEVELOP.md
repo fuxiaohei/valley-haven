@@ -9,9 +9,11 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：默认启�
 
 **主题（0.2.6）**：表现层支持主题包。主题只改变色板、素材、材质档位与 UI，不进入种子、`Params`、`GeometryKey` 或存档；同一个世界切换主题会保留建筑、农田、道路、时钟与镜头。默认主题 `valley` 的画面与性能保持不变；开发时用 `VALLEYHAVEN_THEME_DEV=1` 后可在设置 → 其他 里选择主题，或用 `VALLEYHAVEN_THEME=<id>` 只覆盖本次进程。`proof` 仅供开发/评审验证，不是正式第二画风。
 
+**玩法素材基准（0.3.0）**：`docs/ASSETS.md` 是资产清单与动画契约来源。`internal/animation` 提供确定性 clip/阶段时间线采样；`internal/character` 提供 12 部件居民模型与 `idle`/`walk`/`carry-walk`/`chop` 四个动作（`Pose(clip, seconds)` 输出局部/actor/挂点变换）；`internal/items` 提供简陋斧/原木；`internal/buildmesh/sample_assets.go` 提供大屋 Lv1、伐木场、堆放院落样板及 blueprint/frame/partial/done 阶段件；`theme/kit.Bundle` 新增 `Buildings`/`Items`/`Characters` 槽位（`valley` 提供、`proof` 继承）。标题页「预览素材」新增「角色样板 / sample」分类：居民动作切换、建筑建造演示/完工展示、树/斧/原木/院落/伐木场/堆放院落同屏预览。简陋斧通过 `ActorAttachment` 绑定右手 `hand_r_tool` 挂点随动作挥动；建筑阶段透明度由预览专用 alpha 混合管线输出（不覆盖正式材质 alpha 编码）；切季/切分类/关闭预览会复位动作与建筑选项，自动模式显示实际采样动作名。动态部件每帧只更新单实例缓冲，不改正式地图/存档/生成。
+
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
-[沙盒全景](docs/screenshots/valley-overview.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp)
+[沙盒全景](docs/screenshots/valley-overview.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp) · [角色样板预览](docs/screenshots/valley-preview-sample.webp)
 
 ## 是什么 / 不是什么
 
@@ -97,11 +99,16 @@ main.go / project.go                 NSGo 入口与 game.yaml 读取（根目录
 internal/geom/                       共享 Vec2/Vec3 几何值类型
 internal/build/                      建设机制：格子/站点/结构、边界多边形、放置校验、院落布局与笔刷算法
 internal/mapgen/                     纯 Go 自然地图生成（确定性、可测试）与结构叠加层写入/地表重绘
-internal/mesh/                       程序化网格底层：顶点打包、线性色转换、网格 RNG 与公共图元
+internal/mesh/                       程序化网格底层：顶点打包、线性色转换、网格 RNG 与盒/棱柱/锥/屋面板图元
 internal/assets/                     程序化低多边形自然素材（植被/岩石/草穗/花丛）
-internal/buildmesh/                  程序化建筑素材（茅草屋、木板细节、围栏、院落）
+internal/buildmesh/                  程序化建筑素材（茅草屋、木板细节、围栏、院落、0.3.0 样板建筑与阶段件）
+internal/animation/                  纯 Go 动画基础：clip/关键帧、阶段时间线、循环/暂停/跳转采样
+internal/character/                  居民分段模型、四个动作 clip、actor/挂点姿态合成
+internal/items/                      工具/物品网格（简陋斧、原木）
+internal/theme/                      主题色板/UI token 与 kit.Bundle（自然/结构/建筑/物品/角色槽位）
+internal/preview/                    标题页预览场景：mixed/cottage 静态批次 + sample AnimatedScene
 internal/environment/                日夜与季节光照模型、时钟与时间解析
-internal/render/                     GPU 渲染器、WGSL 着色器、地形/水面网格、相机与屏幕拾取
+internal/render/                     GPU 渲染器、WGSL 着色器、地形/水面网格、预览动态部件与相机
   camera/                            纯 CPU 镜头控制、取景与水面可见度
 internal/ui/                         纸质主题 tokens、按钮/切换/滑杆等可复用控件
 internal/app/                        应用装配：循环、输入、种子/滑杆流程、铺设工具、HUD、设置、文案
@@ -124,7 +131,7 @@ resources/fonts/                     MiSans Regular/Semibold/Bold WOFF2 与许�
 docs/PLAN.md                         分阶段实施计划与进度
 docs/plans/                          按版本号拆分的版本设计文档（0.1.0 / 0.1.1 / ...）
 docs/refs/                           视觉参考图（不参与构建）
-docs/screenshots/                    精选效果截图（只保留核心 6 张，避免二进制历史膨胀）
+docs/screenshots/                    精选效果截图（只保留核心 7 张，避免二进制历史膨胀）
 game.yaml / nsgo.yaml                项目配置（NSGo v0.7.0）
 ```
 分层规则见 `AGENTS.md`：`build` 不依赖 mapgen/render/NSGo，`mapgen` 只负责生成与叠加层写入；`assets` 只依赖 `mesh`，建筑网格在 `buildmesh`；`environment` 负责时间/季节光照；`render` 只读生成结果与素材；`ui` 只提供无状态控件；`app` 负责所有 NSGo 生命周期与设备输入。
@@ -146,6 +153,7 @@ go tool nsgo test -target macos -run TestValleyRenders \
 - `VALLEYHAVEN_LOADING_PREVIEW=5s`：开发预览用，把新游戏加载层拉长到指定时长并均匀走完五个步骤，便于观察动画效果；不设置时保持真实进度与 1 秒最短展示。
 - `VALLEYHAVEN_SETTINGS=1`：测试截图时打开设置面板；配合 `VALLEYHAVEN_SETTINGS_TAB=0..5` 切换到对应标签页（0 音频、1 画面、2 操作、3 语言、4 辅助功能、5 其他）。
 - `VALLEYHAVEN_BUILD_MENU=1`：测试截图时打开建造弹层；可配合 `VALLEYHAVEN_BUILD_TOOL=farm|building|road` 先选中对应工具再重新打开弹层以预览激活卡片。
+- `VALLEYHAVEN_PREVIEW=1`：配合 `VALLEYHAVEN_TITLE=1` 打开标题页「预览素材」；`VALLEYHAVEN_PREVIEW_CAT=sample` 选择「角色样板」分类，`VALLEYHAVEN_PREVIEW_CLIP=auto|idle|walk|carry|chop` 与 `VALLEYHAVEN_PREVIEW_BUILDING=build|done` 切换动作/建筑动画，`VALLEYHAVEN_PREVIEW_ADVANCE_MS=<毫秒>` 按短帧推进预览（例如 3210 ms 检查屋架和脚手架），`VALLEYHAVEN_PREVIEW_CLOSEUP=1` 选择居民近景。
 - `VALLEYHAVEN_SHOT`：把测试截图写到指定路径（同时启用 1280×720 测试尺寸）。
 - `VALLEYHAVEN_CAM`：测试截图相机机位，格式 `targetX,targetZ,dist,yaw,pitch`（仅测试辅助，用于复现近景与全景截图）。
 - `VALLEYHAVEN_PANEL=terrain`：测试截图时打开「塑造山谷」面板；`VALLEYHAVEN_DEMO_SITES=1`、`VALLEYHAVEN_DEMO_HOVER=1|farm` 与 `VALLEYHAVEN_DEMO_CAM=building|farm` 用于复现建筑/农田铺设与覆盖层预览截图。
@@ -157,7 +165,7 @@ scripts/shots.sh              # 渲染全部示例截图到 .shots/
 scripts/shots.sh lake autumn  # 只渲染指定几张
 ```
 
-`docs/screenshots/` 仅保留 6 张精选主图（`valley.webp`、`valley-overview.webp`、`valley-autumn.webp`、`valley-cottage.webp`、`valley-farm.webp`、`valley-sites.webp`），只在意向性的视觉/UI 更新时从 `.shots/` 手动替换，避免每轮调试都向 git 历史提交大文件。
+`docs/screenshots/` 仅保留 7 张精选主图（`valley.webp`、`valley-overview.webp`、`valley-autumn.webp`、`valley-cottage.webp`、`valley-farm.webp`、`valley-sites.webp`、`valley-preview-sample.webp`），只在意向性的视觉/UI 更新时从 `.shots/` 手动替换，避免每轮调试都向 git 历史提交大文件。
 
 ## 素材与许可
 

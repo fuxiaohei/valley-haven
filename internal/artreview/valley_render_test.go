@@ -29,6 +29,31 @@ func TestValleyRenders(t *testing.T) {
 				app.Advance(180 * time.Millisecond)
 				app.Find("id:preview-screen")
 			}
+			// Optional sample-preview state controls for reproducible captures.
+			if clip := os.Getenv("VALLEYHAVEN_PREVIEW_CLIP"); clip != "" {
+				app.Press("id:preview-state-" + clip)
+				app.Advance(32 * time.Millisecond)
+			}
+			if bm := os.Getenv("VALLEYHAVEN_PREVIEW_BUILDING"); bm != "" {
+				app.Press("id:preview-state-" + bm)
+				app.Advance(32 * time.Millisecond)
+			}
+			if os.Getenv("VALLEYHAVEN_PREVIEW_CLOSEUP") == "1" {
+				app.Press("id:preview-focus-resident")
+				app.Advance(100 * time.Millisecond)
+			}
+			if v := os.Getenv("VALLEYHAVEN_PREVIEW_ADVANCE_MS"); v != "" {
+				ms, err := strconv.Atoi(strings.TrimSpace(v))
+				if err != nil || ms < 0 {
+					t.Fatalf("VALLEYHAVEN_PREVIEW_ADVANCE_MS: %q", v)
+				}
+				// Keep preview time below the frame hitch clamp when seeking.
+				for ms > 0 {
+					step := min(ms, 32)
+					app.Advance(time.Duration(step) * time.Millisecond)
+					ms -= step
+				}
+			}
 		}
 		if os.Getenv("VALLEYHAVEN_NEW_GAME") != "" {
 			app.Press("id:title-new-game")

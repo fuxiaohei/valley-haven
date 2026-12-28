@@ -783,7 +783,8 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 			// Combed thatch. Alpha stores the local across-slope coordinate in
 			// metres; the downslope run follows world Y on the main roof and
 			// world X on the lean-to, matching the normals of each roof.
-			let u = (yardMat - 0.75) * 20.0;
+			let long_reed = yardMat > 0.855;
+			let u = select((yardMat - 0.75) * 20.0, (yardMat - 0.93) / 0.014, long_reed);
 			let along = select(p.y, p.x, abs(n.x) > abs(n.z));
 			let pixelU = fwidth(u);
 			let fibreFade = 1.0 - smoothstep(0.45, 1.5, pixelU*72.0);
@@ -799,6 +800,18 @@ fn fs_main(in: PropOut) -> @location(0) vec4<f32> {
 				+ 0.24*fibreFade*(fibre-0.5) + 0.07*fineFade*(fine-0.5)
 				- 0.08*groove*(0.5+0.5*(1.0-clump));
 			lit *= mix(vec3<f32>(1.04,0.99,0.88), vec3<f32>(1.04,1.02,0.97), smoothstep(0.25,0.82,clump));
+			// Large roofs keep the reed width in metres. A second, coarser
+			// fibre band survives at overview scale without a larger mesh.
+			if (long_reed) {
+				let strand = value_noise2(vec2<f32>(u*29.0 + warp*2.8 + clump*1.8, along*4.6));
+				let sheaf = value_noise2(vec2<f32>(u*10.0 + clump*1.2, along*2.7));
+				let strand_vis = 1.0 - smoothstep(0.65,1.55,pixelU*29.0);
+				let reed_line = value_noise2(vec2<f32>(u*47.0 + warp*2.1 + sheaf*1.6, along*5.2));
+				let line_vis = 1.0 - smoothstep(0.65,1.65,pixelU*47.0);
+				lit *= 0.88 + (strand-0.5)*0.66*strand_vis + (sheaf-0.5)*0.40
+				    + (reed_line-0.5)*0.45*line_vis;
+				lit *= mix(vec3<f32>(0.89,0.82,0.74), vec3<f32>(1.05,1.02,0.96), patch);
+			}
 			// Thatch drinks rainwater and darkens toward a cooler tone without
 			// turning glossy; broad dry/wet patches keep the roof from reading
 			// as a single flat tint. Roofs also catch fresh snow first because

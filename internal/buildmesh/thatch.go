@@ -56,6 +56,12 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 			count = 168
 		}
 	}
+	b.reedCourses(seed, side, straw, count, false)
+}
+
+// On wide roofs spend the overlap sidewalls on finer sheaves instead.
+// The top faces share a seam and the projecting wisps still cast a lip.
+func (b *structureBuilder) reedCourses(seed uint64, side float32, straw math3d.Vec3, count int, wide bool) {
 	const span = float32(1.655)
 	type strand [6]math3d.Vec3
 	var prev strand
@@ -69,7 +75,19 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 		var a strand
 		a[0] = math3d.Vec3{X: x, Y: ridgeY(x)}
 		for j, t := range [...]float32{0.09, 0.39, 0.70, 1} {
-			t -= 0.065 * hash(uint64(j))
+			if wide {
+				t -= .049 * hash(uint64(j))
+				if j > 0 && j < 3 {
+					// Stagger the course edges in small groups so the overlaps do not
+					// form continuous stripes across the span of the hall.
+					t += .082*(mesh.Hash(seed+uint64(i/3+73*j))-.5) + .031*float32(math.Sin(float64(x*7+float32(j)*2)))
+				}
+				if j == 0 {
+					t = .035
+				}
+			} else {
+				t -= 0.065 * hash(uint64(j))
+			}
 			p := roofPoint(x, t, side)
 			p.Y -= 0.025 * hash(uint64(j+11))
 			if j > 0 && j < 3 {
@@ -117,7 +135,7 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 				col := shadeLin(straw, tone*macro*(1.032-0.017*float32(j)))
 				// Taper the overlap to zero at each verge so it meets the end cap.
 				tipR, tipL := r, v
-				if j < 3 {
+				if j < 3 && !wide {
 					if i < count {
 						tipR.Y += 0.025
 					}
@@ -131,7 +149,15 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 				b.setRGB(first+1, tintLin(col, math3d.Vec3{X: 0.61 + 0.06*hash(63+uint64(j)), Y: 0.51 + 0.06*hash(66+uint64(j)), Z: 0.39 + 0.05*hash(69+uint64(j))}))
 				b.setRGB(first+2, tintLin(col, math3d.Vec3{X: 1.10 + 0.11*hash(72+uint64(j)), Y: 1.03 + 0.09*hash(75+uint64(j)), Z: 0.84 + 0.07*hash(78+uint64(j))}))
 				b.setRGB(first+3, tintLin(col, math3d.Vec3{X: 1.12 + 0.10*hash(81+uint64(j)), Y: 1.05 + 0.08*hash(84+uint64(j)), Z: 0.86 + 0.06*hash(87+uint64(j))}))
-				if j < 3 {
+				if wide {
+					// Soften the seam between sheaves. The fringe carries the sharp
+					// highlights, the embedded stalks supply the underlying mass.
+					for k := 0; k < 4; k++ {
+						v := b.m.Vertices[first+k].Color
+						b.setRGB(first+k, mixLin(math3d.Vec3{X: v.X, Y: v.Y, Z: v.Z}, col, .41))
+					}
+				}
+				if j < 3 && !wide {
 					edge := tintLin(col, math3d.Vec3{X: 0.76, Y: 0.63, Z: 0.46})
 					if i > 1 {
 						b.triRaw(tipL, r, v, n, edge)
@@ -144,6 +170,9 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 				// scallop that curves the eave rather than sawing it evenly.
 				wave := 0.5 + 0.5*float32(math.Sin(float64(x*4.8+side*0.95+float32(j)*0.7)))
 				wisps := 2
+				if wide && j < 3 {
+					wisps = 1
+				}
 				if b.detail {
 					wisps = 4
 					if b.style.Roof == RoofLayered {
@@ -159,6 +188,16 @@ func (b *structureBuilder) reeds(seed uint64, side float32, straw math3d.Vec3) {
 					if j == 3 {
 						drop += 0.020 + 0.056*wave + 0.032*hash(uint64(72+k))
 						drop += 0.052 * corner * (0.45 + 0.55*hash(uint64(75+k)))
+					}
+					if wide {
+						// Scale the loose ends independently from the long roof slope.
+						drop *= .31
+						if j < 3 {
+							// Carry the tip beyond the next slope instead of burying it.
+							drop *= .75
+							mid.Z += side * (.023 + .051*hv)
+						}
+						mid.X += .024 * (hv - .5)
 					}
 					mid.Y -= drop
 					ext := min(1.175-mesh.Abs32(mid.Z), drop*0.90)

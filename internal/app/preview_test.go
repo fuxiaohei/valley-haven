@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"valleyhaven/internal/character"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/render"
 )
 
 func TestTitleAssetPreviewOpensAndReturns(t *testing.T) {
@@ -169,5 +171,248 @@ func TestPreviewCameraResetIsClamped(t *testing.T) {
 	a.clampPreviewCamera()
 	if c.TargetX < -9 || c.TargetX > 9 || c.TargetZ < -7 || c.TargetZ > 7 || c.Dist < 9 || c.Dist > 75 {
 		t.Fatalf("clamped cottage preview camera = %+v", c)
+	}
+}
+
+func TestPreviewSampleControlsSwitchStateAndReset(t *testing.T) {
+	disableRender(t)
+	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
+	app.Press("id:title-preview")
+	app.Advance(32 * time.Millisecond)
+	app.Find("id:preview-cat-sample")
+	// Sample controls are hidden for the default mixed category and take no
+	// part in the UI tree there.
+	for _, id := range []string{
+		"preview-sample-controls", "preview-state-auto", "preview-state-idle", "preview-state-walk",
+		"preview-state-carry", "preview-state-chop", "preview-state-build", "preview-state-done",
+	} {
+		if app.Exists("id:" + id) {
+			t.Fatalf("sample control %q shown outside sample category", id)
+		}
+	}
+
+	app.Press("id:preview-cat-sample")
+	app.Advance(32 * time.Millisecond)
+	if got := a.previewCategoryValue(); got != previewCategorySample {
+		t.Fatalf("preview category = %q, want sample", got)
+	}
+	if txt := app.Find("id:preview-subtitle").Text; !strings.Contains(txt, "0.3.0") && !strings.Contains(txt, "样板") {
+		t.Fatalf("sample subtitle = %q", txt)
+	}
+	// Sample camera framing uses the sample preset and clamps within its range.
+	if c := a.previewCam; c.Dist < 15 || c.Dist > 95 || c.TargetZ < -9 || c.TargetZ > -0.5 {
+		t.Fatalf("sample preview camera = %+v", c)
+	}
+	app.Find("id:preview-sample-controls")
+	app.Find("id:preview-action-row")
+	app.Find("id:preview-building-row")
+	for _, id := range []string{
+		"preview-state-auto", "preview-state-idle", "preview-state-walk", "preview-state-carry",
+		"preview-state-chop", "preview-state-build", "preview-state-done",
+	} {
+		app.Find("id:" + id)
+	}
+	// Defaults: auto action and build demo, mirrored into the render state.
+	if a.previewClipValue() != previewClipAuto || a.previewBuildingModeValue() != previewAnimBuild {
+		t.Fatalf("default sample state = clip:%q building:%q", a.previewClipValue(), a.previewBuildingModeValue())
+	}
+	if got, want := a.previewAnimState(), (render.PreviewAnimState{Clip: previewClipAuto, BuildingMode: previewAnimBuild, UseSampleTime: true, SampleTime: a.previewSeconds()}); got != want {
+		t.Fatalf("initial render state = %+v, want %+v", got, want)
+	}
+	expectAutoAction := func() string {
+		t.Helper()
+		clipNow, _ := character.DefaultAutoClipAt(a.previewSeconds())
+		if clipNow == "" {
+			t.Fatalf("auto clip resolution returned empty")
+		}
+		want := valleyCatalog.T("en", previewClipLabelKey(string(clipNow)))
+		got := app.Find("id:preview-current-action").Text
+		if got != want {
+			t.Fatalf("auto current action text = %q, want %q (clip %q)", got, want, clipNow)
+		}
+		if got == valleyCatalog.T("en", "preview.action.auto") {
+			t.Fatalf("auto mode still displays the mode name %q instead of the sampled action", got)
+		}
+		return string(clipNow)
+	}
+	// Auto reserves the button highlight for mode "auto" but the label shows the
+	// action actually sampled at t=0: idle.
+	if got := expectAutoAction(); got != string(character.ClipIdle) {
+		t.Fatalf("initial auto action = %q, want idle", got)
+	}
+	if txt := app.Find("id:preview-current-building").Text; txt != valleyCatalog.T("en", "preview.building.build") {
+		t.Fatalf("initial current building text = %q", txt)
+	}
+
+	// Cycle through all four actions and auto; each updates the signal, the
+	// current-label text and the render-facing state while logging.
+	actions := []struct {
+		button string
+		clip   string
+	}{
+		{"preview-state-idle", previewClipIdle},
+		{"preview-state-walk", previewClipWalk},
+		{"preview-state-carry", previewClipCarry},
+		{"preview-state-chop", previewClipChop},
+		{"preview-state-auto", previewClipAuto},
+	}
+	for _, tc := range actions {
+		app.Press("id:" + tc.button)
+		app.Advance(32 * time.Millisecond)
+		if a.previewClipValue() != tc.clip {
+			t.Fatalf("after %s clip = %q, want %q", tc.button, a.previewClipValue(), tc.clip)
+		}
+		if state := a.previewAnimState(); state.Clip != tc.clip || state.BuildingMode != previewAnimBuild {
+			t.Fatalf("after %s render state = %+v", tc.button, state)
+		}
+		if tc.clip == previewClipAuto {
+			expectAutoAction()
+		} else {
+			want := valleyCatalog.T("en", previewClipLabelKey(tc.clip))
+			if got := app.Find("id:preview-current-action").Text; got != want {
+				t.Fatalf("after %s current action text = %q, want %q", tc.button, got, want)
+			}
+		}
+		if !a.previewActive() || a.previewCategoryValue() != previewCategorySample {
+			t.Fatalf("clicking %s closed/changed preview", tc.button)
+		}
+	}
+	// Auto label follows the actual cycle as preview time advances: at 2.6 s the
+	// resident is in walk (idle 0..2.4, walk 2.4..3.3).
+	a.previewClockStart = a.elapsed - 2600*time.Millisecond
+	app.Advance(16 * time.Millisecond)
+	if got := expectAutoAction(); got != string(character.ClipWalk) {
+		t.Fatalf("advanced auto action = %q, want walk", got)
+	}
+	if state := a.previewAnimState(); !state.UseSampleTime || state.SampleTime < 2.6 {
+		t.Fatalf("render time = %+v", state)
+	}
+	app.Press("id:preview-focus-resident")
+	app.Advance(32 * time.Millisecond)
+	if a.previewCam.Dist > 5 {
+		t.Fatal("resident close-up missing")
+	}
+	app.Press("id:preview-focus-yard")
+	app.Advance(32 * time.Millisecond)
+	if a.previewCam.Dist != previewCameras[previewCategorySample].dist {
+		t.Fatal("yard framing not restored")
+	}
+	// Explicit current-label assertions for known labels.
+	app.Press("id:preview-state-chop")
+	app.Advance(32 * time.Millisecond)
+	if txt := app.Find("id:preview-current-action").Text; txt != valleyCatalog.T("en", "preview.action.chop") {
+		t.Fatalf("chop current action text = %q", txt)
+	}
+	app.Press("id:preview-state-carry")
+	app.Advance(32 * time.Millisecond)
+	if txt := app.Find("id:preview-current-action").Text; txt != valleyCatalog.T("en", "preview.action.carry") {
+		t.Fatalf("carry current action text = %q", txt)
+	}
+
+	// Building animation toggles between build demo and finished display.
+	for _, tc := range []struct {
+		button string
+		mode   string
+		want   string
+	}{
+		{"preview-state-done", previewAnimDone, "Finished"},
+		{"preview-state-build", previewAnimBuild, "Build Demo"},
+		{"preview-state-done", previewAnimDone, "Finished"},
+	} {
+		app.Press("id:" + tc.button)
+		app.Advance(32 * time.Millisecond)
+		if a.previewBuildingModeValue() != tc.mode {
+			t.Fatalf("after %s building mode = %q, want %q", tc.button, a.previewBuildingModeValue(), tc.mode)
+		}
+		if state := a.previewAnimState(); state.BuildingMode != tc.mode || state.Clip != previewClipCarry {
+			t.Fatalf("after %s render state = %+v", tc.button, state)
+		}
+		if txt := app.Find("id:preview-current-building").Text; !strings.Contains(txt, tc.want) && !strings.Contains(txt, "建造演示") && !strings.Contains(txt, "完工展示") {
+			t.Fatalf("after %s current building text = %q, want %q", tc.button, txt, tc.want)
+		}
+	}
+
+	// Shuffle/season controls keep working in the sample category.
+	seedBefore := a.previewSeed
+	app.Press("id:preview-random")
+	app.Advance(32 * time.Millisecond)
+	if a.previewSeed != seedBefore+1 || a.previewCategoryValue() != previewCategorySample {
+		t.Fatalf("sample shuffle = seed %d category %q", a.previewSeed, a.previewCategoryValue())
+	}
+	app.Press("id:choose-season")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:season-deep-winter")
+	app.Advance(32 * time.Millisecond)
+	if a.previewSeasonValue() != mapgen.SeasonDeepWinter || a.previewCategoryValue() != previewCategorySample {
+		t.Fatalf("sample season = %d category %q", a.previewSeasonValue(), a.previewCategoryValue())
+	}
+	if !app.Exists("id:preview-sample-controls") {
+		t.Fatalf("sample controls disappeared after season switch")
+	}
+	// Season switch resets manual clip/building choices to the defaults.
+	if a.previewClipValue() != previewClipAuto || a.previewBuildingModeValue() != previewAnimBuild {
+		t.Fatalf("season switch did not reset animation state: clip=%q building=%q", a.previewClipValue(), a.previewBuildingModeValue())
+	}
+	if got, want := a.previewAnimState(), (render.PreviewAnimState{Clip: previewClipAuto, BuildingMode: previewAnimBuild, UseSampleTime: true, SampleTime: a.previewSeconds()}); got != want {
+		t.Fatalf("season switch render state = %+v, want %+v", got, want)
+	}
+	if txt := app.Find("id:preview-current-building").Text; txt != valleyCatalog.T("en", "preview.building.build") {
+		t.Fatalf("season switch building label = %q", txt)
+	}
+	if got := expectAutoAction(); got != string(character.ClipIdle) {
+		t.Fatalf("season switch auto action = %q, want idle", got)
+	}
+
+	// Switching category resets the animation state and unmounts the controls.
+	a.setPreviewClip(previewClipChop)
+	a.setPreviewBuildingMode(previewAnimDone)
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:preview-cat-mixed")
+	app.Advance(32 * time.Millisecond)
+	if a.previewCategoryValue() != previewCategoryMixed {
+		t.Fatalf("category after switch = %q", a.previewCategoryValue())
+	}
+	if a.previewClipValue() != previewClipAuto || a.previewBuildingModeValue() != previewAnimBuild {
+		t.Fatalf("category switch did not reset state: clip=%q building=%q", a.previewClipValue(), a.previewBuildingModeValue())
+	}
+	if app.Exists("id:preview-sample-controls") || app.Exists("id:preview-state-auto") {
+		t.Fatalf("sample controls still mounted after leaving sample category")
+	}
+	if got, want := a.previewAnimState(), (render.PreviewAnimState{Clip: previewClipAuto, BuildingMode: previewAnimBuild, UseSampleTime: true, SampleTime: a.previewSeconds()}); got != want {
+		t.Fatalf("mixed render state = %+v, want %+v", got, want)
+	}
+
+	// Re-entering sample starts fresh; leaving via Back resets state and the
+	// preview no longer affects the title/game session.
+	app.Press("id:preview-cat-sample")
+	app.Advance(32 * time.Millisecond)
+	if a.previewClipValue() != previewClipAuto || a.previewBuildingModeValue() != previewAnimBuild {
+		t.Fatalf("re-entering sample did not start at defaults")
+	}
+	app.Press("id:preview-state-walk")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:preview-state-done")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:preview-back")
+	app.Advance(32 * time.Millisecond)
+	if a.previewActive() || !a.onTitleScreen() {
+		t.Fatalf("back from sample = active:%v title:%v", a.previewActive(), a.onTitleScreen())
+	}
+	if a.previewClipValue() != previewClipAuto || a.previewBuildingModeValue() != previewAnimBuild {
+		t.Fatalf("leaving sample preview did not reset state: clip=%q building=%q", a.previewClipValue(), a.previewBuildingModeValue())
+	}
+	app.Find("id:title-screen")
+
+	// Escape path also resets the animation state.
+	app.Press("id:title-preview")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:preview-cat-sample")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:preview-state-carry")
+	app.Advance(32 * time.Millisecond)
+	keyStep(app, "escape")
+	app.Advance(32 * time.Millisecond)
+	if a.previewActive() || a.previewClipValue() != previewClipAuto || a.previewBuildingModeValue() != previewAnimBuild {
+		t.Fatalf("escape from sample = active:%v clip:%q building:%q", a.previewActive(), a.previewClipValue(), a.previewBuildingModeValue())
 	}
 }

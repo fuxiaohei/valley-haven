@@ -78,11 +78,24 @@ strings:
   preview.title: Asset Preview
   preview.subtitle: "Valley trees · shrubs · grass (current in-game assets)"
   preview.subtitle.cottage: "Cottages · timber fences · yards (current in-game assets)"
+  preview.subtitle.sample: "Resident · actions · main hall build · lumber camp · stockpile yard (0.3.0 sample)"
   preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
   preview.back: Back
   preview.cat.mixed: Mixed
   preview.cat.cottage: Cottage
+  preview.cat.sample: Character Sample
   preview.random: Shuffle
+  preview.sample.action: Action
+  preview.sample.building: Building
+  preview.focus.resident: Resident close-up
+  preview.focus.yard: Overview
+  preview.action.auto: Auto
+  preview.action.idle: Idle
+  preview.action.walk: Walk
+  preview.action.carry: Carry Walk
+  preview.action.chop: Chop
+  preview.building.build: Build Demo
+  preview.building.done: Finished
   title.saveMissing: Save "{slot}" not found.
   title.saveBroken: Save "{slot}" could not be loaded.
   title.saveSummary: "{name} · {mode} · {season} · {structures} structures"
