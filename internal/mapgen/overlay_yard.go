@@ -393,6 +393,7 @@ func paintYardTile(albedo []byte, size int, m *Map, fields []yardField, px0, py0
 // for small placement dirty rects.
 func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, tilePx0, tilePy0, tilePx1, tilePy1, clipPx0, clipPy0, clipPx1, clipPy1 int) {
 	l := m.layout()
+	yard := m.PaintPalette().Yard
 	pxM := l.Span() / float32(size)
 	maskMargin := int(math.Ceil(float64(1.2/pxM))) + 2
 	for fi := range fields {
@@ -449,7 +450,7 @@ func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, ti
 
 				// Low-contrast worn yard ground with an irregular inner edge.
 				yardMask := smoothstep(0.03, 0.85, edgeDist+0.26*(nMid-0.5))
-				yardTint := rgb{0.710, 0.645, 0.425}
+				yardTint := mapRGB(yard.Tint)
 				col = mixRGB(col, yardTint, 0.40*yardMask*(0.80+0.22*nWide))
 				alpha *= 1 - 0.10*yardMask
 
@@ -461,7 +462,7 @@ func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, ti
 						ring := 1 - smoothstep(0.02, 0.46+0.15*nMid, max(sd, 0))
 						ring *= 0.76 + 0.24*nFine
 						if ring > 0.001 {
-							col = mixRGB(col, rgb{0.405, 0.320, 0.205}, 0.76*ring)
+							col = mixRGB(col, mapRGB(yard.Ring), 0.76*ring)
 							alpha *= 1 - 0.78*ring
 						}
 					}
@@ -472,7 +473,7 @@ func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, ti
 					trample := 1 - smoothstep(0.55, 1.12+0.10*nFine, dn)
 					if trample > 0.001 {
 						trample *= 0.80 + 0.20*nMid
-						col = mixRGB(col, rgb{0.555, 0.450, 0.290}, 0.80*trample)
+						col = mixRGB(col, mapRGB(yard.Trample), 0.80*trample)
 						alpha *= 1 - 0.86*trample
 					}
 				}
@@ -488,7 +489,7 @@ func paintYardTileRegion(albedo []byte, size int, m *Map, fields []yardField, ti
 						// Leave a little grass near the fence edge so the path
 						// stops short of a hard connection.
 						pw *= 0.35 + 0.65*smoothstep(0.15, 0.55, edgeDist)
-						col = mixRGB(col, rgb{0.850, 0.780, 0.580}, 0.90*pw)
+						col = mixRGB(col, mapRGB(yard.Path), 0.90*pw)
 						alpha *= 1 - 0.88*pw
 					}
 				}

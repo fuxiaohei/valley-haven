@@ -8,6 +8,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 	"valleyhaven/internal/build"
@@ -352,10 +353,10 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	r.shadowCasterVersion++
 	// 0.2.4 falling sources follow this map's eligible trees and chunks. The
 	// cache is only rebuilt on full prop uploads, never per frame.
-	res.falling = buildFallingCache(m)
+	res.falling = buildFallingCacheWithCrowns(m, r.activeTheme().Natural.Crowns)
 	// 0.2.5 ambient-life home points and bird corridors are built with the map
 	// and then updated incrementally by natural_incremental.go.
-	res.life = buildLifeCache(m)
+	res.life = buildLifeCacheWithCrowns(m, r.activeTheme().Natural.Crowns)
 
 	return firstErr
 }
@@ -515,7 +516,7 @@ func (r *Renderer) uploadNaturalContactShadows(dev *gpu.Device, m *mapgen.Map, r
 // cottage LOD. It is the only contact half refreshed on a building LOD change.
 func (r *Renderer) uploadStructureContactShadows(dev *gpu.Device, m *mapgen.Map, res *mapResources) error {
 	rebuildStart := time.Now()
-	cm := buildStructureContactMeshStyled(m, res.buildingLOD, r.yardStyle.Fence)
+	cm := buildStructureContactMeshWith(m, res.buildingLOD, r.activeStructures().FencePosts)
 	if err := r.uploadContactPart(dev, "valley.contact_structure", cm, &res.contactStructure); err != nil {
 		return err
 	}
@@ -553,7 +554,7 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 		for i, p := range st.Poly {
 			poly[i] = [2]float32{p.X, p.Z}
 		}
-		mesh := buildmesh.FenceMeshStyled(poly, m.HeightAt, false, r.yardStyle.Fence)
+		mesh := r.activeStructures().FenceMesh(poly, m.HeightAt, false)
 		if len(mesh.Vertices) == 0 || len(mesh.Indices) == 0 {
 			continue
 		}
@@ -570,7 +571,7 @@ func (r *Renderer) uploadFarmResources(dev *gpu.Device, m *mapgen.Map, res *mapR
 	// variant for the current crop stage. custom.x enables leaf lighting (soft
 	// backlit straw/heads); custom.y < 0.5 selects the sparse, slow, per-clump
 	// wheat sway instead of the meadow's broader wind wave.
-	wheatVariants := buildmesh.WheatVariants(m.WheatStage())
+	wheatVariants := r.activeStructures().Wheat(m.WheatStage())
 	type wheatBatch struct {
 		transforms []math3d.Mat4
 		colors     []core.Color
@@ -980,9 +981,9 @@ func (r *Renderer) updateMap(dev *gpu.Device, m *mapgen.Map, rev uint64) bool {
 // uploadMap uploads the heightfield mesh, terrain/water textures and all prop
 // instance buffers for m into r.current. The caller has already closed or moved
 // the previous current resources.
-func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
+func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) error {
 	if !r.ready || dev == nil || m == nil {
-		return
+		return fmt.Errorf("map upload: renderer not ready")
 	}
 	start := time.Now()
 	r.dev = dev
@@ -1043,15 +1044,50 @@ func (r *Renderer) uploadMap(dev *gpu.Device, m *mapgen.Map, rev uint64) {
 		setErr(err)
 	}
 
-	r.uploadedRev = rev
-	r.uploadCount++
-	r.perf.mapUploads.Add(1)
 	if firstErr != nil {
 		r.lastErr = firstErr
 		log.Printf("map render upload failed: rev=%d %v", rev, firstErr)
-	} else {
-		log.Printf("map rendered: rev=%d trees=%d upload=%s", rev, m.Stats.Trees, time.Since(start).Round(time.Millisecond))
+		return fmt.Errorf("map upload: %w", firstErr)
 	}
+	r.uploadedRev = rev
+	r.uploadCount++
+	r.perf.mapUploads.Add(1)
+	log.Printf("map rendered: rev=%d trees=%d upload=%s", rev, m.Stats.Trees, time.Since(start).Round(time.Millisecond))
+	return nil
+}
+
+// PrepareMap uploads and validates every map-owned resource on a candidate
+// renderer before the app commits its theme setting. Only the caller that
+// already built and owns this Renderer may use it; on error the caller closes
+// the candidate and the live renderer is untouched.
+func (r *Renderer) PrepareMap(dev *gpu.Device, m *mapgen.Map, rev uint64, cam *scene3d.Camera, width, height int) error {
+	if r == nil || !r.ready || r.dev == nil || dev == nil || m == nil || cam == nil {
+		return fmt.Errorf("map prepare: renderer or map not ready")
+	}
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("map prepare: invalid viewport %dx%d", width, height)
+	}
+	r.width, r.height = width, height
+	r.beginFrameWork()
+	if r.uploadedRev != rev {
+		r.current.close()
+		r.current = mapResources{}
+		if err := r.uploadMap(dev, m, rev); err != nil {
+			return fmt.Errorf("map prepare: %w", err)
+		}
+	}
+	if err := r.updateNaturalLOD(dev, m, &r.current, cam, height); err != nil {
+		return fmt.Errorf("map prepare natural lod: %w", err)
+	}
+	if err := r.updateBuildingLOD(dev, m, &r.current, cam, height); err != nil {
+		return fmt.Errorf("map prepare building lod: %w", err)
+	}
+	cam.SetViewport(float32(width), float32(height))
+	if err := r.ensureTerrainShadowBG(dev, &r.current); err != nil {
+		return fmt.Errorf("map prepare terrain shadow: %w", err)
+	}
+	r.lastErr = nil
+	return nil
 }
 
 // pickVariantHash returns a deterministic [0,1) hash from a ground position.

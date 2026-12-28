@@ -13,6 +13,7 @@ import (
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/mesh"
 	"valleyhaven/internal/render/camera"
+	"valleyhaven/internal/theme/kit"
 )
 
 // 0.2.5 ambient life: fireflies, butterflies and a single loose bird flock,
@@ -320,6 +321,10 @@ type lifeCache struct {
 }
 
 func buildLifeCache(m *mapgen.Map) lifeCache {
+	return buildLifeCacheWithCrowns(m, valleyCrowns())
+}
+
+func buildLifeCacheWithCrowns(m *mapgen.Map, crowns []kit.CrownExtent) lifeCache {
 	if m == nil {
 		return lifeCache{}
 	}
@@ -334,7 +339,7 @@ func buildLifeCache(m *mapgen.Map) lifeCache {
 	c.fireflies.build(m.Tufts, 0, c.seed, half, treeGrid)
 	c.butterflies.build(m.Tufts, 1, c.seed, half, treeGrid)
 	c.refreshOccupancy(m)
-	c.routes = buildBirdRoutes(m)
+	c.routes = buildBirdRoutesWithCrowns(m, crowns)
 	return c
 }
 
@@ -430,11 +435,15 @@ func (r *birdRoute) sample(u float32) (x, y, z, tx, tz float32) {
 // through a canopy. It uses the same measured broadleaf extents as falling
 // leaves and the tallest conifer spec for conifers.
 func birdTreeTop(t *mapgen.Tree) float32 {
+	return birdTreeTopWith(t, valleyCrowns())
+}
+
+func birdTreeTopWith(t *mapgen.Tree, crowns []kit.CrownExtent) float32 {
 	ts := treeInstanceScale(t)
 	if t.Kind == mapgen.TreeConifer {
 		return t.Pos.Y + 14.6*ts.Y
 	}
-	crown := fallingBroadleafCrown(t)
+	crown := fallingBroadleafCrownWith(t, crowns)
 	return t.Pos.Y + crown.Top*ts.Y
 }
 
@@ -530,6 +539,10 @@ func birdRouteAnchors(m *mapgen.Map) [3][2]float32 {
 // the main lake; 1 crosses the forest; 2 crosses the open valley; 3 is a
 // second lake crossing from another seed-derived direction.
 func buildBirdRoutes(m *mapgen.Map) []birdRoute {
+	return buildBirdRoutesWithCrowns(m, valleyCrowns())
+}
+
+func buildBirdRoutesWithCrowns(m *mapgen.Map, crowns []kit.CrownExtent) []birdRoute {
 	if m == nil {
 		return nil
 	}
@@ -583,7 +596,7 @@ func buildBirdRoutes(m *mapgen.Map) []birdRoute {
 				if dx*dx+dz*dz > 20.25 { // 4.5 m safety radius around each sample
 					continue
 				}
-				if top := birdTreeTop(t) + 5; top > alt {
+				if top := birdTreeTopWith(t, crowns) + 5; top > alt {
 					alt = top
 				}
 			}

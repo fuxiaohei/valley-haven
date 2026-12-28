@@ -424,25 +424,23 @@ func (c *Controller) View(cx *core.Scope, winW, winH float32) core.Node {
 		return c.host.T(key)
 	}
 
-	// New-game palette sampled from docs/refs/jm-3-startup.png.
-	const (
-		ngTitle        = 0xf4c866
-		ngSubtitle     = 0xc5dbce
-		ngInner        = 0xd9d3c5
-		ngCream        = 0xf5eee2
-		ngCreamLight   = 0xfbf4e8
-		ngChipBorder   = 0xc8b39a
-		ngDivider      = 0x304f43
-		ngInk          = 0x24493f
-		ngInkSoft      = 0x356050
-		ngSelectedText = 0xf8e5af
-	)
+	// Theme-driven page palette captured once per build from the UI skin.
+	ngTitle := ui.NGTitle
+	ngSubtitle := ui.NGSubtitle
+	ngInner := ui.NGInner
+	ngCream := ui.NGCream
+	ngCreamLight := ui.NGCreamLight
+	ngChipBorder := ui.NGChipBorder
+	ngDivider := ui.NGDivider
+	ngInk := ui.NGInk
+	ngInkSoft := ui.NGInkSoft
+	ngSelectedText := ui.NGSelectedText
 
 	// World seed row with inline editing cursor and validation state.
 	seedFocused := c.SeedFocused.Get()
 	seedBorder := uint32(ngChipBorder)
 	if seedFocused {
-		seedBorder = 0xc59b4d
+		seedBorder = ui.SeedBorder
 	}
 	seedText := c.SeedInput.Get()
 	if seedFocused {

@@ -17,6 +17,7 @@ import (
 // Host provides app state/callbacks used by generation.
 type Host interface {
 	Params() mapgen.Params
+	Paint() mapgen.PaintOptions
 	SetParams(mapgen.Params)
 	SetParam(func(*mapgen.Params))
 	Map() *mapgen.Map
@@ -66,6 +67,7 @@ func NewController(host Host) *Controller { return &Controller{host: host} }
 type genJob struct {
 	token        uint64
 	params       mapgen.Params
+	paint        mapgen.PaintOptions
 	detail       mapgen.Detail
 	base         *mapgen.Map // immutable snapshot to reuse layers from when possible
 	seasonSwitch bool
@@ -111,7 +113,7 @@ func (g *Controller) StartWorker() {
 				}
 				m, ok := mapgen.GenerateFromBaseStream(job.base, job.params, job.detail, func() bool {
 					return g.GenSeq.Load() != job.token
-				}, onTile)
+				}, onTile, job.paint)
 				if !ok {
 					continue
 				}
@@ -237,7 +239,7 @@ func (g *Controller) enqueueGeneration(detail mapgen.Detail) uint64 {
 	}
 	token := g.GenSeq.Add(1)
 	g.host.Render().DiscardAlbedoStream()
-	job := genJob{token: token, params: g.host.Params(), detail: detail, base: g.host.Map()}
+	job := genJob{token: token, params: g.host.Params(), paint: g.host.Paint(), detail: detail, base: g.host.Map()}
 	g.sendGenerationJob(job)
 	return job.token
 }
@@ -255,7 +257,7 @@ func (g *Controller) enqueueSeasonGeneration() uint64 {
 	// signature), and the live map can be mutated by placements while the
 	// worker runs. Pass base=nil so the background job reads only the
 	// immutable params snapshot and never touches the live map pointers.
-	job := genJob{token: token, params: g.host.Params(), detail: mapgen.DetailFull, base: nil, seasonSwitch: true}
+	job := genJob{token: token, params: g.host.Params(), paint: g.host.Paint(), detail: mapgen.DetailFull, base: nil, seasonSwitch: true}
 	g.sendGenerationJob(job)
 	return job.token
 }
@@ -309,6 +311,11 @@ func (g *Controller) Pump() {
 			select {
 			case res := <-g.GenDone:
 				if res.m == nil || res.token != g.GenSeq.Load() {
+					continue
+				}
+				if res.m.PaletteHash != g.host.Paint().Palette.Hash() {
+					// A theme switch superseded this job; never install old
+					// paint over the newly selected theme.
 					continue
 				}
 				if res.seasonSwitch {
@@ -412,7 +419,7 @@ func (g *Controller) Regenerate() {
 	g.Transitioning = false
 	g.host.Render().CancelTransition()
 	start := time.Now()
-	m := mapgen.Generate(g.host.Params())
+	m := mapgen.Generate(g.host.Params(), g.host.Paint())
 	g.host.SetMap(m)
 	g.host.SetParams(m.Params)
 	g.host.BumpMapRev()
@@ -478,7 +485,7 @@ func (g *Controller) SwitchSeasonSync(value int) {
 	g.host.Render().BeginTransition()
 	wallStart := time.Now()
 	start := time.Now()
-	m := mapgen.Generate(g.host.Params())
+	m := mapgen.Generate(g.host.Params(), g.host.Paint())
 	genTime := time.Since(start)
 	g.host.SetMap(m)
 	g.host.SetParams(m.Params)

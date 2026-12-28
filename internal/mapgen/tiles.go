@@ -105,6 +105,9 @@ func (m *Map) computeAlbedoTileSigs(p Params) {
 				h = keyFloat(h, slopeCut)
 			}
 			h = keyMix(h, uint64(p.Season))
+			// Painted pixels depend on the theme palette even when terrain,
+			// season and structures are identical.
+			h = keyMix(h, m.paletteHash())
 			m.AlbedoTileSigs[ty*grid+tx] = h
 		}
 	}

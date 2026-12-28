@@ -12,8 +12,11 @@ import (
 func (a *valleyApp) stepLoop(dt time.Duration) {
 	a.elapsed += dt
 	a.pumpBackdrop(dt)
+	a.pumpThemeSwitch()
 	a.Gen.AdvanceTransition()
-	a.advanceTime(dt)
+	if a.themeSwitching == nil {
+		a.advanceTime(dt)
+	}
 	a.Gen.Pump()
 	a.pumpLoading()
 	// Raw key presses for seed editing and shortcuts that do not pass through
@@ -37,6 +40,27 @@ func (a *valleyApp) stepLoop(dt time.Duration) {
 	}
 	a.heldKeys = a.prevKeys
 	a.prevKeys = nextHeld
+	if a.themeSwitching != nil {
+		if slices.Contains(pressed, "escape") {
+			a.cancelThemeSwitch()
+		}
+		if a.Settings.Captions != nil {
+			a.Settings.Captions.Update(dt)
+		}
+		return
+	}
+	if a.themeSwitchFailed {
+		if slices.Contains(pressed, "escape") {
+			a.themeSwitchFailed = false
+			if a.mapTick != nil {
+				a.mapTick.Update(func(n uint64) uint64 { return n + 1 })
+			}
+		}
+		if a.Settings.Captions != nil {
+			a.Settings.Captions.Update(dt)
+		}
+		return
+	}
 	if a.loadingActive {
 		if !a.loadingFading && slices.Contains(pressed, "escape") {
 			a.cancelLoading()

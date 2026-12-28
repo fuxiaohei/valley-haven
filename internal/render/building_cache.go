@@ -9,7 +9,6 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 	"valleyhaven/internal/build"
-	"valleyhaven/internal/buildmesh"
 	"valleyhaven/internal/geom"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/mesh"
@@ -46,7 +45,7 @@ func (y *yardMeshCache) close() {
 type postShadowEntry struct {
 	fingerprint uint64
 	detail      bool
-	style       buildmesh.FenceStyle
+	style       string
 	posts       []geom.Vec3
 	valid       bool
 }
@@ -124,7 +123,7 @@ func (m *mapResources) closeYardCache() {
 // buildYardMeshProp generates and uploads one cottage yard geometry variant.
 func (r *Renderer) buildYardMeshProp(dev *gpu.Device, st *build.Structure, heightAt func(float32, float32) float32, detail bool, label string) (*customProp, error) {
 	yardMesh := &mesh.PropMesh{}
-	buildmesh.AppendYardStyled(yardMesh, st, heightAt, detail, r.yardStyle)
+	r.activeStructures().AppendYard(yardMesh, st, heightAt, detail)
 	if len(yardMesh.Indices) == 0 {
 		return nil, nil
 	}
@@ -205,7 +204,8 @@ func (r *Renderer) buildPostShadowBatchCached(m *mapgen.Map, res *mapResources, 
 	}
 	var batch shadowInstanceBatch
 	posts := 0
-	style := r.yardStyle.Fence
+	style := r.structureCacheKey()
+	postNodes := r.activeStructures().FencePosts
 	for i := range m.Structures {
 		b := &m.Structures[i]
 		entry := &res.postShadowCache[i]
@@ -225,7 +225,7 @@ func (r *Renderer) buildPostShadowBatchCached(m *mapgen.Map, res *mapResources, 
 			if b.Kind == build.StructureCottage {
 				gate = build.YardGate(b)
 			}
-			nodes := buildmesh.FencePostPositionsStyled(poly, m.HeightAt, detail, style, gate)
+			nodes := postNodes(poly, m.HeightAt, detail, gate)
 			entry.posts = entry.posts[:0]
 			for _, p := range nodes {
 				entry.posts = append(entry.posts, geom.Vec3{X: p.X, Y: p.Y, Z: p.Z})

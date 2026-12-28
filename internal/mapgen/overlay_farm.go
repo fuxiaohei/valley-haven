@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"valleyhaven/internal/build"
+	"valleyhaven/internal/theme"
 )
 
 // WheatStageForSeason maps the valley's seasonal cycle to the four designed
@@ -72,6 +73,10 @@ type farmLook struct {
 }
 
 func farmLookForSeason(season int) farmLook {
+	return farmLookForSeasonWithPalette(season, theme.ValleyPalette())
+}
+
+func farmLookForSeasonWithPalette(season int, pal theme.Palette) farmLook {
 	look := farmLook{
 		stage:        WheatStageForSeason(season),
 		baseA:        rgb{0.59, 0.47, 0.23},
@@ -143,6 +148,13 @@ func farmLookForSeason(season int) farmLook {
 		look.furrowWeight = 0.26
 		look.spotMix = 0.16
 	}
+	fp := pal.Farm[season]
+	look.baseA = mapRGB(fp.BaseA)
+	look.baseB = mapRGB(fp.BaseB)
+	look.shade = mapRGB(fp.Shade)
+	look.highlight = mapRGB(fp.Highlight)
+	look.edgeSoil = mapRGB(fp.EdgeSoil)
+	look.edgeGreen = mapRGB(fp.EdgeGreen)
 	return look
 }
 

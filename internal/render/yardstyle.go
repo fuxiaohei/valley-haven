@@ -9,6 +9,7 @@ import "valleyhaven/internal/buildmesh"
 // facade/roof/fence/prop comparisons.
 func (r *Renderer) SetYardStyle(style buildmesh.YardStyle) {
 	r.yardStyle = style
+	r.yardStyleSet = true
 }
 
 // YardStyle reports the active review/production style (for fixture logs).

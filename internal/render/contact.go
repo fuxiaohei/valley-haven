@@ -98,6 +98,14 @@ func (b *contactMeshBuilder) addNatural() {
 // edge. The fence spacing follows cottageNear exactly like the visible fence
 // mesh (farms always use the coarse spacing).
 func (b *contactMeshBuilder) addStructures(cottageNear []bool, fence buildmesh.FenceStyle) {
+	b.addStructuresWith(cottageNear, func(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gates ...build.YardGateInfo) []math3d.Vec3 {
+		return buildmesh.FencePostPositionsStyled(poly, heightAt, detail, fence, gates...)
+	})
+}
+
+type fencePostsProvider func(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gates ...build.YardGateInfo) []math3d.Vec3
+
+func (b *contactMeshBuilder) addStructuresWith(cottageNear []bool, posts fencePostsProvider) {
 	m := b.m
 	for i := range m.Structures {
 		st := &m.Structures[i]
@@ -130,7 +138,7 @@ func (b *contactMeshBuilder) addStructures(cottageNear []bool, fence buildmesh.F
 		if st.Kind == build.StructureCottage {
 			gate = build.YardGate(st)
 		}
-		for _, p := range buildmesh.FencePostPositionsStyled(poly, m.HeightAt, detail, fence, gate) {
+		for _, p := range posts(poly, m.HeightAt, detail, gate) {
 			b.addDisc(p.X, p.Z, 0.22, 0.30)
 		}
 	}
@@ -152,9 +160,17 @@ func buildContactMesh(m *mapgen.Map, cottageNear []bool) render3d.Mesh {
 // by tests and validation; the renderer keeps the two halves separate so LOD
 // changes never rebuild the natural props half.
 func buildContactMeshStyled(m *mapgen.Map, cottageNear []bool, fence buildmesh.FenceStyle) render3d.Mesh {
+	return buildContactMeshWith(m, cottageNear, func(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gates ...build.YardGateInfo) []math3d.Vec3 {
+		return buildmesh.FencePostPositionsStyled(poly, heightAt, detail, fence, gates...)
+	})
+}
+
+// buildContactMeshWith is the theme-aware contact builder used by renderer
+// code. Tests may keep the style-based wrapper above for 0.1.8 comparisons.
+func buildContactMeshWith(m *mapgen.Map, cottageNear []bool, posts fencePostsProvider) render3d.Mesh {
 	b := contactMeshBuilder{m: m}
 	b.addNatural()
-	b.addStructures(cottageNear, fence)
+	b.addStructuresWith(cottageNear, posts)
 	return b.out
 }
 
@@ -168,7 +184,15 @@ func buildNaturalContactMesh(m *mapgen.Map) render3d.Mesh {
 // buildStructureContactMeshStyled builds only the structure contact patch mesh
 // (hut wall bases and fence-post feet).
 func buildStructureContactMeshStyled(m *mapgen.Map, cottageNear []bool, fence buildmesh.FenceStyle) render3d.Mesh {
+	return buildStructureContactMeshWith(m, cottageNear, func(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gates ...build.YardGateInfo) []math3d.Vec3 {
+		return buildmesh.FencePostPositionsStyled(poly, heightAt, detail, fence, gates...)
+	})
+}
+
+// buildStructureContactMeshWith builds the structure contact half with the
+// active theme's fence-post provider.
+func buildStructureContactMeshWith(m *mapgen.Map, cottageNear []bool, posts fencePostsProvider) render3d.Mesh {
 	b := contactMeshBuilder{m: m}
-	b.addStructures(cottageNear, fence)
+	b.addStructuresWith(cottageNear, posts)
 	return b.out
 }

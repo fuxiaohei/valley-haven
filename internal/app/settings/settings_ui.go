@@ -194,7 +194,7 @@ func (g *Controller) settingsHomeHeader() core.Node {
 		Children: []core.Node{core.Text{
 			TestID:      "settings-home-label",
 			ContentFunc: label,
-			Style:       core.Style{Color: core.RGB(setInk), FontSize: 11, FontWeight: core.FontWeightMedium},
+			Style:       core.Style{Color: core.RGB(ui.SettingInk), FontSize: 11, FontWeight: core.FontWeightMedium},
 		}},
 	}
 }
@@ -303,7 +303,7 @@ func (g *Controller) settingsScreen(cx *core.Scope) core.Node {
 			AlignItems:   core.AlignStretch,
 			Padding:      core.Edges{Top: 16, Right: 22, Bottom: 20, Left: 18},
 			Gap:          8,
-			Background:   core.RGB(setPanel),
+			Background:   core.RGB(ui.SettingPanel),
 			Gradients:    []core.Gradient{core.LinearGradient(155, core.RGBA(0x3b675a, 0.97), core.RGBA(0x294c43, 0.97), core.RGBA(0x1a3932, 0.98))},
 			BorderWidth:  2,
 			BorderColor:  core.RGBA(0xd9b56a, 0.88),
@@ -400,7 +400,7 @@ func (g *Controller) settingsHeaderBlock(cardW float32, compact, tiny bool) core
 				Content: g.host.T("settings.subtitle"),
 				Style: core.Style{
 					Width:      core.Pt(core.Points(subW)),
-					Color:      core.RGB(setSidebarMuted),
+					Color:      core.RGB(ui.SettingSidebarMuted),
 					FontSize:   subtitleSize,
 					LineHeight: core.Points(float32(subtitleSize) + 4),
 					TextAlign:  core.TextAlignCenter,
@@ -446,10 +446,10 @@ func (g *Controller) settingsSidebarTabs(width float32, compact, tiny bool) core
 			Hover:        &core.Style{Background: core.RGBA(0xf3f8ed, 0.10)},
 			Active:       &core.Style{Opacity: core.Alpha(0.8)},
 		}
-		fg := uint32(setSidebarText)
+		fg := uint32(ui.SettingSidebarText)
 		iconColor := fg
 		if active {
-			st.Background = core.RGB(setGold)
+			st.Background = core.RGB(ui.SettingGold)
 			st.Gradients = []core.Gradient{core.LinearGradient(165, core.RGBA(0xf6d992, 1), core.RGBA(0xe2b455, 1))}
 			st.BorderWidth = 1.5
 			st.BorderColor = core.RGBA(0xfbe8b6, 0.75)
@@ -517,7 +517,7 @@ func (g *Controller) settingsContentPanel(cx *core.Scope, s save.Settings, compa
 			Children: []core.Node{core.Text{
 				TestID:  "settings-status",
 				Content: g.Status,
-				Style:   core.Style{Color: core.RGB(setInk), FontSize: 11, FontWeight: core.FontWeightMedium},
+				Style:   core.Style{Color: core.RGB(ui.SettingInk), FontSize: 11, FontWeight: core.FontWeightMedium},
 			}},
 		})
 	}
@@ -553,7 +553,7 @@ func (g *Controller) settingsContentPanel(cx *core.Scope, s save.Settings, compa
 			Direction:    core.Column,
 			Padding:      core.Edges{Top: 18, Right: 20, Bottom: 14, Left: 20},
 			Gap:          4,
-			Background:   core.RGB(setCardTop),
+			Background:   core.RGB(ui.SettingCardTop),
 			Gradients:    []core.Gradient{core.LinearGradient(180, core.RGBA(0xa9b3a7, 0.96), core.RGBA(0x87988e, 0.96))},
 			BorderWidth:  1.5,
 			BorderColor:  core.RGBA(0xf0e6c6, 0.55),
@@ -780,15 +780,15 @@ func (g *Controller) settingsControlsTab(cx *core.Scope, s save.Settings, compac
 					Gap:            6,
 					Background:     core.RGBA(0xf5efde, 0.84),
 					BorderWidth:    1,
-					BorderColor:    core.RGBA(setChipBorder, 0.72),
+					BorderColor:    core.RGBA(ui.SettingChipBorder, 0.72),
 					CornerRadius:   8,
 					Hover:          &core.Style{Background: core.RGB(0xfff8e9)},
 					Active:         &core.Style{Opacity: core.Alpha(0.78)},
 				},
 				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 				Children: []core.Node{
-					ui.GlyphReset.Icon(15, setInk),
-					core.Text{ContentFunc: func() string { return g.host.T("settings.controls.reset") }, Style: core.Style{Color: core.RGB(setInk), FontSize: 11, FontWeight: core.FontWeightMedium}},
+					ui.GlyphReset.Icon(15, ui.SettingInk),
+					core.Text{ContentFunc: func() string { return g.host.T("settings.controls.reset") }, Style: core.Style{Color: core.RGB(ui.SettingInk), FontSize: 11, FontWeight: core.FontWeightMedium}},
 				},
 			},
 		},
@@ -835,7 +835,7 @@ func (g *Controller) settingsBindingRow(action gameui.SettingsAction, s save.Set
 		rightChildren = append(rightChildren, core.View{
 			Style: core.Style{
 				Padding:      core.Symmetric(5, 10),
-				Background:   core.RGB(setGold),
+				Background:   core.RGB(ui.SettingGold),
 				BorderWidth:  1.5,
 				BorderColor:  core.RGB(0xffeab7),
 				CornerRadius: 8,
@@ -845,18 +845,18 @@ func (g *Controller) settingsBindingRow(action gameui.SettingsAction, s save.Set
 	} else {
 		tokens := settingsBindingTokens(s.Bindings[action.Name])
 		if len(tokens) == 0 {
-			rightChildren = append(rightChildren, core.Text{Content: g.host.T("settings.controls.unbound"), Style: core.Style{Color: core.RGBA(setInk, 0.72), FontSize: 12, FontStyle: core.FontStyleItalic}})
+			rightChildren = append(rightChildren, core.Text{Content: g.host.T("settings.controls.unbound"), Style: core.Style{Color: core.RGBA(ui.SettingInk, 0.72), FontSize: 12, FontStyle: core.FontStyleItalic}})
 		} else {
 			for _, token := range tokens {
 				rightChildren = append(rightChildren, core.View{
 					Style: core.Style{
 						Padding:      core.Symmetric(4, 9),
-						Background:   core.RGB(setChip),
+						Background:   core.RGB(ui.SettingChip),
 						BorderWidth:  1,
-						BorderColor:  core.RGBA(setChipBorder, 0.72),
+						BorderColor:  core.RGBA(ui.SettingChipBorder, 0.72),
 						CornerRadius: 7,
 					},
-					Children: []core.Node{core.Text{Content: token, Style: core.Style{Color: core.RGB(setInk), FontSize: 12, FontWeight: core.FontWeightMedium}}},
+					Children: []core.Node{core.Text{Content: token, Style: core.Style{Color: core.RGB(ui.SettingInk), FontSize: 12, FontWeight: core.FontWeightMedium}}},
 				})
 			}
 		}
@@ -918,16 +918,16 @@ func (g *Controller) settingsLanguageTab(s save.Settings, compact bool) []core.N
 			Padding:      core.Symmetric(0, 14),
 			Background:   core.RGBA(0xf4efdf, 0.42),
 			BorderWidth:  1,
-			BorderColor:  core.RGBA(setChipBorder, 0.45),
+			BorderColor:  core.RGBA(ui.SettingChipBorder, 0.45),
 			CornerRadius: 10,
 			Hover:        &core.Style{Background: core.RGBA(0xf6f1e2, 0.68)},
 			Active:       &core.Style{Opacity: core.Alpha(0.8)},
 		}
-		fg := uint32(setInk)
+		fg := uint32(ui.SettingInk)
 		if active {
-			st.Background = core.RGB(setChip)
+			st.Background = core.RGB(ui.SettingChip)
 			st.Gradients = []core.Gradient{core.LinearGradient(170, core.RGBA(0xfbf6e9, 0.98), core.RGBA(0xe9e5d4, 0.98))}
-			st.BorderColor = core.RGB(setGold)
+			st.BorderColor = core.RGB(ui.SettingGold)
 			st.BorderWidth = 1.5
 			st.ShadowColor = core.RGBA(0x10261f, 0.18)
 			st.ShadowOffset = core.Point{Y: 2}
@@ -938,11 +938,11 @@ func (g *Controller) settingsLanguageTab(s save.Settings, compact bool) []core.N
 			id = "settings-language-system"
 		}
 		rowChildren := []core.Node{
-			ui.GlyphGlobe.Icon(19, setInkSoft),
+			ui.GlyphGlobe.Icon(19, ui.SettingInkSoft),
 			core.Text{Content: label, Style: core.Style{Color: core.RGB(fg), FontSize: 14, FontWeight: core.FontWeightMedium, FlexGrow: 1}},
 		}
 		if active {
-			rowChildren = append(rowChildren, core.Text{Content: "✓", Style: core.Style{Color: core.RGB(setInk), FontSize: 15, FontWeight: core.FontWeightBold}})
+			rowChildren = append(rowChildren, core.Text{Content: "✓", Style: core.Style{Color: core.RGB(ui.SettingInk), FontSize: 15, FontWeight: core.FontWeightBold}})
 		}
 		nodes = append(nodes, base.Button{
 			TestID:    id,
@@ -1069,11 +1069,11 @@ func (g *Controller) settingsOtherTab(s save.Settings, compact bool) []core.Node
 		return core.View{
 			Style: row(10),
 			Children: []core.Node{
-				core.Text{Content: g.host.T(labelKey), Style: core.Style{Color: core.RGB(setLabel), FontSize: 13, FontWeight: core.FontWeightMedium, Width: core.Pt(120)}},
+				core.Text{Content: g.host.T(labelKey), Style: core.Style{Color: core.RGB(ui.SettingLabel), FontSize: 13, FontWeight: core.FontWeightMedium, Width: core.Pt(120)}},
 				core.View{Style: core.Style{FlexGrow: 1, Direction: core.Row, JustifyContent: core.JustifyEnd}, Children: []core.Node{core.Text{
 					TestID:  valueKey,
 					Content: value,
-					Style:   core.Style{Color: core.RGB(setChip), FontSize: 13, FontWeight: core.FontWeightMedium},
+					Style:   core.Style{Color: core.RGB(ui.SettingChip), FontSize: 13, FontWeight: core.FontWeightMedium},
 				}}},
 			},
 		}
@@ -1115,7 +1115,7 @@ func (g *Controller) settingsOtherTab(s save.Settings, compact bool) []core.Node
 		},
 		Children: []core.Node{
 			core.View{Style: core.Style{FlexGrow: 1, Gap: 3}, Children: []core.Node{
-				core.Text{Content: g.host.T("settings.reset"), Style: core.Style{Color: core.RGB(setLabel), FontSize: 13, FontWeight: core.FontWeightMedium}},
+				core.Text{Content: g.host.T("settings.reset"), Style: core.Style{Color: core.RGB(ui.SettingLabel), FontSize: 13, FontWeight: core.FontWeightMedium}},
 				settingsHint(g.host.T("settings.resetHint")),
 			}},
 			base.Button{
@@ -1131,23 +1131,41 @@ func (g *Controller) settingsOtherTab(s save.Settings, compact bool) []core.Node
 					Gap:            7,
 					Background:     core.RGBA(0xf5efde, 0.9),
 					BorderWidth:    1,
-					BorderColor:    core.RGBA(setChipBorder, 0.75),
+					BorderColor:    core.RGBA(ui.SettingChipBorder, 0.75),
 					CornerRadius:   8,
 					Hover:          &core.Style{Background: core.RGB(0xfff8e9)},
 					Active:         &core.Style{Opacity: core.Alpha(0.78)},
 				},
 				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 				Children: []core.Node{
-					ui.GlyphReset.Icon(15, setInk),
-					core.Text{ContentFunc: func() string { return g.host.T("settings.reset") }, Style: core.Style{Color: core.RGB(setInk), FontSize: 12, FontWeight: core.FontWeightMedium}},
+					ui.GlyphReset.Icon(15, ui.SettingInk),
+					core.Text{ContentFunc: func() string { return g.host.T("settings.reset") }, Style: core.Style{Color: core.RGB(ui.SettingInk), FontSize: 12, FontWeight: core.FontWeightMedium}},
 				},
 			},
 		},
 	}
-	return []core.Node{
+	nodes := make([]core.Node, 0, 7)
+	if options := g.host.ThemeOptions(); len(options) > 1 {
+		rows := make([]settingsOption, 0, len(options))
+		for _, o := range options {
+			rows = append(rows, settingsOption{Value: o.Value, Label: o.Label, Accent: o.Accent})
+		}
+		nodes = append(nodes,
+			settingsSectionTitle(g.host.T("settings.theme")),
+			settingsChoiceRow("settings-theme", g.host.T("settings.theme"), ui.GlyphSpark, g.settingsLabelWidth(compact), rows, g.host.ThemeID(), func(v string) {
+				if g.host.SwitchTheme(v) {
+					g.Bump()
+				}
+			}),
+			settingsHint(g.host.T("settings.theme.hint")),
+			settingsDivider(),
+		)
+	}
+	nodes = append(nodes,
 		settingsSectionTitle(g.host.T("settings.other.gameInfo")),
 		gameInfo,
 		settingsDivider(),
 		resetBox,
-	}
+	)
+	return nodes
 }

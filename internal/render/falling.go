@@ -8,11 +8,11 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/gpu"
-	"valleyhaven/internal/assets"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/mesh"
+	"valleyhaven/internal/theme/kit"
 )
 
 const (
@@ -61,10 +61,13 @@ type fallingSource struct {
 // variant the renderer picks for this tree (same pickVariantHash as
 // uploadInstances). Both LOD meshes share the variant order and spec, so the
 // extent stays stable when the tree crosses a natural-LOD switch.
-func fallingBroadleafCrown(t *mapgen.Tree) assets.BroadleafCrownExtent {
-	crowns := assets.BroadleafCrownExtents()
+func fallingBroadleafCrown(t *mapgen.Tree) kit.CrownExtent {
+	return fallingBroadleafCrownWith(t, valleyCrowns())
+}
+
+func fallingBroadleafCrownWith(t *mapgen.Tree, crowns []kit.CrownExtent) kit.CrownExtent {
 	if len(crowns) == 0 {
-		return assets.BroadleafCrownExtent{Top: 8.5, Radius: 3.5}
+		return kit.CrownExtent{Top: 8.5, Radius: 3.5}
 	}
 	h := pickVariantHash(t.Pos.X, t.Pos.Z)
 	v := int((h - math.Floor(h)) * float64(len(crowns)))
@@ -114,7 +117,14 @@ func fallingHashUnit(seed, a, salt uint64) float32 {
 // matching mapgen's TestSpringAddsBlossomsAndMoreFlowers: pale pink/cream
 // broadleaf trees only. Conifers and green spring broadleaf trees never emit.
 func isSpringBlossomTree(t *mapgen.Tree) bool {
-	return t.Kind == mapgen.TreeBroadleaf && t.Color[0] > 0.9 && t.Color[2] > 0.7
+	if t.Kind != mapgen.TreeBroadleaf {
+		return false
+	}
+	if t.Foliage != mapgen.FoliageUnset {
+		return t.Foliage == mapgen.FoliageBlossom
+	}
+	// Hand-built test fixtures may predate the stable class field.
+	return t.Color[0] > 0.9 && t.Color[2] > 0.7
 }
 
 // isWarmAutumnTree keeps early/deep autumn leaf sources to broadleaf trees
@@ -124,6 +134,10 @@ func isWarmAutumnTree(t *mapgen.Tree) bool {
 	if t.Kind != mapgen.TreeBroadleaf {
 		return false
 	}
+	if t.Foliage != mapgen.FoliageUnset {
+		return t.Foliage == mapgen.FoliageGold || t.Foliage == mapgen.FoliageRust
+	}
+	// Hand-built test fixtures may predate the stable class field.
 	r, g, b := t.Color[0], t.Color[1], t.Color[2]
 	// Gold/orange/rust have a green channel clearly above blue; pale pink
 	// blossom tints (r and g both near the top) must never become autumn
@@ -149,6 +163,10 @@ func fallingKindForTree(season int, t *mapgen.Tree) (uint8, bool) {
 // collectFallingSources builds the stable source list for one map. It is only
 // run on a full prop upload or when trees actually changed, never per frame.
 func collectFallingSources(seed uint64, season int, trees []mapgen.Tree, half float32) []fallingSource {
+	return collectFallingSourcesWithCrowns(seed, season, trees, half, valleyCrowns())
+}
+
+func collectFallingSourcesWithCrowns(seed uint64, season int, trees []mapgen.Tree, half float32, crowns []kit.CrownExtent) []fallingSource {
 	if season != mapgen.SeasonSpring && season != mapgen.SeasonEarly && season != mapgen.SeasonLate {
 		return nil
 	}
@@ -160,7 +178,7 @@ func collectFallingSources(seed uint64, season int, trees []mapgen.Tree, half fl
 			continue
 		}
 		ts := treeInstanceScale(t)
-		crown := fallingBroadleafCrown(t)
+		crown := fallingBroadleafCrownWith(t, crowns)
 		key := treeSourceKey(t)
 		srcSeed := fallingHash(seed, key, 0x51)
 		sources = append(sources, fallingSource{
@@ -213,6 +231,10 @@ func (c *fallingCache) refreshOccupancy(m *mapgen.Map) {
 
 // buildFallingCache constructs the map-lifetime source and collision caches.
 func buildFallingCache(m *mapgen.Map) fallingCache {
+	return buildFallingCacheWithCrowns(m, valleyCrowns())
+}
+
+func buildFallingCacheWithCrowns(m *mapgen.Map, crowns []kit.CrownExtent) fallingCache {
 	if m == nil {
 		return fallingCache{}
 	}
@@ -221,7 +243,7 @@ func buildFallingCache(m *mapgen.Map) fallingCache {
 		seed:    m.Params.Seed,
 		season:  m.Params.Season,
 		terrain: m,
-		sources: collectFallingSources(m.Params.Seed, m.Params.Season, m.Trees, m.Params.Layout().Half),
+		sources: collectFallingSourcesWithCrowns(m.Params.Seed, m.Params.Season, m.Trees, m.Params.Layout().Half, crowns),
 	}
 	c.reindex()
 	c.refreshOccupancy(m)

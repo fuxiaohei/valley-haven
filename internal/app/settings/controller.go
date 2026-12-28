@@ -18,6 +18,12 @@ import (
 )
 
 // Host provides the app services the settings package needs.
+type ThemeOption struct {
+	Value  string
+	Label  string
+	Accent uint32
+}
+
 type Host interface {
 	T(key string, args ...l10n.Arg) string
 	LocaleSignal() *core.Signal[string]
@@ -34,6 +40,9 @@ type Host interface {
 	WindowWidth() core.Points
 	WindowHeight() core.Points
 	Version() string
+	ThemeOptions() []ThemeOption
+	ThemeID() string
+	SwitchTheme(id string) bool
 }
 
 // Controller owns all settings, first-launch and captions state.

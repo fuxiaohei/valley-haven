@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"valleyhaven/internal/build"
+	"valleyhaven/internal/theme"
 )
 
 const roadSeed = uint64(0x7d1a9e4c3b2f)
@@ -268,11 +269,11 @@ func roadCoverage(x, z float32, roads map[build.GridCell]struct{}) (float32, flo
 	return clamp01(cov), d
 }
 
-func roadDirtColor(x, z, d float32) rgb {
-	light := rgb{0.878, 0.776, 0.545}
-	mid := rgb{0.742, 0.602, 0.372}
-	dark := rgb{0.494, 0.376, 0.228}
-	deep := rgb{0.392, 0.300, 0.184}
+func roadDirtColor(x, z, d float32, pal theme.RoadPalette) rgb {
+	light := mapRGB(pal.Light)
+	mid := mapRGB(pal.Mid)
+	dark := mapRGB(pal.Dark)
+	deep := mapRGB(pal.Deep)
 	nA := valueNoise(x*2.4+4.6, z*2.4+9.1, roadSeed^0x77)
 	nB := valueNoise(x*8.5+2.2, z*8.5+5.3, roadSeed^0x88)
 	nC := valueNoise(x*23.0+1.7, z*23.0+6.8, roadSeed^0x99)
@@ -297,7 +298,7 @@ func roadDirtColor(x, z, d float32) rgb {
 // paintRoadTile overlays all dirt roads onto albedo in [px0,px1) × [py0,py1).
 // Only pixels near road cells are evaluated; the union map prevents overlaps
 // from double-painting.
-func paintRoadTile(albedo []byte, size int, l Layout, cells map[build.GridCell]struct{}, seams []gateSeam, px0, py0, px1, py1 int) {
+func paintRoadTile(albedo []byte, size int, l Layout, cells map[build.GridCell]struct{}, seams []gateSeam, px0, py0, px1, py1 int, pal theme.RoadPalette) {
 	if (len(cells) == 0 && len(seams) == 0) || px0 >= px1 || py0 >= py1 {
 		return
 	}
@@ -366,11 +367,11 @@ func paintRoadTile(albedo []byte, size int, l Layout, cells map[build.GridCell]s
 			old := rgb{float32(albedo[i]) / 255, float32(albedo[i+1]) / 255, float32(albedo[i+2]) / 255}
 			out := old
 			if cov > 0.008 {
-				dirt := roadDirtColor(x, z, d)
+				dirt := roadDirtColor(x, z, d, pal)
 				out = mixRGB(old, dirt, cov*0.98)
 			}
 			if seamMask > 0.008 && seamCell {
-				wear := rgb{0.800, 0.705, 0.520}
+				wear := mapRGB(pal.Wear)
 				if cov > 0.008 {
 					out = mixRGB(out, wear, seamMask*0.42)
 				} else {

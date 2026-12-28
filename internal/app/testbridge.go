@@ -11,6 +11,7 @@ import (
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/render/camera"
+	"valleyhaven/internal/theme"
 )
 
 // TestApp is a narrow internal test bridge over the unexported valleyApp
@@ -36,7 +37,7 @@ func RootForTest(cfg Config, ready func(*TestApp)) func(*core.Scope) core.Node {
 func (t *TestApp) Cam() *camera.Camera      { return t.app.cam }
 func (t *TestApp) Map() *mapgen.Map         { return t.app.mapData }
 func (t *TestApp) MapRev() uint64           { return t.app.mapRev }
-func (t *TestApp) Render() *render.Renderer { return &t.app.render }
+func (t *TestApp) Render() *render.Renderer { return t.app.render }
 func (t *TestApp) ViewW() float32           { return t.app.viewW }
 func (t *TestApp) ViewH() float32           { return t.app.viewH }
 func (t *TestApp) ViewAspect() float32      { return t.app.viewAspect() }
@@ -87,13 +88,17 @@ func (t *TestApp) PlaceStructureSite(site build.StructureSite) bool {
 	return t.app.placeStructureSite(site)
 }
 
-func (t *TestApp) SwitchSeason(season int)    { t.app.Gen.SwitchSeason(season) }
-func (t *TestApp) SaveSession() error         { return t.app.saveSession() }
-func (t *TestApp) LoadSave(slot string) error { return t.app.loadSave(slot) }
-func (t *TestApp) ReturnToTitle()             { t.app.returnToTitle() }
-func (t *TestApp) IsTimePlaying() bool        { return t.app.isTimePlaying() }
-func (t *TestApp) ToggleTimePlay()            { t.app.toggleTimePlay() }
-func (t *TestApp) SeasonFade() float32        { return t.app.Gen.SeasonFade() }
+func (t *TestApp) SwitchSeason(season int)          { t.app.Gen.SwitchSeason(season) }
+func (t *TestApp) SwitchTheme(id string) error      { return t.app.switchTheme(theme.ID(id)) }
+func (t *TestApp) StartThemeSwitch(id string) error { return t.app.startThemeSwitch(theme.ID(id)) }
+func (t *TestApp) ThemeSwitchPending() bool         { return t.app.themeSwitching != nil }
+func (t *TestApp) ThemeID() string                  { return string(t.app.themeID) }
+func (t *TestApp) SaveSession() error               { return t.app.saveSession() }
+func (t *TestApp) LoadSave(slot string) error       { return t.app.loadSave(slot) }
+func (t *TestApp) ReturnToTitle()                   { t.app.returnToTitle() }
+func (t *TestApp) IsTimePlaying() bool              { return t.app.isTimePlaying() }
+func (t *TestApp) ToggleTimePlay()                  { t.app.toggleTimePlay() }
+func (t *TestApp) SeasonFade() float32              { return t.app.Gen.SeasonFade() }
 func (t *TestApp) WeatherState() environment.WeatherState {
 	return t.app.currentWeatherState()
 }

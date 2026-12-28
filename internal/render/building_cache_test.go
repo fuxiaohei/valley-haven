@@ -77,7 +77,7 @@ func TestPostShadowCacheMatchesDirectBatch(t *testing.T) {
 	m := testStructureContactMap(t)
 	for _, fence := range []buildmesh.FenceStyle{buildmesh.FenceLight, buildmesh.FenceOriginal} {
 		var r Renderer
-		r.yardStyle.Fence = fence
+		r.SetYardStyle(buildmesh.YardStyle{Fence: fence})
 		res := &mapResources{}
 		for _, near := range [][]bool{{true, false, false}, {false, false, false}, {false, false, false}, {true, false, false}} {
 			want, wantPosts := buildPostShadowBatchStyled(m, near, fence)

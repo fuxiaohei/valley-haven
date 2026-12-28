@@ -10,33 +10,9 @@ import (
 	"valleyhaven/internal/ui"
 )
 
-// Settings panel palette sampled from docs/refs/jm-1-settings.png: a dark
-// teal glass shell around a muted sage content card with brass/gold accents.
-const (
-	setPanelDark    = 0x1b3b34
-	setPanel        = 0x294c43
-	setPanelLight   = 0x3a6558
-	setCardTop      = 0xa5b0a4
-	setCardBottom   = 0x8a9b90
-	setInk          = 0x24453c
-	setInkSoft      = 0x35584d
-	setLabel        = 0xf5f8ee
-	setLabelMuted   = 0xdde8dd
-	setSidebarText  = 0xd9e7dc
-	setSidebarMuted = 0xaac6b8
-	setGold         = 0xf2cf82
-	setGoldLight    = 0xf8e2a9
-	setGoldDark     = 0xe4b65c
-	setChip         = 0xf5efde
-	setChipBorder   = 0x869d90
-	setTrack        = 0x5d786d
-	setTeal         = 0x4fb3a1
-	setTealLight    = 0xa8e5cf
-)
-
 func setTextStyle(size core.Points, color uint32, weight core.FontWeight) core.Style {
 	st := core.Style{Color: core.RGB(color), FontSize: size, FontWeight: weight}
-	if color == setLabel || color == setSidebarText || color == setGold || color == setGoldLight {
+	if color == ui.SettingLabel || color == ui.SettingSidebarText || color == ui.SettingGold || color == ui.SettingGoldLight {
 		st.TextShadowColor = core.RGBA(0x102a24, 0.42)
 		st.TextShadowOffset = core.Point{Y: 1}
 		st.TextShadowRadius = 2
@@ -55,9 +31,9 @@ type settingsIconLabelConfig struct {
 }
 
 func settingsIconLabel(cfg settingsIconLabelConfig) core.Node {
-	glyphColor := uint32(setInkSoft)
-	if cfg.Color == setLabel || cfg.Color == setSidebarText || cfg.Color == ui.PaperLight || cfg.Color == setGold {
-		glyphColor = setInkSoft
+	glyphColor := uint32(ui.SettingInkSoft)
+	if cfg.Color == ui.SettingLabel || cfg.Color == ui.SettingSidebarText || cfg.Color == ui.PaperLight || cfg.Color == ui.SettingGold {
+		glyphColor = ui.SettingInkSoft
 	}
 	st := row(9)
 	if cfg.Width > 0 {
@@ -96,13 +72,13 @@ func settingsIconLabel(cfg settingsIconLabelConfig) core.Node {
 }
 
 func settingsLabelNode(text string, width core.Points, glyph ui.Glyph) core.Node {
-	return settingsIconLabel(settingsIconLabelConfig{Key: text, Glyph: glyph, Width: width, Size: 14, Color: setLabel})
+	return settingsIconLabel(settingsIconLabelConfig{Key: text, Glyph: glyph, Width: width, Size: 14, Color: ui.SettingLabel})
 }
 
 func settingsHint(text string) core.Node {
 	return core.Text{
 		Content: text,
-		Style:   core.Style{Color: core.RGBA(setInk, 0.86), FontSize: 11, LineHeight: 16},
+		Style:   core.Style{Color: core.RGBA(ui.SettingInk, 0.86), FontSize: 11, LineHeight: 16},
 	}
 }
 
@@ -113,7 +89,7 @@ func settingsDivider() core.Node {
 func settingsSectionTitle(text string) core.Node {
 	return core.Text{
 		Content: text,
-		Style:   core.Style{Color: core.RGB(setInk), FontSize: 12, FontWeight: core.FontWeightBold, LetterSpacing: 0.3, Margin: core.Edges{Top: 4}},
+		Style:   core.Style{Color: core.RGB(ui.SettingInk), FontSize: 12, FontWeight: core.FontWeightBold, LetterSpacing: 0.3, Margin: core.Edges{Top: 4}},
 	}
 }
 
@@ -192,7 +168,7 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 			Width:        core.Pt(18),
 			Height:       core.Pt(18),
 			CornerRadius: 9,
-			Background:   core.RGB(setGold),
+			Background:   core.RGB(ui.SettingGold),
 			BorderWidth:  2,
 			BorderColor:  core.RGB(0xfff1c9),
 			ShadowColor:  core.RGBA(0x102b24, 0.4),
@@ -201,7 +177,7 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 		},
 	}
 	trackChildren := []core.Node{
-		core.View{PointerEvents: core.PointerEventsNone, Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Top: core.Pt(7), Height: core.Pt(8), Background: core.RGBA(setTrack, 0.72), CornerRadius: 4}},
+		core.View{PointerEvents: core.PointerEventsNone, Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Top: core.Pt(7), Height: core.Pt(8), Background: core.RGBA(ui.SettingTrack, 0.72), CornerRadius: 4}},
 	}
 	if cfg.Center && cfg.Min < 0 && cfg.Max > 0 {
 		trackChildren = append(trackChildren,
@@ -212,7 +188,7 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 					if v < 0 {
 						w = float32(-v)
 					}
-					return core.Style{Width: core.Pct(w * 100), Height: core.Pt(8), CornerRadius: 4, Gradients: []core.Gradient{core.LinearGradient(90, core.RGB(setTealLight), core.RGB(setTeal))}}
+					return core.Style{Width: core.Pct(w * 100), Height: core.Pt(8), CornerRadius: 4, Gradients: []core.Gradient{core.LinearGradient(90, core.RGB(ui.SettingTealLight), core.RGB(ui.SettingTeal))}}
 				}},
 			}},
 			core.View{PointerEvents: core.PointerEventsNone, Style: core.Style{Position: core.Absolute, Left: core.Pct(50), Top: core.Pt(7), Width: core.Pct(50), Height: core.Pt(8), Direction: core.Row, JustifyContent: core.JustifyStart}, Children: []core.Node{
@@ -222,7 +198,7 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 					if v > 0 {
 						w = float32(v)
 					}
-					return core.Style{Width: core.Pct(w * 100), Height: core.Pt(8), CornerRadius: 4, Gradients: []core.Gradient{core.LinearGradient(90, core.RGB(setTeal), core.RGB(setTealLight))}}
+					return core.Style{Width: core.Pct(w * 100), Height: core.Pt(8), CornerRadius: 4, Gradients: []core.Gradient{core.LinearGradient(90, core.RGB(ui.SettingTeal), core.RGB(ui.SettingTealLight))}}
 				}},
 			}},
 		)
@@ -230,7 +206,7 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 		trackChildren = append(trackChildren, core.View{
 			PointerEvents: core.PointerEventsNone,
 			StyleFunc: func() core.Style {
-				return core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(7), Width: core.Pct(clamp01(frac()) * 100), Height: core.Pt(8), CornerRadius: 4, Gradients: []core.Gradient{core.LinearGradient(90, core.RGB(setTeal), core.RGB(setTealLight))}}
+				return core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(7), Width: core.Pct(clamp01(frac()) * 100), Height: core.Pt(8), CornerRadius: 4, Gradients: []core.Gradient{core.LinearGradient(90, core.RGB(ui.SettingTeal), core.RGB(ui.SettingTealLight))}}
 			},
 		})
 	}
@@ -273,9 +249,9 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 		Style: core.Style{
 			Width:          core.Pt(58),
 			Height:         core.Pt(28),
-			Background:     core.RGB(setChip),
+			Background:     core.RGB(ui.SettingChip),
 			BorderWidth:    1,
-			BorderColor:    core.RGBA(setChipBorder, 0.75),
+			BorderColor:    core.RGBA(ui.SettingChipBorder, 0.75),
 			CornerRadius:   7,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
@@ -285,7 +261,7 @@ func settingsSlider(cx *core.Scope, cfg settingsSliderConfig) core.Node {
 			ContentFunc: func() string {
 				return cfg.Format(valueSig.Get())
 			},
-			Style: core.Style{Color: core.RGB(setInk), FontSize: 12, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums},
+			Style: core.Style{Color: core.RGB(ui.SettingInk), FontSize: 12, FontWeight: core.FontWeightMedium, FontVariant: core.FontTabularNums},
 		}},
 	}
 
@@ -334,7 +310,7 @@ func (g *Controller) settingsToggleRow(id, label string, glyph ui.Glyph, checked
 		Style: row(8),
 		Children: []core.Node{
 			pill,
-			core.Text{Content: state, Style: core.Style{Color: core.RGBA(setInk, 0.82), FontSize: 11, Width: core.Pt(34)}},
+			core.Text{Content: state, Style: core.Style{Color: core.RGBA(ui.SettingInk, 0.82), FontSize: 11, Width: core.Pt(34)}},
 		},
 	}
 	return base.Button{
@@ -359,8 +335,9 @@ func (g *Controller) settingsToggleRow(id, label string, glyph ui.Glyph, checked
 }
 
 type settingsOption struct {
-	Value string
-	Label string
+	Value  string
+	Label  string
+	Accent uint32
 }
 
 func settingsChoiceRow(id, label string, glyph ui.Glyph, labelWidth core.Points, options []settingsOption, selected string, onSelect func(string)) core.Node {
@@ -379,18 +356,23 @@ func settingsChoiceRow(id, label string, glyph ui.Glyph, labelWidth core.Points,
 			JustifyContent: core.JustifyCenter,
 			Background:     core.RGBA(0xf5efde, 0.86),
 			BorderWidth:    1,
-			BorderColor:    core.RGBA(setChipBorder, 0.7),
+			BorderColor:    core.RGBA(ui.SettingChipBorder, 0.7),
 			CornerRadius:   7,
 			Hover:          &core.Style{Background: core.RGB(0xfff8e9)},
 			Active:         &core.Style{Opacity: core.Alpha(0.78)},
 		}
-		fg := uint32(setInk)
+		fg := uint32(ui.SettingInk)
 		if active {
 			st.Background = core.RGB(0x315a4f)
-			st.BorderColor = core.RGB(setGold)
+			st.BorderColor = core.RGB(ui.SettingGold)
 			st.Gradients = []core.Gradient{core.LinearGradient(160, core.RGBA(0x3a695b, 1), core.RGBA(0x274b42, 1))}
 			st.Hover = &core.Style{Background: core.RGB(0x3e6e60)}
-			fg = setGoldLight
+			if opt.Accent != 0 {
+				st.Background = core.RGB(opt.Accent)
+				st.Gradients = nil
+				st.Hover = &core.Style{Background: core.RGB(opt.Accent)}
+			}
+			fg = ui.SettingGoldLight
 		}
 		optLabel := opt.Label
 		chips = append(chips, base.Button{
@@ -469,8 +451,8 @@ func (g *Controller) settingsFooterButton(id, key string, glyph ui.Glyph, onPres
 		},
 		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 		Children: []core.Node{
-			glyph.Icon(19, setInk),
-			core.Text{ContentFunc: func() string { return g.host.T(key) }, Style: core.Style{Color: core.RGB(setInk), FontSize: 14, FontWeight: core.FontWeightMedium}},
+			glyph.Icon(19, ui.SettingInk),
+			core.Text{ContentFunc: func() string { return g.host.T(key) }, Style: core.Style{Color: core.RGB(ui.SettingInk), FontSize: 14, FontWeight: core.FontWeightMedium}},
 		},
 	}
 }

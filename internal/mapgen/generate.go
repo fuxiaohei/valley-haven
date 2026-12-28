@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"valleyhaven/internal/build"
+	"valleyhaven/internal/theme"
 )
 
 // TreeKind distinguishes the two tree families.
@@ -18,40 +19,66 @@ const (
 	TreeConifer
 )
 
+// FoliageClass is the stable colour family chosen at generation time. Render
+// logic (spring blossoms, autumn leaf sources) keys off this class, never off
+// the displayed RGB, so themes can recolour trees without changing behaviour.
+type FoliageClass uint8
+
+const (
+	FoliageUnset FoliageClass = iota
+	FoliageGreen
+	FoliageBlossom
+	FoliageChartreuse
+	FoliageGold
+	FoliageRust
+	FoliageSage
+	FoliageStraw
+	FoliageFadedRust
+	FoliageSnow
+	FoliageCopper
+)
+
 // Tree is one placed tree. Color is the foliage tint in sRGB 0..1; the mesh's
-// baked vertex colors carry the trunk and shading gradient.
+// baked vertex colors carry the trunk and shading gradient. SourceColor is the
+// valley-palette tint for the same colour slot and jitter: stable cache/source
+// identity that must not change when a theme displays another colour.
 type Tree struct {
-	Pos   Vec3
-	Scale float32
-	RotY  float32
-	Kind  TreeKind
-	Color [3]float32
+	Pos         Vec3
+	Scale       float32
+	RotY        float32
+	Kind        TreeKind
+	Color       [3]float32
+	SourceColor [3]float32
+	Foliage     FoliageClass
 }
 
 // Rock is one placed boulder.
 type Rock struct {
-	Pos     Vec3
-	Scale   float32
-	RotY    float32
-	Variant uint8
-	Color   [3]float32
+	Pos         Vec3
+	Scale       float32
+	RotY        float32
+	Variant     uint8
+	Color       [3]float32
+	SourceColor [3]float32
 }
 
 // Bush is one placed shrub.
 type Bush struct {
-	Pos   Vec3
-	Scale float32
-	RotY  float32
-	Color [3]float32
+	Pos         Vec3
+	Scale       float32
+	RotY        float32
+	Color       [3]float32
+	SourceColor [3]float32
 }
 
 // Tuft is one small grass clump or flower.
 type Tuft struct {
-	Pos   Vec3
-	Scale float32
-	RotY  float32
-	Kind  uint8 // 0 grass, 1 flower, 2 tall stalk
-	Color [3]float32
+	Pos         Vec3
+	Scale       float32
+	RotY        float32
+	Kind        uint8 // 0 grass, 1 flower, 2 tall stalk
+	Color       [3]float32
+	SourceColor [3]float32
 }
 
 // Stats summarizes a generated map for HUD readouts and tests.
@@ -79,7 +106,14 @@ type Stats struct {
 // contain no auto-generated fields or roads; farms and dirt paths are
 // Structures built incrementally by PlaceStructure while the map is live.
 type Map struct {
-	Params       Params
+	Params Params
+	// ThemeID, Palette and PaletteHash are presentation data. They are not
+	// part of Params, GeometryKey or a save file; geometry never depends on
+	// them. PaletteHash is mixed into albedo tile signatures so a different
+	// theme can never reuse painted colour tiles.
+	ThemeID      theme.ID
+	Palette      theme.Palette
+	PaletteHash  uint64
 	WaterY       float32   // lake datum
 	WaterSurface []float32 // local water level at each height vertex
 	River        River
@@ -297,35 +331,35 @@ func (m *Map) WaterMapResolution() int {
 }
 
 // Generate builds a complete full-quality map from params.
-func Generate(params Params) *Map {
-	m, _ := GenerateCancelable(params, DetailFull, nil)
+func Generate(params Params, paint ...PaintOptions) *Map {
+	m, _ := GenerateCancelable(params, DetailFull, nil, paint...)
 	return m
 }
 
 // GeneratePreview builds the same terrain and props as Generate but paints the
 // albedo and water textures at preview resolution for low-latency updates.
-func GeneratePreview(params Params) *Map {
-	m, _ := GenerateCancelable(params, DetailPreview, nil)
+func GeneratePreview(params Params, paint ...PaintOptions) *Map {
+	m, _ := GenerateCancelable(params, DetailPreview, nil, paint...)
 	return m
 }
 
 // GenerateCancelable is Generate with a cooperative cancellation probe. It
 // returns (nil, false) when cancelled returns true before completion so a
 // background worker can abandon superseded slider requests quickly.
-func GenerateCancelable(params Params, detail Detail, cancelled func() bool) (*Map, bool) {
-	return generate(params, detail, cancelled, nil, nil, nil)
+func GenerateCancelable(params Params, detail Detail, cancelled func() bool, paint ...PaintOptions) (*Map, bool) {
+	return generate(params, detail, cancelled, nil, nil, nil, resolvePaint(paint))
 }
 
 // GenerateFullWithProgress builds a complete full-quality map while reporting
 // coarse stage progress for a loading screen. It is the same deterministic
 // generation as Generate; callbacks never alter its output.
-func GenerateFullWithProgress(params Params, cancelled func() bool, onProgress ProgressFunc, onTile func(AlbedoTileUpdate)) (*Map, bool) {
-	return generate(params, DetailFull, cancelled, nil, onTile, onProgress)
+func GenerateFullWithProgress(params Params, cancelled func() bool, onProgress ProgressFunc, onTile func(AlbedoTileUpdate), paint ...PaintOptions) (*Map, bool) {
+	return generate(params, DetailFull, cancelled, nil, onTile, onProgress, resolvePaint(paint))
 }
 
 // GenerateFromBase is GenerateFromBaseStream without tile streaming.
-func GenerateFromBase(base *Map, params Params, detail Detail, cancelled func() bool) (*Map, bool) {
-	return generateFromBase(base, params, detail, cancelled, nil)
+func GenerateFromBase(base *Map, params Params, detail Detail, cancelled func() bool, paint ...PaintOptions) (*Map, bool) {
+	return generateFromBase(base, params, detail, cancelled, nil, resolvePaint(paint))
 }
 
 // GenerateFromBaseStream produces the requested map while reusing immutable
@@ -334,14 +368,21 @@ func GenerateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 // finished tiles to the GPU before the whole map is complete. onTile may be
 // called concurrently from multiple tile worker goroutines; it must be safe for
 // concurrent use (such as writing to a channel).
-func GenerateFromBaseStream(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate)) (*Map, bool) {
-	return generateFromBase(base, params, detail, cancelled, onTile)
+func GenerateFromBaseStream(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate), paint ...PaintOptions) (*Map, bool) {
+	return generateFromBase(base, params, detail, cancelled, onTile, resolvePaint(paint))
 }
 
-func generateFromBase(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate)) (*Map, bool) {
+func generateFromBase(base *Map, params Params, detail Detail, cancelled func() bool, onTile func(AlbedoTileUpdate), paint PaintOptions) (*Map, bool) {
 	p := params.Normalize()
+	paintHash := paint.Palette.Hash()
+	if base != nil && (base.paintThemeID() != paint.ThemeID || base.paletteHash() != paintHash) {
+		// Colour/asset configuration changed: never read old tiles or reuse
+		// the early "same params" return. Falling through to a fresh paint is
+		// cheaper than proving every cached layer is theme independent.
+		base = nil
+	}
 	if base == nil {
-		return generate(p, detail, cancelled, nil, onTile, nil)
+		return generate(p, detail, cancelled, nil, onTile, nil, paint)
 	}
 	baseGeom := base.Params.GeometryKey()
 	if baseGeom != p.GeometryKey() || base.Params.Season != p.Season ||
@@ -351,14 +392,14 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 			build.HashStructureSites(0x51a7, build.StructureCottage, p.Sites) ||
 		build.HashStructureSites(0x51a7, build.StructureRoad, base.Params.Sites) !=
 			build.HashStructureSites(0x51a7, build.StructureRoad, p.Sites) {
-		return generate(p, detail, cancelled, base, onTile, nil)
+		return generate(p, detail, cancelled, base, onTile, nil, paint)
 	}
 	sameRes := base.AlbedoResolution() == detail.albedoSize(p.Layout()) && base.WaterMapResolution() == detail.waterMapSize(p.Layout())
 	if base.Params == p {
 		if sameRes {
 			return base, true
 		}
-		return generate(p, detail, cancelled, base, onTile, nil)
+		return generate(p, detail, cancelled, base, onTile, nil, paint)
 	}
 	// Geometry and season match, so only ForestDensity differs. Terrain,
 	// fields, ground cover and textures are all identical; re-run props only.
@@ -366,6 +407,9 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		start := time.Now()
 		m := *base
 		m.Params = p
+		m.ThemeID = paint.ThemeID
+		m.Palette = paint.Palette
+		m.PaletteHash = paintHash
 		m.cancelled = cancelled
 		m.Trees = nil
 		m.Bushes = nil
@@ -385,19 +429,22 @@ func generateFromBase(base *Map, params Params, detail Detail, cancelled func() 
 		m.computeStats(start)
 		return &m, true
 	}
-	return generate(p, detail, cancelled, base, onTile, nil)
+	return generate(p, detail, cancelled, base, onTile, nil, paint)
 }
 
 // generate is the single deterministic implementation behind Generate and
 // GeneratePreview. The same normalized params always produce identical output
 // (apart from Stats.Duration, and apart from incremental tile reuse which
 // produces the same pixels as a fresh paint).
-func generate(params Params, detail Detail, cancelled func() bool, base *Map, onTile func(AlbedoTileUpdate), onProgress ProgressFunc) (*Map, bool) {
+func generate(params Params, detail Detail, cancelled func() bool, base *Map, onTile func(AlbedoTileUpdate), onProgress ProgressFunc, paint PaintOptions) (*Map, bool) {
 	start := time.Now()
 	p := params.Normalize()
 	l := p.Layout()
 	m := &Map{
 		Params:      p,
+		ThemeID:     paint.ThemeID,
+		Palette:     paint.Palette,
+		PaletteHash: paint.Palette.Hash(),
 		WaterY:      p.WaterWorldY(),
 		AlbedoRes:   detail.albedoSize(l),
 		WaterMapRes: detail.waterMapSize(l),
@@ -670,6 +717,8 @@ func (m *Map) placeProps(p Params, r rng) {
 	waterY := m.WaterY
 	treeline := waterY + p.MountainHeight*0.52
 	worldHalf := m.layout().Half
+	paint := m.PaintPalette()
+	basePaint := theme.ValleyPalette()
 
 	// Broadleaf trees: jittered grid with forest-mask probability. The grid is
 	// fixed so ForestDensity changes tree cover linearly rather than cubically.
@@ -732,9 +781,9 @@ func (m *Map) placeProps(p Params, r rng) {
 				if r.chance(coniferChance) {
 					t.Kind = TreeConifer
 					t.Scale = r.rangeFloat(0.78, 1.21)
-					t.Color = pickConiferColor(&r, p.Season)
+					t.Color, t.SourceColor = pickConiferColor(&r, paint.Conifers[p.Season], basePaint.Conifers[p.Season])
 				} else {
-					t.Color = foliageColor(&r, p.Season, valueNoise(x*0.12, z*0.12, seed^0x927))
+					t.Color, t.SourceColor, t.Foliage = foliageColor(&r, p.Season, valueNoise(x*0.12, z*0.12, seed^0x927), paint.Foliage[p.Season], basePaint.Foliage[p.Season])
 				}
 				m.Trees = append(m.Trees, t)
 			}
@@ -771,12 +820,14 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
+				color, source := pickConiferColor(&r, paint.Conifers[p.Season], basePaint.Conifers[p.Season])
 				m.Trees = append(m.Trees, Tree{
-					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.88, 1.36),
-					RotY:  r.rangeFloat(0, 2*math.Pi),
-					Kind:  TreeConifer,
-					Color: pickConiferColor(&r, p.Season),
+					Pos:         Vec3{X: x, Y: h, Z: z},
+					Scale:       r.rangeFloat(0.88, 1.36),
+					RotY:        r.rangeFloat(0, 2*math.Pi),
+					Kind:        TreeConifer,
+					Color:       color,
+					SourceColor: source,
 				})
 			}
 		}
@@ -818,20 +869,11 @@ func (m *Map) placeProps(p Params, r rng) {
 				if !r.chance(prob) {
 					continue
 				}
-				bushPalette := []uint32{0x5a803d, 0x527738, 0x6d9046, 0x648a42, 0x486d38}
-				switch p.Season {
-				case SeasonSpring:
-					// 0.1.4 r02: sunlit meadow/edge shrubs settle at a warm
-					// mid green between the old bright palette and the too-dark
-					// r01 understory; only dense forest interiors shade darker
-					// below (reusing the existing interior factor).
-					bushPalette = []uint32{0x557a3d, 0x4e7037, 0x648743, 0x577e3b, 0x476936}
-				case SeasonEarlyWinter:
-					bushPalette = []uint32{0x8a8763, 0x7c7a5a, 0x998a60, 0xa17c56, 0x6e7257}
-				case SeasonDeepWinter:
-					bushPalette = []uint32{0xe9eef0, 0xdbe4e8, 0xf4f5f2, 0xcfdbdf}
+				bushPalette := m.PaintPalette().BushColors[p.Season]
+				if len(bushPalette) == 0 {
+					bushPalette = theme.ValleyPalette().BushColors[p.Season]
 				}
-				color := pickColor(&r, bushPalette...)
+				color, sourceColor := pickThemedColor(&r, basePaint.BushColors[p.Season], bushPalette)
 				if p.Season == SeasonSpring {
 					shade := 1 - 0.16*interior
 					color[0] *= shade
@@ -839,10 +881,11 @@ func (m *Map) placeProps(p Params, r rng) {
 					color[2] *= shade
 				}
 				m.Bushes = append(m.Bushes, Bush{
-					Pos:   Vec3{X: x, Y: h, Z: z},
-					Scale: r.rangeFloat(0.64, 1.42),
-					RotY:  r.rangeFloat(0, 2*math.Pi),
-					Color: color,
+					Pos:         Vec3{X: x, Y: h, Z: z},
+					Scale:       r.rangeFloat(0.64, 1.42),
+					RotY:        r.rangeFloat(0, 2*math.Pi),
+					Color:       color,
+					SourceColor: sourceColor,
 				})
 			}
 		}
@@ -889,12 +932,16 @@ func (m *Map) placeProps(p Params, r rng) {
 				}
 				gray := r.rangeFloat(0.52, 0.68)
 				cool := r.rangeFloat(-0.008, 0.020)
+				sourceColor := [3]float32{clamp01(gray - 0.012 + cool*0.3), clamp01(gray), clamp01(gray + 0.014 + cool)}
+				gain := m.PaintPalette().RockGain
+				rockColor := [3]float32{clamp01(sourceColor[0] * gain[0]), clamp01(sourceColor[1] * gain[1]), clamp01(sourceColor[2] * gain[2])}
 				m.Rocks = append(m.Rocks, Rock{
-					Pos:     Vec3{X: x, Y: h, Z: z},
-					Scale:   r.rangeFloat(0.42, 1.42),
-					RotY:    r.rangeFloat(0, 2*math.Pi),
-					Variant: uint8(r.intn(4)),
-					Color:   [3]float32{clamp01(gray - 0.012 + cool*0.3), clamp01(gray), clamp01(gray + 0.014 + cool)},
+					Pos:         Vec3{X: x, Y: h, Z: z},
+					Scale:       r.rangeFloat(0.42, 1.42),
+					RotY:        r.rangeFloat(0, 2*math.Pi),
+					Variant:     uint8(r.intn(4)),
+					Color:       rockColor,
+					SourceColor: sourceColor,
 				})
 			}
 		}

@@ -64,19 +64,26 @@ func naturalKeyColor(h uint64, c [3]float32) uint64 {
 	return naturalKeyFloat(h, c[2])
 }
 
+func cachedSourceTint(color, source [3]float32) [3]float32 {
+	if source == ([3]float32{}) {
+		return color
+	}
+	return source
+}
+
 func treeSourceKey(t *mapgen.Tree) uint64 {
 	h := naturalKeyMix(naturalSourceSeed, uint64(t.Kind))
 	h = naturalKeyVec3(h, t.Pos)
 	h = naturalKeyFloat(h, t.Scale)
 	h = naturalKeyFloat(h, t.RotY)
-	return naturalKeyColor(h, t.Color)
+	return naturalKeyColor(h, cachedSourceTint(t.Color, t.SourceColor))
 }
 
 func bushSourceKey(b *mapgen.Bush) uint64 {
 	h := naturalKeyVec3(naturalSourceSeed, b.Pos)
 	h = naturalKeyFloat(h, b.Scale)
 	h = naturalKeyFloat(h, b.RotY)
-	return naturalKeyColor(h, b.Color)
+	return naturalKeyColor(h, cachedSourceTint(b.Color, b.SourceColor))
 }
 
 func rockSourceKey(rk *mapgen.Rock) uint64 {
@@ -84,7 +91,8 @@ func rockSourceKey(rk *mapgen.Rock) uint64 {
 	h = naturalKeyVec3(h, rk.Pos)
 	h = naturalKeyFloat(h, rk.Scale)
 	h = naturalKeyFloat(h, rk.RotY)
-	return naturalKeyColor(h, rk.Color)
+	h = naturalKeyColor(h, cachedSourceTint(rk.Color, rk.SourceColor))
+	return h
 }
 
 func tuftSourceKey(tf *mapgen.Tuft) uint64 {
@@ -92,7 +100,7 @@ func tuftSourceKey(tf *mapgen.Tuft) uint64 {
 	h = naturalKeyVec3(h, tf.Pos)
 	h = naturalKeyFloat(h, tf.Scale)
 	h = naturalKeyFloat(h, tf.RotY)
-	return naturalKeyColor(h, tf.Color)
+	return naturalKeyColor(h, cachedSourceTint(tf.Color, tf.SourceColor))
 }
 
 // writeNaturalRecordColor overwrites the packed RGBA8 colour of one cached

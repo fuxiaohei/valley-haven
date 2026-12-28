@@ -6,10 +6,13 @@ package preview
 import (
 	"math"
 
+	"sync"
+
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
-	oldassets "valleyhaven/internal/assets"
 	"valleyhaven/internal/mesh"
+	"valleyhaven/internal/theme"
+	"valleyhaven/internal/theme/kit"
 )
 
 const (
@@ -65,71 +68,58 @@ func instanceColor(hex uint32) core.Color {
 	})
 }
 
-// paletteFor mirrors the game's per-season vegetation tints and meadow tones.
-func paletteFor(season int) seasonPalette {
-	switch season {
-	case SeasonSummer:
-		return seasonPalette{
-			broadleaf: [2]core.Color{instanceColor(0x4f7a38), instanceColor(0x648e45)},
-			conifer:   instanceColor(0x2c5a48), bush: instanceColor(0x5a803d), grass: instanceColor(0x7f9b4d),
-			groundA: srgbHex(0x4f7845), groundB: srgbHex(0x648a50), groundC: srgbHex(0x456c3d), dirt: srgbHex(0x6d6348),
-		}
-	case SeasonEarly:
-		return seasonPalette{
-			broadleaf: [2]core.Color{instanceColor(0x547f3c), instanceColor(0xdcb04c)},
-			conifer:   instanceColor(0x2c5a48), bush: instanceColor(0x5a803d), grass: instanceColor(0x7f9b4d),
-			groundA: srgbHex(0x66764a), groundB: srgbHex(0x7a8553), groundC: srgbHex(0x576a42), dirt: srgbHex(0x6d6348),
-		}
-	case SeasonLate:
-		return seasonPalette{
-			broadleaf: [2]core.Color{instanceColor(0xdcb04c), instanceColor(0xc26032)},
-			conifer:   instanceColor(0x2c5a48), bush: instanceColor(0x5a803d), grass: instanceColor(0x7f9b4d),
-			groundA: srgbHex(0x6e6d48), groundB: srgbHex(0x817c52), groundC: srgbHex(0x5f5c3e), dirt: srgbHex(0x6d5c44),
-		}
-	case SeasonEarlyWinter:
-		return seasonPalette{
-			broadleaf: [2]core.Color{instanceColor(0x7f8d7b), instanceColor(0xb4aa8c)},
-			conifer:   instanceColor(0x547663), bush: instanceColor(0x8a8763), grass: instanceColor(0xaba57c),
-			groundA: srgbHex(0x8b8d78), groundB: srgbHex(0x9c9b84), groundC: srgbHex(0x7b7d6b), dirt: srgbHex(0x7a7464),
-		}
-	case SeasonDeepWinter:
-		return seasonPalette{
-			broadleaf: [2]core.Color{instanceColor(0xf2f4f2), instanceColor(0xdce5eb)},
-			conifer:   instanceColor(0x396558), bush: instanceColor(0xe9eef0), grass: instanceColor(0xd2d7d3),
-			groundA: srgbHex(0xdfe5e2), groundB: srgbHex(0xeef2ee), groundC: srgbHex(0xd2dad8), dirt: srgbHex(0x9c9a92),
-		}
-	default: // spring
-		return seasonPalette{
-			broadleaf: [2]core.Color{instanceColor(0x5d8240), instanceColor(0x688d45)},
-			conifer:   instanceColor(0x2f5846), bush: instanceColor(0x557a3d), grass: instanceColor(0x849e52),
-			groundA: srgbHex(0x5d794f), groundB: srgbHex(0x708a59), groundC: srgbHex(0x506e45), dirt: srgbHex(0x6d6348),
-		}
+// previewPaletteFor expands a theme preview palette into the linear/instance
+// colours this diorama renderer already expects.
+func previewPaletteFor(p theme.PreviewPalette) seasonPalette {
+	return seasonPalette{
+		broadleaf: [2]core.Color{instanceColor(p.BroadleafA), instanceColor(p.BroadleafB)},
+		conifer:   instanceColor(p.Conifer), bush: instanceColor(p.Bush), grass: instanceColor(p.Grass),
+		groundA: srgbHex(p.GroundA), groundB: srgbHex(p.GroundB), groundC: srgbHex(p.GroundC), dirt: srgbHex(p.Dirt),
 	}
 }
 
-// Scene builds one preview diorama from the in-game assets. The seed varies
-// specimen choices, rotations, scales, grass scatter and cottage components so
-// Shuffle shows another arrangement; season selects the game's palette.
+var valleyPreviewOnce = sync.OnceValue(kit.ValleyBundle)
+
+func defaultPreviewBundle() kit.Bundle { return valleyPreviewOnce() }
+
+// Scene builds the default (valley) preview diorama. Existing tests and
+// callers that do not need a theme use this entry.
 func Scene(seed uint64, season int, category string) []Batch {
+	return SceneWithTheme(seed, season, category, defaultPreviewBundle())
+}
+
+// SceneWithTheme builds one preview diorama from the supplied theme: palette,
+// natural meshes, yard/fence providers all come from the same snapshot.
+func SceneWithTheme(seed uint64, season int, category string, bundle kit.Bundle) []Batch {
 	if seed == 0 {
 		seed = 1
 	}
-	pal := paletteFor(season)
+	if bundle.ID == "" {
+		bundle = defaultPreviewBundle()
+	}
+	if season < 0 || season >= len(bundle.Palette.Preview) {
+		season = 4
+	}
+	pp := bundle.Palette.Preview[season]
+	if pp == (theme.PreviewPalette{}) {
+		pp = bundle.Palette.Preview[4]
+	}
+	pal := previewPaletteFor(pp)
 	switch category {
 	case CategoryCottage:
-		return cottageScene(seed, pal)
+		return cottageScene(seed, pal, bundle.Structures)
 	default:
-		return mixedScene(seed, pal)
+		return mixedScene(seed, pal, bundle.Natural)
 	}
 }
 
-func mixedScene(seed uint64, pal seasonPalette) []Batch {
+func mixedScene(seed uint64, pal seasonPalette, natural kit.NaturalSet) []Batch {
 	leafMat := math3d.Vec4{X: 1}
 	var out []Batch
 	var shadows []shadowSpec
-	oldBroad := oldassets.BroadleafVariants()
-	oldConifer := oldassets.ConiferVariants()
-	oldBushes := oldassets.BushVariants()
+	oldBroad := natural.Broadleaf
+	oldConifer := natural.Conifer
+	oldBushes := natural.Bush
 
 	rng := mesh.Rand{State: seed*0x51e11e + 7}
 	pickVariant := func(count int) int {
@@ -210,7 +200,7 @@ func mixedScene(seed uint64, pal seasonPalette) []Batch {
 		}
 		return false
 	}
-	scatterGrass(&rng, 56, 0, -7.8, 7.8, -5.8, 4.6, avoid, &out, 1.10, pal.grass)
+	scatterGrass(&rng, 56, 0, -7.8, 7.8, -5.8, 4.6, avoid, &out, 1.10, pal.grass, natural.Grass)
 
 	out = append([]Batch{pairedGroundBatch(shadows, pal)}, out...)
 	return out
@@ -218,9 +208,8 @@ func mixedScene(seed uint64, pal seasonPalette) []Batch {
 
 // scatterGrass scatters the in-game grass tuft mesh with the season tint.
 func scatterGrass(rng *mesh.Rand, count int, centerX, x0, x1, z0, z1 float32,
-	avoid func(x, z float32) bool, batches *[]Batch, scaleMul float32, col core.Color) {
+	avoid func(x, z float32) bool, batches *[]Batch, scaleMul float32, col core.Color, oldGrass *mesh.PropMesh) {
 	grassMat := math3d.Vec4{Y: 1}
-	oldGrass := oldassets.GrassTuftMesh()
 	var transforms []math3d.Mat4
 	var colors []core.Color
 	var materials []math3d.Vec4

@@ -4,8 +4,8 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/build"
-	"valleyhaven/internal/buildmesh"
 	"valleyhaven/internal/mesh"
+	"valleyhaven/internal/theme/kit"
 )
 
 // flatField is the level showcase pad the cottage preview stands on.
@@ -75,10 +75,10 @@ func previewCottageStructure(seed uint64) build.Structure {
 	return st
 }
 
-func cottageScene(seed uint64, pal seasonPalette) []Batch {
+func cottageScene(seed uint64, pal seasonPalette, structures kit.StructureSet) []Batch {
 	st := previewCottageStructure(seed)
 	yardMesh := &mesh.PropMesh{}
-	buildmesh.AppendYardStyled(yardMesh, &st, func(x, z float32) float32 { return 0 }, true, buildmesh.DefaultYardStyle())
+	structures.AppendYard(yardMesh, &st, func(x, z float32) float32 { return 0 }, true)
 	// Center the whole yard at the preview origin regardless of cell parity.
 	for i := range yardMesh.Vertices {
 		yardMesh.Vertices[i].Pos.X -= st.Pos.X

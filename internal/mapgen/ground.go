@@ -16,6 +16,7 @@ type groundStyle struct {
 	cSand, cWetSand, cUnder          rgb
 	cRockLight, cRockMid, cRockDark  rgb
 	cSnow, cSnowShade                rgb
+	cWinterDrift, cWinterHollow      rgb
 
 	shadowTint [3]byte
 }
@@ -48,71 +49,27 @@ func (m *Map) newGroundStyle() *groundStyle {
 		snowLine:    snowLine,
 		snowRimMin:  snowRimMin,
 		slopeCut:    slopeCut,
-		// 0.1.9-2 B palette: neutral-cool meadow greens replace the bright
-		// yellow-lime base; autumn/summer keep a warmer lean on the same scale.
-		cDry:       rgb{0.610, 0.660, 0.390},
-		cLight:     rgb{0.570, 0.630, 0.360},
-		cMid:       rgb{0.490, 0.590, 0.330},
-		cLush:      rgb{0.390, 0.540, 0.310},
-		cDeep:      rgb{0.290, 0.470, 0.270},
-		cSand:      rgb{0.820, 0.760, 0.560},
-		cWetSand:   rgb{0.640, 0.590, 0.430},
-		cUnder:     rgb{0.190, 0.360, 0.330},
-		cRockLight: rgb{0.824, 0.788, 0.714},
-		cRockMid:   rgb{0.647, 0.616, 0.553},
-		cRockDark:  rgb{0.435, 0.416, 0.373},
-		cSnow:      rgb{0.965, 0.957, 0.929},
-		cSnowShade: rgb{0.831, 0.843, 0.847},
-		shadowTint: [3]byte{52, 78, 48},
 	}
-	switch p.Season {
-	case SeasonSpring:
-		// 0.1.9-2 B: neutral-cool grass base (#8BA25B / #849C57) lowers
-		// saturation and yellow cast while keeping a warm edge on sunlit lawn.
-		g.cDry = rgb{0.545, 0.635, 0.357}
-		g.cLight = rgb{0.518, 0.612, 0.341}
-		g.cMid = rgb{0.455, 0.561, 0.314}
-		g.cLush = rgb{0.365, 0.522, 0.290}
-		g.cDeep = rgb{0.275, 0.439, 0.255}
-	case SeasonLate:
-		g.cLight = rgb{0.660, 0.640, 0.360}
-		g.cMid = rgb{0.550, 0.570, 0.310}
-	case SeasonSummer:
-		g.cMid = rgb{0.460, 0.610, 0.300}
-	case SeasonEarlyWinter:
-		g.cDry = rgb{0.760, 0.752, 0.700}
-		g.cLight = rgb{0.704, 0.728, 0.682}
-		g.cMid = rgb{0.626, 0.674, 0.640}
-		g.cLush = rgb{0.548, 0.620, 0.596}
-		g.cDeep = rgb{0.466, 0.552, 0.542}
-	case SeasonDeepWinter:
-		g.cDry = rgb{0.800, 0.846, 0.886}
-		g.cLight = rgb{0.880, 0.912, 0.940}
-		g.cMid = rgb{0.916, 0.938, 0.956}
-		g.cLush = rgb{0.854, 0.896, 0.934}
-		g.cDeep = rgb{0.774, 0.842, 0.900}
-	}
-	if g.earlyWinter {
-		g.cSand = rgb{0.820, 0.800, 0.722}
-		g.cWetSand = rgb{0.640, 0.642, 0.604}
-		g.cUnder = rgb{0.228, 0.360, 0.392}
-		g.cRockLight = rgb{0.822, 0.804, 0.764}
-		g.cRockMid = rgb{0.622, 0.624, 0.594}
-		g.cRockDark = rgb{0.420, 0.432, 0.420}
-		g.cSnow = rgb{0.944, 0.952, 0.958}
-		g.cSnowShade = rgb{0.804, 0.852, 0.900}
-		g.shadowTint = [3]byte{58, 72, 84}
-	} else if g.deepWinter {
-		g.cSand = rgb{0.840, 0.872, 0.892}
-		g.cWetSand = rgb{0.672, 0.742, 0.800}
-		g.cUnder = rgb{0.402, 0.562, 0.662}
-		g.cRockLight = rgb{0.860, 0.860, 0.852}
-		g.cRockMid = rgb{0.642, 0.672, 0.702}
-		g.cRockDark = rgb{0.422, 0.452, 0.492}
-		g.cSnow = rgb{0.970, 0.974, 0.976}
-		g.cSnowShade = rgb{0.820, 0.880, 0.940}
-		g.shadowTint = [3]byte{92, 122, 170}
-	}
+	// Every seasonal base colour comes from the active theme palette. The
+	// switch, winter overrides and snow thresholds above are rules and stay
+	// shared; only the resulting colours moved to internal/theme.
+	gp := m.PaintPalette().Ground[p.Season]
+	g.cDry = mapRGB(gp.Dry)
+	g.cLight = mapRGB(gp.Light)
+	g.cMid = mapRGB(gp.Mid)
+	g.cLush = mapRGB(gp.Lush)
+	g.cDeep = mapRGB(gp.Deep)
+	g.cSand = mapRGB(gp.Sand)
+	g.cWetSand = mapRGB(gp.WetSand)
+	g.cUnder = mapRGB(gp.Under)
+	g.cRockLight = mapRGB(gp.RockLight)
+	g.cRockMid = mapRGB(gp.RockMid)
+	g.cRockDark = mapRGB(gp.RockDark)
+	g.cSnow = mapRGB(gp.Snow)
+	g.cSnowShade = mapRGB(gp.SnowShade)
+	g.cWinterDrift = mapRGB(gp.DeepDrift)
+	g.cWinterHollow = mapRGB(gp.DeepHollow)
+	g.shadowTint = gp.ShadowTint
 	return g
 }
 
@@ -180,9 +137,9 @@ func (g *groundStyle) pixel(m *Map, x, z float32) (rgb, float32) {
 			}
 		} else if g.deepWinter {
 			drift := valueNoise(x*0.055+5.3, z*0.055+1.7, seed^0x808)
-			col = mixRGB(col, rgb{0.860, 0.906, 0.946}, smoothstep(0.50, 0.84, drift)*0.46)
+			col = mixRGB(col, g.cWinterDrift, smoothstep(0.50, 0.84, drift)*0.46)
 			hollow := valueNoise(x*0.12+8.4, z*0.12+2.9, seed^0x818)
-			col = mixRGB(col, rgb{0.776, 0.836, 0.886}, smoothstep(0.58, 0.86, hollow)*0.30)
+			col = mixRGB(col, g.cWinterHollow, smoothstep(0.58, 0.86, hollow)*0.30)
 			spark := valueNoise(x*1.7+3.1, z*1.7+6.7, seed^0x909)
 			col.r += (spark - 0.5) * 0.020
 			col.g += (spark - 0.5) * 0.020

@@ -18,7 +18,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 	gp := m.newGroundStyle()
 	seed := p.Seed
 	shadowTint := gp.shadowTint
-	look := farmLookForSeason(p.Season)
+	look := farmLookForSeasonWithPalette(p.Season, m.PaintPalette())
 	// All shipped albedo sizes are divisible by AlbedoTileGrid. If a future
 	// resolution is not, fall back to one whole-image tile so no pixels are
 	// skipped; the renderer will simply reject the oversized tile and do a
@@ -103,7 +103,7 @@ func (m *Map) renderAlbedo(p Params, base *Map, onTile func(AlbedoTileUpdate)) {
 						radius := float32(0.24) * t.Scale
 						paintSoftShadow(albedo, size, l, t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, shadowTint, px0, py0, px1, py1)
 					}
-					paintRoadTile(albedo, size, l, roads, seams, px0, py0, px1, py1)
+					paintRoadTile(albedo, size, l, roads, seams, px0, py0, px1, py1, m.PaintPalette().Road)
 				}
 
 				if onTile != nil {

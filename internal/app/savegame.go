@@ -57,6 +57,7 @@ func (a *valleyApp) initSaves(cx *core.Scope) {
 func (a *valleyApp) bootstrapLaunch(cx *core.Scope) {
 	opts := a.launch
 	a.initSaves(cx)
+	a.loadStoredTheme()
 	if a.titleOpen != nil {
 		a.titleOpen.Set(true)
 	}
@@ -140,7 +141,7 @@ func (a *valleyApp) ensureBackdropMap() {
 		return
 	}
 	a.params = a.params.Normalize()
-	a.mapData = mapgen.Generate(a.params)
+	a.mapData = mapgen.Generate(a.params, a.paintOptions())
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
 	a.mapRev++
@@ -211,7 +212,7 @@ func (a *valleyApp) startSessionWithParams(mode gameMode, p mapgen.Params, slot 
 	p.Sites = nil
 	p = p.Normalize()
 	start := time.Now()
-	m := mapgen.Generate(p)
+	m := mapgen.Generate(p, a.paintOptions())
 	genTime := time.Since(start)
 	a.installSessionMap(mode, m, genTime, slot, saveNow, name)
 }
@@ -333,7 +334,7 @@ func (a *valleyApp) loadSave(slot string) error {
 	}
 	a.params = params
 	start := time.Now()
-	m := mapgen.Generate(a.params)
+	m := mapgen.Generate(a.params, a.paintOptions())
 	a.mapData = m
 	a.params = m.Params
 	a.mapRev++

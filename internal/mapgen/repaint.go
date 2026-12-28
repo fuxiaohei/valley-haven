@@ -163,7 +163,7 @@ func (m *Map) repaintAlbedoRegion(tiles []int, rectX0, rectY0, rectX1, rectY1 in
 	gp := m.newGroundStyle()
 	fields := farmFields(m, size)
 	yards := yardFields(m, size)
-	look := farmLookForSeason(m.Params.Season)
+	look := farmLookForSeasonWithPalette(m.Params.Season, m.PaintPalette())
 	roads := roadCellSet(m)
 	seams := activeGateSeams(m, roads)
 	tuftByTile := bucketTuftsByTile(m, grid, m.layout())
@@ -190,7 +190,7 @@ func (m *Map) repaintAlbedoRegion(tiles []int, rectX0, rectY0, rectX1, rectY1 in
 			radius := float32(0.24) * t.Scale
 			paintSoftShadow(m.Albedo, size, m.layout(), t.Pos.X-0.07, t.Pos.Z+0.10, radius*1.38, radius, shadowAngle, 0.075, gp.shadowTint, sx0, sy0, sx1, sy1)
 		}
-		paintRoadTile(m.Albedo, size, m.layout(), roads, seams, sx0, sy0, sx1, sy1)
+		paintRoadTile(m.Albedo, size, m.layout(), roads, seams, sx0, sy0, sx1, sy1, m.PaintPalette().Road)
 	}
 }
 

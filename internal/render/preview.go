@@ -28,7 +28,8 @@ func (r *Renderer) closePreview() {
 }
 
 func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, category string) error {
-	key := strconv.FormatUint(seed, 10) + ":" + strconv.Itoa(season) + ":" + category
+	themeKey := r.activeTheme()
+	key := strconv.FormatUint(seed, 10) + ":" + strconv.Itoa(season) + ":" + category + ":" + string(themeKey.ID) + ":" + strconv.FormatUint(uint64(themeKey.Materials.Version), 10)
 	if r.previewReady && r.previewKey == key {
 		return nil
 	}
@@ -36,7 +37,7 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, categ
 		return errors.New("valley preview: renderer not ready")
 	}
 	r.closePreview()
-	batches := preview.Scene(seed, season, category)
+	batches := preview.SceneWithTheme(seed, season, category, themeKey)
 	for _, b := range batches {
 		cp, err := r.uploadCustomProp(dev, "valley.preview."+b.Label, b.Mesh, b.Transforms, b.Colors, b.Materials)
 		if err != nil {

@@ -107,6 +107,7 @@ func (a *valleyApp) startNewGameLoading(params mapgen.Params, name worldname.Nam
 	a.loadingResultDuration = 0
 	a.loadingResultReady = false
 	a.bumpLoadingTick()
+	paint := a.paintOptions()
 	log.Printf("new game loading started: seed=%d preset=%d name=%q", params.Seed, a.NewGame.Preset, a.displayWorldName(name))
 
 	go func() {
@@ -126,7 +127,7 @@ func (a *valleyApp) startNewGameLoading(params mapgen.Params, name worldname.Nam
 			case events <- loadingEvent{token: token, stage: int(p.Stage), fraction: p.Fraction}:
 			default:
 			}
-		}, nil)
+		}, nil, paint)
 		if !ok || m == nil {
 			return
 		}

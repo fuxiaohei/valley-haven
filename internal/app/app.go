@@ -24,6 +24,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/gamepad"
+	"github.com/nsgo-dev/nsgo/gpu"
 	"valleyhaven/internal/app/generation"
 	"valleyhaven/internal/app/hud"
 	"valleyhaven/internal/app/launch"
@@ -36,6 +37,9 @@ import (
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/render/camera"
+	"valleyhaven/internal/theme"
+	"valleyhaven/internal/theme/catalog"
+	"valleyhaven/internal/theme/kit"
 )
 
 const (
@@ -206,24 +210,35 @@ func bindDefaultInputs(a *input.Actions) {
 type valleyApp struct {
 	cx         *core.Scope
 	cfg        Config
-	render     render.Renderer
+	render     *render.Renderer
 	cam        *camera.Camera
 	previewCam *camera.Camera
 
 	// Map state and session identity.
-	params      mapgen.Params
-	baseParams  mapgen.Params // default + env overrides, used for fresh sessions
-	mapData     *mapgen.Map
-	mapRev      uint64
-	mapDuration time.Duration
-	mode        gameMode
-	worldName   worldname.Name
-	launch      launch.Options
-	saveSlot    string
-	saveStore   *save.Store
-	storage     core.Storage
-	saveDirty   bool
-	saveDirtyAt time.Duration
+	params         mapgen.Params
+	baseParams     mapgen.Params // default + env overrides, used for fresh sessions
+	themeID        theme.ID
+	themeBundle    kit.Bundle
+	themeEnvLocked bool
+	gpuDevice      *gpu.Device
+	// themeSwitching is non-nil while a background theme repaint is pending.
+	// themeSwitchSeq invalidates late worker results after cancel/replace.
+	themeSwitching *themeSwitchState
+	// themeSwitchFailed is set when a candidate commit fails; the world stays
+	// on the committed theme until the user dismisses the failure notice.
+	themeSwitchFailed bool
+	themeSwitchSeq    atomic.Uint64
+	mapData           *mapgen.Map
+	mapRev            uint64
+	mapDuration       time.Duration
+	mode              gameMode
+	worldName         worldname.Name
+	launch            launch.Options
+	saveSlot          string
+	saveStore         *save.Store
+	storage           core.Storage
+	saveDirty         bool
+	saveDirtyAt       time.Duration
 
 	// World time accumulates in the environment.Clock; baseTimeOfDay is only
 	// the fresh-session starting time of day. animationTime accumulates real
@@ -384,6 +399,7 @@ func newValleyApp(cfg Config) *valleyApp {
 	a := &valleyApp{
 		cfg:                cfg,
 		launch:             opts,
+		render:             &render.Renderer{},
 		cam:                camera.NewCamera(),
 		previewCam:         camera.NewCamera(),
 		prevKeys:           map[string]bool{},
@@ -394,6 +410,7 @@ func newValleyApp(cfg Config) *valleyApp {
 		fpsValue:           -1,
 		previewSeed:        1,
 	}
+	a.initTheme()
 	a.clock.SetMinute(minuteOfTimeOfDay(baseTime))
 	a.lastTimeMinute = a.clock.MinuteOfDay()
 	a.parseWeatherOverrideEnv()
@@ -430,7 +447,7 @@ func newValleyApp(cfg Config) *valleyApp {
 		return a
 	}
 	a.params = params
-	a.mapData = mapgen.Generate(params)
+	a.mapData = mapgen.Generate(params, a.paintOptions())
 	a.params = a.mapData.Params
 	a.mapDuration = a.mapData.Stats.Duration
 	a.mapRev = 1
@@ -568,10 +585,41 @@ func (h *settingsHost) WindowWidth() core.Points                 { return h.a.cf
 func (h *settingsHost) WindowHeight() core.Points                { return h.a.cfg.WindowHeight }
 func (h *settingsHost) Version() string                          { return h.a.cfg.Version }
 
+func (a *valleyApp) themeDevEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("VALLEYHAVEN_THEME_DEV"))) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
+
+func (h *settingsHost) ThemeOptions() []settings.ThemeOption {
+	if h.a.themeEnvLocked {
+		return nil
+	}
+	descs := catalog.Selectable(h.a.themeDevEnabled())
+	out := make([]settings.ThemeOption, 0, len(descs))
+	for _, d := range descs {
+		bundle, err := catalog.Resolve(d.ID)
+		if err != nil {
+			continue
+		}
+		out = append(out, settings.ThemeOption{Value: string(d.ID), Label: h.a.t(d.NameKey), Accent: bundle.UI.Accent})
+	}
+	return out
+}
+
+func (h *settingsHost) ThemeID() string { return string(h.a.themeID) }
+
+func (h *settingsHost) SwitchTheme(id string) bool {
+	return h.a.startThemeSwitch(theme.ID(id)) == nil
+}
+
 // generationHost adapts the live application to the generation package Host.
 type generationHost struct{ a *valleyApp }
 
 func (h *generationHost) Params() mapgen.Params            { return h.a.params }
+func (h *generationHost) Paint() mapgen.PaintOptions       { return h.a.paintOptions() }
 func (h *generationHost) SetParams(p mapgen.Params)        { h.a.params = p }
 func (h *generationHost) SetParam(fn func(*mapgen.Params)) { h.a.setParam(fn) }
 func (h *generationHost) Map() *mapgen.Map                 { return h.a.mapData }
@@ -590,7 +638,7 @@ func (h *generationHost) BumpParamsTick() {
 }
 func (h *generationHost) BumpTimeTick()                       { h.a.refreshTimeTick() }
 func (h *generationHost) Elapsed() time.Duration              { return h.a.elapsed }
-func (h *generationHost) Render() *render.Renderer            { return &h.a.render }
+func (h *generationHost) Render() *render.Renderer            { return h.a.render }
 func (h *generationHost) Cam() *camera.Camera                 { return h.a.cam }
 func (h *generationHost) TouchSave()                          { h.a.touchSave() }
 func (h *generationHost) LogMap(verb, tag string)             { h.a.logMap(verb, tag) }

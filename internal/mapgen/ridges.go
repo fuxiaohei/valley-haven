@@ -1,6 +1,10 @@
 package mapgen
 
-import "math"
+import (
+	"math"
+
+	"valleyhaven/internal/theme"
+)
 
 // Each pass has a fixed exit on the map edge and a curved approach. Keep
 // these separate from incidental low spots: an adjacent parcel can later
@@ -125,12 +129,19 @@ func (m *Map) ridgeAt(u, v, floor float32) (height, rim float32) {
 
 func (m *Map) dressUplands() {
 	r := newRNG(m.Params.Seed ^ 0x8d329)
+	baseRocks := theme.ValleyPalette().UplandRocks
+	rocks := m.PaintPalette().UplandRocks
+	if len(rocks) == 0 {
+		rocks = baseRocks
+	}
 	stone := func(x, z, scale float32, variant int) {
 		y := m.HeightAt(x, z)
 		if y < m.WaterAt(x, z)-0.05 {
 			return
 		}
-		m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: x, Y: y, Z: z}, Scale: scale, RotY: r.float() * 2 * math.Pi, Variant: uint8(variant), Color: pickColor(&r, 0xa3a299, 0x8e9088, 0xb4ae9d, 0x8c8f88)})
+		rot := r.float() * 2 * math.Pi
+		color, source := pickThemedColor(&r, baseRocks, rocks)
+		m.Rocks = append(m.Rocks, Rock{Pos: Vec3{X: x, Y: y, Z: z}, Scale: scale, RotY: rot, Variant: uint8(variant), Color: color, SourceColor: source})
 	}
 	// A broken outcrop behind each spring and smaller flanking boulders.
 	for _, stream := range m.AllRivers() {

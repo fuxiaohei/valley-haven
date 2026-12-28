@@ -14,10 +14,10 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
-	"valleyhaven/internal/assets"
 	"valleyhaven/internal/buildmesh"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mesh"
+	"valleyhaven/internal/theme/kit"
 )
 
 // DepthFormat is the depth attachment format shared by the app view and pipelines.
@@ -94,6 +94,10 @@ func (c *customProp) close() {
 type Renderer struct {
 	cx  *core.Scope
 	dev *gpu.Device
+	// theme is the immutable asset/material description for the next Setup.
+	// The zero value falls back to the valley bundle, so renderer-only tests
+	// keep compiling without a catalog.
+	theme kit.Bundle
 	// fogStart is camera distance to target + ~22m, written into scene.fade.z.
 	fogStart float32
 
@@ -209,6 +213,9 @@ type Renderer struct {
 	// 0.1.8 review style; the zero value is the production presentation
 	// (plaster facade, reduced layered thatch, light fence, extra props).
 	yardStyle buildmesh.YardStyle
+	// yardStyleSet is only true when an art fixture explicitly selected a
+	// review style through SetYardStyle; production uses the theme provider.
+	yardStyleSet bool
 
 	// Map-dependent resources. previous is populated when a season switch
 	// starts and held until the crossfade finishes.
@@ -665,7 +672,11 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	}
 
 	// Compile the three WGSL programs.
-	terrainMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.terrain", Source: render3d.CameraWGSL + terrainWGSL})
+	terrainSrc, err := r.materialTerrainSource()
+	if err != nil {
+		return fmt.Errorf("terrain material: %w", err)
+	}
+	terrainMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.terrain", Source: render3d.CameraWGSL + terrainSrc})
 	if err != nil {
 		return fmt.Errorf("terrain shader: %w", err)
 	}
@@ -698,7 +709,11 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return fmt.Errorf("terrain pipeline: %w", err)
 	}
 	makeWaterPipe := func(mode int, label string) (*gpu.Pipeline, error) {
-		mod, err := gpu.CompileShader(gpu.ShaderDesc{Label: label, Source: render3d.CameraWGSL + waterWGSLForMode(mode)})
+		src, err := r.materialWaterSource(mode)
+		if err != nil {
+			return nil, fmt.Errorf("%s material: %w", label, err)
+		}
+		mod, err := gpu.CompileShader(gpu.ShaderDesc{Label: label, Source: render3d.CameraWGSL + src})
 		if err != nil {
 			return nil, fmt.Errorf("%s shader: %w", label, err)
 		}
@@ -729,7 +744,11 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 		return err
 	}
 	makePropsPipe := func(mode int, label string) (*gpu.Pipeline, error) {
-		mod, err := gpu.CompileShader(gpu.ShaderDesc{Label: label, Source: render3d.CameraWGSL + propsWGSLForMode(mode)})
+		src, err := r.materialPropsSource(mode)
+		if err != nil {
+			return nil, fmt.Errorf("%s material: %w", label, err)
+		}
+		mod, err := gpu.CompileShader(gpu.ShaderDesc{Label: label, Source: render3d.CameraWGSL + src})
 		if err != nil {
 			return nil, fmt.Errorf("%s shader: %w", label, err)
 		}
@@ -958,7 +977,11 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, width, height int) err
 	}
 
 	// Fullscreen post-process color grade (scene -> offscreen -> surface).
-	postMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.post", Source: postWGSL})
+	postSrc, err := r.materialPostSource()
+	if err != nil {
+		return fmt.Errorf("post material: %w", err)
+	}
+	postMod, err := gpu.CompileShader(gpu.ShaderDesc{Label: "valley.post", Source: postSrc})
 	if err != nil {
 		return fmt.Errorf("post shader: %w", err)
 	}
@@ -1183,19 +1206,20 @@ func propModeForMaterials(materials []math3d.Vec4) int {
 }
 
 func (r *Renderer) uploadPropMeshes() error {
-	broadleaf := assets.BroadleafVariants()
-	conifer := assets.ConiferVariants()
-	bushed := assets.BushVariants()
-	rocks := assets.RockVariants()
-	grass := assets.GrassTuftMesh()
-	flower := assets.FlowerMesh()
-	stalk := assets.StalkMesh()
-	broadleafHD := assets.BroadleafDetailedVariants()
-	coniferHD := assets.ConiferDetailedVariants()
-	bushHD := assets.BushDetailedVariants()
-	rockHD := assets.RockDetailedVariants()
-	grassHD := assets.GrassTuftDetailedMesh()
-	flowerHD := assets.FlowerDetailedMesh()
+	n := r.activeTheme().Natural
+	broadleaf := n.Broadleaf
+	conifer := n.Conifer
+	bushed := n.Bush
+	rocks := n.Rock
+	grass := n.Grass
+	flower := n.Flower
+	stalk := n.Stalk
+	broadleafHD := n.BroadleafDetail
+	coniferHD := n.ConiferDetail
+	bushHD := n.BushDetail
+	rockHD := n.RockDetail
+	grassHD := n.GrassDetail
+	flowerHD := n.FlowerDetail
 
 	all := make([]*mesh.PropMesh, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+3+
 		len(broadleafHD)+len(coniferHD)+len(bushHD)+len(rockHD)+2)

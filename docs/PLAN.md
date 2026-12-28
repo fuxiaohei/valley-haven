@@ -91,6 +91,14 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 ## 进度记录
 
+- 2026-12-28：完成 [0.2.6 主题层](plans/0.2.6.md)（已完成；版本 `0.2.6`）：
+  - `internal/theme` 纯数据层：`Palette` 覆盖六季地面、草花、灌木、阔叶、针叶、道路、院地、芦苇、农田、预览色；`theme.UISkin` 与 `ui.ApplySkin` 管理界面语义 token（设置/新游戏命名色板已接入，少量装饰字面量留作后续）；`theme/kit` Bundle 绑定色板、自然物/建筑/农田提供者、四类 WGSL 基源与精确命中一次的材料 patch；`catalog` 只在 `VALLEYHAVEN_THEME_DEV=1` 时把 `proof` 列给设置页。
+  - `mapgen.PaintOptions{ThemeID,Palette}` 贯穿所有生成入口；主题 ID/PaletteHash 不进 `Params`/`GeometryKey`，跨主题不复用旧瓦片；`FoliageClass`/`SourceColor` 稳定分类与来源键（花树、秋叶、落物、环境生命、缓存匹配、水摆），proof 把阔叶/针叶重新着色为蓝青仍保持行为。
+  - render 从 `activeTheme()` 的 Bundle 取自然物/院栏/桩位/麦子/树冠度量；默认四类 WGSL 原文移入 `theme/kit/material_wgsl.go`，proof 用 `PropsPatches` 改玻璃高光；`preview.SceneWithTheme` 与 previewKey 接入主题。
+  - 主题设置键 `valleyhaven.theme.v1`，`VALLEYHAVEN_THEME` 只覆盖本进程；设置页主题入口、后台 `GenerateCancelable` 候选、递增 token 取消/替换、候选 Renderer Setup → persist → 一次换入；失败/取消保留旧图、旧资源、旧设置；切换中显示「正在切换主题」遮罩并可按 Esc 取消。
+  - 证据：`.shots/0.2.6/r01/`（切换日志、valley/proof/valley-back 截图、`compare/theme-roundtrip.png`、r01 README 全记录）；默认 `art-village` 对 0.2.5 基线 0 像素差；`r14` 真实 0.2.5 归档同命令 `time_flow/cloudy` mean 8.334→8.335 ms、逐秒 drawcall/triangle 序列一致、max RSS 1.194 GB→1.049 GB；最终 `go tool nsgo test ./...` 366 passed / 0 failed / 47 skipped，`nsgo check`/`game check`/`game project check` 通过。
+  - 已知延期：UI 插画提供者（计划内后续项）、设置/新游戏页少量装饰性字面色尚未 token 化、proof 目前只在 props 上有一处材质 patch；GPU 编译失败没有独立故障注入测试。
+
 - 2026-12-24 至 26 日完成[场景美术改造](plans/SCENE-ART.md)（0.1.4–0.1.9，含 0.1.9-2），统一植被、水岸、村庄与六季光照，调整正式游戏的默认取景。
 
 - 2026-12-27：完成 [0.2.5 环境生命与夜色](plans/0.2.5.md)（已完成；版本 `0.2.5`）：

@@ -48,6 +48,8 @@ func (a *valleyApp) view(cx *core.Scope, debug *gamedebug.Overlay) core.Node {
 			a.Settings.View(),
 			a.Settings.FirstLaunch.View(cx),
 			a.loadingView(),
+			a.themeSwitchView(),
+			a.themeSwitchFailureView(),
 			debug.View(cx),
 		},
 	}
@@ -75,6 +77,7 @@ func (a *valleyApp) gpuNode(cx *core.Scope) core.Node {
 				return
 			}
 			log.Printf("gpu ready: surface=%dx%d setup=%s", w, h, time.Since(start).Round(time.Millisecond))
+			a.gpuDevice = dev
 			a.gpuStatus.Set("")
 			a.gpuSetupReady.Store(true)
 		},

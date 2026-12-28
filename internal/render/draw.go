@@ -906,7 +906,10 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 				r.current = mapResources{}
 			}
 			r.keepPreviousOnUpload = false
-			r.uploadMap(dev, m, rev)
+			if err := r.uploadMap(dev, m, rev); err != nil {
+				r.lastErr = err
+				return err
+			}
 		}
 	}
 	if fade >= 1 && r.hasPrevious {

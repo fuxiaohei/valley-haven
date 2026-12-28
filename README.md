@@ -2,6 +2,9 @@
 
 Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：默认启动进入标题首页（继续游戏 / 新游戏 / 沙盒模式 / 设置 / 退出游戏）；「新游戏」先打开一页式世界设置（世界名称、世界种子、地形预设与五档地形选项；世界名称可随机从 40 个中英文山谷名中抽取，也可自己填写），确认后显示带应用图标 Logo、世界名与生成步骤的加载动画（默认最短 1 秒），随后以春季上午开局并自动保存到 `autosave`，继续游戏直接回到上次的山谷；也支持 `--sandbox`、`--game=种子`、`--save=存档` 启动参数跳过首页直接进入。每个种子和几组参数生成一张被高山环抱的低多边形谷地地图，带有湖泊与溪流、草丛野花、阔叶树与针叶林、岩石及雪线山峰；初始地图只保留自然地形与植被，不预生成田地或道路，这些留给后续人工建造（目前可用建造工具手绘范围铺设程序化茅草屋、围栏麦田，并用 1×1 笔刷拖动修出土路）。`docs/refs/` 下的 `lk-*` 和 `foundation-*` 分别用作色彩、轮廓和植被分布参考。季节包含春季、盛夏、初秋、深秋、初冬与深冬。
 
+
+**主题（0.2.6）**：表现层支持主题包。主题只改变色板、素材、材质档位与 UI，不进入种子、`Params`、`GeometryKey` 或存档；同一个世界切换主题会保留建筑、农田、道路、时钟与镜头。默认主题 `valley` 的画面与性能保持不变；开发时用 `VALLEYHAVEN_THEME_DEV=1` 后可在设置 → 其他 里选择主题，或用 `VALLEYHAVEN_THEME=<id>` 只覆盖本次进程。`proof` 仅供开发/评审验证，不是正式第二画风。
+
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
 [沙盒全景](docs/screenshots/valley-overview.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp)
