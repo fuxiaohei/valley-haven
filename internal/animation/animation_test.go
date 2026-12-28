@@ -108,6 +108,9 @@ func TestClipValidate(t *testing.T) {
 		{"negative duration", func(c *Clip) { c.Duration = -1 }},
 		{"NaN duration", func(c *Clip) { c.Duration = float32(math.NaN()) }},
 		{"Inf duration", func(c *Clip) { c.Duration = float32(math.Inf(1)) }},
+		{"negative root speed", func(c *Clip) { c.RootSpeed = -0.1 }},
+		{"NaN root speed", func(c *Clip) { c.RootSpeed = float32(math.NaN()) }},
+		{"Inf root speed", func(c *Clip) { c.RootSpeed = float32(math.Inf(1)) }},
 		{"no tracks", func(c *Clip) { c.Tracks = nil }},
 		{"empty part", func(c *Clip) { c.Tracks[0].Part = "" }},
 		{"duplicate part", func(c *Clip) { c.Tracks = append(c.Tracks, c.Tracks[0]) }},
@@ -128,6 +131,114 @@ func TestClipValidate(t *testing.T) {
 				t.Fatalf("Validate accepted invalid clip: %+v", c)
 			}
 		})
+	}
+}
+
+func TestClipRootSpeedMetadata(t *testing.T) {
+	c := validClip()
+	if c.RootSpeed != 0 {
+		t.Fatalf("zero-value root speed = %v, want 0 (in place)", c.RootSpeed)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("zero root speed rejected: %v", err)
+	}
+	c.RootSpeed = 1.35
+	if err := c.Validate(); err != nil {
+		t.Fatalf("positive root speed rejected: %v", err)
+	}
+	for _, bad := range []float32{-0.01, float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))} {
+		c := validClip()
+		c.RootSpeed = bad
+		if err := c.Validate(); err == nil {
+			t.Fatalf("root speed %v accepted", bad)
+		}
+	}
+}
+
+func TestComposeTransformAndOffset(t *testing.T) {
+	base := NewTransform(V(10, 0, 0), V(0, 0, math.Pi/2), V(2, 2, 2))
+	extra := NewTransform(V(1, 0, 0), V(0, 0, 0), V(1, 1, 1))
+	got := ComposeTransform(base, extra)
+	// Local offset (1,0,0) scaled by 2 then rotated 90° around Z is (0,2,0).
+	requireVecApprox(t, "compose.pos", got.Pos, V(10, 2, 0), 1e-4)
+	requireVecApprox(t, "compose.rot", got.Rot, V(0, 0, math.Pi/2), 1e-4)
+	requireVecApprox(t, "compose.scale", got.Scale, V(2, 2, 2), 1e-5)
+
+	// An identity offset leaves the base pose intact and returns explicit scale.
+	baseZeroScale := Transform{Pos: V(1, 2, 3)}
+	got = ComposeTransform(baseZeroScale, Transform{})
+	requireVecApprox(t, "identity.pos", got.Pos, V(1, 2, 3), 0)
+	requireVecApprox(t, "identity.rot", got.Rot, V(0, 0, 0), 0)
+	requireVecApprox(t, "identity.scale", got.EffectiveScale(), V(1, 1, 1), 0)
+
+	// Rotations compose: two 45° Z rotations make 90°.
+	eighth := NewTransform(V(0, 0, 0), V(0, 0, math.Pi/4), V(1, 1, 1))
+	got = ComposeTransform(eighth, eighth)
+	requireVecApprox(t, "rot.compose", got.Rot, V(0, 0, math.Pi/2), 1e-4)
+
+	// OffsetTransform adds local deltas to a rest pose.
+	rest := NewTransform(V(0, 0.72, 0), V(0, 0, 0), V(1, 1, 1))
+	off := OffsetTransform(rest, V(0, 0.02, 0), V(0.1, 0, 0))
+	requireVecApprox(t, "offset.pos", off.Pos, V(0, 0.74, 0), 1e-6)
+	requireVecApprox(t, "offset.rot", off.Rot, V(0.1, 0, 0), 1e-6)
+	requireVecApprox(t, "offset.scale", off.Scale, V(1, 1, 1), 0)
+
+	a, b := ComposeTransform(base, extra), ComposeTransform(base, extra)
+	requireTransformApprox(t, "compose.deterministic", a, b, 0)
+}
+
+func TestLoopPhaseWaveAndOffset(t *testing.T) {
+	for _, tc := range []struct {
+		seconds, period, want float32
+	}{
+		{0, 2, 0},
+		{0.5, 2, 0.25},
+		{2.5, 2, 0.25},
+		{-0.5, 2, 0.75},
+		{1, 0, 0},
+		{1, -1, 0},
+		{float32(math.NaN()), 2, 0},
+		{1, float32(math.Inf(1)), 0},
+	} {
+		requireApprox(t, "phase", LoopPhase(tc.seconds, tc.period), tc.want, 1e-6)
+	}
+	for _, tc := range []struct {
+		seconds, period, phase, want float32
+	}{
+		{0, 2, 0, 0},
+		{0.5, 2, 0, 0.5},
+		{1, 2, 0, 1},
+		{2, 2, 0, 0},
+		{0, 2, 0.5, 1},
+		{1, 2, 0.25, 0.5},
+	} {
+		got := LoopWave(tc.seconds, tc.period, tc.phase)
+		requireApprox(t, "wave", got, tc.want, 1e-5)
+		if got < 0 || got > 1 {
+			t.Fatalf("LoopWave(%v,%v,%v) = %v outside [0,1]", tc.seconds, tc.period, tc.phase, got)
+		}
+	}
+	requireApprox(t, "wave.badPeriod", LoopWave(1, 0, 0), 0, 0)
+	requireApprox(t, "wave.nanPhase", LoopWave(1, 2, float32(math.NaN())), 1, 1e-5)
+
+	posAmp, rotAmp := V(0, 0.1, 0), V(0, 0, 0.2)
+	requireTransformApprox(t, "loop.badAmp",
+		LoopOffset(1, 2, 0, V(float32(math.NaN()), 0, 0), rotAmp),
+		IdentityTransform(), 0)
+	requireVecApprox(t, "loop.t0.pos", LoopOffset(0, 2, 0, posAmp, rotAmp).Pos, V(0, 0, 0), 1e-6)
+	peak := LoopOffset(1, 2, 0, posAmp, rotAmp)
+	requireVecApprox(t, "loop.peak.pos", peak.Pos, posAmp, 1e-5)
+	requireVecApprox(t, "loop.peak.rot", peak.Rot, rotAmp, 1e-5)
+	requireVecApprox(t, "loop.t2.pos", LoopOffset(2, 2, 0, posAmp, rotAmp).Pos, V(0, 0, 0), 1e-5)
+	requireVecApprox(t, "loop.neg.pos", LoopOffset(-1, 2, 0, posAmp, rotAmp).Pos, posAmp, 1e-5)
+
+	// A looping node idle offset composes with a stage transform deterministically.
+	stage := NewTransform(V(1, 0.5, -2), V(0, 0, 0), V(1, 1, 1))
+	a := ComposeTransform(stage, LoopOffset(0.75, 2, 0, posAmp, rotAmp))
+	b := ComposeTransform(stage, LoopOffset(0.75, 2, 0, posAmp, rotAmp))
+	requireTransformApprox(t, "loop.compose.deterministic", a, b, 0)
+	if !a.IsFinite() {
+		t.Fatalf("composed loop offset is not finite: %+v", a)
 	}
 }
 

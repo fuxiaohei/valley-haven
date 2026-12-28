@@ -1,6 +1,8 @@
 package kit
 
 import (
+	"math"
+
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"valleyhaven/internal/animation"
 	"valleyhaven/internal/assets"
@@ -114,31 +116,103 @@ func ValleyBuildings() BuildingSet {
 	return BuildingSet{IDs: ids, Lookup: lookup}
 }
 
-// ValleyItems exposes the 0.3.0 tool/item meshes (crude axe, raw log).
+// ValleyItems exposes the 0.3.0 tool/item meshes through both the legacy mesh
+// lookup (Find) and the 0.3.1 asset metadata lookup (Asset). The crude axe and
+// raw log are the first assets adapted to ItemAsset metadata.
 func ValleyItems() ItemSet {
 	ids := []string{valleyAxeItemID, valleyLogItemID}
-	lookup := func(id string) (*mesh.PropMesh, bool) {
+	lookupAsset := func(id string) (ItemAsset, bool) {
 		switch id {
 		case valleyAxeItemID:
-			return items.Axe(), true
+			return valleyAxeItemAsset(), true
 		case valleyLogItemID:
-			return items.Log(), true
+			return valleyLogItemAsset(), true
 		default:
-			return nil, false
+			return ItemAsset{}, false
 		}
 	}
-	return ItemSet{IDs: ids, Lookup: lookup}
-}
-
-// ValleyCharacters exposes the 0.3.0 segmented resident model with its four
-// animation clips (idle, walk, carry-walk, chop) and mount points.
-func ValleyCharacters() CharacterSet {
-	ids := []string{valleyResidentBaseID}
-	lookup := func(id string) (*character.Model, bool) {
-		if id != valleyResidentBaseID {
+	lookupMesh := func(id string) (*mesh.PropMesh, bool) {
+		a, ok := lookupAsset(id)
+		if !ok {
 			return nil, false
 		}
-		return character.DefaultModel(), true
+		return a.Mesh, true
+	}
+	return ItemSet{IDs: ids, Lookup: lookupMesh, LookupAsset: lookupAsset}
+}
+
+// valleyAxeItemAsset is the metadata for the 0.3.0 crude axe. The grip
+// transform keeps the 0.3.0 sample's right-hand rotation (handle +Y to hand
+// +Z, blade +X to hand -Y) and use clip chop, now owned by the asset.
+func valleyAxeItemAsset() ItemAsset {
+	return ItemAsset{
+		ID:      valleyAxeItemID,
+		NameKey: "preview.asset.item-axe-crude",
+		Mesh:    items.Axe(),
+		Mounts: []ItemMount{{
+			Mount: character.MountHandRTool,
+			Local: animation.NewTransform(
+				animation.V(0, 0, 0),
+				animation.V(math.Pi/2, 0, -math.Pi/2),
+				animation.V(1, 1, 1),
+			),
+		}},
+		UseClip:      character.ClipChop,
+		ToolTag:      "axe",
+		IconKey:      "icon-item-axe",
+		PreviewGroup: "items",
+	}
+}
+
+// valleyLogItemAsset is the metadata for the 0.3.0 raw log. Its default
+// mount is the back carry point (ASSETS §4.6); the hand mount is also
+// available for single-carry display. The log has no dedicated use clip.
+func valleyLogItemAsset() ItemAsset {
+	return ItemAsset{
+		ID:      valleyLogItemID,
+		NameKey: "preview.asset.item-log",
+		Mesh:    items.Log(),
+		Mounts: []ItemMount{
+			{
+				Mount: character.MountBackCarry,
+				Local: animation.NewTransform(
+					animation.V(0, -0.105, -0.06),
+					animation.V(0, 0, 0),
+					animation.V(1, 1, 1),
+				),
+			},
+			{
+				Mount: character.MountHandRTool,
+				Local: animation.NewTransform(
+					animation.V(0, -0.105, 0),
+					animation.V(0, 0, 0),
+					animation.V(1, 1, 1),
+				),
+			},
+		},
+		IconKey:      "icon-item-log",
+		PreviewGroup: "items",
+	}
+}
+
+// ValleyCharacters exposes the 0.3.0 resident-base model plus the 20 frozen
+// 0.3.1 resident variants in ASSETS §4.2 order. The variants currently carry
+// the baseline four clips and three mounts; steps 5/6 attach the full actions.
+func ValleyCharacters() CharacterSet {
+	variants := character.ResidentVariants()
+	ids := make([]string, 0, 1+len(variants))
+	ids = append(ids, valleyResidentBaseID)
+	byID := make(map[string]*character.Model, len(variants))
+	for _, m := range variants {
+		ids = append(ids, m.ID)
+		byID[m.ID] = m
+	}
+	lookup := func(id string) (*character.Model, bool) {
+		if id == valleyResidentBaseID {
+			return character.DefaultModel(), true
+		}
+		m, ok := byID[id]
+		return m, ok
 	}
 	return CharacterSet{IDs: ids, Lookup: lookup}
 }

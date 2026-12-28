@@ -34,12 +34,14 @@ type Track struct {
 
 // Clip is a deterministic keyframe animation. Loop=true wraps time by
 // Duration; Loop=false clamps at the final frame and reports finished once
-// local time reaches Duration.
+// local time reaches Duration. RootSpeed records the forward root-motion speed
+// in metres per second for movement clips (0 means in place).
 type Clip struct {
-	ID       ClipID
-	Duration float32
-	Loop     bool
-	Tracks   []Track
+	ID        ClipID
+	Duration  float32
+	Loop      bool
+	RootSpeed float32
+	Tracks    []Track
 }
 
 // Pose maps every animated part to its sampled local transform at a time.
@@ -64,6 +66,9 @@ func (c Clip) Validate() error {
 	}
 	if !isFinite32(c.Duration) || c.Duration <= 0 {
 		return fmt.Errorf("animation: clip %q has invalid duration %v", c.ID, c.Duration)
+	}
+	if !isFinite32(c.RootSpeed) || c.RootSpeed < 0 {
+		return fmt.Errorf("animation: clip %q has invalid root speed %v", c.ID, c.RootSpeed)
 	}
 	if len(c.Tracks) == 0 {
 		return fmt.Errorf("animation: clip %q has no tracks", c.ID)

@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	CategoryMixed   = "mixed"
-	CategoryCottage = "cottage"
-	CategorySample  = "sample"
+	CategoryMixed     = "mixed"
+	CategoryCottage   = "cottage"
+	CategorySample    = "sample"
+	CategoryResidents = "residents"
 )
 
 // Batch is one instanced preview mesh draw. It mirrors the prop pipeline's

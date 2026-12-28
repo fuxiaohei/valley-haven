@@ -1,11 +1,14 @@
 package kit
 
 import (
+	"math"
 	"strings"
 	"testing"
 
+	"valleyhaven/internal/animation"
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/character"
+	"valleyhaven/internal/items"
 	"valleyhaven/internal/mapgen"
 	"valleyhaven/internal/mesh"
 	"valleyhaven/internal/theme"
@@ -191,13 +194,13 @@ func TestBundleValidationRequiresAssetProviders(t *testing.T) {
 				return orig(id)
 			}
 		}, "bld-main-hall-lv1"},
-		{"nil items lookup", func(b *Bundle) { b.Items.Lookup = nil }, "missing item provider"},
+		{"nil items metadata lookup", func(b *Bundle) { b.Items.LookupAsset = nil }, "missing item provider"},
 		{"empty item IDs", func(b *Bundle) { b.Items.IDs = nil }, "item provider has no assets"},
 		{"missing item lookup", func(b *Bundle) {
-			orig := b.Items.Lookup
-			b.Items.Lookup = func(id string) (*mesh.PropMesh, bool) {
+			orig := b.Items.LookupAsset
+			b.Items.LookupAsset = func(id string) (ItemAsset, bool) {
 				if id == "item-log" {
-					return nil, false
+					return ItemAsset{}, false
 				}
 				return orig(id)
 			}
@@ -292,12 +295,13 @@ func TestBundleValidationLocatesBadSampleAsset(t *testing.T) {
 	})
 	t.Run("item nil mesh", func(t *testing.T) {
 		b := ValleyBundle()
-		orig := b.Items.Lookup
-		b.Items.Lookup = func(id string) (*mesh.PropMesh, bool) {
+		orig := b.Items.LookupAsset
+		b.Items.LookupAsset = func(id string) (ItemAsset, bool) {
+			a, ok := orig(id)
 			if id == "item-axe-crude" {
-				return nil, true
+				a.Mesh = nil
 			}
-			return orig(id)
+			return a, ok
 		}
 		err := b.Validate()
 		if err == nil || !strings.Contains(err.Error(), "item-axe-crude") || !strings.Contains(err.Error(), "item") {
@@ -306,12 +310,13 @@ func TestBundleValidationLocatesBadSampleAsset(t *testing.T) {
 	})
 	t.Run("item missing mesh", func(t *testing.T) {
 		b := ValleyBundle()
-		orig := b.Items.Lookup
-		b.Items.Lookup = func(id string) (*mesh.PropMesh, bool) {
+		orig := b.Items.LookupAsset
+		b.Items.LookupAsset = func(id string) (ItemAsset, bool) {
+			a, ok := orig(id)
 			if id == "item-log" {
-				return &mesh.PropMesh{}, true
+				a.Mesh = &mesh.PropMesh{}
 			}
-			return orig(id)
+			return a, ok
 		}
 		err := b.Validate()
 		if err == nil || !strings.Contains(err.Error(), "item-log") {
@@ -379,6 +384,476 @@ func TestBundleValidationLocatesBadSampleAsset(t *testing.T) {
 	})
 }
 
+func TestValleyBundleItemMetadata(t *testing.T) {
+	b := ValleyBundle()
+	axe, ok := b.Items.Asset("item-axe-crude")
+	if !ok {
+		t.Fatalf("item-axe-crude metadata missing")
+	}
+	if axe.ID != "item-axe-crude" || axe.NameKey != "preview.asset.item-axe-crude" ||
+		axe.PreviewGroup != "items" || axe.IconKey != "icon-item-axe" ||
+		axe.UseClip != character.ClipChop || axe.ToolTag != "axe" {
+		t.Fatalf("axe metadata = %+v", axe)
+	}
+	if axe.Mesh == nil || len(axe.Mesh.Vertices) == 0 || len(axe.Mesh.Indices) == 0 {
+		t.Fatalf("axe metadata has empty mesh")
+	}
+	if len(axe.Mounts) != 1 || axe.Mounts[0].Mount != character.MountHandRTool || !axe.Mounts[0].Local.IsFinite() {
+		t.Fatalf("axe mounts = %+v, want one finite hand_r_tool grip", axe.Mounts)
+	}
+	if def, ok := axe.DefaultMount(); !ok || def.Mount != character.MountHandRTool {
+		t.Fatalf("axe default mount = %+v, ok=%v", def, ok)
+	}
+	if _, ok := axe.Mount(character.MountBackCarry); ok {
+		t.Fatalf("axe unexpectedly exposes back_carry mount")
+	}
+
+	logItem, ok := b.Items.Asset("item-log")
+	if !ok {
+		t.Fatalf("item-log metadata missing")
+	}
+	if logItem.ID != "item-log" || logItem.NameKey != "preview.asset.item-log" ||
+		logItem.PreviewGroup != "items" || logItem.IconKey != "icon-item-log" ||
+		logItem.UseClip != "" || logItem.ToolTag != "" {
+		t.Fatalf("log metadata = %+v", logItem)
+	}
+	if logItem.Mesh == nil || len(logItem.Mesh.Vertices) == 0 {
+		t.Fatalf("log metadata has empty mesh")
+	}
+	if len(logItem.Mounts) != 2 || logItem.Mounts[0].Mount != character.MountBackCarry {
+		t.Fatalf("log mounts = %+v, want back_carry default + hand_r_tool", logItem.Mounts)
+	}
+	for _, m := range logItem.Mounts {
+		if !m.Local.IsFinite() {
+			t.Fatalf("log mount %q has non-finite local transform", m.Mount)
+		}
+	}
+	if _, ok := logItem.Mount(character.MountHandRTool); !ok {
+		t.Fatalf("log is missing hand_r_tool mount")
+	}
+	if _, ok := b.Items.Asset("item-missing"); ok {
+		t.Fatalf("unknown item metadata unexpectedly found")
+	}
+
+	// The 0.3.0 mesh query still works and resolves to the same asset mesh.
+	if m, ok := b.Items.Find("item-log"); !ok || m == nil || len(m.Vertices) == 0 {
+		t.Fatalf("legacy Find(item-log) failed after metadata migration")
+	}
+
+	// Legacy mesh-only providers keep working for Find, but expose no metadata.
+	legacyMesh := items.Log()
+	legacy := ItemSet{IDs: []string{"legacy"}, Lookup: func(id string) (*mesh.PropMesh, bool) {
+		if id == "legacy" {
+			return legacyMesh, true
+		}
+		return nil, false
+	}}
+	if got, ok := legacy.Find("legacy"); !ok || got != legacyMesh {
+		t.Fatalf("legacy ItemSet.Find failed")
+	}
+	if _, ok := legacy.Asset("legacy"); ok {
+		t.Fatalf("legacy mesh-only ItemSet exposed metadata")
+	}
+	// Metadata-only providers still answer Find through the asset mesh.
+	metaOnly := ItemSet{IDs: []string{"item-axe-crude"}, LookupAsset: b.Items.LookupAsset}
+	if m, ok := metaOnly.Find("item-axe-crude"); !ok || m == nil || len(m.Vertices) == 0 {
+		t.Fatalf("metadata-only ItemSet.Find failed")
+	}
+}
+
+func TestValleyCharactersIncludeResidentVariants(t *testing.T) {
+	b := ValleyBundle()
+	variants := character.ResidentVariants()
+	if len(b.Characters.IDs) != 1+len(variants) {
+		t.Fatalf("character provider IDs = %d, want resident-base + %d variants", len(b.Characters.IDs), len(variants))
+	}
+	if b.Characters.IDs[0] != "resident-base" {
+		t.Fatalf("character provider first ID = %q, want resident-base", b.Characters.IDs[0])
+	}
+	for i, want := range variants {
+		if b.Characters.IDs[i+1] != want.ID {
+			t.Fatalf("character provider ID[%d] = %q, want %q", i+1, b.Characters.IDs[i+1], want.ID)
+		}
+		got, ok := b.Characters.Find(want.ID)
+		if !ok || got == nil {
+			t.Fatalf("resident variant %q missing from ValleyBundle", want.ID)
+		}
+		if got.NameKey != want.NameKey || got.PreviewGroup != "residents" {
+			t.Fatalf("resident variant %q metadata = %q/%q", want.ID, got.NameKey, got.PreviewGroup)
+		}
+		if len(got.Mounts) != 3 || len(got.Clips) != 28 || len(got.ClipOrder) != 28 {
+			t.Fatalf("resident variant %q mounts/clips/order = %d/%d/%d", want.ID, len(got.Mounts), len(got.Clips), len(got.ClipOrder))
+		}
+	}
+}
+
+func TestItemMountsAlignWithResidentActionMetadata(t *testing.T) {
+	b := ValleyBundle()
+	axe, ok := b.Items.Asset("item-axe-crude")
+	if !ok {
+		t.Fatalf("sanity: sample items missing")
+	}
+	chop, ok := character.ActionInfoFor(character.ClipChop)
+	if !ok {
+		t.Fatalf("chop missing from ActionInfos")
+	}
+	if chop.ToolTag != character.ToolAxe || chop.PrimaryMount != character.MountHandRTool {
+		t.Fatalf("chop metadata = %+v", chop)
+	}
+	axeMount, ok := axe.Mount(chop.PrimaryMount)
+	if !ok || !axeMount.Local.IsFinite() {
+		t.Fatalf("axe metadata lacks finite %q mount", chop.PrimaryMount)
+	}
+	// The right-hand axe grip keeps the 0.3.0 sample rotation: handle +Y to
+	// hand +Z (Rx +90°) and blade +X to hand -Y (Rz -90°).
+	wantRot := animation.V(math.Pi/2, 0, -math.Pi/2)
+	if math.Abs(float64(axeMount.Local.Rot.X-wantRot.X)) > 1e-5 ||
+		math.Abs(float64(axeMount.Local.Rot.Y-wantRot.Y)) > 1e-5 ||
+		math.Abs(float64(axeMount.Local.Rot.Z-wantRot.Z)) > 1e-5 {
+		t.Fatalf("axe grip rotation = %+v, want %+v", axeMount.Local.Rot, wantRot)
+	}
+	logItem, ok := b.Items.Asset("item-log")
+	if !ok {
+		t.Fatalf("sanity: item-log missing")
+	}
+	carry, ok := character.ActionInfoFor(character.ClipCarryWalk)
+	if !ok {
+		t.Fatalf("carry-walk missing from ActionInfos")
+	}
+	if carry.PrimaryMount != character.MountBackCarry {
+		t.Fatalf("carry-walk primary mount = %q, want back_carry", carry.PrimaryMount)
+	}
+	if def, ok := logItem.DefaultMount(); !ok || def.Mount != carry.PrimaryMount || !def.Local.IsFinite() {
+		t.Fatalf("item-log default mount = %+v (ok=%v), want finite %q", def, ok, carry.PrimaryMount)
+	}
+	if _, ok := logItem.Mount(character.MountHandRTool); !ok {
+		t.Fatalf("item-log missing alternate hand_r_tool mount")
+	}
+	// Every item use clip/mount must resolve against the 0.3.1 resident models.
+	models := b.Characters
+	clipSet := map[animation.ClipID]bool{}
+	mountSet := map[character.MountID]bool{}
+	for _, id := range models.IDs {
+		m, ok := models.Find(id)
+		if !ok || m == nil {
+			continue
+		}
+		for clip := range m.Clips {
+			clipSet[clip] = true
+		}
+		for _, mt := range m.Mounts {
+			mountSet[mt.ID] = true
+		}
+	}
+	for _, id := range b.Items.IDs {
+		asset, _ := b.Items.Asset(id)
+		for _, mt := range asset.Mounts {
+			if !mountSet[mt.Mount] {
+				t.Fatalf("item %q mount %q not declared by any resident model", id, mt.Mount)
+			}
+		}
+		if asset.UseClip != "" && !clipSet[asset.UseClip] {
+			t.Fatalf("item %q use clip %q not declared by any resident model", id, asset.UseClip)
+		}
+		if asset.UseClip != "" {
+			info, ok := character.ActionInfoFor(asset.UseClip)
+			if !ok {
+				t.Fatalf("item %q use clip %q missing from ActionInfos", id, asset.UseClip)
+			}
+			if info.ToolTag != "" && string(info.ToolTag) != asset.ToolTag {
+				t.Fatalf("item %q tool tag %q != action %q tag %q", id, asset.ToolTag, asset.UseClip, info.ToolTag)
+			}
+			if info.PrimaryMount != "" {
+				if _, ok := asset.Mount(info.PrimaryMount); !ok {
+					t.Fatalf("item %q lacks action %q primary mount %q", id, asset.UseClip, info.PrimaryMount)
+				}
+			}
+		}
+	}
+}
+
+func mutateItemBundle(id string, mutate func(*ItemAsset)) Bundle {
+	b := ValleyBundle()
+	orig := b.Items.LookupAsset
+	b.Items.LookupAsset = func(itemID string) (ItemAsset, bool) {
+		a, ok := orig(itemID)
+		if ok && itemID == id {
+			mutate(&a)
+		}
+		return a, ok
+	}
+	return b
+}
+
+func TestBundleValidationLocatesBadItemMetadata(t *testing.T) {
+	identity := animation.IdentityTransform()
+	cases := []struct {
+		name string
+		want string
+		mut  func(*ItemAsset)
+	}{
+		{"empty name key", "name key", func(a *ItemAsset) { a.NameKey = " " }},
+		{"empty preview group", "preview group", func(a *ItemAsset) { a.PreviewGroup = "" }},
+		{"empty icon key", "icon key", func(a *ItemAsset) { a.IconKey = "" }},
+		{"nil mesh", "mesh", func(a *ItemAsset) { a.Mesh = nil }},
+		{"no mounts", "no mounts", func(a *ItemAsset) { a.Mounts = nil }},
+		{"empty mount ID", "empty ID", func(a *ItemAsset) { a.Mounts[0].Mount = "" }},
+		{"unknown mount", "unknown mount", func(a *ItemAsset) {
+			a.Mounts = []ItemMount{{Mount: "hand_unknown", Local: identity}}
+		}},
+		{"duplicate mount", "duplicate mount", func(a *ItemAsset) {
+			a.Mounts = append(a.Mounts, a.Mounts[0])
+		}},
+		{"non-finite mount local", "non-finite", func(a *ItemAsset) {
+			a.Mounts[0].Local.Pos.X = float32(math.NaN())
+		}},
+		{"unknown use clip", "unknown use clip", func(a *ItemAsset) { a.UseClip = "missing-clip" }},
+		{"wrong returned ID", "item-axe-crude", func(a *ItemAsset) { a.ID = "other" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := mutateItemBundle("item-axe-crude", tc.mut)
+			err := b.Validate()
+			if err == nil {
+				t.Fatalf("Validate accepted invalid item (%s)", tc.name)
+			}
+			msg := err.Error()
+			for _, want := range []string{"valley", "item", "item-axe-crude", tc.want} {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error %q does not contain %q", msg, want)
+				}
+			}
+		})
+	}
+}
+
+func testStateAsset(id string, m *mesh.PropMesh) StateAsset {
+	identity := animation.IdentityTransform()
+	return StateAsset{
+		ID:           id,
+		NameKey:      "preview.asset." + id,
+		PreviewGroup: "resources",
+		Parts: []StateStageMesh{
+			{Part: "full", Stage: "full", Mesh: m},
+			{Part: "depleted", Stage: "depleted", Mesh: m},
+		},
+		Timeline: animation.StageTimeline{Parts: []animation.StagePart{
+			{Part: "full", Stage: "full", Start: 0, End: 0.6, From: identity, To: identity},
+			{Part: "depleted", Stage: "depleted", Start: 0.6, End: 1, From: identity, To: identity},
+		}},
+		Idle: &animation.Clip{
+			ID: "idle", Duration: 1, Loop: true,
+			Tracks: []animation.Track{{Part: "full", Keys: []animation.Keyframe{
+				{Time: 0, Transform: identity},
+				{Time: 1, Transform: identity},
+			}}},
+		},
+		Anchors: []StateAnchor{
+			{State: "full", Progress: 0.25},
+			{State: "depleted", Progress: 0.8},
+		},
+	}
+}
+
+func testStockAsset(id string, m *mesh.PropMesh) StateAsset {
+	a := testStateAsset(id, m)
+	a.PreviewGroup = "stockpiles"
+	a.Anchors = []StateAnchor{
+		{State: "empty", Progress: 0},
+		{State: "half", Progress: 0.5},
+		{State: "full", Progress: 1},
+	}
+	a.Contents = []string{"item-log"}
+	return a
+}
+
+func TestBundleStateSlotsOptionalAndValidated(t *testing.T) {
+	b := ValleyBundle()
+	if b.Nodes.Lookup != nil || b.Stockpiles.Lookup != nil {
+		t.Fatalf("valley bundle unexpectedly registers state providers before steps 10/12")
+	}
+	b.Nodes = StateSet{
+		IDs: []string{"resource-test"},
+		Lookup: func(id string) (StateAsset, bool) {
+			if id != "resource-test" {
+				return StateAsset{}, false
+			}
+			return testStateAsset(id, items.Axe()), true
+		},
+	}
+	b.Stockpiles = StateSet{
+		IDs: []string{"stock-test"},
+		Lookup: func(id string) (StateAsset, bool) {
+			if id != "stock-test" {
+				return StateAsset{}, false
+			}
+			return testStockAsset(id, items.Log()), true
+		},
+	}
+	if err := b.Validate(); err != nil {
+		t.Fatalf("valid state providers rejected: %v", err)
+	}
+	node, ok := b.Nodes.Find("resource-test")
+	if !ok || node.ID != "resource-test" || len(node.Anchors) != 2 || node.Idle == nil {
+		t.Fatalf("node lookup = %+v, ok=%v", node, ok)
+	}
+	if _, ok := b.Nodes.Find("missing"); ok {
+		t.Fatalf("unknown node lookup returned ok")
+	}
+	stock, ok := b.Stockpiles.Find("stock-test")
+	if !ok || stock.ID != "stock-test" || len(stock.Anchors) != 3 || len(stock.Contents) != 1 {
+		t.Fatalf("stockpile lookup = %+v, ok=%v", stock, ok)
+	}
+}
+
+func TestBundleValidationLocatesBadStateAssets(t *testing.T) {
+	degenerate := func(b *Bundle, set func(*StateAsset)) {
+		b.Nodes = StateSet{
+			IDs: []string{"resource-test"},
+			Lookup: func(id string) (StateAsset, bool) {
+				if id != "resource-test" {
+					return StateAsset{}, false
+				}
+				a := testStateAsset(id, items.Axe())
+				set(&a)
+				return a, true
+			},
+		}
+	}
+	cases := []struct {
+		name string
+		want string
+		mut  func(*StateAsset)
+	}{
+		{"missing mesh", "stage mesh", func(a *StateAsset) { a.Parts[0].Mesh = nil }},
+		{"timeline mismatch", "timeline", func(a *StateAsset) { a.Timeline.Parts = a.Timeline.Parts[:1] }},
+		{"duplicate part", "duplicate stage mesh", func(a *StateAsset) { a.Parts[1].Part = a.Parts[0].Part }},
+		{"idle undeclared part", "undeclared part", func(a *StateAsset) { a.Idle.Tracks[0].Part = "missing" }},
+		{"missing anchors", "state anchor", func(a *StateAsset) { a.Anchors = nil }},
+		{"duplicate anchor", "duplicate state anchor", func(a *StateAsset) { a.Anchors = append(a.Anchors, a.Anchors[0]) }},
+		{"bad anchor progress", "progress", func(a *StateAsset) { a.Anchors[0].Progress = 1.5 }},
+		{"empty anchor state", "empty state", func(a *StateAsset) { a.Anchors[0].State = " " }},
+		{"empty name key", "name key", func(a *StateAsset) { a.NameKey = " " }},
+		{"empty preview group", "preview group", func(a *StateAsset) { a.PreviewGroup = "" }},
+		{"unknown mount parent", "unknown parent", func(a *StateAsset) {
+			a.Mounts = []StateMount{{ID: "m", Parent: "missing", Offset: animation.IdentityTransform()}}
+		}},
+		{"non-finite mount offset", "non-finite", func(a *StateAsset) {
+			a.Mounts = []StateMount{{
+				ID: "m", Parent: a.Parts[0].Part,
+				Offset: animation.Transform{Pos: animation.V(float32(math.NaN()), 0, 0)},
+			}}
+		}},
+		{"empty content reference", "content reference", func(a *StateAsset) { a.Contents = []string{" "} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := ValleyBundle()
+			degenerate(&b, tc.mut)
+			err := b.Validate()
+			if err == nil {
+				t.Fatalf("Validate accepted invalid node (%s)", tc.name)
+			}
+			msg := err.Error()
+			for _, want := range []string{"valley", "node", "resource-test", tc.want} {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error %q does not contain %q", msg, want)
+				}
+			}
+		})
+	}
+	t.Run("stockpile missing content item", func(t *testing.T) {
+		b := ValleyBundle()
+		b.Stockpiles = StateSet{
+			IDs: []string{"stock-test"},
+			Lookup: func(id string) (StateAsset, bool) {
+				a := testStockAsset(id, items.Log())
+				a.Contents = []string{"item-missing"}
+				return a, true
+			},
+		}
+		err := b.Validate()
+		if err == nil {
+			t.Fatalf("missing stockpile content item accepted")
+		}
+		msg := err.Error()
+		for _, want := range []string{"valley", "stockpile", "stock-test", "item-missing"} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("error %q does not contain %q", msg, want)
+			}
+		}
+	})
+	t.Run("stockpile content reference resolves", func(t *testing.T) {
+		b := ValleyBundle()
+		b.Stockpiles = StateSet{
+			IDs: []string{"stock-test"},
+			Lookup: func(id string) (StateAsset, bool) {
+				return testStockAsset(id, items.Log()), true
+			},
+		}
+		if err := b.Validate(); err != nil {
+			t.Fatalf("valid stockpile content reference rejected: %v", err)
+		}
+	})
+}
+
+func TestBundleStateProviderValidation(t *testing.T) {
+	validNode := func(id string) (StateAsset, bool) {
+		if id != "resource-test" {
+			return StateAsset{}, false
+		}
+		return testStateAsset(id, items.Axe()), true
+	}
+	cases := []struct {
+		name string
+		want string
+		set  func(*Bundle)
+	}{
+		{"node IDs without lookup", "missing node provider", func(b *Bundle) {
+			b.Nodes = StateSet{IDs: []string{"resource-test"}}
+		}},
+		{"node lookup without IDs", "node provider has no assets", func(b *Bundle) {
+			b.Nodes = StateSet{Lookup: validNode}
+		}},
+		{"duplicate node ID", "listed twice", func(b *Bundle) {
+			b.Nodes = StateSet{IDs: []string{"resource-test", "resource-test"}, Lookup: validNode}
+		}},
+		{"node missing from lookup", "resource-test", func(b *Bundle) {
+			b.Nodes = StateSet{IDs: []string{"resource-test"}, Lookup: func(string) (StateAsset, bool) {
+				return StateAsset{}, false
+			}}
+		}},
+		{"node wrong returned ID", "provider returned ID", func(b *Bundle) {
+			b.Nodes = StateSet{IDs: []string{"resource-test"}, Lookup: func(id string) (StateAsset, bool) {
+				a := testStateAsset(id, items.Axe())
+				a.ID = "other"
+				return a, true
+			}}
+		}},
+		{"stockpile lookup without IDs", "stockpile provider has no assets", func(b *Bundle) {
+			b.Stockpiles = StateSet{Lookup: func(string) (StateAsset, bool) {
+				return StateAsset{}, false
+			}}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := ValleyBundle()
+			tc.set(&b)
+			err := b.Validate()
+			if err == nil {
+				t.Fatalf("Validate accepted invalid state provider (%s)", tc.name)
+			}
+			msg := err.Error()
+			for _, want := range []string{"valley", tc.want} {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error %q does not contain %q", msg, want)
+				}
+			}
+		})
+	}
+}
+
 func TestAssetSetsZeroValueSafe(t *testing.T) {
 	var bs BuildingSet
 	if _, ok := bs.Find("bld-main-hall-lv1"); ok {
@@ -388,9 +863,20 @@ func TestAssetSetsZeroValueSafe(t *testing.T) {
 	if _, ok := is.Find("item-log"); ok {
 		t.Fatalf("zero ItemSet.Find returned ok")
 	}
+	if _, ok := is.Asset("item-log"); ok {
+		t.Fatalf("zero ItemSet.Asset returned ok")
+	}
 	var cs CharacterSet
 	if _, ok := cs.Find("resident-base"); ok {
 		t.Fatalf("zero CharacterSet.Find returned ok")
+	}
+	var ss StateSet
+	if _, ok := ss.Find("resource-test"); ok {
+		t.Fatalf("zero StateSet.Find returned ok")
+	}
+	var item ItemAsset
+	if _, ok := item.DefaultMount(); ok {
+		t.Fatalf("zero ItemAsset.DefaultMount returned ok")
 	}
 	// A zero Bundle must fail validation rather than panic.
 	var b Bundle

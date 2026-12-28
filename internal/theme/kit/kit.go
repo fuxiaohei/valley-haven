@@ -107,18 +107,25 @@ func (s BuildingSet) Find(id string) (BuildingAsset, bool) {
 	return s.Lookup(id)
 }
 
-// ItemSet provides tool, item and stockpile meshes by stable asset ID.
+// ItemSet provides tool/item asset metadata by stable asset ID. LookupAsset
+// is the 0.3.1 metadata query; Lookup preserves the 0.3.0 mesh-only query
+// entry used by Find.
 type ItemSet struct {
-	IDs    []string
-	Lookup func(id string) (*mesh.PropMesh, bool)
+	IDs         []string
+	Lookup      func(id string) (*mesh.PropMesh, bool)
+	LookupAsset func(id string) (ItemAsset, bool)
 }
 
-// Find safely looks up an item mesh; a nil Lookup returns not found.
+// Find safely looks up an item mesh. It keeps the 0.3.0 mesh query: a legacy
+// Lookup wins, otherwise the metadata asset's mesh is returned.
 func (s ItemSet) Find(id string) (*mesh.PropMesh, bool) {
-	if s.Lookup == nil {
-		return nil, false
+	if s.Lookup != nil {
+		return s.Lookup(id)
 	}
-	return s.Lookup(id)
+	if a, ok := s.Asset(id); ok {
+		return a.Mesh, true
+	}
+	return nil, false
 }
 
 // CharacterSet provides resident/livestock character models (parts, mounts
@@ -174,6 +181,11 @@ type Bundle struct {
 	Buildings  BuildingSet
 	Items      ItemSet
 	Characters CharacterSet
+	// Nodes/Stockpiles are 0.3.1 state-asset slots. They are zero-value safe;
+	// before the first provider is added (0.3.1 steps 10/12) an empty slot is
+	// valid, while a configured provider must be complete and valid.
+	Nodes      StateSet
+	Stockpiles StateSet
 	Materials  MaterialProfile
 	UI         theme.UISkin
 }
@@ -393,29 +405,6 @@ func validateAssetProviders(b Bundle) error {
 			return fmt.Errorf("theme %q: building %q: %w", b.ID, id, err)
 		}
 	}
-	if b.Items.Lookup == nil {
-		return fmt.Errorf("theme %q: missing item provider", b.ID)
-	}
-	if len(b.Items.IDs) == 0 {
-		return fmt.Errorf("theme %q: item provider has no assets", b.ID)
-	}
-	seenItems := make(map[string]bool, len(b.Items.IDs))
-	for _, id := range b.Items.IDs {
-		if strings.TrimSpace(id) == "" {
-			return fmt.Errorf("theme %q: item provider has empty asset ID", b.ID)
-		}
-		if seenItems[id] {
-			return fmt.Errorf("theme %q: item %q listed twice", b.ID, id)
-		}
-		seenItems[id] = true
-		m, ok := b.Items.Find(id)
-		if !ok {
-			return fmt.Errorf("theme %q: item %q missing from provider", b.ID, id)
-		}
-		if err := validateMesh(m); err != nil {
-			return fmt.Errorf("theme %q: item %q: %w", b.ID, id, err)
-		}
-	}
 	if b.Characters.Lookup == nil {
 		return fmt.Errorf("theme %q: missing character provider", b.ID)
 	}
@@ -423,6 +412,8 @@ func validateAssetProviders(b Bundle) error {
 		return fmt.Errorf("theme %q: character provider has no assets", b.ID)
 	}
 	seenCharacters := make(map[string]bool, len(b.Characters.IDs))
+	knownMounts := make(map[character.MountID]bool)
+	knownClips := make(map[animation.ClipID]bool)
 	for _, id := range b.Characters.IDs {
 		if strings.TrimSpace(id) == "" {
 			return fmt.Errorf("theme %q: character provider has empty asset ID", b.ID)
@@ -450,6 +441,85 @@ func validateAssetProviders(b Bundle) error {
 		for cid, c := range model.Clips {
 			if !isFinite(c.Duration) || c.Duration <= 0 {
 				return fmt.Errorf("theme %q: character %q clip %q has invalid duration %v", b.ID, id, cid, c.Duration)
+			}
+			knownClips[cid] = true
+		}
+		for _, mt := range model.Mounts {
+			knownMounts[mt.ID] = true
+		}
+	}
+	if b.Items.LookupAsset == nil {
+		return fmt.Errorf("theme %q: missing item provider", b.ID)
+	}
+	if len(b.Items.IDs) == 0 {
+		return fmt.Errorf("theme %q: item provider has no assets", b.ID)
+	}
+	seenItems := make(map[string]bool, len(b.Items.IDs))
+	for _, id := range b.Items.IDs {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("theme %q: item provider has empty asset ID", b.ID)
+		}
+		if seenItems[id] {
+			return fmt.Errorf("theme %q: item %q listed twice", b.ID, id)
+		}
+		seenItems[id] = true
+		asset, ok := b.Items.Asset(id)
+		if !ok {
+			return fmt.Errorf("theme %q: item %q missing from provider", b.ID, id)
+		}
+		if asset.ID != id {
+			return fmt.Errorf("theme %q: item %q provider returned ID %q", b.ID, id, asset.ID)
+		}
+		if err := validateItemAsset(asset, knownMounts, knownClips); err != nil {
+			return fmt.Errorf("theme %q: item %q: %w", b.ID, id, err)
+		}
+	}
+	if err := validateStateSet(b, "node", b.Nodes, seenItems, false); err != nil {
+		return err
+	}
+	if err := validateStateSet(b, "stockpile", b.Stockpiles, seenItems, false); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateStateSet validates one optional state-asset slot. While no provider
+// is registered (both IDs and Lookup empty) the slot is allowed to stay empty;
+// once a provider exists its IDs, assets, anchors and content references must
+// be complete. require flips the empty slot into an error in the step that
+// adds the first provider (0.3.1 steps 10/12).
+func validateStateSet(b Bundle, kind string, set StateSet, itemIDs map[string]bool, require bool) error {
+	if set.Lookup == nil {
+		if len(set.IDs) != 0 || require {
+			return fmt.Errorf("theme %q: missing %s provider", b.ID, kind)
+		}
+		return nil
+	}
+	if len(set.IDs) == 0 {
+		return fmt.Errorf("theme %q: %s provider has no assets", b.ID, kind)
+	}
+	seen := make(map[string]bool, len(set.IDs))
+	for _, id := range set.IDs {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("theme %q: %s provider has empty asset ID", b.ID, kind)
+		}
+		if seen[id] {
+			return fmt.Errorf("theme %q: %s %q listed twice", b.ID, kind, id)
+		}
+		seen[id] = true
+		asset, ok := set.Find(id)
+		if !ok {
+			return fmt.Errorf("theme %q: %s %q missing from provider", b.ID, kind, id)
+		}
+		if asset.ID != id {
+			return fmt.Errorf("theme %q: %s %q provider returned ID %q", b.ID, kind, id, asset.ID)
+		}
+		if err := validateStateAsset(asset); err != nil {
+			return fmt.Errorf("theme %q: %s %q: %w", b.ID, kind, id, err)
+		}
+		for _, ref := range asset.Contents {
+			if !itemIDs[ref] {
+				return fmt.Errorf("theme %q: %s %q: content item %q missing from item provider", b.ID, kind, id, ref)
 			}
 		}
 	}

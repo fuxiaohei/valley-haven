@@ -32,7 +32,10 @@ const (
 // the isolated asset preview. Paused freezes the animation clock without
 // changing the current sampled frame.
 type PreviewAnimState struct {
-	Clip         string
+	Clip string
+	// Asset selects the 0.3.1 preview asset (resident variant ID, etc.).
+	// Existing categories ignore it.
+	Asset        string
 	BuildingMode string
 	Paused       bool
 	// UseSampleTime locks the GPU pose and the action label to the same
@@ -254,9 +257,10 @@ func (p *previewPartGPU) close() {
 }
 
 type previewAttachmentGPU struct {
-	mount character.MountID
-	local animation.Transform
-	prop  *customProp
+	mount   character.MountID
+	local   animation.Transform
+	toolTag character.ToolTag
+	prop    *customProp
 }
 
 func (p *previewAttachmentGPU) close() {
@@ -402,6 +406,13 @@ func (r *Renderer) updatePreviewAnimation(state PreviewAnimState) {
 		}
 		for pi := range actor.attachments {
 			att := &actor.attachments[pi]
+			if att.toolTag != "" {
+				info, ok := character.ActionInfoFor(frame.Clip)
+				if !ok || info.ToolTag != att.toolTag {
+					r.setPreviewPartInstance(att.prop, math3d.Mat4Identity(), false, 0)
+					continue
+				}
+			}
 			mountMat, ok := frame.Mounts[att.mount]
 			if !ok {
 				r.setPreviewPartInstance(att.prop, math3d.Mat4Identity(), false, 0)

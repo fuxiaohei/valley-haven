@@ -18,6 +18,8 @@ const (
 	clipWalkDuration      = float32(0.9)
 	clipCarryWalkDuration = float32(1.0)
 	clipChopDuration      = float32(1.2)
+	clipWalkRootSpeed     = float32(1.35)
+	clipCarryRootSpeed    = float32(0.95)
 )
 
 var defaultAutoClipSequence = []animation.ClipDuration{
@@ -48,7 +50,7 @@ func localKey(m *Model, part animation.PartID, posDelta, rot animation.Vec3) ani
 	if !ok {
 		return animation.IdentityTransform()
 	}
-	return animation.NewTransform(p.Rest.Pos.Add(posDelta), rot, animation.V(1, 1, 1))
+	return animation.OffsetTransform(p.Rest, posDelta, rot)
 }
 
 func key(time float32, tr animation.Transform) animation.Keyframe {
@@ -158,9 +160,10 @@ func walkClip(m *Model) animation.Clip {
 		return animation.Track{Part: part, Keys: ks}
 	}
 	return animation.Clip{
-		ID:       ClipWalk,
-		Duration: clipWalkDuration,
-		Loop:     true,
+		ID:        ClipWalk,
+		Duration:  clipWalkDuration,
+		Loop:      true,
+		RootSpeed: clipWalkRootSpeed,
 		Tracks: []animation.Track{
 			{Part: PartPelvis, Keys: pelvisKeys},
 			{Part: PartTorso, Keys: torsoKeys},
@@ -216,9 +219,10 @@ func carryWalkClip(m *Model) animation.Clip {
 		headKeys[i] = key(t, localKey(m, PartHead, zero, animation.V(-0.06, -torsoYaw[i]*0.5, 0)))
 	}
 	return animation.Clip{
-		ID:       ClipCarryWalk,
-		Duration: clipCarryWalkDuration,
-		Loop:     true,
+		ID:        ClipCarryWalk,
+		Duration:  clipCarryWalkDuration,
+		Loop:      true,
+		RootSpeed: clipCarryRootSpeed,
 		Tracks: []animation.Track{
 			{Part: PartPelvis, Keys: pelvisKeys},
 			{Part: PartTorso, Keys: torsoKeys},

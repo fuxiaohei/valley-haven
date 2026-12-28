@@ -138,6 +138,9 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.previewCategory = core.NewSignal(cx, "mixed")
 	a.previewClip = core.NewSignal(cx, previewClipAuto)
 	a.previewBuildingMode = core.NewSignal(cx, previewAnimBuild)
+	a.previewAsset = core.NewSignal(cx, "")
+	a.previewResidentAction = core.NewSignal(cx, previewClipAuto)
+	a.previewPaused = core.NewSignal(cx, false)
 	a.NewGame = newgame.NewController(cx, &newGameHost{a: a})
 	a.Place = placement.NewController(cx, &placementHost{a: a})
 	a.loadingTick = core.NewSignal(cx, uint64(0))
@@ -302,30 +305,34 @@ type valleyApp struct {
 	uiHover       map[string]bool
 
 	// Render / UI signals.
-	elapsed             time.Duration
-	alpha               float64
-	frame               *core.Signal[uint64]
-	hudVisible          *core.Signal[bool]
-	panel               *core.Signal[hudPanel]
-	buildMenu           *core.Signal[bool]
-	locale              *core.Signal[string]
-	gpuStatus           *core.Signal[string]
-	paramsTick          *core.Signal[uint64]
-	mapTick             *core.Signal[uint64]
-	seedInput           *core.Signal[string]
-	seedFocused         *core.Signal[bool]
-	seedReplace         bool
-	titleOpen           *core.Signal[bool]
-	titleNotice         *core.Signal[string]
-	previewOpen         *core.Signal[bool]
-	previewSeason       *core.Signal[int]
-	previewSeasonOpen   *core.Signal[bool]
-	previewCategory     *core.Signal[string]
-	previewClip         *core.Signal[string]
-	previewBuildingMode *core.Signal[string]
-	previewClockStart   time.Duration
-	previewSeed         uint64
-	saveTick            *core.Signal[uint64]
+	elapsed               time.Duration
+	alpha                 float64
+	frame                 *core.Signal[uint64]
+	hudVisible            *core.Signal[bool]
+	panel                 *core.Signal[hudPanel]
+	buildMenu             *core.Signal[bool]
+	locale                *core.Signal[string]
+	gpuStatus             *core.Signal[string]
+	paramsTick            *core.Signal[uint64]
+	mapTick               *core.Signal[uint64]
+	seedInput             *core.Signal[string]
+	seedFocused           *core.Signal[bool]
+	seedReplace           bool
+	titleOpen             *core.Signal[bool]
+	titleNotice           *core.Signal[string]
+	previewOpen           *core.Signal[bool]
+	previewSeason         *core.Signal[int]
+	previewSeasonOpen     *core.Signal[bool]
+	previewCategory       *core.Signal[string]
+	previewClip           *core.Signal[string]
+	previewBuildingMode   *core.Signal[string]
+	previewAsset          *core.Signal[string]
+	previewResidentAction *core.Signal[string]
+	previewPaused         *core.Signal[bool]
+	previewClockStart     time.Duration
+	previewPauseStarted   time.Duration
+	previewSeed           uint64
+	saveTick              *core.Signal[uint64]
 
 	// New-game setup shown on the title screen. It only creates a regular
 	// game world (fixed spring opening, autosave) and never hosts sandbox mode.

@@ -11,6 +11,8 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：默认启�
 
 **玩法素材基准（0.3.0）**：`docs/ASSETS.md` 是资产清单与动画契约来源。`internal/animation` 提供确定性 clip/阶段时间线采样；`internal/character` 提供 12 部件居民模型与 `idle`/`walk`/`carry-walk`/`chop` 四个动作（`Pose(clip, seconds)` 输出局部/actor/挂点变换）；`internal/items` 提供简陋斧/原木；`internal/buildmesh/sample_assets.go` 提供大屋 Lv1、伐木场、堆放院落样板及 blueprint/frame/partial/done 阶段件；`theme/kit.Bundle` 新增 `Buildings`/`Items`/`Characters` 槽位（`valley` 提供、`proof` 继承）。标题页「预览素材」新增「角色样板 / sample」分类：居民动作切换、建筑建造演示/完工展示、树/斧/原木/院落/伐木场/堆放院落同屏预览。简陋斧通过 `ActorAttachment` 绑定右手 `hand_r_tool` 挂点随动作挥动；建筑阶段透明度由预览专用 alpha 混合管线输出（不覆盖正式材质 alpha 编码）；切季/切分类/关闭预览会复位动作与建筑选项，自动模式显示实际采样动作名。动态部件每帧只更新单实例缓冲，不改正式地图/存档/生成。
 
+**居民预览检查点（0.3.1 第 6/7 步之间）**：跑 `go tool nsgo dev`，标题页点「预览素材」→「居民」即可逐项查看 20 个居民变体和 28 个动作：用「上一个/下一个」切换变体或动作，「自动」循环播放当前变体的全部动作，「暂停/继续」冻结或恢复；当前变体与动作名显示在左侧卡片。工具附件按当前动作的 tool tag 自动显示（例如 `chop` 显示简陋斧）；其余工具、牲畜、物品与资源节点预览会在 0.3.1 后续步骤接入。
+
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
 [沙盒全景](docs/screenshots/valley-overview.webp) · [深秋](docs/screenshots/valley-autumn.webp) · [草屋](docs/screenshots/valley-cottage.webp) · [围栏麦田](docs/screenshots/valley-farm.webp) · [手绘草屋与麦田](docs/screenshots/valley-sites.webp) · [角色样板预览](docs/screenshots/valley-preview-sample.webp)

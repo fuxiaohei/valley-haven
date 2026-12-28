@@ -79,11 +79,13 @@ strings:
   preview.subtitle: 山谷树木 · 灌木 · 草丛（游戏内当前素材）
   preview.subtitle.cottage: 茅屋 · 木栅栏 · 院落（游戏内当前素材）
   preview.subtitle.sample: 居民 · 动作 · 大屋建造 · 伐木场 · 堆放院落（0.3.0 样板）
+  preview.subtitle.residents: 居民变体 · 动作（0.3.1 预览，工具待第 7 步）
   preview.hint: 左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · Esc 返回
   preview.back: 返回
   preview.cat.mixed: 混生
   preview.cat.cottage: 茅屋
   preview.cat.sample: 角色样板
+  preview.cat.residents: 居民
   preview.random: 换一批
   preview.sample.action: 动作
   preview.sample.building: 建筑动画
@@ -94,6 +96,56 @@ strings:
   preview.action.walk: 走路
   preview.action.carry: 负重走路
   preview.action.chop: 砍树
+  preview.action.mine: 挖矿
+  preview.action.farm-hoe: 锄地
+  preview.action.farm-sow: 播种
+  preview.action.farm-harvest: 收割
+  preview.action.gather: 采集
+  preview.action.fish: 钓鱼
+  preview.action.hunt-bow: 拉弓狩猎
+  preview.action.build-hammer: 建造锤击
+  preview.action.blacksmith: 打铁
+  preview.action.bake: 烘焙
+  preview.action.pasture: 放牧
+  preview.action.shear: 剪毛
+  preview.action.milk: 挤奶
+  preview.action.pickup: 拾取
+  preview.action.place: 放置
+  preview.action.eat: 进食
+  preview.action.sit-rest: 坐下休息
+  preview.action.sleep: 睡觉
+  preview.action.pray: 祈祷
+  preview.action.socialize: 社交
+  preview.action.study: 学习
+  preview.action.heal: 治疗
+  preview.action.trade: 交易
+  preview.action.leave: 离开
+  preview.resident.asset: 变体
+  preview.resident.action: 动作
+  preview.prev: 上一个
+  preview.next: 下一个
+  preview.pause: 暂停
+  preview.resume: 继续
+  preview.asset.resident-start-a: 开局居民·甲
+  preview.asset.resident-start-b: 开局居民·乙
+  preview.asset.resident-start-c: 开局居民·丙
+  preview.asset.resident-start-d: 开局居民·丁
+  preview.asset.resident-era-thatch: 茅屋时代居民
+  preview.asset.resident-era-tile: 瓦屋时代居民
+  preview.asset.resident-era-brick: 红砖时代居民
+  preview.asset.resident-era-stone: 石造时代居民
+  preview.asset.resident-era-workshop: 工坊时代居民
+  preview.asset.resident-era-town: 市镇时代居民
+  preview.asset.resident-job-farmer: 农民
+  preview.asset.resident-job-herder: 牧民
+  preview.asset.resident-job-woodcutter: 樵夫
+  preview.asset.resident-job-mason: 石匠
+  preview.asset.resident-job-smith: 铁匠
+  preview.asset.resident-job-merchant: 商人
+  preview.asset.resident-job-scholar: 学者
+  preview.asset.resident-job-priest: 祭司
+  preview.asset.resident-elder: 年长居民
+  preview.asset.resident-youth: 年轻居民
   preview.building.build: 建造演示
   preview.building.done: 完工展示
   title.saveMissing: 未找到存档「{slot}」。

@@ -28,24 +28,25 @@
 
 - 资产 ID：小写 kebab-case；语义在前、等级/变体在后。
   - 建筑：`bld-<slug>[-lv<N>][-v<K>]`，例如 `bld-main-hall-lv1`、`bld-home-thatch-lv1-v1`、`bld-lumber-camp`。
-  - 物品/工具：`item-<slug>[-<tier>]`，例如 `item-axe-crude`、`item-log`。
+  - 物品/工具：`item-<slug>[-<tier>]`，例如 `item-axe-crude`、`item-log`；0.3.1 工具档位固定为 `-crude`（简陋）与 `-upgraded`（升级），物品无档位后缀。
   - 资源节点：`resource-<slug>[-<state>]`，例如 `resource-tree-broadleaf`。
   - 库存堆：`stock-<slug>`，例如 `stock-log-pile`。
-  - 居民/角色：`resident-<variant>`；牲畜：`animal-<species>[-<variant>]`。
+  - 居民/角色：`resident-<variant>`；0.3.1 固定为 `resident-start-a..d`（开局）、`resident-era-<era>`（六时代）、`resident-job-<job>`（职业）、`resident-elder`/`resident-youth`（年龄体型）；牲畜：`animal-<species>[-<variant>]`。
   - 图标：`icon-<kind>-<slug>`；气泡：`bubble-<slug>`；特效：`fx-<slug>`。
+  - 0.3.1 的 `IconKey` 只登记不绘制：工具两档共用一个类图标 `icon-item-<工具类 slug>`（如 `icon-item-axe`），物品用 `icon-item-<物品 slug>`（如 `icon-item-log`）。
 - 预览分类键（`Category*` / `previewCategory*`）固定如下，后续版本不得另起键名：
   - `mixed`（既有自然混合）、`cottage`（既有院落）
   - `sample`（0.3.0 角色/样板）
   - `residents`（0.3.1 居民）、`livestock`（0.3.1 牲畜）、`items`（0.3.1 工具与物品）、`nodes`（0.3.1 资源节点/库存堆）
   - `buildings-1`（0.3.2 茅屋与瓦屋）、`buildings-2`（0.3.3 红砖/石造/工坊/市镇）
   - `construction`（0.3.4 施工与资源状态）、`ui-fx`（0.3.5 图标/卡片/气泡/特效）
-- 字符串 key：`preview.cat.<category>`、`preview.subtitle.<category>`；动作/状态切换 `preview.action.<clip>`、`preview.building.<mode>`、`preview.state.<state>`。
-- 测试/交互 ID：预览状态按钮统一 `preview-state-<state>`（如 `preview-state-auto`、`preview-state-idle`、`preview-state-walk`、`preview-state-carry`、`preview-state-chop`、`preview-state-build`、`preview-state-done`）；后续分类沿用同前缀，不重复造按钮 ID。
+- 字符串 key：`preview.cat.<category>`、`preview.subtitle.<category>`；动作/状态切换 `preview.action.<clip>`、`preview.building.<mode>`、`preview.state.<state>`；0.3.1 资产名统一 `preview.asset.<asset-id>`，挂载/分组/位移文案 `preview.mount.hand`/`preview.mount.back`、`preview.group.resources`/`preview.group.stockpiles`、`preview.motion.inplace`/`preview.motion.move`。动作名例外：`walk`/`carry-walk` 沿用 0.3.0 的 `preview.action.walk`/`preview.action.carry`（`carry-walk` 不再另起 key）。
+- 测试/交互 ID：预览状态/动作按钮统一 `preview-state-<clip-or-state>`（如 `preview-state-auto`、`preview-state-pause`、`preview-state-idle`、`preview-state-walk`、`preview-state-carry`、`preview-state-chop`、`preview-state-build`、`preview-state-done`）；资产/状态步进统一 `preview-asset-prev`/`preview-asset-next`、`preview-state-prev`/`preview-state-next`，分类 tab `preview-cat-<category>`，分组/位移/挂载切换 `preview-group-resources`/`preview-group-stockpiles`、`preview-motion-inplace`/`preview-motion-move`、`preview-mount-hand`/`preview-mount-back`；后续分类沿用同前缀，不重复造按钮 ID。
 - 动画 ID：
   - 建筑通用阶段：`blueprint`、`frame`、`partial`、`done`；升级/状态过渡用 `upgrade-*`、`work`、`idle`、`stopped`、`full`。
   - 角色/牲畜动作：小写 kebab（`idle`、`walk`、`carry-walk`、`chop`、`mine`、`farm`…）。
   - 资源节点/库存状态：`appear`、`grow`、`depleted`、`regrow`、`empty`、`half`、`full`、`add`、`remove`。
-- 主题槽位：`Buildings["<asset-id>"]`、`Items["<asset-id>"]`、`Characters["<asset-id>"]`；自然节点用 `Natural.*` 既有槽位，院落/围栏/麦子用 `Structures` 既有槽位。槽位路径写在本表「主题槽位」列。
+- 主题槽位：`Buildings["<asset-id>"]`、`Items["<asset-id>"]`、`Characters["<asset-id>"]`、`Nodes["<asset-id>"]`、`Stockpiles["<asset-id>"]`；自然节点用 `Natural.*` 既有槽位，院落/围栏/麦子用 `Structures` 既有槽位。槽位路径写在本表「主题槽位」列；`Nodes`/`Stockpiles` 为 0.3.1 新增，资源节点/猎物点/库存堆都按资产 ID 登记。
 
 ### 1.4 LOD 与面数预算口径
 
@@ -54,6 +55,7 @@
   - 中型建筑（住宅、畜棚、工坊、仓库）：LOD0 ≤ 3,500 tris，LOD1 ≤ 1,400 tris。
   - 大型公共/地标（大屋 Lv3+、教堂、市政厅、大桥等）：LOD0 ≤ 6,000 tris，LOD1 ≤ 2,500 tris，具体条目可单独记录批准值。
 - 居民/牲畜：0.3.0 仅预览；居民 LOD0 目标 600–1,000 tris、10–13 部件；牲畜预算在 0.3.1 条目补。
+- 0.3.1 冻结预算：居民 LOD0 600–1,000 tris（配件型变体超出的逐条写目标上限，见 §4.2）；牲畜按体型 鸡 ≤450、猪 ≤900、羊 ≤1,000、牛 ≤1,400 tris（§4.4）；工具 ≤160 tris；物品按小件/常规/组合件分档（§4.6）；满态库存堆 ≤1,200 tris（§4.8）；资源节点复用件与新增件分别记（§4.7）。0.3.1 只做 LOD0，LOD1 留给正式玩法阶段。
 - 工具/物品/库存堆：单品 LOD0 目标 40–500 tris；库存堆满态目标 ≤ 1,200 tris。
 - 预算为「先写目标，实测回填」：0.3.0/0.3.1/0.3.2/0.3.3 完成时把实测三角面/批次数写回对应条目；超预算需在条目备注原因。
 
@@ -217,13 +219,271 @@
 - 状态行仅在 `sample` 显示：动作切换 `preview-state-auto`/`-idle`/`-walk`/`-carry`/`-chop`，建筑动画 `preview-state-build`/`-done`；显示当前动作/建筑动画名（`auto` 时按钮高亮保留但显示实际采样动作）；默认播放（auto + build）。
 - 切分类/切季/关闭预览时复位状态；不触碰游戏会话与存档；保留 `mixed`/`cottage` 行为。
 
-## 4. 0.3.2 建筑全量目录（建筑 I：茅屋与瓦屋）
+## 4. 0.3.1 居民、牲畜、动作、工具与资源素材
+
+状态：资产目录已冻结（2026-12-28 第 1 步）。本版只准备素材与可预览表现，不接入采集/库存/搬运/生产逻辑，不改地图生成、存档格式、正式玩法规则和世界时钟。**0.3.1 所有资产只做 LOD0**；本节预算为目标值，完工时在对应条目回填实测 tris、时长、挂点与实际状态时间线。0.3.0 的 `mixed`/`cottage`/`sample`、`resident-base` 四动作、`item-axe-crude`、`item-log`、`Buildings` 接口全部保持可回归；0.3.1 的 20 个居民变体都不挤进 `sample`。
+
+### 4.1 主题槽位、目录与全局约定
+
+- 主题槽位（逐项同下，表内不再重复全路径）：
+  - 居民变体与牲畜：`Characters["<asset-id>"]`。
+  - 工具与物品：`Items["<asset-id>"]`。
+  - 资源节点与猎物点：`Nodes["<asset-id>"]`（0.3.1 新增槽位）。
+  - 库存堆：`Stockpiles["<asset-id>"]`（0.3.1 新增槽位）。
+  - `valley` 填满并校验，`proof` 继承同一提供者（只做覆盖）；资产元数据统一放 `kit`，业务/预览代码不按主题 ID 或资产 ID 猜挂点/动作。
+- 名称 key：本节所有资产统一 `preview.asset.<asset-id>`；下表列出 ID、中英文名与 key，Step 14 必须补齐中英文文案，冻结后不改 ID/key。
+- 挂点（固定 3 个）：`hand_r_tool`（右手/双手主握）、`hand_l_tool`（左手握持/副握，0.3.1 新增；`resident-base` 保留原 2 挂点不变）、`back_carry`（背负原木、麻袋等）。工具与物品只通过挂点随动，不烘进角色网格。居民 20 变体全部带这 3 个挂点；牲畜与猎物 actor 无必填挂点（0 挂点，保留扩展位）。
+- 握持约定：工具原点在握柄中心，+Y 沿柄朝工作端，+X 朝刃/工作面；右手握持沿用 0.3.0 斧的局部变换 `Rz(-π/2)×Rx(π/2)`（柄轴→挂点 +Z、刃向→挂点 −Y）。左手/背负的握持变换在 Step 3 写入 `kit.ItemAsset` 的可用挂点列表，同挂点资产共用约定，不散落在 app。
+- 物品原点：除 `item-log` 保持 0.3.0「原点地面中心、沿 X 长约 0.9 m」外，物品默认原点在几何中心（+Y 朝上、正面 +Z）；袋/罐/桶/束类原点在底面中心，便于落地与背负。
+- 动画来源：居民/牲畜/猎物动作 clip 与节点/库存堆状态时间线为纯 Go 数据，放 `internal/animation`/`internal/character`/`internal/items`，确定性、可循环/单次/跳转/暂停，不依赖随机数（需要种子时显式传入）；树叶风摆复用既有着色器风场。
+- 状态口径：本节 20 个居民变体、24 件工具、29 件物品、8 个资源节点、3 个猎物点、8 个库存堆、4 个必备牲畜均为**必备**；`animal-horse`/`animal-donkey` 为**预留**、`animal-sheepdog` 为**可选**，三者延后至 0.3.6 前补齐，默认不作为 0.3.1 完成门槛，允许不出现在最终 Bundle，不留半成品。2D 图标（`icon-*`）不在本版绘制，只在工具/物品条目登记 `IconKey` 给 0.3.5 使用。
+- 预览分类：新增 `residents`、`livestock`、`items`、`nodes`（`nodes` 内含资源节点/库存堆两组）；0.3.0 的 `sample` 四动作编排与 `mixed`/`cottage` 保持原样。默认值、回退与控件见 §4.9。
+
+### 4.2 居民变体（20 个；`resident-base` 保留）
+
+类别均为角色（居民变体），预览分类均为 `residents`，主题槽位见下表。所有变体共用 12 个核心部件 ID/父子链（`pelvis/torso/head/hair/upperarm_l/lowerarm_l/upperarm_r/lowerarm_r/thigh_l/shin_l/thigh_r/shin_r`）与 3 个挂点，只换部件网格、配色与附加配件；附加配件部件 ID 固定为 `hat`（父 `head`）、`beard`（`head`）、`apron`/`belt`/`satchel`/`mantle`/`emblem`（`torso`），可按变体取用，不新增挂点。全部正面朝 +Z、原点脚底中心、脚底 Y≈0。基准身高约 1.73 m（同 `resident-base`）；年长变体按同骨架约 0.96 缩放（约 1.66 m），年轻变体约 0.88 缩放（约 1.52 m）。每个变体默认带 0.3.0 的 4 clip 以便第 4 步逐条校验，第 5/6 步接入完整 28 clip；动作表见 §4.3。
+
+| 资产 ID | 中文名 | English | 名称 key | 主题槽位 | 预览 | 部件 / 实测（预算，LOD0） | 状态 | 可辨差异 / 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `resident-start-a` | 开局居民·甲 | Start Settler A | `preview.asset.resident-start-a` | `Characters["resident-start-a"]` | `residents` | 13 部件 / 实测 868（≤880） | 必备 | 包边草帽与朱红帽带、棕发、蓝绿短褂、铜扣领巾；`resident-base` 轮廓的独立开局变体 |
+| `resident-start-b` | 开局居民·乙 | Start Settler B | `preview.asset.resident-start-b` | `Characters["resident-start-b"]` | `residents` | 13 部件 / 实测 878（≤880） | 必备 | 系带红褐发髻、米白衬衣和折边赭色围裙 |
+| `resident-start-c` | 开局居民·丙 | Start Settler C | `preview.asset.resident-start-c` | `Characters["resident-start-c"]` | `residents` | 13 部件 / 实测 886（≤900） | 必备 | 深肤色、短卷发、铜扣墨绿斗篷和皮护腕 |
+| `resident-start-d` | 开局居民·丁 | Start Settler D | `preview.asset.resident-start-d` | `Characters["resident-start-d"]` | `residents` | 13 部件 / 实测 900（≤900） | 必备 | 金发、毛边兜帽、靛蓝长衫 + 布腰带 |
+| `resident-era-thatch` | 茅屋时代居民 | Thatch Era Resident | `preview.asset.resident-era-thatch` | `Characters["resident-era-thatch"]` | `residents` | 13 部件 / 实测 826（≤960） | 必备 | 粗麻短褂、草绳腰带、宽檐草帽（独立版型 1） |
+| `resident-era-tile` | 瓦屋时代居民 | Tile Era Resident | `preview.asset.resident-era-tile` | `Characters["resident-era-tile"]` | `residents` | 14 部件 / 实测 860（≤980） | 必备 | 染色布衣、皮护腕、布帽（独立版型 2） |
+| `resident-era-brick` | 红砖时代居民 | Brick Era Resident | `preview.asset.resident-era-brick` | `Characters["resident-era-brick"]` | `residents` | 14 部件 / 实测 890（≤1,000） | 必备 | 拼接长衫、纽扣披肩、皮靴（独立版型 3） |
+| `resident-era-stone` | 石造时代居民 | Stone Era Resident | `preview.asset.resident-era-stone` | `Characters["resident-era-stone"]` | `residents` | 14 部件 / 实测 904（≤1,040） | 必备 | 共用红砖版型，石灰/灰岩配色 + 石工肩带与护膝；超基线为配件预算 |
+| `resident-era-workshop` | 工坊时代居民 | Workshop Era Resident | `preview.asset.resident-era-workshop` | `Characters["resident-era-workshop"]` | `residents` | 15 部件 / 实测 990（≤1,060） | 必备 | 共用红砖版型，深褐 + 铜扣 + 工具腰带与护臂；超基线为配件预算 |
+| `resident-era-town` | 市镇时代居民 | Town Era Resident | `preview.asset.resident-era-town` | `Characters["resident-era-town"]` | `residents` | 15 部件 / 实测 892（≤1,080） | 必备 | 共用红砖版型，酒红 + 金边 + 披肩与软帽；超基线为配件预算 |
+| `resident-job-farmer` | 农民 | Farmer | `preview.asset.resident-job-farmer` | `Characters["resident-job-farmer"]` | `residents` | 13 部件 / 实测 876（≤900） | 必备 | 草帽、土黄围裙、卷袖 |
+| `resident-job-herder` | 牧民 | Herder | `preview.asset.resident-job-herder` | `Characters["resident-job-herder"]` | `residents` | 13 部件 / 实测 888（≤940） | 必备 | 毛边斗篷、肩带、腰挂牧笛（不改挂点表） |
+| `resident-job-woodcutter` | 樵夫 | Woodcutter | `preview.asset.resident-job-woodcutter` | `Characters["resident-job-woodcutter"]` | `residents` | 13 部件 / 实测 910（≤920） | 必备 | 皮围裙、斜肩带与背侧斧套（工具不入网格）、护腕 |
+| `resident-job-mason` | 石匠 | Mason | `preview.asset.resident-job-mason` | `Characters["resident-job-mason"]` | `residents` | 13 部件 / 实测 900（≤930） | 必备 | 带胸片和工具袋的围裙、护膝、打结头巾 |
+| `resident-job-smith` | 铁匠 | Blacksmith | `preview.asset.resident-job-smith` | `Characters["resident-job-smith"]` | `residents` | 14 部件 / 实测 924（≤980） | 必备 | 皮围裙、单侧护臂、短须 |
+| `resident-job-merchant` | 商人 | Merchant | `preview.asset.resident-job-merchant` | `Characters["resident-job-merchant"]` | `residents` | 14 部件 / 实测 850（≤960） | 必备 | 金顶软帽、立领、搭扣钱袋 |
+| `resident-job-scholar` | 学者 | Scholar | `preview.asset.resident-job-scholar` | `Characters["resident-job-scholar"]` | `residents` | 14 部件 / 实测 882（≤1,000） | 必备 | 镶边长袍、流苏方帽、斜挎书袋 |
+| `resident-job-priest` | 祭司 | Priest | `preview.asset.resident-job-priest` | `Characters["resident-job-priest"]` | `residents` | 14 部件 / 实测 992（≤1,020） | 必备 | 镶边长袍、兜帽披肩、嵌色菱形胸徽；超基线为配件预算 |
+| `resident-elder` | 年长居民 | Elder Resident | `preview.asset.resident-elder` | `Characters["resident-elder"]` | `residents` | 13 部件 / 实测 836（≤920） | 必备 | 同骨架 0.96 缩放、灰发/胡须、微驼与稳重步态 |
+| `resident-youth` | 年轻居民 | Youth Resident | `preview.asset.resident-youth` | `Characters["resident-youth"]` | `residents` | 12 部件 / 实测 788（≤820） | 必备 | 同骨架 0.88 缩放、偏瘦、短衣、无胡须 |
+
+[开局居民甲近景](screenshots/valley-resident.png)沿用分段骨架。眉眼和腮红贴合脸部切面，肩袖收边，皮靴分出靴口与鞋底。草帽与领巾的配色取自居民自身色板。
+
+[20 个居民正面](screenshots/valley-residents.png)、[侧后方](screenshots/valley-residents-back.png)与[行走侧面](screenshots/valley-residents-walk.png)按上表顺序从左到右排列，每行 5 人。兜帽随头转动，披肩和胸徽随躯干，长袍门襟在腰扣上下分段，围裙两侧折向髋部。部件 ID、挂点和动作表不变。
+
+> 实施进度（2026-12-28，第 4–6 步）：20 个变体模型已落地（实测 12–15 部件、788–992 tris，均 ≤ 冻结预算并 ≥600 基线），`valley.Characters` 已注册；每个变体现在带完整 28 clip（基础 4 + 生产/工具 13 + 生活/社交 11，`ResidentClipIDs()` 规范顺序，`ActionInfos()` 提供实测时长/循环/根速度/tool tag/主副挂点），标为**动作就绪（待预览）**；交付状态仍待第 13/14 步标题页预览验收闭环后再改为完成。
+
+### 4.3 居民动作（28 clip）与工具/挂点映射
+
+- 规范顺序（同时是 `residents` 预览和自动演示的顺序）：`idle → walk → carry-walk → chop → mine → farm-hoe → farm-sow → farm-harvest → gather → fish → hunt-bow → build-hammer → blacksmith → bake → pasture → shear → milk → pickup → place → eat → sit-rest → sleep → pray → socialize → study → heal → trade → leave`。
+- 20 个居民变体共用同一份 28 clip 动作表；变体只换部件/配色/配件。`resident-base` 仍只保留 0.3.0 的 4 clip（`idle/walk/carry-walk/chop`），`sample` 编排不变。
+- 单次 clip 冻结为 `hunt-bow`、`pickup`、`place`、`leave`；其余 24 个为循环（其中 `walk`/`carry-walk` 是登记根位移速度的移动循环）。28 个动作全部实测落地：`ActionInfos()`/`ActionInfoFor`/`ToolTagForClip` 提供时长、循环、根速度、tool tag 与主/副手挂点；`eat` 可选 `hand_r_tool` 握持食物/饮具，`carry-walk` 可选 `back_carry` 背负物。`LifeClipIDs()`/`ResidentClipIDs()` 给出生活/社交 11 项与完整 28 clip 规范顺序；所有新居民模型带 28 clip，`DefaultModel`/`resident-base` 仍只有 4 clip、`sample` 的 4 clip 自动序列不变。
+- 动作名 key：`preview.action.<clip>`；例外沿用 0.3.0：`walk` → `preview.action.walk`、`carry-walk` → `preview.action.carry`（不另起新 key）。
+
+| clip | 名称 key | 时长（实测） | 循环 | root 速度（m/s） | tool tag | 挂点 / 道具 | 关键姿态 / 说明 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `idle` | `preview.action.idle` | 2.4 s | 循环 | 0 | — | 空手 | 0.3.0 已有，行为不变：呼吸起伏、手臂轻摆、头部微动 |
+| `walk` | `preview.action.walk` | 0.9 s | 循环 | 1.35 | — | 空手 | 0.3.0 已有，行为不变；位移由预览/玩法路径驱动，脚步不滑 |
+| `carry-walk` | `preview.action.carry` | 1.0 s | 循环 | 0.95 | — | `back_carry` 可挂原木/麻袋等背负物 | 0.3.0 已有，行为不变；双臂前抱/肩背前倾、步幅小于 `walk` |
+| `chop` | `preview.action.chop` | 1.2 s | 循环 | 0 | `axe` | `hand_r_tool`（斧） | 0.3.0 已有，行为不变：站立持斧→举斧过头→下劈→触底停顿→收势 |
+| `mine` | `preview.action.mine` | 1.4 s | 循环 | 0 | `pickaxe` | `hand_r_tool`（镐，双手主握） | 双手举镐过肩→砸向地面→回摆蓄力 |
+| `farm-hoe` | `preview.action.farm-hoe` | 1.5 s | 循环 | 0 | `hoe` | `hand_r_tool`（锄） | 举锄→锄刃入土→向后拉松土→回正 |
+| `farm-sow` | `preview.action.farm-sow` | 1.3 s | 循环 | 0 | — | 空手；左手护袋姿态，右手撒种 | 弯腰→右手横向撒种弧线→直身回正 |
+| `farm-harvest` | `preview.action.farm-harvest` | 1.3 s | 循环 | 0 | `scythe` | `hand_r_tool`（镰，双手握持姿态） | 双手握镰→低位横扫→收束回摆 |
+| `gather` | `preview.action.gather` | 1.0 s | 循环 | 0 | — | 空手 | 弯腰采摘→抬手收拢→回到弯腰 |
+| `fish` | `preview.action.fish` | 2.0 s | 循环 | 0 | `fishing-rod` | `hand_r_tool`（钓鱼竿），左手前伸扶线 | 持竿→轻抛/放线→收线提竿 |
+| `hunt-bow` | `preview.action.hunt-bow` | 1.6 s | 单次 | 0 | `hunting-bow` | `hand_l_tool`（弓），右手拉弦 | 左手持弓前举→右手拉弦瞄准→放箭→收势夹持末帧 |
+| `build-hammer` | `preview.action.build-hammer` | 0.9 s | 循环 | 0 | `hammer` | `hand_r_tool`（锤），左手扶钉 | 左手前伸扶稳→举锤→敲击→回摆 |
+| `blacksmith` | `preview.action.blacksmith` | 1.3 s | 循环 | 0 | `forge-tools` | `hand_r_tool`（铁匠锤）+ `hand_l_tool`（钳子） | 左手钳料翻面→右手举锤锻打→回看 |
+| `bake` | `preview.action.bake` | 1.6 s | 循环 | 0 | — | 空手 | 双手揉压/整形→前送炉口→收回 |
+| `pasture` | `preview.action.pasture` | 2.0 s | 循环 | 0 | `shepherd-staff` | `hand_r_tool`（牧杖），左手挥手 | 持杖点地→左手向侧前方驱赶/指路 |
+| `shear` | `preview.action.shear` | 1.4 s | 循环 | 0 | `shears` | `hand_r_tool`（剪），左手前按 | 左手按扶→右手开合剪→顺毛移动 |
+| `milk` | `preview.action.milk` | 1.6 s | 循环 | 0 | `milking-bucket` | `hand_l_tool`（桶），右手交替挤奶 | 左手提桶压低→右手上下交替挤奶 |
+| `pickup` | `preview.action.pickup` | 1.0 s | 单次 | 0 | — | 空手→手部抓取 | 弯腰/下蹲→右手抓取→起身收势 |
+| `place` | `preview.action.place` | 1.0 s | 单次 | 0 | — | 手部握持→松手 | 下蹲→低处放置→松手起身 |
+| `eat` | `preview.action.eat` | 2.2 s | 循环 | 0 | — | `hand_r_tool`（食物/饮具，可选） | 抬手到嘴边→咬/饮→咀嚼→放下回正；进食与饮用共用 |
+| `sit-rest` | `preview.action.sit-rest` | 2.4 s | 循环 | 0 | — | 空手 | 坐下→松肩→呼吸起伏 |
+| `sleep` | `preview.action.sleep` | 3.2 s | 循环 | 0 | — | 空手 | 卧姿→缓慢呼吸起伏 |
+| `pray` | `preview.action.pray` | 2.8 s | 循环 | 0 | — | 空手 | 跪姿/合十→俯身→回正抬头 |
+| `socialize` | `preview.action.socialize` | 2.2 s | 循环 | 0 | — | 空手 | 转头看对方 + 抬手比划交谈 |
+| `study` | `preview.action.study` | 2.6 s | 循环 | 0 | — | 空手（可空手做看书/翻页手势） | 低头阅读→右手翻页→抬头停顿 |
+| `heal` | `preview.action.heal` | 2.4 s | 循环 | 0 | — | 空手 | 俯身包扎/递药→起身安抚 |
+| `trade` | `preview.action.trade` | 2.4 s | 循环 | 0 | — | 空手 | 伸手示意→递交/接收→点头收手 |
+| `leave` | `preview.action.leave` | 1.4 s | 单次 | 0 | — | 空手 | 转身迈步→离场收势；末帧夹持，不循环 |
+
+工具 tag → 工具类 / 资产 / 挂点 / 使用动作（冻结）：
+
+| tool tag | 工具类 | 工具资产（两档） | 主挂点 | 副挂点 | 使用 clip |
+| --- | --- | --- | --- | --- | --- |
+| `axe` | 斧 | `item-axe-crude` / `item-axe-upgraded` | `hand_r_tool` | — | `chop` |
+| `pickaxe` | 镐 | `item-pickaxe-crude` / `item-pickaxe-upgraded` | `hand_r_tool` | — | `mine` |
+| `fishing-rod` | 钓鱼竿 | `item-fishing-rod-crude` / `item-fishing-rod-upgraded` | `hand_r_tool` | — | `fish` |
+| `hoe` | 锄头 | `item-hoe-crude` / `item-hoe-upgraded` | `hand_r_tool` | — | `farm-hoe` |
+| `scythe` | 镰刀 | `item-scythe-crude` / `item-scythe-upgraded` | `hand_r_tool` | — | `farm-harvest` |
+| `hammer` | 锤子 | `item-hammer-crude` / `item-hammer-upgraded` | `hand_r_tool` | — | `build-hammer` |
+| `forge-tools` | 铁匠工具组（铁匠锤 + 钳子） | `item-blacksmith-hammer-{crude,upgraded}` / `item-tongs-{crude,upgraded}` | `hand_r_tool`（锤） | `hand_l_tool`（钳） | `blacksmith` |
+| `shepherd-staff` | 牧杖 | `item-shepherd-staff-crude` / `item-shepherd-staff-upgraded` | `hand_r_tool` | — | `pasture` |
+| `hunting-bow` | 狩猎弓 | `item-hunting-bow-crude` / `item-hunting-bow-upgraded` | `hand_l_tool` | — | `hunt-bow` |
+| `milking-bucket` | 挤奶桶 | `item-milking-bucket-crude` / `item-milking-bucket-upgraded` | `hand_l_tool` | — | `milk` |
+| `shears` | 剪毛剪 | `item-shears-crude` / `item-shears-upgraded` | `hand_r_tool` | — | `shear` |
+
+无工具动作 `idle`、`walk`、`carry-walk`、`farm-sow`、`gather`、`bake`、`pickup`、`place`、`eat`、`sit-rest`、`sleep`、`pray`、`socialize`、`study`、`heal`、`trade`、`leave` 的 tool tag 明确为空；预览不得为它们挂工具（`back_carry` 背负物只由物品/负重元数据选择）。
+
+### 4.4 牲畜（4 个必备 + 3 个预留/可选）
+
+类别均为牲畜/动物；预览分类均为 `livestock`，主题槽位见下表。四足与禽类统一沿用居民的 `character.Model`/`Pose`/挂点求值路径（同一套分段刚性部件、Rest + 关键帧），不另起渲染骨架，不新增牲畜专用渲染分支。全部正面朝 +Z、原点地面中心、脚底 Y≈0；挂点无必填项。部件数目标：牛 16–20、羊 14–18、猪 12–16、鸡 10–14；马/驴 16–22、牧羊犬 12–16。名称 key 统一 `preview.asset.<asset-id>`。
+
+| 资产 ID | 中文名 | English | 名称 key | 主题槽位 | 预览 | 比例 / 尺寸 | 部件 / 预算（LOD0） | clip 集 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `animal-cow` | 牛 | Cow | `preview.asset.animal-cow` | `Characters["animal-cow"]` | `livestock` | 肩高约 1.35 m，体长约 2.1 m | 16–20 部件 / ≤1,400 tris | 牛/羊/猪 5 clip | 必备 | 有角、宽口鼻、尾巴与乳房轮廓 |
+| `animal-sheep` | 羊 | Sheep | `preview.asset.animal-sheep` | `Characters["animal-sheep"]` | `livestock` | 肩高约 0.75 m，体长约 1.15 m | 14–18 部件 / ≤1,000 tris | 牛/羊/猪 5 clip | 必备 | 蓬松羊毛体块、卷角、短尾 |
+| `animal-pig` | 猪 | Pig | `preview.asset.animal-pig` | `Characters["animal-pig"]` | `livestock` | 肩高约 0.60 m，体长约 1.10 m | 12–16 部件 / ≤900 tris | 牛/羊/猪 5 clip | 必备 | 圆桶身、大耳、扁鼻、卷尾 |
+| `animal-chicken` | 鸡 | Chicken | `preview.asset.animal-chicken` | `Characters["animal-chicken"]` | `livestock` | 高约 0.42 m，体长约 0.48 m | 10–14 部件 / ≤450 tris | 鸡 5 clip | 必备 | 鸡冠/肉垂/喙、双翼、尾羽、细腿 |
+| `animal-horse` | 马 | Horse | `preview.asset.animal-horse` | `Characters["animal-horse"]` | `livestock` | 肩高约 1.55 m，体长约 2.3 m | 16–22 部件 / ≤1,600 tris | 牛/羊/猪 5 clip | 预留 | 延后至 0.3.6 前；非 0.3.1 完成门槛 |
+| `animal-donkey` | 驴 | Donkey | `preview.asset.animal-donkey` | `Characters["animal-donkey"]` | `livestock` | 肩高约 1.10 m，体长约 1.65 m | 16–22 部件 / ≤1,200 tris | 牛/羊/猪 5 clip | 预留 | 长耳、短鬃；延后至 0.3.6 前，非本版完成门槛 |
+| `animal-sheepdog` | 牧羊犬 | Sheepdog | `preview.asset.animal-sheepdog` | `Characters["animal-sheepdog"]` | `livestock` | 肩高约 0.55 m，体长约 1.00 m | 12–16 部件 / ≤800 tris | 犬 5 clip（含 `run`） | 可选 | 延后至 0.3.6 前；非本版完成门槛 |
+
+牲畜 clip 表（目标时长/根速度；`startle` 为单次且末帧回稳定姿态，其余为循环）：
+
+| 物种 | idle | walk（root 速度） | 进食/特有 | startle | rest |
+| --- | --- | --- | --- | --- | --- |
+| 牛 | 2.8 s / 0 | 1.0 s / 0.75 m/s | `graze` 2.4 s，低头吃草、身体轻摆 | 0.8 s / 0 | 3.2 s，卧姿呼吸 |
+| 羊 | 2.8 s / 0 | 1.0 s / 0.65 m/s | `graze` 2.4 s，低头 + 摆尾 | 0.8 s / 0 | 3.2 s，卧姿 |
+| 猪 | 2.8 s / 0 | 1.0 s / 0.60 m/s | `graze` 2.4 s，拱地嗅食 | 0.8 s / 0 | 3.2 s，侧卧 |
+| 鸡 | 2.0 s / 0 | 0.7 s / 0.35 m/s | `peck` 1.6 s，点头啄食 + 抬头警觉 | 0.6 s / 0 | 2.6 s，蹲伏 |
+
+预览动作名 key 统一 `preview.action.<clip>`（`idle`/`walk`/`graze`/`peck`/`startle`/`rest`/`run`）；`walk`（及犬的 `run`）登记根速度，可在 `livestock` 预览切原地/位移。`horse`/`donkey` 沿用牛/羊/猪 5 clip（walk 根速度目标 1.60 / 1.10 m/s）；`animal-sheepdog` 用 `idle`/`walk`/`run`/`startle`/`rest`（walk 1.00 m/s、run 3.20 m/s）。
+
+### 4.5 工具（12 类 × 2 档 = 24）
+
+每件工具：原点在握柄/握点（见列），+Y 沿柄朝工作端，+X 朝刃/工作面；预设挂点按 §4.3 工具 tag 映射；`IconKey` 两档共用类图标（登记不绘制）；主题槽位均为 `Items["<asset-id>"]`、预览分类均为 `items`、状态均为**必备**。预算上限统一 ≤160 tris；下表为每件目标上限。握持局部变换在 Step 3 写入 `kit.ItemAsset` 并校验挂点/使用 clip 有效。
+
+| 资产 ID | 中文名 | English | 名称 key | 档位 | tool tag / 使用 clip | 预设挂点 | 原点 / 朝向 | 预算 | IconKey | 两档差异 / 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `item-axe-crude` | 简陋斧 | Crude Axe | `preview.asset.item-axe-crude` | 简陋 | `axe` / `chop` | `hand_r_tool` | 握柄中心；+Y 沿柄，刃 +X | 实测 108 / ≤120 | `icon-item-axe` | 0.3.0 既有，保留 ID/网格 |
+| `item-axe-upgraded` | 锻钢斧 | Upgraded Axe | `preview.asset.item-axe-upgraded` | 升级 | `axe` / `chop` | `hand_r_tool` | 同上 | ≤140 | `icon-item-axe` | 锻钢宽刃、缠皮柄、铜箍 |
+| `item-pickaxe-crude` | 简陋镐 | Crude Pickaxe | `preview.asset.item-pickaxe-crude` | 简陋 | `pickaxe` / `mine` | `hand_r_tool` | 握把中点；+Y 沿柄，镐尖 ±X | ≤140 | `icon-item-pickaxe` | 木柄 + 粗铁尖 |
+| `item-pickaxe-upgraded` | 锻钢镐 | Upgraded Pickaxe | `preview.asset.item-pickaxe-upgraded` | 升级 | `pickaxe` / `mine` | `hand_r_tool` | 同上 | ≤160 | `icon-item-pickaxe` | 双尖钢镐、铁箍包柄 |
+| `item-fishing-rod-crude` | 简陋钓鱼竿 | Crude Fishing Rod | `preview.asset.item-fishing-rod-crude` | 简陋 | `fishing-rod` / `fish` | `hand_r_tool` | 握把上方握点；+Y 沿竿向竿尖，导线 +X；长约 1.8 m | ≤130 | `icon-item-fishing-rod` | 木/竹竿 + 麻线 + 羽漂 |
+| `item-fishing-rod-upgraded` | 升级钓鱼竿 | Upgraded Fishing Rod | `preview.asset.item-fishing-rod-upgraded` | 升级 | `fishing-rod` / `fish` | `hand_r_tool` | 同上 | ≤150 | `icon-item-fishing-rod` | 双节细竿 + 铜轮座 + 彩漂 |
+| `item-hoe-crude` | 简陋锄头 | Crude Hoe | `preview.asset.item-hoe-crude` | 简陋 | `hoe` / `farm-hoe` | `hand_r_tool` | 握柄中心；+Y 沿柄，锄刃 +X | ≤130 | `icon-item-hoe` | 整木柄 + 绑绳石/粗铁刃 |
+| `item-hoe-upgraded` | 铁锄 | Upgraded Hoe | `preview.asset.item-hoe-upgraded` | 升级 | `hoe` / `farm-hoe` | `hand_r_tool` | 同上 | ≤150 | `icon-item-hoe` | 铁锄刃 + 木柄 + 铁箍 |
+| `item-scythe-crude` | 简陋镰刀 | Crude Scythe | `preview.asset.item-scythe-crude` | 简陋 | `scythe` / `farm-harvest` | `hand_r_tool` | 握柄中心；+Y 沿长柄，镰刃 +X；柄长约 1.2 m | ≤140 | `icon-item-scythe` | 弯木柄 + 粗铁弯镰 |
+| `item-scythe-upgraded` | 长柄镰 | Upgraded Scythe | `preview.asset.item-scythe-upgraded` | 升级 | `scythe` / `farm-harvest` | `hand_r_tool` | 同上 | ≤160 | `icon-item-scythe` | 长钢镰 + 双握把 + 铜箍 |
+| `item-hammer-crude` | 简陋锤 | Crude Hammer | `preview.asset.item-hammer-crude` | 简陋 | `hammer` / `build-hammer` | `hand_r_tool` | 握柄中心；+Y 沿柄，锤面 +X | ≤100 | `icon-item-hammer` | 木槌/粗铁锤头 |
+| `item-hammer-upgraded` | 铁锤 | Upgraded Hammer | `preview.asset.item-hammer-upgraded` | 升级 | `hammer` / `build-hammer` | `hand_r_tool` | 同上 | ≤120 | `icon-item-hammer` | 铁头 + 皮缠柄 |
+| `item-blacksmith-hammer-crude` | 简陋铁匠锤 | Crude Smith Hammer | `preview.asset.item-blacksmith-hammer-crude` | 简陋 | `forge-tools` / `blacksmith` | `hand_r_tool` | 握柄中心；+Y 沿柄，锤面 +X | ≤110 | `icon-item-blacksmith-hammer` | 粗铸方头锤 |
+| `item-blacksmith-hammer-upgraded` | 精钢铁匠锤 | Upgraded Smith Hammer | `preview.asset.item-blacksmith-hammer-upgraded` | 升级 | `forge-tools` / `blacksmith` | `hand_r_tool` | 同上 | ≤130 | `icon-item-blacksmith-hammer` | 精钢锤 + 平衡尾 + 铜箍 |
+| `item-tongs-crude` | 简陋钳子 | Crude Tongs | `preview.asset.item-tongs-crude` | 简陋 | `forge-tools` / `blacksmith` | `hand_l_tool` | 握点中心；+Y 向钳口，钳口 +X | ≤90 | `icon-item-tongs` | 木/粗铁钳两片 |
+| `item-tongs-upgraded` | 铁钳 | Upgraded Tongs | `preview.asset.item-tongs-upgraded` | 升级 | `forge-tools` / `blacksmith` | `hand_l_tool` | 同上 | ≤110 | `icon-item-tongs` | 铁钳 + 铆钉转轴 |
+| `item-shepherd-staff-crude` | 简陋牧杖 | Crude Shepherd's Staff | `preview.asset.item-shepherd-staff-crude` | 简陋 | `shepherd-staff` / `pasture` | `hand_r_tool` | 握点中心；+Y 向杖头弯钩，弯钩 +X；长约 1.5 m | ≤90 | `icon-item-shepherd-staff` | 弯木杖 |
+| `item-shepherd-staff-upgraded` | 铜箍牧杖 | Upgraded Shepherd's Staff | `preview.asset.item-shepherd-staff-upgraded` | 升级 | `shepherd-staff` / `pasture` | `hand_r_tool` | 同上 | ≤110 | `icon-item-shepherd-staff` | 铜箍弯杖 + 穗饰 |
+| `item-hunting-bow-crude` | 简陋猎弓 | Crude Hunting Bow | `preview.asset.item-hunting-bow-crude` | 简陋 | `hunting-bow` / `hunt-bow` | `hand_l_tool` | 握把中心；+Y 上弓臂，+X 弓背，+Z 弦向 | ≤120 | `icon-item-hunting-bow` | 短木弓 + 麻弦 |
+| `item-hunting-bow-upgraded` | 复合猎弓 | Upgraded Hunting Bow | `preview.asset.item-hunting-bow-upgraded` | 升级 | `hunting-bow` / `hunt-bow` | `hand_l_tool` | 同上 | ≤140 | `icon-item-hunting-bow` | 复合角弓 + 皮握把 + 彩羽弦结 |
+| `item-milking-bucket-crude` | 简陋挤奶桶 | Crude Milking Bucket | `preview.asset.item-milking-bucket-crude` | 简陋 | `milking-bucket` / `milk` | `hand_l_tool` | 提手中心（握点）；−Y 垂桶身，+X 桶嘴 | ≤90 | `icon-item-milking-bucket` | 木桶 + 绳提手 |
+| `item-milking-bucket-upgraded` | 铜箍挤奶桶 | Upgraded Milking Bucket | `preview.asset.item-milking-bucket-upgraded` | 升级 | `milking-bucket` / `milk` | `hand_l_tool` | 同上 | ≤110 | `icon-item-milking-bucket` | 铜箍木桶 + 木提手 |
+| `item-shears-crude` | 简陋剪毛剪 | Crude Shears | `preview.asset.item-shears-crude` | 简陋 | `shears` / `shear` | `hand_r_tool` | 握点中心；+Y 向刀尖，剪切面 +X | ≤100 | `icon-item-shears` | 单铰粗剪 |
+| `item-shears-upgraded` | 弹簧剪毛剪 | Upgraded Shears | `preview.asset.item-shears-upgraded` | 升级 | `shears` / `shear` | `hand_r_tool` | 同上 | ≤120 | `icon-item-shears` | 弹簧钢剪 + 皮套 |
+
+### 4.6 物品与食材（29 件）
+
+分组冻结：原料/建材 7、采集/农产 9、加工/食物 9、纺织/衣着 4。主题槽位均为 `Items["<asset-id>"]`、预览分类均为 `items`、名称 key 为 `preview.asset.<asset-id>`、状态均为**必备**。每件至少登记一种可动挂载（全部支持手持/背负两类，表中“默认”用于 `items` 预览被选中时）；“使用动作”为 `—` 表示没有专用使用 clip，预览按 `idle` 手持 / `carry-walk` 背负展示，并可用通用 `pickup`/`place` 观察搬运；`eat` 为 `eat` 循环（进食与饮用共用），`heal`/`bake` 为循环。预算分档：小件 ≤100 tris、常规 ≤120 tris、组合件 ≤170 tris。
+
+| 资产 ID | 中文名 | English | 名称 key | 分组 | 挂载（默认 / 可选） | 使用 / 展示 clip | 原点 / 尺度 | 预算 | IconKey | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `item-stick` | 树枝 | Stick | `preview.asset.item-stick` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；长约 0.45 m，沿 X | ≤50 | `icon-item-stick` | 小捆 2–3 根也可读 |
+| `item-log` | 原木 | Log | `preview.asset.item-log` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 地面中心；沿 X 长约 0.9 m | ≤160（实测 116） | `icon-item-log` | 0.3.0 既有，保留 ID/网格与 `back_carry` 占位 |
+| `item-plank` | 木板 | Plank | `preview.asset.item-plank` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.8×0.16×0.05 m | ≤110 | `icon-item-plank` | 2–3 块错叠 |
+| `item-stone` | 石头 | Stone | `preview.asset.item-stone` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.22 m | ≤60 | `icon-item-stone` | 棱面石块 |
+| `item-brick` | 砖 | Brick | `preview.asset.item-brick` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.22×0.10×0.07 m | ≤70 | `icon-item-brick` | 红褐色切面砖 |
+| `item-lime` | 石灰 | Lime | `preview.asset.item-lime` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 底面中心；麻袋高约 0.42 m | ≤120 | `icon-item-lime` | 灰白撒粉口麻袋 |
+| `item-charcoal` | 木炭 | Charcoal | `preview.asset.item-charcoal` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 底面中心；篮高约 0.30 m | ≤100 | `icon-item-charcoal` | 编织篮 + 黑色炭块 |
+| `item-berries` | 浆果 | Berries | `preview.asset.item-berries` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；一把约 0.18 m | ≤80 | `icon-item-berries` | 红/紫浆果小把 |
+| `item-mushroom` | 蘑菇 | Mushroom | `preview.asset.item-mushroom` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.16 m | ≤70 | `icon-item-mushroom` | 2–3 朵伞菌 |
+| `item-herb` | 草药 | Herb | `preview.asset.item-herb` | 采集/农产 | 手持 / 背负 | `heal`；idle / carry-walk | 中心；束长约 0.30 m | ≤80 | `icon-item-herb` | 绿叶束 + 细绳 |
+| `item-fish` | 鱼 | Fish | `preview.asset.item-fish` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；长约 0.42 m | ≤110 | `icon-item-fish` | 银蓝鱼身 + 尾鳍 |
+| `item-game` | 野味 | Wild Game | `preview.asset.item-game` | 采集/农产 | 背负 / 手持 | —；idle / carry-walk | 中心；倒挂长约 0.55 m | ≤150 | `icon-item-game` | 生肉/倒挂猎物造型；无专用使用 action |
+| `item-wheat` | 小麦 | Wheat | `preview.asset.item-wheat` | 采集/农产 | 手持 / 背负 | —；idle / carry-walk | 中心；束长约 0.45 m | ≤90 | `icon-item-wheat` | 麦穗束 + 绑绳 |
+| `item-vegetable` | 蔬菜 | Vegetable | `preview.asset.item-vegetable` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.20 m | ≤100 | `icon-item-vegetable` | 根/叶蔬菜（甘蓝/根菜） |
+| `item-fruit` | 水果 | Fruit | `preview.asset.item-fruit` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.12 m | ≤100 | `icon-item-fruit` | 2–3 枚暖色水果 |
+| `item-grapes` | 葡萄 | Grapes | `preview.asset.item-grapes` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.22 m | ≤100 | `icon-item-grapes` | 紫色串 + 叶 |
+| `item-flour` | 面粉 | Flour | `preview.asset.item-flour` | 加工/食物 | 手持 / 背负 | `bake`；idle / carry-walk | 底面中心；袋高约 0.38 m | ≤110 | `icon-item-flour` | 白粉麻袋，可作粮袋原型 |
+| `item-bread` | 面包 | Bread | `preview.asset.item-bread` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.32 m | ≤90 | `icon-item-bread` | 割纹圆面包 |
+| `item-meal` | 餐食 | Meal | `preview.asset.item-meal` | 加工/食物 | 手持（默认） | `eat`；idle | 中心；碗盘约 0.28 m | ≤170 | `icon-item-meal` | 碗/盘组合餐 |
+| `item-honey` | 蜂蜜 | Honey | `preview.asset.item-honey` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 底面中心；罐高约 0.24 m | ≤90 | `icon-item-honey` | 陶罐 + 封布/木盖 |
+| `item-egg` | 蛋 | Egg | `preview.asset.item-egg` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.10 m | ≤60 | `icon-item-egg` | 2–3 枚蛋（草托可选） |
+| `item-milk` | 奶 | Milk | `preview.asset.item-milk` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 底面中心；罐/桶高约 0.28 m | ≤110 | `icon-item-milk` | 奶罐/提桶 |
+| `item-meat` | 肉 | Meat | `preview.asset.item-meat` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.28 m | ≤110 | `icon-item-meat` | 切块肉/熏肉 |
+| `item-ale` | 麦酒 | Ale | `preview.asset.item-ale` | 加工/食物 | 手持 / 背负 | `eat`（饮用）；idle / carry-walk | 底面中心；杯高约 0.22 m | ≤110 | `icon-item-ale` | 木杯/酒杯 + 泡沫边 |
+| `item-wine` | 葡萄酒 | Wine | `preview.asset.item-wine` | 加工/食物 | 手持 / 背负 | `eat`（饮用）；idle / carry-walk | 底面中心；瓶高约 0.34 m | ≤130 | `icon-item-wine` | 细颈陶瓶 + 封蜡/布塞 |
+| `item-wool` | 羊毛 | Wool | `preview.asset.item-wool` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.32 m | ≤90 | `icon-item-wool` | 蓬松羊毛团/捆 |
+| `item-leather` | 皮革 | Leather | `preview.asset.item-leather` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；卷长约 0.36 m | ≤100 | `icon-item-leather` | 卷皮 + 皮绳 |
+| `item-cloth` | 布料 | Cloth | `preview.asset.item-cloth` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；卷长约 0.42 m | ≤110 | `icon-item-cloth` | 布卷 + 色边 |
+| `item-clothes` | 衣服 | Clothes | `preview.asset.item-clothes` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；叠衣约 0.34 m | ≤140 | `icon-item-clothes` | 折叠衣+腰带 |
+
+### 4.7 资源节点（8 个）与猎物点（3 个）
+
+资源节点与猎物点都登记在 `Nodes["<asset-id>"]`、预览分类 `nodes` 的「资源节点」组（`preview.group.resources`），名称 key `preview.asset.<asset-id>`，状态均为**必备**，LOD0。资源节点的状态冻结为 `grow → full → depleted → regrow`：`full`（可采集）与 `depleted`（采空）是稳定锚点，`grow`/`regrow` 是带方向的过渡区间；未知状态回退 `full`。节点循环名固定 `idle`（`preview.action.idle` 或状态行 idle 播放），`static_with_state` 表示无独立循环、仅状态时间线；节点 idle 与状态时间线走共享阶段/循环采样，不依赖渲染层随机。猎物点冻结为 `full / depleted / regrow` 三态（无 `grow`；未知回退 `full`），内嵌 `character.Model` actor，actor clip 与节点状态互不争用时间源。时长/预算为目标值，Step 10/11 回填实测。
+
+| 资产 ID | 中文名 | English | 名称 key | 主题槽位 | 状态 / 阶段件 | 复用 / 新增预算（tris） | 状态时间线（目标） | idle_anim |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `resource-tree-broadleaf` | 阔叶树资源节点 | Broadleaf Tree Node | `preview.asset.resource-tree-broadleaf` | `Nodes["resource-tree-broadleaf"]` | `grow/full/depleted/regrow`；锚点 `full`/`depleted`；阶段件 `sapling`/`young`/`adult`/`stump` | 成树复用 `Natural.Broadleaf`（既有变体预算，不另造）；树苗/小树复用同树种缩放/简化变体；新增树桩 ≤80 + 桩位/年轮 ≤40 | grow 4.0 s（树苗→小树→成树），regrow 8.0 s（树桩→成树）；depleted 0.4 s 淡出树冠 | 风摆（复用着色器风场）；生长段由阶段时间线驱动 |
+| `resource-berry-bush` | 浆果丛 | Berry Bush | `preview.asset.resource-berry-bush` | `Nodes["resource-berry-bush"]` | `grow/full/depleted/regrow` | 复用 `Natural.Bush` 变体；新增果实/叶丛过渡件 ≤180（合计 ≤340） | grow 2.0 s，regrow 4.0 s，depleted 0.3 s 果实消失 | 灌木风摆（复用风场）+ 果实出现阶段件 |
+| `resource-mushroom-patch` | 蘑菇点 | Mushroom Patch | `preview.asset.resource-mushroom-patch` | `Nodes["resource-mushroom-patch"]` | `grow/full/depleted/regrow` | 全部新增：4 朵伞菌 ≤160（复用 `Natural` 地面草丛占位） | grow 1.6 s，regrow 3.0 s，depleted 0.3 s 淡出 | `idle` 轻微呼吸（1.6 s 循环） |
+| `resource-herb-patch` | 草药点 | Herb Patch | `preview.asset.resource-herb-patch` | `Nodes["resource-herb-patch"]` | `grow/full/depleted/regrow` | 全部新增：5 簇草药 ≤200 | grow 1.8 s，regrow 3.2 s，depleted 0.3 s 淡出 | `idle` 草药摇曳（1.8 s 循环，与风场方向一致） |
+| `resource-fishing-spot` | 钓鱼点 | Fishing Spot | `preview.asset.resource-fishing-spot` | `Nodes["resource-fishing-spot"]` | `grow/full/depleted/regrow` | 全部新增：浮漂 + 鱼线 + 岸边小件 ≤140；水面复用现有水着色器 | grow 1.2 s，regrow 2.4 s；depleted 0.3 s 浮漂收起 | `idle` 浮漂上下/侧倾（2.4 s 循环） |
+| `resource-ground-branches` | 地表枯枝 | Ground Branches | `preview.asset.resource-ground-branches` | `Nodes["resource-ground-branches"]` | `grow/full/depleted/regrow` | 全部新增：3 根枯枝 ≤90（地面复用） | grow 0.8 s，regrow 1.6 s；depleted 即空地面（0.2 s 淡出） | `static_with_state` |
+| `resource-rubble-pile` | 碎石堆 | Rubble Pile | `preview.asset.resource-rubble-pile` | `Nodes["resource-rubble-pile"]` | `grow/full/depleted/regrow` | 复用 `Natural.Rock` 缩放变体；新增小碎石 ≤120（合计 ≤260） | grow 1.0 s，regrow 2.0 s；depleted 0.3 s 淡出至浅坑/残粒 | `static_with_state` |
+| `resource-beehive` | 蜂巢 | Beehive | `preview.asset.resource-beehive` | `Nodes["resource-beehive"]` | `grow/full/depleted/regrow` | 全部新增：蜂巢主体/挂装 ≤180 + 蜂群动画件 ≤60 | grow 2.0 s，regrow 4.0 s；depleted 0.3 s 蜂群散去、保留空巢 | `idle` 蜂群绕飞（2.0 s 循环，种子固定相位） |
+
+猎物点（也登记在 `Nodes[...]`，在 `nodes` 预览的「资源节点」组内依次为第 9–11 项；内嵌 actor 描述：模型 + 规范 clip 顺序 `idle → startle → run` + 展示挂点（无））：
+
+| 资产 ID | 中文名 | English | 名称 key | 主题槽位 | 状态 | actor / 占位预算与比例 | 动作 clips（目标） | 状态时间线 / 说明 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `resource-game-rabbit` | 兔栖息点 | Rabbit Habitat | `preview.asset.resource-game-rabbit` | `Nodes["resource-game-rabbit"]` | `full/depleted/regrow`（回退 `full`） | 兔 actor ≤280；肩高约 0.22 m、体长约 0.45 m；栖息草丛占位复用 + 新增 ≤40 | `idle` 2.2 s 循环 / `startle` 0.6 s 单次 / `run` 0.6 s 循环，root 3.20 m/s（竖向蹦跃） | `depleted` 0.4 s 淡出隐藏；`regrow` 1.6 s 重现；`full` 时 actor 自动按规范顺序播放，可逐项切 |
+| `resource-game-deer` | 鹿栖息点 | Deer Habitat | `preview.asset.resource-game-deer` | `Nodes["resource-game-deer"]` | `full/depleted/regrow`（回退 `full`） | 鹿 actor ≤750；肩高约 0.95 m、体长约 1.55 m；占位新增 ≤40 | `idle` 2.4 s / `startle` 0.7 s 单次 / `run` 0.65 s 循环，root 2.80 m/s | 同上；有角、长腿、短尾轮廓 |
+| `resource-game-boar` | 野猪栖息点 | Boar Habitat | `preview.asset.resource-game-boar` | `Nodes["resource-game-boar"]` | `full/depleted/regrow`（回退 `full`） | 野猪 actor ≤650；肩高约 0.70 m、体长约 1.25 m；占位新增 ≤40 | `idle` 2.3 s / `startle` 0.6 s 单次 / `run` 0.6 s 循环，root 2.40 m/s | 同上；矮壮、鬃背、獠牙轮廓 |
+
+### 4.8 库存堆（8 类）
+
+库存堆主题槽位 `Stockpiles["<asset-id>"]`、预览分类 `nodes` 的「库存堆」组（`preview.group.stockpiles`）、名称 key `preview.asset.<asset-id>`、状态**必备**、LOD0。统一登记三个稳定锚点 `empty`（0）/`half`（0.5）/`full`（1）和两个过渡 `add`（空→满方向）/`remove`（满→空方向）；未知状态回退 `full`。过渡按时间进度推进、分层小件依次出现/消失并带堆叠位移，禁止整堆瞬间替换；`add` 到 0.5 停为 `half`、到 1.0 停为 `full`，`remove` 反向。每层过渡目标 0.6 s（`remove` 0.5 s/层），`idle_anim` 统一 `static_with_state`；满态预算 ≤1,200 tris，内容物只复用对应物品构造器/同一简化堆叠件。工具架/酒桶的架子与桶体在 `empty` 保留，只有内容物随层数变化；其余库存堆 `empty` 不留堆料轮廓。
+
+| 资产 ID | 中文名 | English | 名称 key | 主题槽位 | 内容物 / 复用 | 分层与满态预算 | 过渡 / 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `stock-log-pile` | 原木堆 | Log Pile | `preview.asset.stock-log-pile` | `Stockpiles["stock-log-pile"]` | `item-log` 简化堆叠件（无枝节，≤64 tris/根，内容原型引用 `item-log`） | 3 层（底层 3 / 中层 2 / 顶层 1，满态 6 根）；≤700 tris | add/remove 逐层 0.6/0.5 s；empty 无原木残留 |
+| `stock-plank-pile` | 木板堆 | Plank Pile | `preview.asset.stock-plank-pile` | `Stockpiles["stock-plank-pile"]` | `item-plank` 简化堆叠件（≤24 tris/块） | 4 叠层（每层 3 块，满态 12 块）；≤600 tris | 同上；empty 无木板残留 |
+| `stock-stone-pile` | 石块堆 | Stone Pile | `preview.asset.stock-stone-pile` | `Stockpiles["stock-stone-pile"]` | `item-stone` 简化件（≤48 tris/块） | 3 层（底层 4 / 中层 3 / 顶层 2，满态 9 块）；≤560 tris | 同上；empty 无石块残留 |
+| `stock-grain-sacks` | 粮袋堆 | Grain Sack Pile | `preview.asset.stock-grain-sacks` | `Stockpiles["stock-grain-sacks"]` | 袋类构造（`item-flour` 麻袋原型简化 ≤50 tris/袋） | 3 层（底层 3 / 中层 2 / 顶层 2，满态 7 袋）；≤700 tris | 同上；empty 无袋残留 |
+| `stock-fodder-pile` | 草料堆 | Fodder Pile | `preview.asset.stock-fodder-pile` | `Stockpiles["stock-fodder-pile"]` | 草束/干草垛造型（≤48 tris/捆 + 底层散草） | 3 层（满态 6 捆 + 散草）；≤600 tris | 同上；empty 无草料残留 |
+| `stock-wool-cloth` | 羊毛布匹堆 | Wool & Cloth Pile | `preview.asset.stock-wool-cloth` | `Stockpiles["stock-wool-cloth"]` | `item-wool` 包（≤48）/ `item-cloth` 卷（≤56） | 2 层（满态 4 羊毛包 + 6 布卷）；≤700 tris | 同上；empty 无残留 |
+| `stock-tool-rack` | 工具架 | Tool Rack | `preview.asset.stock-tool-rack` | `Stockpiles["stock-tool-rack"]` | 结构件：货架立柱/横梁/挂钩 ≤250（empty 保留）；内容：`item-axe-crude`、`item-hammer-crude`、`item-hoe-crude`、`item-shears-crude`、`item-tongs-crude` 各 1 件（复用） | 3 层挂位；满态 ≤1,000 tris | 同上；empty 仅保留空货架，内容物按层数出现/消失 |
+| `stock-barrel` | 酒桶 | Ale Barrel | `preview.asset.stock-barrel` | `Stockpiles["stock-barrel"]` | 结构件：桶身/桶箍/盖/底座 ≤180（empty 保留）；内容：`item-ale` + `item-wine` 小桶/瓶（各 2 件） | 2 层；满态 ≤480 tris | 同上；empty 保留空桶与开盖基座，仅内容物变化 |
+
+### 4.9 预览分类、默认值与回退（冻结）
+
+四个新分类都使用中性地面 + 当前资产单件聚焦；相机按当前资产包围盒自动取景并受既有平移/缩放边界约束，切资产/切分类复位自动取景，手动缩放后不被逐帧覆盖。所有新分类默认播放（暂停只冻结时间），暂停/切状态/切资产可复现；切换分类或关闭预览时复位到默认选择，随机 seed/季节不改变当前选择。`sample`/`mixed`/`cottage` 原有内容、相机、按钮、信号和 `sample` 的 4 clip 自动序列（`idle → walk → carry-walk → chop`）不改。
+
+| 分类 key | 中文名 | 同屏内容 | 默认资产（列表首项） | 资产顺序 | 默认动作 / 状态 | 默认播放 | 控件 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `residents` | 居民 | 1 名居民 + 中性地面；工具按当前 clip 的 tool tag/挂点自动挂接 | `resident-start-a` | §4.2 表序（开局 a–d → 六时代 → 八职业 → elder → youth，共 20） | `idle`（空手） | 自动循环 28 clip 规范顺序（§4.3） | 资产上一个/下一个 + 当前名称；动作上一个/下一个 + 自动/暂停 + 当前动作名；`walk`/`carry-walk` 时显示原地/位移 |
+| `livestock` | 牲畜 | 1 只牲畜 + 中性地面 | `animal-cow` | 牛 → 羊 → 猪 → 鸡 →（如已制作）马 → 驴 → 牧羊犬 | `idle` | 自动循环该物种 clip 集 | 资产上一个/下一个 + 当前名称；动作上一个/下一个 + 自动/暂停；有根速度的移动 clip 显示原地/位移 |
+| `items` | 工具与物品 | 1 件工具/物品 + 1 名居民（固定 `resident-start-a`）持握/背负；工具按元数据自动使用对应动作 | `item-axe-crude` | §4.5 24 件工具（按表序，每类简陋→升级）→ §4.6 29 件物品（按表序，共 53） | 工具：其 tool tag 使用 clip（斧=`chop`）；物品：有使用动作播该 clip，否则 `idle` 手持 | 自动/循环播放当前使用或展示 clip | 资产上一个/下一个 + 当前名称；可用挂点多于一个时显示手持/背负切换（默认按“默认挂载”列）；自动/暂停 + 当前动作名（无专用动作时显示持握/背负） |
+| `nodes` | 资源节点与库存堆 | 1 个资源节点/猎物点/库存堆 + 中性地面 | 资源节点组：`resource-tree-broadleaf`；库存堆组：`stock-log-pile` | 资源节点组：§4.7 8 个资源节点 → 3 个猎物点；库存堆组：§4.8 表序 8 项 | 状态 `full`；节点播 `idle`，库存堆 `static_with_state` | 自动：节点 `grow→full→depleted→regrow` 循环并在 `full` 停留播 idle；库存堆 `empty→half→full→empty` 经 `add`/`remove` 逐层过渡；game 点 `full` 时 actor 自动 `idle→startle→run` | 分组切换（资源节点/库存堆）；资产上一个/下一个 + 当前名称；状态上一个/下一个 + 自动/暂停（`grow/full/depleted/regrow` 或 `empty/half/full`，过渡状态可单步查看 `add`/`remove`）；game 点在 `full` 时另显示其 `idle/startle/run` 动作切换 |
+
+未知对象回退（不 panic、不换主题/分类）：未知预览分类 → `mixed`；未知资产 → 当前分类/分组顺序的首个有效资产（`items` 先工具后物品）；未知 clip/动作 → `idle`；未知节点/库存堆状态 → `full`；未知分组 → 资源节点；未知挂载方式 → 该资产默认挂载；未知位移模式 → 原地。缺少 clip 的模型/资产仍按 `idle` 稳定兜底；主题缺失/资产未注册由 `kit.Bundle.Validate` 报出主题/槽位/资产 ID。
+
+控件 ID（冻结，沿用 §1.3 前缀）：分类 tab `preview-cat-residents`/`preview-cat-livestock`/`preview-cat-items`/`preview-cat-nodes`；资产步进 `preview-asset-prev`/`preview-asset-next`；动作/状态步进 `preview-state-prev`/`preview-state-next`；自动/暂停 `preview-state-auto`/`preview-state-pause`；逐项动作按钮沿用 `preview-state-<clip>`（如 `preview-state-chop`、`preview-state-farm-hoe`）；分组 `preview-group-resources`/`preview-group-stockpiles`；位移 `preview-motion-inplace`/`preview-motion-move`；挂载 `preview-mount-hand`/`preview-mount-back`。`sample` 既有按钮 ID 不变。
+
+文案 key 冻结：`preview.cat.residents`/`livestock`/`items`/`nodes`，`preview.subtitle.<category>`；24 个新动作名用 `preview.action.<clip>`（见 §4.3/§4.4）；牲畜/猎物动作 `preview.action.idle/walk/graze/peck/startle/rest/run`；状态名 `preview.state.grow/full/depleted/regrow/empty/half/add/remove`；“自动”沿用 `preview.action.auto`（动作行）/`preview.state.auto`（状态行），“暂停”在新分类统一 `preview.pause`；挂载/分组/位移 `preview.mount.hand`/`preview.mount.back`、`preview.group.resources`/`preview.group.stockpiles`、`preview.motion.inplace`/`preview.motion.move`；全部 99 个 0.3.1 资产名 `preview.asset.<asset-id>`（7 牲畜 + 92 居民/工具/物品/节点/库存堆，包括既有的 `item-axe-crude`/`item-log`/`resource-tree-broadleaf`）。中英文均不得缺 key。
+
+预览 UI 交互约束（Step 14 实现）：固定按钮/选择器一次构建，选中态与标签只用 `Selected`/`StyleFunc`/`ContentFunc` 更新；逐帧值只进入叶子文本或 `Canvas.Draw`，不得进入包含交互控件的 `Dynamic`/`Show`；资产/动作/状态列表用带 key 的 `Each`；回归覆盖帧推进后控件 `NodeID` 稳定与跨帧鼠标按下/松开（参照 `internal/app/preview_click_test.go`）。
+
+## 5. 0.3.2 建筑全量目录（建筑 I：茅屋与瓦屋）
 
 - 预览分类：`buildings-1`（中文「建筑 I：茅屋与瓦屋」）；LOD0/LOD1 + 建造/升级/工作动画全部必需；下表预算列在 0.3.2 开工时按 1.4 目标逐项补充实测值。
 - 时代：`茅屋`（Lv1）、`瓦屋`（Lv2）或跨两时代（已标注）。
 - 所有条目默认包含：阶段件（`blueprint/frame/partial/done`，按建筑类型差异化）、升级阶段（如适用/标注）、工作/待机或状态过渡；详细阶段清单与时长在 0.3.2 实现时补到本表。
 
-### 4.1 大屋与居住
+### 5.1 大屋与居住
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -233,7 +493,7 @@
 | `bld-home-tile-lv2` | 瓦屋院落 Lv2（变体 `-v1..-v3`，含围栏/院门） | 瓦屋 | 必备 |
 | `bld-home-annex` | 附属屋/柴棚/院墙变体 | 茅屋/瓦屋 | 可选 |
 
-### 4.2 仓储与物流
+### 5.2 仓储与物流
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -245,7 +505,7 @@
 | `bld-food-cellar` | 食物地窖/储藏窖 | 茅屋 | 必备 |
 | `bld-dock-fishery` | 码头/渔埠 | 瓦屋 | 预留 |
 
-### 4.3 农牧与食物
+### 5.3 农牧与食物
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -268,7 +528,7 @@
 | `bld-public-oven` | 公共烤炉/灶棚 | 茅屋 | 预留 |
 | `bld-well` | 水井（含可选带顶井亭变体） | 茅屋 | 必备 |
 
-### 4.4 采集、原料与工坊
+### 5.4 采集、原料与工坊
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -281,7 +541,7 @@
 | `bld-blacksmith-early` | 铁匠铺（早期） | 茅屋/瓦屋 | 必备 |
 | `bld-carpenter-shed` | 简易木工棚 | 瓦屋 | 必备 |
 
-### 4.5 村落公共与故事线预留
+### 5.5 村落公共与故事线预留
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -290,12 +550,12 @@
 | `bld-notice-board` | 告示牌/村口木牌 | 茅屋 | 预留 |
 | `bld-palisade-gate` | 木栅/村门/瞭望塔 | 茅屋/瓦屋 | 预留 |
 
-## 5. 0.3.3 建筑全量目录（建筑 II：红砖、石造、工坊与市镇）
+## 6. 0.3.3 建筑全量目录（建筑 II：红砖、石造、工坊与市镇）
 
 - 预览分类：`buildings-2`（中文「建筑 II：红砖、石造、工坊与市镇」）；LOD0/LOD1 + 建造/升级/工作动画全部必需；预算列在 0.3.3 开工时逐项补充。
 - 时代：`红砖`（Lv3）、`石造`（Lv4）、`工坊`（Lv5）、`市镇`（Lv6）或跨时代。
 
-### 5.1 大屋与居住
+### 6.1 大屋与居住
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -311,7 +571,7 @@
 | `bld-backyard-workshop` | 后院工坊 | 工坊 | 预留 |
 | `bld-row-house` | 联排屋/街屋 | 市镇 | 预留 |
 
-### 5.2 仓储与物流
+### 6.2 仓储与物流
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -326,7 +586,7 @@
 | `bld-caravan-depot` | 商队货栈/驿站 | 工坊 | 必备 |
 | `bld-port-warehouse` | 码头/港口仓库 | 市镇 | 预留 |
 
-### 5.3 农牧与食物升级
+### 6.3 农牧与食物升级
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -351,7 +611,7 @@
 | `bld-brewery` | 酿酒坊/麦酒厂 | 工坊 | 必备 |
 | `bld-market-stall` | 市镇集市摊位 | 市镇 | 必备 |
 
-### 5.4 采集、原料与工业
+### 6.4 采集、原料与工业
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -375,7 +635,7 @@
 | `bld-ropery` | 制绳坊 | 工坊 | 预留 |
 | `bld-fine-workshop` | 钟表/细工坊 | 市镇 | 预留 |
 
-### 5.5 商业、公共服务与学术
+### 6.5 商业、公共服务与学术
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -397,7 +657,7 @@
 | `bld-clerk-office` | 书记/公证处 | 市镇 | 预留 |
 | `bld-bell-tower` | 钟楼 | 市镇 | 必备 |
 
-### 5.6 宗教、文化与地标
+### 6.6 宗教、文化与地标
 
 | 资产 ID | 名称 | 时代 | 状态 |
 | --- | --- | --- | --- |
@@ -423,23 +683,18 @@
 
 - 市镇地标组合预览：由 `bld-cathedral`、`bld-town-hall`、`bld-bell-tower`、`bld-fountain-square`、`bld-bridge`、`bld-park` 等组成独立 diorama，不新增建筑 ID；在 `buildings-2` 分类内可切换查看，检查比例与天际线。
 
-## 6. 后续版本目录占位（0.3.1 / 0.3.4 / 0.3.5 / 0.3.6）
+## 7. 后续版本目录占位（0.3.4 / 0.3.5 / 0.3.6）
 
 以下清单在对应版本开工时按第 1 节命名规则展开为完整表格（含 ID、主题槽位、动画条目、预算与实测值），此处先固定分类与键名，避免后续临时另起：
 
-- **0.3.1 居民/牲畜/工具与物品/资源节点/库存堆**：
-  - `residents`：居民变体（头部/发型/服装/配色/职业套）、全部动作 clip（从 `idle/walk/carry-walk/chop` 扩展 `mine/farm/pasture/milk/blacksmith/bake/pray/study/heal/trade` 等）。
-  - `livestock`：`animal-cow`、`animal-sheep`、`animal-pig`、`animal-chicken`（必备）；`animal-horse`、`animal-donkey`、`animal-sheepdog`（预留/可选）；每物种 `idle/walk/graze/startle/rest` 等完整 clip。
-  - `items`：工具两档（简陋/升级）、资源物品、加工物品、手持/背负挂点；ID 以 `item-` 开头。
-  - `nodes`：树苗/小树/成树/树桩、浆果丛、蘑菇/草药、钓鱼浮漂、猎物栖息点、地表树枝/碎石、蜂巢；ID 以 `resource-` 开头，含采空/再生状态动画。
-  - 库存堆：`stock-log-pile`、`stock-plank-pile`、`stock-stone-pile`、`stock-grain-sacks`、`stock-fodder-pile`、`stock-wool-cloth`、`stock-tool-rack`、`stock-barrel` 等，含空/半满/满与增减过渡。
 - **0.3.4 construction**：通用施工阶段/脚手架/翻新/工作动画运行时、资源交付与库存状态过渡；不新增资产分类，只汇总并验证 0.3.2/0.3.3 条目动画。
 - **0.3.5 ui-fx**：`icon-*`（资源/物品/职业/时代/科技/状态）、建筑卡片（约 70–100 张，含空态/不可用/锁定态及状态过渡）、`bubble-*`（约 18–24 个，含出现/消失/循环/脉冲）、`fx-*`（约 12–16 种粒子）。
 - **0.3.6**：总览清单、主题/材质/动画覆盖校验与预算验收；回填所有条目实测三角面、动画开销与缺口。
 
-## 7. 变更记录
+## 8. 变更记录
 
 - 2026-12-28：创建本文件（0.3.0 第 1 步）；冻结命名/预览分类/动画契约，加入 0.3.0 样板条目、0.3.2/0.3.3 建筑全量目录骨架与 0.3.1/0.3.4/0.3.5 占位分类。
 - 2026-12-28（评审修复）：斧头改为通过 `ActorAttachment` 绑定 `hand_r_tool` 随右手挥动（不再静态放地面）；阶段件透明度接入预览专用 alpha 混合管线并保留实例色 alpha 编码；切季复位动作/建筑选项；自动动作名称显示实际采样 clip；围栏基准更正为 1.56/0.86 m 柱距、柱高约 0.70–0.74 m；同步分层依赖说明。
 - 2026-12-28：0.3.0 第 2 步完成 `internal/animation`（clip/stage timeline 采样）；第 3 步完成 `internal/mesh/shapes.go` 图元 helper 与 `internal/items`（简陋斧 108 tris、原木 116 tris）；第 4 步完成 `internal/character`（12 部件 / 982 tris，4 个动作 clip 与 actor/mount 姿态合成）；第 5 步完成 `internal/buildmesh/sample_assets.go`（大屋 Lv1 5,480 tris/10 阶段件、伐木场 2,186 tris/4 阶段件、堆放院落 1,740 tris/4 阶段件，含阶段时间线与可动挂点）；第 6 步在 `theme/kit.Bundle` 接入 `Buildings`/`Items`/`Characters` 槽位、valley 提供者与 proof 继承校验；第 7 步完成 `preview.CategorySample` 与 `AnimatedSceneWithTheme`（静态 ground/grass/cottage/tree/log + 1 Actor（右手持斧）+ 3 BuildingSpec，seed 仅抖动布局）；第 8 步完成 `internal/render/preview_anim.go` 动态预览运行时（每部件只上传一次网格、每帧更新单实例缓冲；`PreviewAnimState` 支持 auto/idle/walk/carry/chop、build/done、暂停与未知回退）；第 9 步完成标题页「预览素材」sample 分类 UI（`preview-cat-sample` 标签、sample 相机预设、动作/建筑动画两行状态按钮与当前名称显示、中英文文案、状态复位与预览测试）；第 10 步完成全量测试/检查、实际截图验收（`docs/screenshots/valley-preview-sample.webp`）、实测数据与文档同步，版本升至 `0.3.0`。
 - 2026-12-28（美术原型规则）：新增 §1.6，记录 0.3.0 可接受美术效果的技术路径与验收基线（程序化几何/材质区间、比例基准、角色分段与循环 clip、建筑阶段与预览动态绘制、截图人眼验收），后续 0.3.x 素材沿用。
+- 2026-12-28（0.3.1 第 1 步，资产目录冻结）：新增 §4「0.3.1 居民、牲畜、动作、工具与资源素材」——§4.2 20 个居民变体（开局 4 / 时代 6 / 职业 8 / 年龄体型 2）、§4.3 28 clip（保留 4 + 生产 13 + 生活社交 11）与 11 个 tool tag→工具/挂点/使用动作映射、§4.4 牛/羊/猪/鸡 4 必备牲畜（5 clip）与马/驴/羊狗 3 预留可选（延后至 0.3.6 前）、§4.5 12 类 × 2 档 24 件工具（`-crude`/`-upgraded`）、§4.6 29 件物品食材（7/9/9/4 分组）、§4.7 8 个资源节点 + 3 个猎物点与状态时间线、§4.8 8 个库存堆（empty/half/full + add/remove）、§4.9 四分类预览默认值/回退/控件 ID/文案 key 与 0.3.0 `sample` 不回归约束；§1.3 冻结工具档位、`Nodes`/`Stockpiles` 槽位、`IconKey` 与预览控件/key 约定；§1.4 补 0.3.1 预算口径；原 §4/§5/§6/§7 顺延为 §5/§6/§7/§8。本步不改 Go 代码。

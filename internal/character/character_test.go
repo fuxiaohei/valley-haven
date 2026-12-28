@@ -144,6 +144,255 @@ func TestDefaultModelStructureAndValidate(t *testing.T) {
 	}
 }
 
+func TestDefaultModelMetadataRootSpeedAndClipOrder(t *testing.T) {
+	m := DefaultModel()
+	if m.NameKey != "preview.asset.resident-base" {
+		t.Fatalf("model name key = %q, want preview.asset.resident-base", m.NameKey)
+	}
+	if m.PreviewGroup != "sample" {
+		t.Fatalf("model preview group = %q, want sample", m.PreviewGroup)
+	}
+	wantOrder := []animation.ClipID{ClipIdle, ClipWalk, ClipCarryWalk, ClipChop}
+	if len(m.ClipOrder) != len(wantOrder) {
+		t.Fatalf("clip order = %v, want %v", m.ClipOrder, wantOrder)
+	}
+	for i, id := range wantOrder {
+		if m.ClipOrder[i] != id {
+			t.Fatalf("clip order[%d] = %q, want %q", i, m.ClipOrder[i], id)
+		}
+		if _, ok := m.Clips[id]; !ok {
+			t.Fatalf("clip order entry %q missing from clips", id)
+		}
+	}
+	for id, want := range map[animation.ClipID]float32{
+		ClipIdle:      0,
+		ClipWalk:      1.35,
+		ClipCarryWalk: 0.95,
+		ClipChop:      0,
+	} {
+		c, _ := m.Clip(id)
+		if !approx(c.RootSpeed, want, 1e-6) {
+			t.Fatalf("clip %q root speed = %v, want %v", id, c.RootSpeed, want)
+		}
+	}
+}
+
+func TestModelValidateRejectsBadMetadataAndClipOrder(t *testing.T) {
+	cases := []struct {
+		name string
+		mut  func(*Model)
+	}{
+		{"empty name key", func(m *Model) { m.NameKey = "" }},
+		{"blank name key", func(m *Model) { m.NameKey = "  " }},
+		{"empty preview group", func(m *Model) { m.PreviewGroup = " " }},
+		{"no clip order", func(m *Model) { m.ClipOrder = nil }},
+		{"empty clip order entry", func(m *Model) { m.ClipOrder = append(m.ClipOrder, "") }},
+		{"unknown clip order entry", func(m *Model) { m.ClipOrder = append(m.ClipOrder, "missing") }},
+		{"duplicate clip order entry", func(m *Model) { m.ClipOrder = append(m.ClipOrder, ClipIdle) }},
+		{"negative root speed", func(m *Model) {
+			c := m.Clips[ClipWalk]
+			c.RootSpeed = -1
+			m.Clips[ClipWalk] = c
+		}},
+		{"NaN root speed", func(m *Model) {
+			c := m.Clips[ClipCarryWalk]
+			c.RootSpeed = float32(math.NaN())
+			m.Clips[ClipCarryWalk] = c
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := DefaultModel()
+			tc.mut(m)
+			if err := m.Validate(); err == nil {
+				t.Fatalf("Validate accepted invalid model (%s)", tc.name)
+			}
+		})
+	}
+}
+
+func TestNewResidentVariantSharesSkeletonAndPosePath(t *testing.T) {
+	customHair := hairMesh()
+	variant := NewResident(ResidentVariant{
+		ID:      "resident-test",
+		NameKey: "preview.asset.resident-test",
+		PartMeshes: map[animation.PartID]*mesh.PropMesh{
+			PartHair: customHair,
+		},
+		Extras: []Part{{
+			ID: PartHat, Parent: PartHead, Slot: SlotHat,
+			Rest: restTransform(0, 0.30, 0), Mesh: hairMesh(),
+		}},
+	})
+	if err := variant.Validate(); err != nil {
+		t.Fatalf("NewResident variant Validate: %v", err)
+	}
+	if variant.PreviewGroup != "residents" {
+		t.Fatalf("default preview group = %q, want residents", variant.PreviewGroup)
+	}
+	if len(variant.Parts) != 13 {
+		t.Fatalf("variant parts = %d, want 13 (12 core + hat)", len(variant.Parts))
+	}
+	if len(variant.Mounts) != 3 {
+		t.Fatalf("variant mounts = %d, want 3", len(variant.Mounts))
+	}
+	left, ok := variant.Mount(MountHandLTool)
+	if !ok {
+		t.Fatalf("variant missing %q mount", MountHandLTool)
+	}
+	if left.Parent != PartLowerArmL {
+		t.Fatalf("hand_l_tool parent = %q, want %q", left.Parent, PartLowerArmL)
+	}
+	if _, ok := variant.Part(PartHat); !ok {
+		t.Fatalf("variant missing accessory part %q", PartHat)
+	}
+	hair, _ := variant.Part(PartHair)
+	if hair.Mesh != customHair {
+		t.Fatalf("variant hair mesh was not replaced")
+	}
+	if len(variant.Clips) != 4 || len(variant.ClipOrder) != 4 {
+		t.Fatalf("variant clips/order = %d/%d, want the 4-clip baseline", len(variant.Clips), len(variant.ClipOrder))
+	}
+
+	base := DefaultModel()
+	if err := base.Validate(); err != nil {
+		t.Fatalf("DefaultModel Validate after variant build: %v", err)
+	}
+	if len(base.Parts) != 12 || len(base.Mounts) != 2 {
+		t.Fatalf("DefaultModel mutated by variant: parts=%d mounts=%d", len(base.Parts), len(base.Mounts))
+	}
+	if baseHair, _ := base.Part(PartHair); baseHair.Mesh == customHair {
+		t.Fatalf("variant mesh leaked into DefaultModel")
+	}
+
+	// Variants share the exact pose sampling path and rest skeleton.
+	for _, clip := range ClipIDs() {
+		c, _ := variant.Clip(clip)
+		for _, seconds := range []float32{0, 0.3, c.Duration * 0.5} {
+			p := variant.Pose(clip, seconds)
+			if p.Clip != clip {
+				t.Fatalf("Pose(%q,%v).Clip = %q", clip, seconds, p.Clip)
+			}
+			for _, part := range []animation.PartID{
+				PartPelvis, PartTorso, PartHead, PartHair,
+				PartUpperArmL, PartLowerArmL, PartUpperArmR, PartLowerArmR,
+				PartThighL, PartShinL, PartThighR, PartShinR,
+			} {
+				tr, ok := p.Actor[part]
+				if !ok || !transformFinite(tr) {
+					t.Fatalf("variant %s part %q invalid: %+v", clip, part, tr)
+				}
+			}
+			mt, ok := p.MountTransform(MountHandLTool)
+			if !ok || !transformFinite(mt) {
+				t.Fatalf("variant %s left mount invalid: %+v", clip, mt)
+			}
+			basePose := base.Pose(clip, seconds)
+			for _, part := range base.Parts {
+				requireTransformApprox(t, "variant-local-"+string(part.ID), p.Parts[part.ID], basePose.Parts[part.ID], 1e-6)
+			}
+		}
+		a, b := variant.Pose(ClipWalk, 0.37), variant.Pose(ClipWalk, 0.37)
+		for _, part := range variant.Parts {
+			requireTransformApprox(t, "variant-deterministic", a.Parts[part.ID], b.Parts[part.ID], 0)
+		}
+	}
+
+	bad := NewResident(ResidentVariant{
+		ID: "resident-bad", NameKey: "preview.asset.resident-bad",
+		ClipOrder: []animation.ClipID{ClipIdle, "missing"},
+	})
+	if err := bad.Validate(); err == nil {
+		t.Fatalf("NewResident with unknown clip order entry validated")
+	}
+}
+
+func testLivestockRigModel() *Model {
+	rest := restTransform
+	parts := []Part{
+		{ID: "body", Parent: "", Slot: SlotBody, Rest: rest(0, 0.65, 0), Mesh: pelvisMesh()},
+		{ID: "head", Parent: "body", Slot: SlotHead, Rest: rest(0, 0.28, 0.32), Mesh: headMesh()},
+		{ID: "leg_l", Parent: "body", Slot: SlotLeg, Rest: rest(-0.18, -0.2, 0.2), Mesh: thighMesh(-1)},
+		{ID: "leg_r", Parent: "body", Slot: SlotLeg, Rest: rest(0.18, -0.2, 0.2), Mesh: thighMesh(1)},
+	}
+	headRest := rest(0, 0.28, 0.32)
+	legRest := rest(-0.18, -0.2, 0.2)
+	clips := map[animation.ClipID]animation.Clip{
+		"idle": {
+			ID: "idle", Duration: 2, Loop: true,
+			Tracks: []animation.Track{{Part: "head", Keys: []animation.Keyframe{
+				{Time: 0, Transform: headRest},
+				{Time: 1, Transform: animation.OffsetTransform(headRest, animation.V(0, 0.02, 0), animation.V(0.1, 0, 0))},
+				{Time: 2, Transform: headRest},
+			}}},
+		},
+		"walk": {
+			ID: "walk", Duration: 1, Loop: true, RootSpeed: 0.7,
+			Tracks: []animation.Track{{Part: "leg_l", Keys: []animation.Keyframe{
+				{Time: 0, Transform: legRest},
+				{Time: 0.5, Transform: animation.OffsetTransform(legRest, animation.V(0, 0, 0.1), animation.V(0.4, 0, 0))},
+				{Time: 1, Transform: legRest},
+			}}},
+		},
+	}
+	return NewLivestock(LivestockRig{
+		ID: "animal-test", NameKey: "preview.asset.animal-test",
+		Parts: parts, Clips: clips,
+		ClipOrder: []animation.ClipID{"idle", "walk"},
+	})
+}
+
+func TestNewLivestockSharesPosePathAndClipFallback(t *testing.T) {
+	m := testLivestockRigModel()
+	if err := m.Validate(); err != nil {
+		t.Fatalf("test livestock Validate: %v", err)
+	}
+	if m.PreviewGroup != "livestock" {
+		t.Fatalf("default livestock preview group = %q, want livestock", m.PreviewGroup)
+	}
+	if len(m.Mounts) != 0 {
+		t.Fatalf("test livestock mounts = %d, want 0", len(m.Mounts))
+	}
+	c, _ := m.Clip("walk")
+	if !approx(c.RootSpeed, 0.7, 1e-6) {
+		t.Fatalf("livestock walk root speed = %v, want 0.7", c.RootSpeed)
+	}
+	for _, clip := range m.ClipOrder {
+		for _, seconds := range []float32{0, 0.25, 0.5, 1.0, c.Duration + 0.1, -0.25} {
+			p := m.Pose(clip, seconds)
+			if p.Clip != clip {
+				t.Fatalf("livestock Pose(%q,%v).Clip = %q", clip, seconds, p.Clip)
+			}
+			for _, part := range m.Parts {
+				tr, ok := p.Parts[part.ID]
+				if !ok || !transformFinite(tr) {
+					t.Fatalf("livestock %s local part %q invalid: %+v", clip, part.ID, tr)
+				}
+				at, ok := p.Actor[part.ID]
+				if !ok || !transformFinite(at) {
+					t.Fatalf("livestock %s actor part %q invalid: %+v", clip, part.ID, at)
+				}
+			}
+			if len(p.Mounts) != 0 {
+				t.Fatalf("livestock %s pose mounts = %d, want 0", clip, len(p.Mounts))
+			}
+		}
+	}
+	a, b := m.Pose("idle", 0.4), m.Pose("idle", 0.4)
+	for _, part := range m.Parts {
+		requireTransformApprox(t, "livestock-deterministic", a.Actor[part.ID], b.Actor[part.ID], 0)
+	}
+	// Unknown clip falls back to idle with identical local transforms.
+	pMissing := m.Pose("unknown-action", 0.4)
+	pIdle := m.Pose("idle", 0.4)
+	if pMissing.Clip != "idle" {
+		t.Fatalf("unknown livestock clip resolved to %q, want idle", pMissing.Clip)
+	}
+	for _, part := range m.Parts {
+		requireTransformApprox(t, "livestock-fallback", pMissing.Parts[part.ID], pIdle.Parts[part.ID], 1e-6)
+	}
+}
+
 func TestDefaultModelProportions(t *testing.T) {
 	m := DefaultModel()
 	// Sum unrotated rest offsets and mesh extents to approximate the rest

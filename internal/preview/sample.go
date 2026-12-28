@@ -20,6 +20,9 @@ type ActorAttachment struct {
 	Mount  character.MountID
 	Mesh   *mesh.PropMesh
 	Local  animation.Transform
+	// ToolTag optionally limits the attachment to clips whose action metadata
+	// uses the same tool tag. Empty means always shown (0.3.0 sample axe).
+	ToolTag character.ToolTag
 }
 
 // ActorSpec describes one animated character/livestock actor in a preview
@@ -59,9 +62,20 @@ type AnimatedScene struct {
 // actors/buildings when the category needs them. For CategoryMixed and
 // CategoryCottage it returns only the static batches in Static.
 func AnimatedSceneWithTheme(seed uint64, season int, category string, bundle kit.Bundle) AnimatedScene {
+	return AnimatedSceneWithAsset(seed, season, category, "", bundle)
+}
+
+// AnimatedSceneWithAsset builds the preview scene for an optional selected
+// asset ID. Existing categories ignore assetID; the 0.3.1 residents category
+// uses it to choose the resident variant and falls back to the first valid
+// variant for empty/unknown IDs.
+func AnimatedSceneWithAsset(seed uint64, season int, category, assetID string, bundle kit.Bundle) AnimatedScene {
 	seed, season, bundle, pal := normalizePreviewInputs(seed, season, bundle)
 	if category == CategorySample {
 		return sampleScene(seed, season, bundle, pal)
+	}
+	if category == CategoryResidents {
+		return residentScene(seed, season, bundle, pal, assetID)
 	}
 	return AnimatedScene{
 		Static: staticSceneWithPalette(seed, season, category, bundle, pal),

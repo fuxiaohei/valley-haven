@@ -79,11 +79,13 @@ strings:
   preview.subtitle: "Valley trees · shrubs · grass (current in-game assets)"
   preview.subtitle.cottage: "Cottages · timber fences · yards (current in-game assets)"
   preview.subtitle.sample: "Resident · actions · main hall build · lumber camp · stockpile yard (0.3.0 sample)"
+  preview.subtitle.residents: "Resident variants · actions (0.3.1 preview; tools in step 7)"
   preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
   preview.back: Back
   preview.cat.mixed: Mixed
   preview.cat.cottage: Cottage
   preview.cat.sample: Character Sample
+  preview.cat.residents: Residents
   preview.random: Shuffle
   preview.sample.action: Action
   preview.sample.building: Building
@@ -94,6 +96,56 @@ strings:
   preview.action.walk: Walk
   preview.action.carry: Carry Walk
   preview.action.chop: Chop
+  preview.action.mine: Mine
+  preview.action.farm-hoe: Hoe
+  preview.action.farm-sow: Sow
+  preview.action.farm-harvest: Harvest
+  preview.action.gather: Gather
+  preview.action.fish: Fish
+  preview.action.hunt-bow: Hunt with Bow
+  preview.action.build-hammer: Hammer Build
+  preview.action.blacksmith: Blacksmith
+  preview.action.bake: Bake
+  preview.action.pasture: Herd
+  preview.action.shear: Shear
+  preview.action.milk: Milk
+  preview.action.pickup: Pick Up
+  preview.action.place: Place
+  preview.action.eat: Eat
+  preview.action.sit-rest: "Sit & Rest"
+  preview.action.sleep: Sleep
+  preview.action.pray: Pray
+  preview.action.socialize: Socialize
+  preview.action.study: Study
+  preview.action.heal: Heal
+  preview.action.trade: Trade
+  preview.action.leave: Leave
+  preview.resident.asset: Variant
+  preview.resident.action: Action
+  preview.prev: Prev
+  preview.next: Next
+  preview.pause: Pause
+  preview.resume: Resume
+  preview.asset.resident-start-a: Start Settler A
+  preview.asset.resident-start-b: Start Settler B
+  preview.asset.resident-start-c: Start Settler C
+  preview.asset.resident-start-d: Start Settler D
+  preview.asset.resident-era-thatch: Thatch Era Resident
+  preview.asset.resident-era-tile: Tile Era Resident
+  preview.asset.resident-era-brick: Brick Era Resident
+  preview.asset.resident-era-stone: Stone Era Resident
+  preview.asset.resident-era-workshop: Workshop Era Resident
+  preview.asset.resident-era-town: Town Era Resident
+  preview.asset.resident-job-farmer: Farmer
+  preview.asset.resident-job-herder: Herder
+  preview.asset.resident-job-woodcutter: Woodcutter
+  preview.asset.resident-job-mason: Mason
+  preview.asset.resident-job-smith: Blacksmith
+  preview.asset.resident-job-merchant: Merchant
+  preview.asset.resident-job-scholar: Scholar
+  preview.asset.resident-job-priest: Priest
+  preview.asset.resident-elder: Elder Resident
+  preview.asset.resident-youth: Youth Resident
   preview.building.build: Build Demo
   preview.building.done: Finished
   title.saveMissing: Save "{slot}" not found.

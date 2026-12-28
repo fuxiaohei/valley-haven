@@ -1,12 +1,13 @@
-// Package character holds the procedural segmented resident model, its part
-// hierarchy, animation clips and deterministic pose sampling. It is pure CPU
-// data built from internal/mesh and internal/animation: no NSGo, renderer or
-// theme imports.
+// Package character holds the procedural segmented resident and livestock
+// models, their part hierarchies, animation clips and deterministic pose
+// sampling. It is pure CPU data built from internal/mesh and
+// internal/animation: no NSGo, renderer or theme imports.
 package character
 
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"valleyhaven/internal/animation"
@@ -30,12 +31,28 @@ const (
 	PartShinR     animation.PartID = "shin_r"
 )
 
+// Accessory part IDs frozen by docs/ASSETS.md §4.2. Resident variants attach
+// them to the shared head/torso parts; they are not required on every model.
+const (
+	PartHat     animation.PartID = "hat"
+	PartBeard   animation.PartID = "beard"
+	PartApron   animation.PartID = "apron"
+	PartBelt    animation.PartID = "belt"
+	PartSatchel animation.PartID = "satchel"
+	PartMantle  animation.PartID = "mantle"
+	PartEmblem  animation.PartID = "emblem"
+)
+
 // MountID identifies an attachment point on the resident rig.
 type MountID string
 
 const (
 	// MountHandRTool is the right-hand grip mount for tools such as the axe.
 	MountHandRTool MountID = "hand_r_tool"
+	// MountHandLTool is the left-hand/off-hand grip mount added for 0.3.1
+	// residents (bows, tongs, milking buckets). resident-base keeps its two
+	// 0.3.0 mounts.
+	MountHandLTool MountID = "hand_l_tool"
 	// MountBackCarry is the back/shoulder carry mount (placeholder in 0.3.0,
 	// used by logs and other carried goods from 0.3.1).
 	MountBackCarry MountID = "back_carry"
@@ -51,6 +68,10 @@ const (
 	SlotHair  Slot = "hair"
 	SlotArm   Slot = "arm"
 	SlotLeg   Slot = "leg"
+	SlotHat   Slot = "hat"
+	SlotBeard Slot = "beard"
+	SlotApron Slot = "apron"
+	SlotOther Slot = "accessory"
 )
 
 // Part is one rigid segment in the resident hierarchy. Rest is its default
@@ -71,13 +92,19 @@ type Mount struct {
 	Rest   animation.Transform
 }
 
-// Model is a complete resident rig: replaceable part meshes, mounts and the
-// immutable clip table. DefaultModel builds the resident-base asset.
+// Model is a complete resident or livestock rig: replaceable part meshes,
+// mounts, the clip table and the pure metadata used by previews/gameplay.
+// DefaultModel builds the 0.3.0 resident-base asset.
 type Model struct {
-	ID     string
-	Parts  []Part
-	Mounts []Mount
-	Clips  map[animation.ClipID]animation.Clip
+	ID           string
+	NameKey      string
+	PreviewGroup string
+	Parts        []Part
+	Mounts       []Mount
+	Clips        map[animation.ClipID]animation.Clip
+	// ClipOrder is the canonical display/auto-play order for the model's
+	// clips. Every entry must exist in Clips.
+	ClipOrder []animation.ClipID
 }
 
 // Part returns the named part, if present.
@@ -115,32 +142,54 @@ func ClipIDs() []animation.ClipID {
 // torso, head, hair, two-segment arms and legs), right-hand tool mount and
 // back carry mount, plus the four 0.3.0 clips (idle, walk, carry-walk, chop).
 func DefaultModel() *Model {
-	rest := func(x, y, z float32) animation.Transform {
-		return animation.NewTransform(animation.V(x, y, z), animation.V(0, 0, 0), animation.V(1, 1, 1))
-	}
 	m := &Model{
-		ID: "resident-base",
-		Parts: []Part{
-			{ID: PartPelvis, Parent: "", Slot: SlotBody, Rest: rest(0, 0.72, 0), Mesh: pelvisMesh()},
-			{ID: PartTorso, Parent: PartPelvis, Slot: SlotTorso, Rest: rest(0, 0.12, 0), Mesh: torsoMesh()},
-			{ID: PartHead, Parent: PartTorso, Slot: SlotHead, Rest: rest(0, 0.46, 0), Mesh: headMesh()},
-			{ID: PartHair, Parent: PartHead, Slot: SlotHair, Rest: rest(0, 0, 0), Mesh: hairMesh()},
-			{ID: PartUpperArmL, Parent: PartTorso, Slot: SlotArm, Rest: rest(-0.255, 0.35, 0), Mesh: upperArmMesh(-1)},
-			{ID: PartLowerArmL, Parent: PartUpperArmL, Slot: SlotArm, Rest: rest(0, -0.26, 0), Mesh: lowerArmMesh(-1)},
-			{ID: PartUpperArmR, Parent: PartTorso, Slot: SlotArm, Rest: rest(0.255, 0.35, 0), Mesh: upperArmMesh(1)},
-			{ID: PartLowerArmR, Parent: PartUpperArmR, Slot: SlotArm, Rest: rest(0, -0.26, 0), Mesh: lowerArmMesh(1)},
-			{ID: PartThighL, Parent: PartPelvis, Slot: SlotLeg, Rest: rest(-0.119, -0.02, 0), Mesh: thighMesh(-1)},
-			{ID: PartShinL, Parent: PartThighL, Slot: SlotLeg, Rest: rest(0, -0.33, 0), Mesh: shinMesh(-1)},
-			{ID: PartThighR, Parent: PartPelvis, Slot: SlotLeg, Rest: rest(0.119, -0.02, 0), Mesh: thighMesh(1)},
-			{ID: PartShinR, Parent: PartThighR, Slot: SlotLeg, Rest: rest(0, -0.33, 0), Mesh: shinMesh(1)},
-		},
-		Mounts: []Mount{
-			{ID: MountHandRTool, Parent: PartLowerArmR, Rest: rest(0, -0.25, 0.055)},
-			{ID: MountBackCarry, Parent: PartTorso, Rest: rest(0, 0.20, -0.195)},
-		},
+		ID:           "resident-base",
+		NameKey:      "preview.asset.resident-base",
+		PreviewGroup: "sample",
+		Parts:        residentCoreParts(),
+		Mounts:       residentCoreMounts(false),
+		ClipOrder:    ClipIDs(),
 	}
 	m.Clips = buildClips(m)
 	return m
+}
+
+func restTransform(x, y, z float32) animation.Transform {
+	return animation.NewTransform(animation.V(x, y, z), animation.V(0, 0, 0), animation.V(1, 1, 1))
+}
+
+// residentCoreParts returns a fresh copy of the shared 12-part resident
+// skeleton. Models replace meshes/append accessory parts, never edit each
+// other's slices.
+func residentCoreParts() []Part {
+	rest := restTransform
+	return []Part{
+		{ID: PartPelvis, Parent: "", Slot: SlotBody, Rest: rest(0, 0.72, 0), Mesh: pelvisMesh()},
+		{ID: PartTorso, Parent: PartPelvis, Slot: SlotTorso, Rest: rest(0, 0.12, 0), Mesh: torsoMesh()},
+		{ID: PartHead, Parent: PartTorso, Slot: SlotHead, Rest: rest(0, 0.46, 0), Mesh: headMesh()},
+		{ID: PartHair, Parent: PartHead, Slot: SlotHair, Rest: rest(0, 0, 0), Mesh: hairMesh()},
+		{ID: PartUpperArmL, Parent: PartTorso, Slot: SlotArm, Rest: rest(-0.255, 0.35, 0), Mesh: upperArmMesh(-1)},
+		{ID: PartLowerArmL, Parent: PartUpperArmL, Slot: SlotArm, Rest: rest(0, -0.26, 0), Mesh: lowerArmMesh(-1)},
+		{ID: PartUpperArmR, Parent: PartTorso, Slot: SlotArm, Rest: rest(0.255, 0.35, 0), Mesh: upperArmMesh(1)},
+		{ID: PartLowerArmR, Parent: PartUpperArmR, Slot: SlotArm, Rest: rest(0, -0.26, 0), Mesh: lowerArmMesh(1)},
+		{ID: PartThighL, Parent: PartPelvis, Slot: SlotLeg, Rest: rest(-0.119, -0.02, 0), Mesh: thighMesh(-1)},
+		{ID: PartShinL, Parent: PartThighL, Slot: SlotLeg, Rest: rest(0, -0.33, 0), Mesh: shinMesh(-1)},
+		{ID: PartThighR, Parent: PartPelvis, Slot: SlotLeg, Rest: rest(0.119, -0.02, 0), Mesh: thighMesh(1)},
+		{ID: PartShinR, Parent: PartThighR, Slot: SlotLeg, Rest: rest(0, -0.33, 0), Mesh: shinMesh(1)},
+	}
+}
+
+// residentCoreMounts returns the resident mounts. The 0.3.1 variants opt
+// into the left-hand tool mount; resident-base keeps the 0.3.0 two-mount set.
+func residentCoreMounts(withLeft bool) []Mount {
+	rest := restTransform
+	right := Mount{ID: MountHandRTool, Parent: PartLowerArmR, Rest: rest(0, -0.25, 0.055)}
+	back := Mount{ID: MountBackCarry, Parent: PartTorso, Rest: rest(0, 0.20, -0.195)}
+	if !withLeft {
+		return []Mount{right, back}
+	}
+	left := Mount{ID: MountHandLTool, Parent: PartLowerArmL, Rest: rest(0, -0.25, 0.055)}
+	return []Mount{right, left, back}
 }
 
 func c(hex uint32) math3d.Vec3 { return mesh.HexLinear(hex) }
@@ -180,15 +229,22 @@ func turned(m *mesh.PropMesh, n int, rings ...section) {
 			mesh.AppendQuad(m, a, b, d, e, b.Sub(a).Cross(e.Sub(a)).Norm(), r.col)
 		}
 	}
-	// Cap with a fan using the first rim vertex. Rings are ordered bottom to top.
-	for _, end := range []bool{false, true} {
-		base := uint32(start)
-		if end {
-			base += uint32(4*n*(len(rings)-2) + 3)
+	// Duplicate rim vertices so the flat caps never interpolate side normals.
+	for _, top := range []bool{false, true} {
+		offset, ny := start, float32(-1)
+		if top {
+			offset += 4*n*(len(rings)-2) + 3
+			ny = 1
+		}
+		base := uint32(len(m.Vertices))
+		for j := 0; j < n; j++ {
+			v := m.Vertices[offset+4*j]
+			v.Normal = math3d.Vec3{Y: ny}
+			m.Vertices = append(m.Vertices, v)
 		}
 		for j := 1; j < n-1; j++ {
-			a, b := base+uint32(4*j), base+uint32(4*(j+1))
-			if !end {
+			a, b := base+uint32(j), base+uint32(j+1)
+			if !top {
 				a, b = b, a
 			}
 			m.Indices = append(m.Indices, base, a, b)
@@ -344,15 +400,22 @@ func validateMeshPart(m *mesh.PropMesh) error {
 	return nil
 }
 
-// Validate checks model invariants: unique part/mount IDs, valid parent
-// links with no cycles, legal meshes, finite rest transforms, and clips whose
-// tracks only target declared parts.
+// Validate checks model invariants: non-empty asset name key and preview
+// group, unique part/mount IDs, valid parent links with no cycles, legal
+// meshes, finite rest transforms, clips whose tracks only target declared
+// parts, and a canonical clip order whose entries all exist.
 func (m *Model) Validate() error {
 	if m == nil {
 		return fmt.Errorf("character: nil model")
 	}
 	if m.ID == "" {
 		return fmt.Errorf("character: model has empty ID")
+	}
+	if strings.TrimSpace(m.NameKey) == "" {
+		return fmt.Errorf("character: model %q has empty name key", m.ID)
+	}
+	if strings.TrimSpace(m.PreviewGroup) == "" {
+		return fmt.Errorf("character: model %q has empty preview group", m.ID)
 	}
 	if len(m.Parts) == 0 {
 		return fmt.Errorf("character: model %q has no parts", m.ID)
@@ -430,6 +493,22 @@ func (m *Model) Validate() error {
 			if _, ok := parts[track.Part]; !ok {
 				return fmt.Errorf("character: model %q clip %q targets unknown part %q", m.ID, id, track.Part)
 			}
+		}
+	}
+	if len(m.ClipOrder) == 0 {
+		return fmt.Errorf("character: model %q has no clip order", m.ID)
+	}
+	ordered := make(map[animation.ClipID]bool, len(m.ClipOrder))
+	for i, id := range m.ClipOrder {
+		if id == "" {
+			return fmt.Errorf("character: model %q clip order %d has empty clip ID", m.ID, i)
+		}
+		if ordered[id] {
+			return fmt.Errorf("character: model %q clip order lists %q twice", m.ID, id)
+		}
+		ordered[id] = true
+		if _, ok := m.Clips[id]; !ok {
+			return fmt.Errorf("character: model %q clip order entry %q is not a model clip", m.ID, id)
 		}
 	}
 	return nil
