@@ -9,7 +9,7 @@ import (
 	"valleyhaven/internal/build"
 )
 
-func TestToolbarDesignAndBuildMenu(t *testing.T) {
+func testToolbarDesignAndBuildMenu(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1280, 760))
 	// The dock keeps its classic action IDs and collapses build tools under
@@ -125,7 +125,7 @@ func TestToolbarDesignAndBuildMenu(t *testing.T) {
 	app.Find("id:tool-panel")
 }
 
-func TestBuildMenuFitsSmallWindow(t *testing.T) {
+func testBuildMenuFitsSmallWindow(t *testing.T) {
 	disableRender(t)
 	app, _ := startValley(t, nsgotest.Size(640, 480))
 	app.Press("id:open-build-menu")
@@ -145,4 +145,9 @@ func TestBuildMenuFitsSmallWindow(t *testing.T) {
 	if app.Exists("id:build-menu") {
 		t.Fatal("small-window build menu did not close")
 	}
+}
+
+func TestToolbarAndBuildMenuFlows(t *testing.T) {
+	t.Run("ToolbarDesignAndBuildMenu", testToolbarDesignAndBuildMenu)
+	t.Run("BuildMenuFitsSmallWindow", testBuildMenuFitsSmallWindow)
 }

@@ -55,7 +55,7 @@ func previewTestMainHall(t *testing.T) preview.BuildingSpec {
 	return preview.BuildingSpec{}
 }
 
-func TestPreviewAnimStateDefaultsAndNormalization(t *testing.T) {
+func testPreviewAnimStateDefaultsAndNormalization(t *testing.T) {
 	def := DefaultPreviewAnimState()
 	if def.Clip != PreviewClipAuto || def.BuildingMode != PreviewBuildingBuild || def.Paused {
 		t.Fatalf("default state = %+v", def)
@@ -71,7 +71,7 @@ func TestPreviewAnimStateDefaultsAndNormalization(t *testing.T) {
 	}
 }
 
-func TestPreviewAnimTimeAdvanceAndPause(t *testing.T) {
+func testPreviewAnimTimeAdvanceAndPause(t *testing.T) {
 	// First frame starts at t=0 regardless of initial elapsed.
 	timeVal, last, init := advancePreviewAnimTime(0, 0, 12.5, false, false)
 	if timeVal != 0 || last != 12.5 || !init {
@@ -108,7 +108,7 @@ func TestPreviewAnimTimeAdvanceAndPause(t *testing.T) {
 	}
 }
 
-func TestAnimationTransformMat4(t *testing.T) {
+func testAnimationTransformMat4(t *testing.T) {
 	if got := animationTransformMat4(animation.Transform{}); !got.ApproxEqual(math3d.Mat4Identity(), 1e-6) {
 		t.Fatalf("zero transform = %v, want identity", got)
 	}
@@ -134,7 +134,7 @@ func TestAnimationTransformMat4(t *testing.T) {
 	}
 }
 
-func TestPreviewActorClipResolution(t *testing.T) {
+func testPreviewActorClipResolution(t *testing.T) {
 	actor := previewTestActor(t)
 	state := DefaultPreviewAnimState()
 	if state.Clip != PreviewClipAuto {
@@ -200,7 +200,7 @@ func TestPreviewActorClipResolution(t *testing.T) {
 	}
 }
 
-func TestPreviewActorMatricesFiniteDeterministicAndAnimated(t *testing.T) {
+func testPreviewActorMatricesFiniteDeterministicAndAnimated(t *testing.T) {
 	actor := previewTestActor(t)
 	actor.Transform = math3d.Mat4Identity()
 	state := PreviewAnimState{Clip: string(character.ClipIdle), BuildingMode: PreviewBuildingBuild}
@@ -326,7 +326,7 @@ func TestPreviewBuildingProgressAndStageState(t *testing.T) {
 	}
 }
 
-func TestPreviewAttachmentFollowsHandMount(t *testing.T) {
+func testPreviewAttachmentFollowsHandMount(t *testing.T) {
 	actor := previewTestActor(t)
 	actor.Transform = math3d.Mat4Identity()
 	if len(actor.Attachments) != 1 {
@@ -431,7 +431,12 @@ func TestPreviewPartOpacityAndAlphaShader(t *testing.T) {
 		}
 	}
 	// The preview alpha shader patch must inject pass-through alpha exactly once.
-	src, err := previewAlphaPropsSource(kit.PropsWGSL)
+	var renderer Renderer
+	base, err := renderer.materialPropsSource(propModeGeneral)
+	if err != nil {
+		t.Fatalf("materialPropsSource: %v", err)
+	}
+	src, err := previewAlphaPropsSource(base)
 	if err != nil {
 		t.Fatalf("previewAlphaPropsSource: %v", err)
 	}
@@ -447,4 +452,16 @@ func TestPreviewPartOpacityAndAlphaShader(t *testing.T) {
 	if _, err := previewAlphaPropsSource("not a props shader"); err == nil {
 		t.Fatalf("previewAlphaPropsSource accepted source without anchors")
 	}
+}
+
+func TestPreviewAnimStateAndTransform(t *testing.T) {
+	t.Run("PreviewAnimStateDefaultsAndNormalization", testPreviewAnimStateDefaultsAndNormalization)
+	t.Run("PreviewAnimTimeAdvanceAndPause", testPreviewAnimTimeAdvanceAndPause)
+	t.Run("AnimationTransformMat4", testAnimationTransformMat4)
+}
+
+func TestPreviewActorAnimation(t *testing.T) {
+	t.Run("PreviewActorClipResolution", testPreviewActorClipResolution)
+	t.Run("PreviewActorMatricesFiniteDeterministicAndAnimated", testPreviewActorMatricesFiniteDeterministicAndAnimated)
+	t.Run("PreviewAttachmentFollowsHandMount", testPreviewAttachmentFollowsHandMount)
 }

@@ -19,7 +19,7 @@ func openTestSettings(t *testing.T, app *nsgotest.App) {
 	app.Find("id:settings-card")
 }
 
-func TestSettingsScreenLayoutAndTabs(t *testing.T) {
+func testSettingsScreenLayoutAndTabs(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1200, 760))
 	openTestSettings(t, app)
@@ -91,7 +91,7 @@ func TestSettingsScreenLayoutAndTabs(t *testing.T) {
 	}
 }
 
-func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
+func testSettingsPanelControlsPersistAndReset(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1280, 800))
 	openTestSettings(t, app)
@@ -228,7 +228,7 @@ func TestSettingsPanelControlsPersistAndReset(t *testing.T) {
 	}
 }
 
-func TestSettingsScreenSmallWindowAndScrolling(t *testing.T) {
+func testSettingsScreenSmallWindowAndScrolling(t *testing.T) {
 	disableRender(t)
 	app, _ := startValley(t, nsgotest.Size(640, 480))
 	openTestSettings(t, app)
@@ -263,4 +263,10 @@ func TestSettingsScreenSmallWindowAndScrolling(t *testing.T) {
 	app2.Scroll("id:settings-scroll", 400)
 	app2.Advance(32 * time.Millisecond)
 	app2.Find("id:settings-row-colorblind-severity")
+}
+
+func TestSettingsScreenFlows(t *testing.T) {
+	t.Run("SettingsScreenLayoutAndTabs", testSettingsScreenLayoutAndTabs)
+	t.Run("SettingsPanelControlsPersistAndReset", testSettingsPanelControlsPersistAndReset)
+	t.Run("SettingsScreenSmallWindowAndScrolling", testSettingsScreenSmallWindowAndScrolling)
 }

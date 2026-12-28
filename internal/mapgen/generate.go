@@ -168,15 +168,6 @@ type Map struct {
 	Stats Stats
 }
 
-// gridCount and cellSize are the legacy 240 m grid helpers retained for
-// hand-built legacy test maps. Production paths use the map's Layout.
-const (
-	gridCount = GridResolution + 1
-	cellSize  = WorldSize / GridResolution
-)
-
-func gridIndex(ix, iz int) int { return iz*gridCount + ix }
-
 func (m *Map) layout() Layout { return m.Params.Layout() }
 
 // HeightAt samples the height grid bilinearly at world coordinates.

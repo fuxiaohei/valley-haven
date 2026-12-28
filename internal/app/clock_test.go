@@ -10,7 +10,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestWorldClockTitlePauseAndAnimation(t *testing.T) {
+func testWorldClockTitlePauseAndAnimation(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
@@ -76,7 +76,7 @@ func TestWorldClockTitlePauseAndAnimation(t *testing.T) {
 	}
 }
 
-func TestWorldClockWaitsThroughLoadingAndCancel(t *testing.T) {
+func testWorldClockWaitsThroughLoadingAndCancel(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
@@ -120,7 +120,7 @@ func TestWorldClockWaitsThroughLoadingAndCancel(t *testing.T) {
 	}
 }
 
-func TestClockMinuteTickFormattingAndRefresh(t *testing.T) {
+func testClockMinuteTickFormattingAndRefresh(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
@@ -177,7 +177,7 @@ func TestClockMinuteTickFormattingAndRefresh(t *testing.T) {
 	}
 }
 
-func TestPausedSeasonSwitchRefreshesClockTick(t *testing.T) {
+func testPausedSeasonSwitchRefreshesClockTick(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
@@ -248,4 +248,11 @@ func TestClockEnvParsesDefaultsAndWholeMinutes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorldClockFlows(t *testing.T) {
+	t.Run("WorldClockTitlePauseAndAnimation", testWorldClockTitlePauseAndAnimation)
+	t.Run("WorldClockWaitsThroughLoadingAndCancel", testWorldClockWaitsThroughLoadingAndCancel)
+	t.Run("ClockMinuteTickFormattingAndRefresh", testClockMinuteTickFormattingAndRefresh)
+	t.Run("PausedSeasonSwitchRefreshesClockTick", testPausedSeasonSwitchRefreshesClockTick)
 }

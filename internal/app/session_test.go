@@ -49,6 +49,9 @@ func TestTitleScreenAndSessionFlow(t *testing.T) {
 	if a.onTitleScreen() || a.mode != modeSandbox || a.saveSlot != "" {
 		t.Fatalf("sandbox start = title:%v mode:%v slot:%q", a.onTitleScreen(), a.mode, a.saveSlot)
 	}
+	if a.params.Seed != mapgen.DefaultParams().Seed {
+		t.Fatalf("title sandbox seed = %d, want default %d", a.params.Seed, mapgen.DefaultParams().Seed)
+	}
 	app.Find("id:hud-overlay")
 	if app.Exists("id:title-screen") {
 		t.Fatal("title screen remained after entering sandbox")
@@ -230,27 +233,7 @@ func TestCLIModesAndNamedSaveRoundTrip(t *testing.T) {
 	})
 }
 
-func TestSandboxTitleStartsDefaultSeedAndKeepsNoSave(t *testing.T) {
-	disableRender(t)
-	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
-	app.Press("id:title-sandbox")
-	app.Advance(32 * time.Millisecond)
-	if a.params.Seed != mapgen.DefaultParams().Seed {
-		t.Fatalf("title sandbox seed = %d, want default %d", a.params.Seed, mapgen.DefaultParams().Seed)
-	}
-	if a.saveSlot != "" || len(a.storage.Keys()) > 0 && func() bool {
-		for _, k := range a.storage.Keys() {
-			if strings.Contains(k, saveStorePrefix) {
-				return true
-			}
-		}
-		return false
-	}() {
-		t.Fatalf("title sandbox should stay ephemeral: slot=%q keys=%v", a.saveSlot, a.storage.Keys())
-	}
-}
-
-func TestSettingsReturnHome(t *testing.T) {
+func testSettingsReturnHome(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.onTitleScreen() {
@@ -286,7 +269,7 @@ func TestSettingsReturnHome(t *testing.T) {
 	}
 }
 
-func TestHoverStateClearsWhenLeavingTitle(t *testing.T) {
+func testHoverStateClearsWhenLeavingTitle(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	if !a.onTitleScreen() {
@@ -343,4 +326,9 @@ func TestHoverStateClearsWhenLeavingTitle(t *testing.T) {
 	if a.Hud.IsUIHovered() {
 		t.Fatalf("stale UI hover after closing settings: %v", a.uiHover)
 	}
+}
+
+func TestTitleSessionHelpers(t *testing.T) {
+	t.Run("SettingsReturnHome", testSettingsReturnHome)
+	t.Run("HoverStateClearsWhenLeavingTitle", testHoverStateClearsWhenLeavingTitle)
 }

@@ -65,7 +65,7 @@ func approxTest(a, b, eps float32) bool {
 	return d <= eps
 }
 
-func TestShapeHelpersValidDeterministicAndBounded(t *testing.T) {
+func testShapeHelpersValidDeterministicAndBounded(t *testing.T) {
 	col := math3d.Vec3{X: 0.5, Y: 0.4, Z: 0.3}
 	builders := map[string]func() *PropMesh{
 		"box": func() *PropMesh {
@@ -145,7 +145,7 @@ func TestShapeHelpersValidDeterministicAndBounded(t *testing.T) {
 	}
 }
 
-func TestShapeHelpersSkipInvalidOrEmitTopOnly(t *testing.T) {
+func testShapeHelpersSkipInvalidOrEmitTopOnly(t *testing.T) {
 	col := math3d.Vec3{X: 1, Y: 0.5, Z: 0.25}
 	nilMesh := func() int {
 		var m *PropMesh
@@ -187,4 +187,9 @@ func TestShapeHelpersSkipInvalidOrEmitTopOnly(t *testing.T) {
 	}
 	// Cone top has no zero-radius cap; bottom cap and sides stay valid.
 	checkMeshValid(t, "flat", flat)
+}
+
+func TestShapeHelpers(t *testing.T) {
+	t.Run("ShapeHelpersValidDeterministicAndBounded", testShapeHelpersValidDeterministicAndBounded)
+	t.Run("ShapeHelpersSkipInvalidOrEmitTopOnly", testShapeHelpersSkipInvalidOrEmitTopOnly)
 }

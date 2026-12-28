@@ -66,7 +66,7 @@ func TestShadeMapFollowsLiveCrowns(t *testing.T) {
 // them: the render rebuilds the map from the mutated instance set, and the
 // rebuilt map equals a map built from that state directly (incremental and
 // full agree by construction).
-func TestShadeMapClearsAfterPlacement(t *testing.T) {
+func testShadeMapClearsAfterPlacement(t *testing.T) {
 	p := mapgen.DefaultParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
@@ -158,7 +158,7 @@ func TestShadeTuftColorShadesLinearLight(t *testing.T) {
 // incremental regression list: placing a road clears natural props inside its
 // cells, and the rebuilt shade map drops the cleared crowns without adding
 // shade anywhere.
-func TestShadeMapClearsAfterRoadPlacement(t *testing.T) {
+func testShadeMapClearsAfterRoadPlacement(t *testing.T) {
 	p := mapgen.DefaultParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
@@ -194,4 +194,9 @@ func TestShadeMapClearsAfterRoadPlacement(t *testing.T) {
 		return
 	}
 	t.Fatal("fixture road placement did not clear a tree whose canopy it owned outright")
+}
+
+func TestShadeMapClearsAfterPlacement(t *testing.T) {
+	t.Run("ShadeMapClearsAfterPlacement", testShadeMapClearsAfterPlacement)
+	t.Run("ShadeMapClearsAfterRoadPlacement", testShadeMapClearsAfterRoadPlacement)
 }

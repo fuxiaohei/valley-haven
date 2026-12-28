@@ -29,12 +29,19 @@ func TestPropsModeForMaterials(t *testing.T) {
 }
 
 func TestSpecializedShaderVariantsDifferOnlyInModeConstants(t *testing.T) {
-	propsBase := propsWGSLForMode(propModeGeneral)
+	r := &Renderer{}
+	propsBase, err := r.materialPropsSource(propModeGeneral)
+	if err != nil {
+		t.Fatalf("general props source: %v", err)
+	}
 	if propsBase != propsWGSL {
 		t.Fatal("general props variant should be the base shader")
 	}
 	for _, mode := range []int{propModeLeaf, propModeStone, propModeSimple} {
-		src := propsWGSLForMode(mode)
+		src, err := r.materialPropsSource(mode)
+		if err != nil {
+			t.Fatalf("props mode %d source: %v", mode, err)
+		}
 		if src == propsWGSL {
 			t.Fatalf("props mode %d did not substitute PROP_MODE", mode)
 		}
@@ -42,11 +49,19 @@ func TestSpecializedShaderVariantsDifferOnlyInModeConstants(t *testing.T) {
 			t.Fatalf("props mode %d missing const marker", mode)
 		}
 	}
-	if waterWGSLForMode(waterModeNormal) != waterWGSL {
+	waterBase, err := r.materialWaterSource(waterModeNormal)
+	if err != nil {
+		t.Fatalf("normal water source: %v", err)
+	}
+	if waterBase != waterWGSL {
 		t.Fatal("normal water variant should be the base shader")
 	}
 	for _, mode := range []int{waterModeEarlyWinter, waterModeDeepWinter} {
-		if src := waterWGSLForMode(mode); src == waterWGSL || !strings.Contains(src, "const WATER_MODE: i32 = "+string(rune('0'+mode))+";") {
+		src, err := r.materialWaterSource(mode)
+		if err != nil {
+			t.Fatalf("water mode %d source: %v", mode, err)
+		}
+		if src == waterWGSL || !strings.Contains(src, "const WATER_MODE: i32 = "+string(rune('0'+mode))+";") {
 			t.Fatalf("water mode %d did not substitute WATER_MODE", mode)
 		}
 	}

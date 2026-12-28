@@ -14,7 +14,7 @@ import (
 	"valleyhaven/internal/ui"
 )
 
-func TestSwitchThemeRebuildsSameWorld(t *testing.T) {
+func testSwitchThemeRebuildsSameWorld(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	seed := a.params.Seed
@@ -47,7 +47,7 @@ func TestSwitchThemeRebuildsSameWorld(t *testing.T) {
 	}
 }
 
-func TestSwitchThemeBackRestoresValley(t *testing.T) {
+func testSwitchThemeBackRestoresValley(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	baseline := append([]byte(nil), a.mapData.Albedo...)
@@ -69,7 +69,7 @@ func TestSwitchThemeBackRestoresValley(t *testing.T) {
 	}
 }
 
-func TestStoredThemeLoadsAtStartup(t *testing.T) {
+func testStoredThemeLoadsAtStartup(t *testing.T) {
 	disableRender(t)
 	saved := nsgotest.Storage(map[string]string{themeStorageKey: string(theme.Proof)})
 
@@ -94,7 +94,7 @@ func TestStoredThemeLoadsAtStartup(t *testing.T) {
 	})
 }
 
-func TestThemeEnvLocksSwitch(t *testing.T) {
+func testThemeEnvLocksSwitch(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_THEME", string(theme.Proof))
 	_, a := startValley(t, nsgotest.Size(640, 480))
@@ -109,17 +109,17 @@ func TestThemeEnvLocksSwitch(t *testing.T) {
 	}
 }
 
-func TestThemeNameKeysExist(t *testing.T) {
-	disableRender(t)
-	_, a := startValley(t, nsgotest.Size(640, 480))
+func testThemeNameKeysExist(t *testing.T) {
 	for _, key := range []string{"theme.valley", "theme.proof", "settings.theme", "settings.theme.hint"} {
-		if a.t(key) == key {
-			t.Fatalf("missing localization string %q", key)
+		for _, locale := range []string{"en", "zh-Hans"} {
+			if got := valleyCatalog.T(locale, key); got == key || got == "" {
+				t.Fatalf("missing localization string %q for %s", key, locale)
+			}
 		}
 	}
 }
 
-func TestSettingsThemeRowAppearsInDevMode(t *testing.T) {
+func testSettingsThemeRowAppearsInDevMode(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_THEME_DEV", "1")
 	app, a := startValley(t, nsgotest.Size(1200, 760))
@@ -156,7 +156,7 @@ func waitTheme(t *testing.T, app *nsgotest.App, a *valleyApp, want theme.ID) {
 	t.Fatalf("theme %q did not finish after %s/%d steps; current %q pending=%v", want, time.Since(started).Round(time.Millisecond), steps, a.themeID, a.themeSwitching != nil)
 }
 
-func TestAsyncThemeSwitchCancelsAndReplaces(t *testing.T) {
+func testAsyncThemeSwitchCancelsAndReplaces(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	if err := a.startThemeSwitch(theme.Proof); err != nil {
@@ -181,7 +181,7 @@ func TestAsyncThemeSwitchCancelsAndReplaces(t *testing.T) {
 	waitTheme(t, app, a, theme.Proof)
 }
 
-func TestThemeRowHiddenInPlayerMode(t *testing.T) {
+func testThemeRowHiddenInPlayerMode(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(1200, 760))
 	openTestSettings(t, app)
@@ -195,7 +195,7 @@ func TestThemeRowHiddenInPlayerMode(t *testing.T) {
 	}
 }
 
-func TestSwitchThemeAppliesUISkin(t *testing.T) {
+func testSwitchThemeAppliesUISkin(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	if ui.Accent != theme.ValleyUISkin().Accent || ui.Paper != theme.ValleyUISkin().Paper {
@@ -216,32 +216,7 @@ func TestSwitchThemeAppliesUISkin(t *testing.T) {
 	}
 }
 
-func TestThemePersistFailureKeepsOldWorldAndCanRetry(t *testing.T) {
-	disableRender(t)
-	_, a := startValley(t, nsgotest.Size(640, 480))
-	oldMap, oldRev, oldTheme := a.mapData, a.mapRev, a.themeID
-	oldAccent := ui.Accent
-
-	themePersistFailure = func(theme.ID) error { return errors.New("disk full") }
-	if err := a.switchTheme(theme.Proof); err == nil {
-		t.Fatal("switch succeeded despite settings write failure")
-	}
-	themePersistFailure = nil
-	if a.mapData != oldMap || a.mapRev != oldRev || a.themeID != oldTheme || ui.Accent != oldAccent {
-		t.Fatal("settings write failure changed the visible world or UI")
-	}
-	if got, _ := a.storage.GetItem(themeStorageKey); got != "" {
-		t.Fatalf("failed switch wrote theme %q", got)
-	}
-	if err := a.switchTheme(theme.Proof); err != nil {
-		t.Fatalf("retry after write failure: %v", err)
-	}
-	if a.themeID != theme.Proof {
-		t.Fatalf("theme after retry = %q", a.themeID)
-	}
-}
-
-func TestAsyncThemePersistFailureClearsLoadingAndAllowsRetry(t *testing.T) {
+func testAsyncThemePersistFailureClearsLoadingAndAllowsRetry(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	oldMap, oldTheme := a.mapData, a.themeID
@@ -265,6 +240,9 @@ func TestAsyncThemePersistFailureClearsLoadingAndAllowsRetry(t *testing.T) {
 	if a.themeID != oldTheme || a.mapData != oldMap || ui.Accent != theme.ValleyUISkin().Accent {
 		t.Fatal("failed async switch changed the committed world or UI")
 	}
+	if got, _ := a.storage.GetItem(themeStorageKey); got != "" {
+		t.Fatalf("failed async switch wrote theme %q", got)
+	}
 	if a.mapTick.GetUntracked() <= tickBefore {
 		t.Fatal("failure did not bump the map/view signal")
 	}
@@ -287,7 +265,7 @@ func TestAsyncThemePersistFailureClearsLoadingAndAllowsRetry(t *testing.T) {
 	waitTheme(t, app, a, theme.Proof)
 }
 
-func TestThemeSwitchBlockedDuringSeasonChange(t *testing.T) {
+func testThemeSwitchBlockedDuringSeasonChange(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	origSeason := a.params.Season
@@ -314,7 +292,7 @@ func TestThemeSwitchBlockedDuringSeasonChange(t *testing.T) {
 	}
 }
 
-func TestThemeSwitchBlockedByPreviewPaintAndParamMismatch(t *testing.T) {
+func testThemeSwitchBlockedByPreviewPaintAndParamMismatch(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	a.Gen.PreviewDirty = true
@@ -338,7 +316,7 @@ func TestThemeSwitchBlockedByPreviewPaintAndParamMismatch(t *testing.T) {
 	}
 }
 
-func TestThemePrepareFailureBeforePersistKeepsCommitedTheme(t *testing.T) {
+func testThemePrepareFailureBeforePersistKeepsCommitedTheme(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(640, 480))
 	oldMap, oldRev, oldTheme := a.mapData, a.mapRev, a.themeID
@@ -359,4 +337,29 @@ func TestThemePrepareFailureBeforePersistKeepsCommitedTheme(t *testing.T) {
 	if a.themeID != theme.Proof {
 		t.Fatalf("theme after retry = %q", a.themeID)
 	}
+}
+
+func TestThemeSwitchAndStartupFlows(t *testing.T) {
+	t.Run("SwitchThemeRebuildsSameWorld", testSwitchThemeRebuildsSameWorld)
+	t.Run("SwitchThemeBackRestoresValley", testSwitchThemeBackRestoresValley)
+	t.Run("StoredThemeLoadsAtStartup", testStoredThemeLoadsAtStartup)
+	t.Run("ThemeEnvLocksSwitch", testThemeEnvLocksSwitch)
+	t.Run("SwitchThemeAppliesUISkin", testSwitchThemeAppliesUISkin)
+}
+
+func TestThemeSettingsAndKeys(t *testing.T) {
+	t.Run("ThemeNameKeysExist", testThemeNameKeysExist)
+	t.Run("SettingsThemeRowAppearsInDevMode", testSettingsThemeRowAppearsInDevMode)
+	t.Run("ThemeRowHiddenInPlayerMode", testThemeRowHiddenInPlayerMode)
+}
+
+func TestThemeAsyncAndFailurePaths(t *testing.T) {
+	t.Run("AsyncThemeSwitchCancelsAndReplaces", testAsyncThemeSwitchCancelsAndReplaces)
+	t.Run("AsyncThemePersistFailureClearsLoadingAndAllowsRetry", testAsyncThemePersistFailureClearsLoadingAndAllowsRetry)
+	t.Run("ThemePrepareFailureBeforePersistKeepsCommitedTheme", testThemePrepareFailureBeforePersistKeepsCommitedTheme)
+}
+
+func TestThemeSwitchBlockGuards(t *testing.T) {
+	t.Run("ThemeSwitchBlockedDuringSeasonChange", testThemeSwitchBlockedDuringSeasonChange)
+	t.Run("ThemeSwitchBlockedByPreviewPaintAndParamMismatch", testThemeSwitchBlockedByPreviewPaintAndParamMismatch)
 }

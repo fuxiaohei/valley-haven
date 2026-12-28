@@ -93,7 +93,7 @@ func TestWheatStagesFollowSeasons(t *testing.T) {
 		t.Fatal("generated maps did not carry their seasonal wheat stage")
 	}
 	for _, season := range []int{SeasonSpring, SeasonSummer, SeasonEarly, SeasonLate, SeasonEarlyWinter, SeasonDeepWinter} {
-		if look := farmLookForSeason(season); look.stage != WheatStageForSeason(season) {
+		if look := farmLookForSeasonWithPalette(season, mSpring.PaintPalette()); look.stage != WheatStageForSeason(season) {
 			t.Fatalf("season %d farm look stage = %v", season, look.stage)
 		}
 	}

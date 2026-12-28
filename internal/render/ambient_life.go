@@ -320,10 +320,6 @@ type lifeCache struct {
 	routes      []birdRoute
 }
 
-func buildLifeCache(m *mapgen.Map) lifeCache {
-	return buildLifeCacheWithCrowns(m, valleyCrowns())
-}
-
 func buildLifeCacheWithCrowns(m *mapgen.Map, crowns []kit.CrownExtent) lifeCache {
 	if m == nil {
 		return lifeCache{}
@@ -431,13 +427,9 @@ func (r *birdRoute) sample(u float32) (x, y, z, tx, tz float32) {
 	return
 }
 
-// birdTreeTop estimates a tree's absolute crown top so a route never flies
-// through a canopy. It uses the same measured broadleaf extents as falling
-// leaves and the tallest conifer spec for conifers.
-func birdTreeTop(t *mapgen.Tree) float32 {
-	return birdTreeTopWith(t, valleyCrowns())
-}
-
+// birdTreeTopWith estimates a tree's absolute crown top so a route never
+// flies through a canopy. It uses the active theme's broadleaf extents and
+// the tallest conifer spec for conifers.
 func birdTreeTopWith(t *mapgen.Tree, crowns []kit.CrownExtent) float32 {
 	ts := treeInstanceScale(t)
 	if t.Kind == mapgen.TreeConifer {
@@ -535,13 +527,10 @@ func birdRouteAnchors(m *mapgen.Map) [3][2]float32 {
 	return out
 }
 
-// buildBirdRoutes builds the fixed 4-corridor catalog. Route 0 always crosses
-// the main lake; 1 crosses the forest; 2 crosses the open valley; 3 is a
-// second lake crossing from another seed-derived direction.
-func buildBirdRoutes(m *mapgen.Map) []birdRoute {
-	return buildBirdRoutesWithCrowns(m, valleyCrowns())
-}
-
+// buildBirdRoutesWithCrowns builds the fixed 4-corridor catalog from the
+// active theme's crown table. Route 0 always crosses the main lake; 1 crosses
+// the forest; 2 crosses the open valley; 3 is a second lake crossing from
+// another seed-derived direction.
 func buildBirdRoutesWithCrowns(m *mapgen.Map, crowns []kit.CrownExtent) []birdRoute {
 	if m == nil {
 		return nil

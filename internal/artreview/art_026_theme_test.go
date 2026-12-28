@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"valleyhaven/internal/build"
 )
 
 // TestThemeRoundTripEvidence is the 0.2.6 development evidence: the same
@@ -29,9 +30,9 @@ func TestThemeRoundTripEvidence(t *testing.T) {
 	artLockEnvAt(t, filepath.Join(dir, "theme.png"), "10:05")
 	app, a := startValley(t, nsgotest.Size(artWindowW, artWindowH))
 	scene := artScenes["village"]
-	artPlaceVillageShifted(t, app, a)
-	a.Cam().TargetX = scene.targetX
-	a.Cam().TargetZ = scene.targetZ
+	_, shiftX, shiftZ := artPlaceVillageShifted(t, app, a)
+	a.Cam().TargetX = scene.targetX + float32(shiftX)*build.BuildingModule
+	a.Cam().TargetZ = scene.targetZ + float32(shiftZ)*build.BuildingModule
 	a.Cam().Dist, a.Cam().Yaw, a.Cam().Pitch = scene.dist, scene.yaw, scene.pitch
 	a.Cam().Clamp()
 	settle := func() {

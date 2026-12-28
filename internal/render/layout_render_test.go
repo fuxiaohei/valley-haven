@@ -8,7 +8,7 @@ import (
 	"valleyhaven/internal/render/camera"
 )
 
-func TestExpandedLayoutHeightTextureAndMeshes(t *testing.T) {
+func testExpandedLayoutHeightTextureAndMeshes(t *testing.T) {
 	p := mapgen.NewWorldParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
@@ -128,7 +128,7 @@ func samplePackedHeightLayout(px []byte, x, z float32, l mapgen.Layout) float32 
 	return h11 + (h01-h11)*(1-tx) + (h10-h11)*(1-tz)
 }
 
-func TestExpandedShadowBoundsCoverVisibleMap(t *testing.T) {
+func testExpandedShadowBoundsCoverVisibleMap(t *testing.T) {
 	c := camera.NewCamera()
 	c.SetWorld(240)
 	c.SetViewSize(1440, 900)
@@ -150,7 +150,7 @@ func TestExpandedShadowBoundsCoverVisibleMap(t *testing.T) {
 	}
 }
 
-func TestMaxZoomCullsGroundCoverTriangles(t *testing.T) {
+func testMaxZoomCullsGroundCoverTriangles(t *testing.T) {
 	p := mapgen.NewWorldParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonEarly
@@ -219,7 +219,7 @@ func TestMaxZoomCullsGroundCoverTriangles(t *testing.T) {
 	}
 }
 
-func TestFarCullHasHysteresis(t *testing.T) {
+func testFarCullHasHysteresis(t *testing.T) {
 	const hide = float32(4.0)
 	if cullFar(4.2, hide, false) {
 		t.Fatal("freshly visible prop should not hide above threshold")
@@ -230,4 +230,14 @@ func TestFarCullHasHysteresis(t *testing.T) {
 	if cullFar(5.5, hide, true) {
 		t.Fatal("hidden prop should reappear above 1.35x threshold")
 	}
+}
+
+func TestExpandedLayoutRenderBasics(t *testing.T) {
+	t.Run("ExpandedLayoutHeightTextureAndMeshes", testExpandedLayoutHeightTextureAndMeshes)
+	t.Run("ExpandedShadowBoundsCoverVisibleMap", testExpandedShadowBoundsCoverVisibleMap)
+}
+
+func TestFarCullingAndZoom(t *testing.T) {
+	t.Run("MaxZoomCullsGroundCoverTriangles", testMaxZoomCullsGroundCoverTriangles)
+	t.Run("FarCullHasHysteresis", testFarCullHasHysteresis)
 }

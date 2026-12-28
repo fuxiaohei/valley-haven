@@ -11,7 +11,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
+func testLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -113,7 +113,7 @@ func TestLoadingOverlayMinimumDurationAndEntry(t *testing.T) {
 	app.Find("id:hud-overlay")
 }
 
-func TestLoadingSlowGenerationDoesNotAddDelay(t *testing.T) {
+func testLoadingSlowGenerationDoesNotAddDelay(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -143,7 +143,7 @@ func TestLoadingSlowGenerationDoesNotAddDelay(t *testing.T) {
 	}
 }
 
-func TestLoadingCancelPreservesSetupAndSave(t *testing.T) {
+func testLoadingCancelPreservesSetupAndSave(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	a.returnToTitle()
@@ -197,7 +197,7 @@ func TestLoadingCancelPreservesSetupAndSave(t *testing.T) {
 	}
 }
 
-func TestLoadingFailureReturnsToSetup(t *testing.T) {
+func testLoadingFailureReturnsToSetup(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -236,4 +236,14 @@ func TestLoadingFailureReturnsToSetup(t *testing.T) {
 	if _, _, ok := a.continueSlot(); ok {
 		t.Fatal("failure created a save")
 	}
+}
+
+func TestLoadingTimingFlows(t *testing.T) {
+	t.Run("LoadingOverlayMinimumDurationAndEntry", testLoadingOverlayMinimumDurationAndEntry)
+	t.Run("LoadingSlowGenerationDoesNotAddDelay", testLoadingSlowGenerationDoesNotAddDelay)
+}
+
+func TestLoadingCancelAndFailureFlows(t *testing.T) {
+	t.Run("LoadingCancelPreservesSetupAndSave", testLoadingCancelPreservesSetupAndSave)
+	t.Run("LoadingFailureReturnsToSetup", testLoadingFailureReturnsToSetup)
 }

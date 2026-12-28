@@ -11,7 +11,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestWindUniformPackingAndPreviewCalm(t *testing.T) {
+func testWindUniformPackingAndPreviewCalm(t *testing.T) {
 	w := environment.Wind{AxisX: 1, AxisZ: 0, Strength: 0.72, GustSeed: 0.25}
 	if got := packSceneWind(w); !near4(got, [4]float32{1, 0, 0.72, 0.25}) {
 		t.Fatalf("packSceneWind = %v, want axis/strength/seed order", got)
@@ -28,7 +28,7 @@ func TestWindUniformPackingAndPreviewCalm(t *testing.T) {
 	}
 }
 
-func TestWindFrameTimeOverridesAndCrossfadeSides(t *testing.T) {
+func testWindFrameTimeOverridesAndCrossfadeSides(t *testing.T) {
 	minute := environment.MicrosecondsPerMinute
 	noon := int64(10*60+5) * minute
 	weather := environment.WeatherLocked(environment.WeatherClear)
@@ -186,7 +186,7 @@ func TestWindTreeSwayAmplitudeUsesRealScalesAndWind(t *testing.T) {
 				continue
 			}
 			ts := treeInstanceScale(tr) // shader height_scale = ts.Y (Y basis length)
-			crown := fallingBroadleafCrown(tr)
+			crown := fallingBroadleafCrownWith(tr, testValleyCrowns())
 			weight := smoothstepF32(1.20, 8.60, crown.Top)
 			along := tr.Pos.X*w.AxisX + tr.Pos.Z*w.AxisZ
 			// The travelling front peaks at this tree at phase 0.5; add whole
@@ -254,7 +254,7 @@ func precipPositions(t *testing.T, wind environment.Wind, surface [4]float32) []
 	return out
 }
 
-func TestPrecipWindDriftsRainLessThanSnow(t *testing.T) {
+func testPrecipWindDriftsRainLessThanSnow(t *testing.T) {
 	calm := environment.Wind{AxisX: 1, AxisZ: 0, Strength: 0, GustSeed: 0}
 	east := environment.Wind{AxisX: 1, AxisZ: 0, Strength: 0.90, GustSeed: 0}
 	rain := [4]float32{0.85, 0, 0.6, 0}
@@ -317,7 +317,7 @@ func TestPrecipWindDriftsRainLessThanSnow(t *testing.T) {
 // gust fading after that birth must not pull the particle back upwind. The
 // sweep covers a full 16 s gust period at 20 Hz; a particle is the same fall
 // only while its y keeps descending (a wrap back to the top is a new birth).
-func TestPrecipGustFadeDoesNotReverseFallDrift(t *testing.T) {
+func testPrecipGustFadeDoesNotReverseFallDrift(t *testing.T) {
 	cam := precipTestCam(0, 35, 55)
 	wind := environment.Wind{AxisX: 1, AxisZ: 0, Strength: 0.72, GustSeed: 0}
 	rain := [4]float32{0.95, 0, 0.6, 0}
@@ -365,4 +365,14 @@ func TestPrecipGustFadeDoesNotReverseFallDrift(t *testing.T) {
 	if backward != 0 {
 		t.Fatalf("gust fade pulled %d of %d ongoing rain falls backward (upwind)", backward, matched)
 	}
+}
+
+func TestWindUniformAndFrameTime(t *testing.T) {
+	t.Run("WindUniformPackingAndPreviewCalm", testWindUniformPackingAndPreviewCalm)
+	t.Run("WindFrameTimeOverridesAndCrossfadeSides", testWindFrameTimeOverridesAndCrossfadeSides)
+}
+
+func TestPrecipWindDrift(t *testing.T) {
+	t.Run("PrecipWindDriftsRainLessThanSnow", testPrecipWindDriftsRainLessThanSnow)
+	t.Run("PrecipGustFadeDoesNotReverseFallDrift", testPrecipGustFadeDoesNotReverseFallDrift)
 }

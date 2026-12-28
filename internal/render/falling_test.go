@@ -90,7 +90,7 @@ func maxFallingCountForTest(c *fallingCache, lowSpec bool, maxSeconds float32) (
 // the exact broadleaf variant the renderer picks for that tree, scaled by the
 // same instance transform. The old guess (instance height scale × 1.9–3.5) put
 // spawns down at the trunk, behind the real-depth canopy.
-func TestFallingSpawnsUseMeasuredBroadleafCrown(t *testing.T) {
+func testFallingSpawnsUseMeasuredBroadleafCrown(t *testing.T) {
 	p := mapgen.NewWorldParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
@@ -99,13 +99,13 @@ func TestFallingSpawnsUseMeasuredBroadleafCrown(t *testing.T) {
 		Pos: mapgen.Vec3{X: 1.5, Y: 1.0, Z: 33.5}, Scale: 1.0, RotY: 0.3,
 		Kind: mapgen.TreeBroadleaf, Color: [3]float32{0.96, 0.84, 0.85},
 	}}
-	c := buildFallingCache(m)
+	c := buildFallingCacheWithCrowns(m, testValleyCrowns())
 	if len(c.sources) != 1 {
 		t.Fatalf("blossom tree made %d falling sources, want 1", len(c.sources))
 	}
 	src := c.sources[0]
 	ts := treeInstanceScale(&m.Trees[0])
-	want := fallingBroadleafCrown(&m.Trees[0])
+	want := fallingBroadleafCrownWith(&m.Trees[0], testValleyCrowns())
 	if src.crownTop != want.Top*ts.Y || src.crownRadius != want.Radius*(ts.X+ts.Z)*0.5 {
 		t.Fatalf("source crown = (%.3f, %.3f), want measured (%.3f, %.3f) scaled by the instance",
 			src.crownTop, src.crownRadius, want.Top*ts.Y, want.Radius*(ts.X+ts.Z)*0.5)
@@ -120,7 +120,7 @@ func TestFallingSpawnsUseMeasuredBroadleafCrown(t *testing.T) {
 	}
 }
 
-func TestFallingSeasonSourceFiltersAreNamed(t *testing.T) {
+func testFallingSeasonSourceFiltersAreNamed(t *testing.T) {
 	trees := []mapgen.Tree{
 		{Kind: mapgen.TreeBroadleaf, Color: [3]float32{0.96, 0.84, 0.85}}, // blossom
 		{Kind: mapgen.TreeBroadleaf, Color: [3]float32{0.55, 0.68, 0.35}}, // green
@@ -136,7 +136,7 @@ func TestFallingSeasonSourceFiltersAreNamed(t *testing.T) {
 		{mapgen.SeasonSpring, 1}, {mapgen.SeasonSummer, 0}, {mapgen.SeasonEarly, 2},
 		{mapgen.SeasonLate, 2}, {mapgen.SeasonEarlyWinter, 0}, {mapgen.SeasonDeepWinter, 0},
 	} {
-		src := collectFallingSources(427, tc.season, trees, 240)
+		src := collectFallingSourcesWithCrowns(427, tc.season, trees, 240, testValleyCrowns())
 		if len(src) != tc.want {
 			t.Fatalf("season %d: %d falling sources, want %d", tc.season, len(src), tc.want)
 		}
@@ -168,7 +168,7 @@ func TestFallingSeasonSourceFiltersAreNamed(t *testing.T) {
 	}
 }
 
-func TestFallingIsDeterministicAndCameraTurnDoesNotReseed(t *testing.T) {
+func testFallingIsDeterministicAndCameraTurnDoesNotReseed(t *testing.T) {
 	c := syntheticFallingCache(mapgen.SeasonLate, 80, 20)
 	bestN, bestElapsed, _ := maxFallingCountForTest(c, false, 80)
 	if bestN == 0 {
@@ -238,7 +238,7 @@ func TestFallingSourceRemovalAndStructureOccupancyRefresh(t *testing.T) {
 			Color: [3]float32{0.96, 0.84, 0.85},
 		})
 	}
-	c := buildFallingCache(m)
+	c := buildFallingCacheWithCrowns(m, testValleyCrowns())
 	if c.season != p.Season || !c.ready || len(c.sources) != len(m.Trees) {
 		t.Fatalf("falling cache not built for map: season=%d ready=%v sources=%d trees=%d", c.season, c.ready, len(c.sources), len(m.Trees))
 	}
@@ -312,4 +312,10 @@ func TestFallingSourceRemovalAndStructureOccupancyRefresh(t *testing.T) {
 	if len(c.sources) != before-1 {
 		t.Fatalf("structure refresh changed sources: %d -> %d", before-1, len(c.sources))
 	}
+}
+
+func TestFallingSourcesAndSpawns(t *testing.T) {
+	t.Run("FallingSpawnsUseMeasuredBroadleafCrown", testFallingSpawnsUseMeasuredBroadleafCrown)
+	t.Run("FallingSeasonSourceFiltersAreNamed", testFallingSeasonSourceFiltersAreNamed)
+	t.Run("FallingIsDeterministicAndCameraTurnDoesNotReseed", testFallingIsDeterministicAndCameraTurnDoesNotReseed)
 }

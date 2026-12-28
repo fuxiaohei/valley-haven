@@ -7,7 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func TestStartupBackdropVeilWaitsForFirstFrameThenFades(t *testing.T) {
+func testStartupBackdropVeilWaitsForFirstFrameThenFades(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	if !a.onTitleScreen() {
@@ -48,7 +48,7 @@ func TestStartupBackdropVeilWaitsForFirstFrameThenFades(t *testing.T) {
 	}
 }
 
-func TestStartupBackdropVeilIsTitleOnly(t *testing.T) {
+func testStartupBackdropVeilIsTitleOnly(t *testing.T) {
 	disableRender(t)
 	_, a := startValleyWithArgs(t, []string{"--sandbox"}, nsgotest.Size(1280, 720))
 	if a.startupVeil {
@@ -57,4 +57,9 @@ func TestStartupBackdropVeilIsTitleOnly(t *testing.T) {
 	if op := a.backdropOpacity(); op != 0 {
 		t.Fatalf("veil opacity on direct launch = %v, want 0", op)
 	}
+}
+
+func TestStartupBackdropFlows(t *testing.T) {
+	t.Run("StartupBackdropVeilWaitsForFirstFrameThenFades", testStartupBackdropVeilWaitsForFirstFrameThenFades)
+	t.Run("StartupBackdropVeilIsTitleOnly", testStartupBackdropVeilIsTitleOnly)
 }

@@ -11,7 +11,7 @@ import (
 	"valleyhaven/internal/render"
 )
 
-func TestTitleAssetPreviewOpensAndReturns(t *testing.T) {
+func testTitleAssetPreviewOpensAndReturns(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	if !a.onTitleScreen() || a.previewActive() {
@@ -136,7 +136,7 @@ func TestTitleAssetPreviewOpensAndReturns(t *testing.T) {
 	app.Find("id:title-screen")
 }
 
-func TestPreviewCameraResetIsClamped(t *testing.T) {
+func testPreviewCameraResetIsClamped(t *testing.T) {
 	disableRender(t)
 	_, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	a.openAssetsPreview()
@@ -174,7 +174,7 @@ func TestPreviewCameraResetIsClamped(t *testing.T) {
 	}
 }
 
-func TestPreviewSampleControlsSwitchStateAndReset(t *testing.T) {
+func testPreviewSampleControlsSwitchStateAndReset(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	app.Press("id:title-preview")
@@ -415,4 +415,10 @@ func TestPreviewSampleControlsSwitchStateAndReset(t *testing.T) {
 	if a.previewActive() || a.previewClipValue() != previewClipAuto || a.previewBuildingModeValue() != previewAnimBuild {
 		t.Fatalf("escape from sample = active:%v clip:%q building:%q", a.previewActive(), a.previewClipValue(), a.previewBuildingModeValue())
 	}
+}
+
+func TestPreviewFlows(t *testing.T) {
+	t.Run("TitleAssetPreviewOpensAndReturns", testTitleAssetPreviewOpensAndReturns)
+	t.Run("PreviewCameraResetIsClamped", testPreviewCameraResetIsClamped)
+	t.Run("PreviewSampleControlsSwitchStateAndReset", testPreviewSampleControlsSwitchStateAndReset)
 }

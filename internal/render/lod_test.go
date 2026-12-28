@@ -11,7 +11,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestNaturalLODUsesScreenHeightAndHysteresis(t *testing.T) {
+func testNaturalLODUsesScreenHeightAndHysteresis(t *testing.T) {
 	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
 	// One tree whose base sits on the camera centreline (Y cancels the half
 	// height used by the projection estimate).
@@ -46,7 +46,7 @@ func TestNaturalLODUsesScreenHeightAndHysteresis(t *testing.T) {
 	}
 }
 
-func TestNaturalTreeCoarseOverviewLODAndHysteresis(t *testing.T) {
+func testNaturalTreeCoarseOverviewLODAndHysteresis(t *testing.T) {
 	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
 	treeAt := func(z float32) *mapgen.Map {
 		return &mapgen.Map{Trees: []mapgen.Tree{{Pos: mapgen.Vec3{Y: -4.25, Z: z}, Scale: 1}}}
@@ -78,7 +78,7 @@ func TestNaturalTreeCoarseOverviewLODAndHysteresis(t *testing.T) {
 	}
 }
 
-func TestNaturalLODThresholdsForBushAndRock(t *testing.T) {
+func testNaturalLODThresholdsForBushAndRock(t *testing.T) {
 	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
 	m := &mapgen.Map{
 		Bushes: []mapgen.Bush{{Pos: mapgen.Vec3{Y: -0.475, Z: -12}, Scale: 1}},
@@ -101,7 +101,7 @@ func TestNaturalLODThresholdsForBushAndRock(t *testing.T) {
 	}
 }
 
-func TestBuildingLODChoosesNearYardsWithHysteresis(t *testing.T) {
+func testBuildingLODChoosesNearYardsWithHysteresis(t *testing.T) {
 	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
 	m := &mapgen.Map{Structures: make([]build.Structure, 1)}
 	m.Structures[0] = build.Structure{
@@ -130,7 +130,7 @@ func TestBuildingLODChoosesNearYardsWithHysteresis(t *testing.T) {
 	}
 }
 
-func TestTreeInstanceScaleVariesTreeShape(t *testing.T) {
+func testTreeInstanceScaleVariesTreeShape(t *testing.T) {
 	widths := map[float32]bool{}
 	heights := map[float32]bool{}
 	for i := 0; i < 24; i++ {
@@ -165,11 +165,26 @@ func TestNaturalLODSliceReuseMatchesFresh(t *testing.T) {
 	cam := &scene3d.Camera{Pos: math3d.Vec3{X: -10, Y: 40, Z: 20}}
 	var scratch naturalLODState
 	prev := naturalLODState{
-		ready:  true,
-		trees:  make([]bool, len(m.Trees)),
-		bushes: make([]bool, len(m.Bushes)),
-		rocks:  make([]bool, len(m.Rocks)),
-		tufts:  make([]bool, len(m.Tufts)),
+		ready:      true,
+		trees:      make([]bool, len(m.Trees)),
+		treeCoarse: make([]bool, len(m.Trees)),
+		bushes:     make([]bool, len(m.Bushes)),
+		rocks:      make([]bool, len(m.Rocks)),
+		tufts:      make([]bool, len(m.Tufts)),
+		hideTrees:  make([]bool, len(m.Trees)),
+		hideBushes: make([]bool, len(m.Bushes)),
+		hideRocks:  make([]bool, len(m.Rocks)),
+		hideTufts:  make([]bool, len(m.Tufts)),
+	}
+	checkBools := func(name string, got, want []bool) {
+		if len(got) != len(want) {
+			t.Fatalf("%s length %d, want %d", name, len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s[%d] = %v, want %v", name, i, got[i], want[i])
+			}
+		}
 	}
 	for step := 0; step < 4; step++ {
 		cam.Pos.Z += 14
@@ -179,30 +194,15 @@ func TestNaturalLODSliceReuseMatchesFresh(t *testing.T) {
 		if gotChanged != wantChanged {
 			t.Fatalf("step %d changed = %v, want %v", step, gotChanged, wantChanged)
 		}
-		if len(scratch.trees) != len(fresh.trees) || len(scratch.bushes) != len(fresh.bushes) ||
-			len(scratch.rocks) != len(fresh.rocks) || len(scratch.tufts) != len(fresh.tufts) {
-			t.Fatalf("step %d slice lengths differ from fresh selection", step)
-		}
-		for i := range fresh.trees {
-			if scratch.trees[i] != fresh.trees[i] {
-				t.Fatalf("step %d tree %d = %v, want %v", step, i, scratch.trees[i], fresh.trees[i])
-			}
-		}
-		for i := range fresh.bushes {
-			if scratch.bushes[i] != fresh.bushes[i] {
-				t.Fatalf("step %d bush %d = %v, want %v", step, i, scratch.bushes[i], fresh.bushes[i])
-			}
-		}
-		for i := range fresh.rocks {
-			if scratch.rocks[i] != fresh.rocks[i] {
-				t.Fatalf("step %d rock %d = %v, want %v", step, i, scratch.rocks[i], fresh.rocks[i])
-			}
-		}
-		for i := range fresh.tufts {
-			if scratch.tufts[i] != fresh.tufts[i] {
-				t.Fatalf("step %d tuft %d = %v, want %v", step, i, scratch.tufts[i], fresh.tufts[i])
-			}
-		}
+		checkBools("trees", scratch.trees, fresh.trees)
+		checkBools("treeCoarse", scratch.treeCoarse, fresh.treeCoarse)
+		checkBools("bushes", scratch.bushes, fresh.bushes)
+		checkBools("rocks", scratch.rocks, fresh.rocks)
+		checkBools("tufts", scratch.tufts, fresh.tufts)
+		checkBools("hideTrees", scratch.hideTrees, fresh.hideTrees)
+		checkBools("hideBushes", scratch.hideBushes, fresh.hideBushes)
+		checkBools("hideRocks", scratch.hideRocks, fresh.hideRocks)
+		checkBools("hideTufts", scratch.hideTufts, fresh.hideTufts)
 		// Reused state becomes the next previous state, exactly like the
 		// renderer's swap; the fresh state stays independent.
 		old := prev
@@ -212,4 +212,15 @@ func TestNaturalLODSliceReuseMatchesFresh(t *testing.T) {
 			t.Fatalf("step %d unchanged camera reported a change", step)
 		}
 	}
+}
+
+func TestNaturalLODScreenAndThresholds(t *testing.T) {
+	t.Run("NaturalLODUsesScreenHeightAndHysteresis", testNaturalLODUsesScreenHeightAndHysteresis)
+	t.Run("NaturalTreeCoarseOverviewLODAndHysteresis", testNaturalTreeCoarseOverviewLODAndHysteresis)
+	t.Run("NaturalLODThresholdsForBushAndRock", testNaturalLODThresholdsForBushAndRock)
+}
+
+func TestBuildingLODAndTreeScale(t *testing.T) {
+	t.Run("BuildingLODChoosesNearYardsWithHysteresis", testBuildingLODChoosesNearYardsWithHysteresis)
+	t.Run("TreeInstanceScaleVariesTreeShape", testTreeInstanceScaleVariesTreeShape)
 }

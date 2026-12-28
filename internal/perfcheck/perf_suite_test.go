@@ -39,13 +39,13 @@ import (
 // numbers:
 //
 //	VALLEYHAVEN_PERF_SUITE=orbit VALLEYHAVEN_PERF_ROUND=1 \
-//	  go tool nsgo test -target macos -run TestPerfSuite ./internal/app
+//	  go tool nsgo test -target macos -run TestPerfSuite ./internal/perfcheck
 //
 // VALLEYHAVEN_PERF_SUITE=all runs every scenario sequentially.
 func TestPerfSuite(t *testing.T) {
 	scene := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PERF_SUITE"))
 	if scene == "" {
-		t.Skip("set VALLEYHAVEN_PERF_SUITE=forest_far|forest_near|village_dense|orbit|build|time_flow|season_switch|paused_static|all")
+		t.Skip("set VALLEYHAVEN_PERF_SUITE=forest_far|forest_near|village_dense|building_zoom|orbit|build|time_flow|season_switch|paused_static|all")
 	}
 	round := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PERF_ROUND"))
 	if round == "" {

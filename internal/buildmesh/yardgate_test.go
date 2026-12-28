@@ -24,7 +24,7 @@ func TestYardGatePostsSharedByBothLODs(t *testing.T) {
 	}
 	height := func(float32, float32) float32 { return 0 }
 	for _, detail := range []bool{false, true} {
-		nodes := FencePostPositions(polyPts, height, detail, gate)
+		nodes := FencePostPositionsStyled(polyPts, height, detail, DefaultYardStyle().Fence, gate)
 		hasA, hasB := false, false
 		for _, p := range nodes {
 			if math.Hypot(float64(p.X-gate.EndA.X), float64(p.Z-gate.EndA.Z)) < 1e-4 {

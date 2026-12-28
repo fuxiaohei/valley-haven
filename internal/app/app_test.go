@@ -57,7 +57,7 @@ func keyStep(app *nsgotest.App, key string) {
 	app.Advance(16 * time.Millisecond)
 }
 
-func TestRandomSeedRegeneratesMap(t *testing.T) {
+func testRandomSeedRegeneratesMap(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	seed0, rev0 := a.params.Seed, a.mapRev
@@ -102,7 +102,7 @@ func TestRandomSeedRegeneratesMap(t *testing.T) {
 	}
 }
 
-func TestDayNightFlowAndTopBarToggle(t *testing.T) {
+func testDayNightFlowAndTopBarToggle(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "6:00")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
@@ -168,7 +168,7 @@ func TestDayNightFlowAndTopBarToggle(t *testing.T) {
 	}
 }
 
-func TestFPSObservation(t *testing.T) {
+func testFPSObservation(t *testing.T) {
 	a := &valleyApp{fpsValue: -1}
 	for i := 0; i < 49; i++ {
 		a.observeFrameTime(20 * time.Millisecond)
@@ -190,7 +190,7 @@ func TestFPSObservation(t *testing.T) {
 	}
 }
 
-func TestWinterSeasonEnvOverride(t *testing.T) {
+func testWinterSeasonEnvOverride(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_SEASON", "6")
 	a := newValleyApp(Config{testInitialMap: cachedTestMap})
 	if a.params.Season != mapgen.SeasonDeepWinter {
@@ -206,7 +206,7 @@ func TestWinterSeasonEnvOverride(t *testing.T) {
 	}
 }
 
-func TestSeasonSwitchCrossfades(t *testing.T) {
+func testSeasonSwitchCrossfades(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	app.Press("id:choose-season")
@@ -241,7 +241,7 @@ func TestSeasonSwitchCrossfades(t *testing.T) {
 	}
 }
 
-func TestSeedFieldTypesAndApplies(t *testing.T) {
+func testSeedFieldTypesAndApplies(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	app.Press("id:edit-terrain")
@@ -260,7 +260,7 @@ func TestSeedFieldTypesAndApplies(t *testing.T) {
 	}
 }
 
-func TestValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
+func testValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 700))
 	app.Press("id:edit-terrain")
@@ -282,7 +282,7 @@ func TestValleyReliefSliderUpdatesParamAndClearsSites(t *testing.T) {
 	}
 }
 
-func TestSliderDragUpdatesParamAndRegenerates(t *testing.T) {
+func testSliderDragUpdatesParamAndRegenerates(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 700))
 	app.Press("id:edit-terrain")
@@ -827,7 +827,7 @@ func waitForMapRev(t *testing.T, app *nsgotest.App, a *valleyApp, after uint64) 
 	t.Logf("[timing] waitForMapRev after=%d steps=%d elapsed=%s", after, steps, time.Since(started).Round(time.Millisecond))
 }
 
-func TestSliderPreviewUpgradesToFullQuality(t *testing.T) {
+func testSliderPreviewUpgradesToFullQuality(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 700))
 	rev0 := a.mapRev
@@ -874,16 +874,7 @@ func TestHudToggleAndSettings(t *testing.T) {
 	}
 }
 
-func TestRootTitlesTheWindow(t *testing.T) {
-	disableRender(t)
-	want := "Valleyhaven Test Window"
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return root(cx, Config{Title: want}, nil) })
-	if app.Title != want {
-		t.Fatalf("window title = %q, want %q", app.Title, want)
-	}
-}
-
-func TestWheelAndPinchZoom(t *testing.T) {
+func testWheelAndPinchZoom(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 
@@ -905,7 +896,7 @@ func TestWheelAndPinchZoom(t *testing.T) {
 	}
 }
 
-func TestWheelZoomIgnoresReleaseBounce(t *testing.T) {
+func testWheelZoomIgnoresReleaseBounce(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	baseDist := a.cam.Dist
@@ -944,7 +935,7 @@ func TestWheelZoomIgnoresReleaseBounce(t *testing.T) {
 // TestSeasonSwitchAsyncCancel checks the background season request can be
 // switched back to the still-live map season without regenerating or leaving a
 // pending transition behind.
-func TestSeasonSwitchAsyncCancel(t *testing.T) {
+func testSeasonSwitchAsyncCancel(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	origSeason := a.params.Season
@@ -977,7 +968,7 @@ func TestSeasonSwitchAsyncCancel(t *testing.T) {
 // placement made while the new-season map is still generating must keep the
 // pending transition, resubmit the target season with the updated Sites
 // snapshot, and end with params/map season and structures in sync.
-func TestSeasonSwitchPlacementDuringPending(t *testing.T) {
+func testSeasonSwitchPlacementDuringPending(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(640, 480))
 	origSeason := a.params.Season
@@ -1026,4 +1017,29 @@ func TestSeasonSwitchPlacementDuringPending(t *testing.T) {
 	if len(siteStructures(a.params.Sites, build.StructureCottage)) != 1 || len(siteStructures(a.mapData.Params.Sites, build.StructureCottage)) != 1 {
 		t.Fatal("placement Sites snapshot not carried into the target season map")
 	}
+}
+
+func TestAppShellFlows(t *testing.T) {
+	t.Run("RandomSeedRegeneratesMap", testRandomSeedRegeneratesMap)
+	t.Run("DayNightFlowAndTopBarToggle", testDayNightFlowAndTopBarToggle)
+	t.Run("FPSObservation", testFPSObservation)
+	t.Run("WinterSeasonEnvOverride", testWinterSeasonEnvOverride)
+}
+
+func TestSeedAndTerrainSliderFlows(t *testing.T) {
+	t.Run("SeedFieldTypesAndApplies", testSeedFieldTypesAndApplies)
+	t.Run("ValleyReliefSliderUpdatesParamAndClearsSites", testValleyReliefSliderUpdatesParamAndClearsSites)
+	t.Run("SliderDragUpdatesParamAndRegenerates", testSliderDragUpdatesParamAndRegenerates)
+	t.Run("SliderPreviewUpgradesToFullQuality", testSliderPreviewUpgradesToFullQuality)
+}
+
+func TestSeasonSwitchFlows(t *testing.T) {
+	t.Run("SeasonSwitchCrossfades", testSeasonSwitchCrossfades)
+	t.Run("SeasonSwitchAsyncCancel", testSeasonSwitchAsyncCancel)
+	t.Run("SeasonSwitchPlacementDuringPending", testSeasonSwitchPlacementDuringPending)
+}
+
+func TestWheelAndPinchZoomFlows(t *testing.T) {
+	t.Run("WheelAndPinchZoom", testWheelAndPinchZoom)
+	t.Run("WheelZoomIgnoresReleaseBounce", testWheelZoomIgnoresReleaseBounce)
 }

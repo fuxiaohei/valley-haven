@@ -31,7 +31,7 @@ func waitForNewGameStarted(t *testing.T, app *nsgotest.App, a *valleyApp) {
 		time.Since(started).Round(time.Millisecond), steps, a.loadingActive, a.loadingFading, a.onTitleScreen(), a.loadingStage, a.loadingProgress, a.loadingResultReady)
 }
 
-func TestNewGameSetupDefaultsAndBack(t *testing.T) {
+func testNewGameSetupDefaultsAndBack(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	if !a.onTitleScreen() {
@@ -114,7 +114,7 @@ func TestNewGameSetupDefaultsAndBack(t *testing.T) {
 	}
 }
 
-func TestNewGameSeedEditingAndValidation(t *testing.T) {
+func testNewGameSeedEditingAndValidation(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -168,7 +168,7 @@ func TestNewGameSeedEditingAndValidation(t *testing.T) {
 	}
 }
 
-func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
+func testNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -286,7 +286,7 @@ func TestNewGamePresetsTerrainLevelsAndFlow(t *testing.T) {
 	}
 }
 
-func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
+func testNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.params.Seed != 427 {
@@ -346,7 +346,7 @@ func TestNewGameOverwriteWarningAndResumePlaying(t *testing.T) {
 	}
 }
 
-func TestNewGamePanelLayoutFollowsStartupReference(t *testing.T) {
+func testNewGamePanelLayoutFollowsStartupReference(t *testing.T) {
 	disableRender(t)
 	app, _ := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720))
 	app.Press("id:title-new-game")
@@ -373,4 +373,15 @@ func TestNewGamePanelLayoutFollowsStartupReference(t *testing.T) {
 		panel.Origin.Y+panel.Size.Height <= footer.Origin.Y && footer.Origin.Y+footer.Size.Height <= card.Origin.Y+card.Size.Height) {
 		t.Fatalf("new game sections are not stacked inside the card: card=%+v header=%+v panel=%+v footer=%+v", card, header, panel, footer)
 	}
+}
+
+func TestNewGameSetupAndSeedFlows(t *testing.T) {
+	t.Run("NewGameSetupDefaultsAndBack", testNewGameSetupDefaultsAndBack)
+	t.Run("NewGameSeedEditingAndValidation", testNewGameSeedEditingAndValidation)
+	t.Run("NewGamePanelLayoutFollowsStartupReference", testNewGamePanelLayoutFollowsStartupReference)
+}
+
+func TestNewGamePresetAndOverwriteFlows(t *testing.T) {
+	t.Run("NewGamePresetsTerrainLevelsAndFlow", testNewGamePresetsTerrainLevelsAndFlow)
+	t.Run("NewGameOverwriteWarningAndResumePlaying", testNewGameOverwriteWarningAndResumePlaying)
 }

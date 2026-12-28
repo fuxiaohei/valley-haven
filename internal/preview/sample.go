@@ -57,7 +57,7 @@ type AnimatedScene struct {
 
 // AnimatedSceneWithTheme builds a preview diorama including dynamic
 // actors/buildings when the category needs them. For CategoryMixed and
-// CategoryCottage this is equivalent to SceneWithTheme wrapped in Static.
+// CategoryCottage it returns only the static batches in Static.
 func AnimatedSceneWithTheme(seed uint64, season int, category string, bundle kit.Bundle) AnimatedScene {
 	seed, season, bundle, pal := normalizePreviewInputs(seed, season, bundle)
 	if category == CategorySample {

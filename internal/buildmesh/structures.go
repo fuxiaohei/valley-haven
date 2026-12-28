@@ -18,19 +18,6 @@ const (
 	frameOffset = float32(-0.12)
 )
 
-// AppendYard emits world-space geometry. Each cottage has a level foundation
-// at its own elevation, while the fence follows the ground all the way around.
-func AppendYard(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32) {
-	appendYard(mesh, st, heightAt, false, DefaultYardStyle())
-}
-
-// AppendYardDetailed is the near-camera LOD0 yard: more fence posts and
-// braces, finer stone courses, tighter boards, doubled thatch reeds, finer
-// ridge lashings and richer door/window trims while keeping the same bounds.
-func AppendYardDetailed(mesh *mesh.PropMesh, st *build.Structure, heightAt func(float32, float32) float32) {
-	appendYard(mesh, st, heightAt, true, DefaultYardStyle())
-}
-
 // AppendYardStyled builds a yard with an explicit review style. Production
 // render paths use DefaultYardStyle; the 0.1.8 fixtures use this entry to
 // isolate facade, roof, fence and prop choices on the same world geometry.

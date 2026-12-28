@@ -13,7 +13,7 @@ import (
 // TestStreamedAlbedoPromotesToSamePixels streams every tile of a small albedo
 // into a pending GPU texture, promotes it, then reads back mip 0 and mip 1 to
 // verify the GPU texture matches the CPU pixels exactly.
-func TestStreamedAlbedoPromotesToSamePixels(t *testing.T) {
+func testStreamedAlbedoPromotesToSamePixels(t *testing.T) {
 	sr := gpu.NewSoftwareRenderer(8, 8, gpu.FormatUndefined)
 	dev := sr.Device()
 	cx := core.NewRoot(core.RootOptions{})
@@ -97,7 +97,7 @@ func TestStreamedAlbedoPromotesToSamePixels(t *testing.T) {
 // TestIncrementalAlbedoTilesMatchFullMipChain verifies the Phase 6 dirty-rect
 // mip update produces byte-identical GPU texels to a full mip-chain rebuild
 // after successive tile repaints, including every mip level.
-func TestIncrementalAlbedoTilesMatchFullMipChain(t *testing.T) {
+func testIncrementalAlbedoTilesMatchFullMipChain(t *testing.T) {
 	sr := gpu.NewSoftwareRenderer(8, 8, gpu.FormatUndefined)
 	dev := sr.Device()
 	cx := core.NewRoot(core.RootOptions{})
@@ -190,4 +190,9 @@ func TestIncrementalAlbedoTilesMatchFullMipChain(t *testing.T) {
 			t.Fatalf("incremental mip %d differs from full mip chain (%d bad bytes, got %d want %d)", lvl, bad, len(got), len(want))
 		}
 	}
+}
+
+func TestStreamedAndIncrementalAlbedo(t *testing.T) {
+	t.Run("StreamedAlbedoPromotesToSamePixels", testStreamedAlbedoPromotesToSamePixels)
+	t.Run("IncrementalAlbedoTilesMatchFullMipChain", testIncrementalAlbedoTilesMatchFullMipChain)
 }

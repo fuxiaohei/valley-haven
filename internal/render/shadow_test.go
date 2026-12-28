@@ -22,7 +22,7 @@ import (
 // while multiplying the submitted triangles) and keeps the terrain's diagonal
 // winding (the actual slope matching comes from the terrain-mesh receiver
 // sampling the world-space mask).
-func TestShadowPatchBuffersMatchTerrainTriangulation(t *testing.T) {
+func testShadowPatchBuffersMatchTerrainTriangulation(t *testing.T) {
 	verts, idx, count := buildShadowPatchBuffers()
 	const gx = shadowPatchX + 1
 	if len(verts) != gx*(shadowPatchZ+1)*8 {
@@ -45,7 +45,7 @@ func TestShadowPatchBuffersMatchTerrainTriangulation(t *testing.T) {
 // mask rectangle contains the frustum's intersection with the terrain height
 // slab for the fixed review cameras, so the terrain receiver never samples an
 // uncovered edge.
-func TestShadowMaskBoundsCoversVisibleTerrain(t *testing.T) {
+func testShadowMaskBoundsCoversVisibleTerrain(t *testing.T) {
 	cases := []camera.Camera{
 		{TargetX: -2, TargetZ: 19, Dist: 56, Yaw: -0.62, Pitch: 0.78},
 		{TargetX: -5.5, TargetZ: 19.5, Dist: 30, Yaw: -0.62, Pitch: 0.72},
@@ -114,8 +114,9 @@ func TestFencePostShadowAndContactFollowBuildingLOD(t *testing.T) {
 	}
 	b0, post0 := buildPostShadowBatch(m, near)
 	b1, post1 := buildPostShadowBatch(m, far)
-	want0 := len(buildmesh.FencePostPositions(poly, m.HeightAt, true, gate))
-	want1 := len(buildmesh.FencePostPositions(poly, m.HeightAt, false, gate))
+	fenceStyle := buildmesh.DefaultYardStyle().Fence
+	want0 := len(buildmesh.FencePostPositionsStyled(poly, m.HeightAt, true, fenceStyle, gate))
+	want1 := len(buildmesh.FencePostPositionsStyled(poly, m.HeightAt, false, fenceStyle, gate))
 	if post0 != want0 || post1 != want1 || len(b0.transforms) != want0 || len(b1.transforms) != want1 {
 		t.Fatalf("shadow posts LOD0/LOD1 = %d/%d, want %d/%d", post0, post1, want0, want1)
 	}
@@ -123,7 +124,7 @@ func TestFencePostShadowAndContactFollowBuildingLOD(t *testing.T) {
 		t.Fatalf("LOD0 shadow posts %d should exceed LOD1 %d", post0, post1)
 	}
 	// Post shadow instances must sit at the fence mesh's visible post centres.
-	for i, p := range buildmesh.FencePostPositions(poly, m.HeightAt, true, gate) {
+	for i, p := range buildmesh.FencePostPositionsStyled(poly, m.HeightAt, true, fenceStyle, gate) {
 		if got := b0.transforms[i][12]; absF32(got-p.X) > 1e-3 {
 			t.Fatalf("LOD0 post %d X = %.3f, want %.3f", i, got, p.X)
 		}
@@ -179,7 +180,7 @@ func checkTerrainMaskCoverage(t *testing.T, m *mapgen.Map, c camera.Camera, w, h
 // terrain vertex inside the frustum must fall inside the generated mask. The
 // r02 corner-ray implementation collapsed to a 16 m square once the corner
 // rays missed the map, even with the whole valley still visible.
-func TestShadowMaskBoundsCoversVisibleTerrainVertices(t *testing.T) {
+func testShadowMaskBoundsCoversVisibleTerrainVertices(t *testing.T) {
 	p := mapgen.DefaultParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
@@ -391,4 +392,10 @@ func TestShadowMaskCacheKeyTracksInputs(t *testing.T) {
 	if key := r.shadowMaskKeyFor(res, light(0.4)); key == base {
 		t.Fatal("key ignored map revision change")
 	}
+}
+
+func TestShadowMaskBoundsAndTriangulation(t *testing.T) {
+	t.Run("ShadowPatchBuffersMatchTerrainTriangulation", testShadowPatchBuffersMatchTerrainTriangulation)
+	t.Run("ShadowMaskBoundsCoversVisibleTerrain", testShadowMaskBoundsCoversVisibleTerrain)
+	t.Run("ShadowMaskBoundsCoversVisibleTerrainVertices", testShadowMaskBoundsCoversVisibleTerrainVertices)
 }

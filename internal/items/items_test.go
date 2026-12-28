@@ -54,7 +54,7 @@ func bounds(m *mesh.PropMesh) (lo, hi [3]float32) {
 	return lo, hi
 }
 
-func TestAxeAndLogValidBudgetAndDeterministic(t *testing.T) {
+func testAxeAndLogValidBudgetAndDeterministic(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		build  func() *mesh.PropMesh
@@ -78,7 +78,7 @@ func TestAxeAndLogValidBudgetAndDeterministic(t *testing.T) {
 	}
 }
 
-func TestAxeGripOriginAndProportions(t *testing.T) {
+func testAxeGripOriginAndProportions(t *testing.T) {
 	m := Axe()
 	minB, maxB := bounds(m)
 	// Grip origin at (0,0,0): haft extends below and above; blade extends +X.
@@ -103,7 +103,7 @@ func TestAxeGripOriginAndProportions(t *testing.T) {
 	}
 }
 
-func TestLogRestsOnGroundAndSpansOneMetre(t *testing.T) {
+func testLogRestsOnGroundAndSpansOneMetre(t *testing.T) {
 	m := Log()
 	minB, maxB := bounds(m)
 	if math.Abs(float64(minB[1])) > 0.005 {
@@ -118,8 +118,9 @@ func TestLogRestsOnGroundAndSpansOneMetre(t *testing.T) {
 	if !almost(minB[2], -0.105, 0.01) || !almost(maxB[2], 0.105, 0.15) {
 		t.Fatalf("log Z range = [%v,%v], want roughly ±0.105 plus stub", minB[2], maxB[2])
 	}
-	// The log stays below resident height (1.7 m) and below the 1.56 m fence.
-	if maxB[1] > 1.0 {
+	// The log stays below resident height (1.7 m) and the 0.70–0.74 m capped
+	// fence posts (FenceLight's 1.56 m is post spacing, not height).
+	if maxB[1] > 0.80 {
 		t.Fatalf("log max height %v too tall for a raw log prop", maxB[1])
 	}
 }
@@ -130,4 +131,10 @@ func almost(a, b, eps float32) bool {
 		d = -d
 	}
 	return d <= eps
+}
+
+func TestItemMeshes(t *testing.T) {
+	t.Run("AxeAndLogValidBudgetAndDeterministic", testAxeAndLogValidBudgetAndDeterministic)
+	t.Run("AxeGripOriginAndProportions", testAxeGripOriginAndProportions)
+	t.Run("LogRestsOnGroundAndSpansOneMetre", testLogRestsOnGroundAndSpansOneMetre)
 }

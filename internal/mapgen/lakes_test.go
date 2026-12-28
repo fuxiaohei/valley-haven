@@ -77,7 +77,7 @@ func countLakeBasins(m *Map) []int {
 	return areas
 }
 
-func TestExpandedMapHasTwoLakesAndTwoStreams(t *testing.T) {
+func testExpandedMapHasTwoLakesAndTwoStreams(t *testing.T) {
 	seeds := []uint64{427, DefaultSeed, 1, 2, 512, 513}
 	for _, seed := range seeds {
 		for _, wl := range []float32{0.1, 0.5, 0.9} {
@@ -156,7 +156,7 @@ func TestLegacyLayoutKeepsSingleLakeAndRiver(t *testing.T) {
 	}
 }
 
-func TestExpandedWaterFallsBackWhenNoSecondaryCandidateValid(t *testing.T) {
+func testExpandedWaterFallsBackWhenNoSecondaryCandidateValid(t *testing.T) {
 	p := NewWorldParams()
 	p.Seed = 427
 	m := &Map{Params: p, WaterY: p.WaterWorldY()}
@@ -175,7 +175,7 @@ func TestExpandedWaterFallsBackWhenNoSecondaryCandidateValid(t *testing.T) {
 	}
 }
 
-func TestExpandedWaterDoesNotMoveAcrossSeasons(t *testing.T) {
+func testExpandedWaterDoesNotMoveAcrossSeasons(t *testing.T) {
 	springP := NewWorldParams()
 	springP.Seed = 427
 	springP.Season = SeasonSpring
@@ -201,7 +201,7 @@ func TestExpandedWaterDoesNotMoveAcrossSeasons(t *testing.T) {
 	}
 }
 
-func TestExpandedLakesShareBaseWaterLevel(t *testing.T) {
+func testExpandedLakesShareBaseWaterLevel(t *testing.T) {
 	p := NewWorldParams()
 	p.Seed = 427
 	m := landformForTest(p)
@@ -254,4 +254,14 @@ func TestDryRouteRejectsLakesSplitByWaterBarrier(t *testing.T) {
 	if blocked.checkDryRoute(main, small) {
 		t.Fatal("10m water barrier across the map should block the shore-to-shore route")
 	}
+}
+
+func TestExpandedWaterSystemShape(t *testing.T) {
+	t.Run("ExpandedMapHasTwoLakesAndTwoStreams", testExpandedMapHasTwoLakesAndTwoStreams)
+	t.Run("ExpandedWaterFallsBackWhenNoSecondaryCandidateValid", testExpandedWaterFallsBackWhenNoSecondaryCandidateValid)
+}
+
+func TestExpandedWaterStability(t *testing.T) {
+	t.Run("ExpandedWaterDoesNotMoveAcrossSeasons", testExpandedWaterDoesNotMoveAcrossSeasons)
+	t.Run("ExpandedLakesShareBaseWaterLevel", testExpandedLakesShareBaseWaterLevel)
 }

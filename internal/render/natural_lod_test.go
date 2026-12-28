@@ -8,12 +8,13 @@ import (
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
+	"valleyhaven/internal/mapgen"
 )
 
 // TestNaturalInstanceRecordMatchesPackedLayout guards the Phase 7 compact
 // 68-byte record packing: the 12 affine matrix floats, RGBA8 colour and custom
 // vec4 must round-trip exactly at the offsets the props vertex layout expects.
-func TestNaturalInstanceRecordMatchesPackedLayout(t *testing.T) {
+func testNaturalInstanceRecordMatchesPackedLayout(t *testing.T) {
 	cases := []struct {
 		tf   math3d.Mat4
 		col  core.Color
@@ -86,8 +87,10 @@ func TestNaturalPropCacheChunkCullingAndLOD(t *testing.T) {
 		total: 2,
 	}
 	nchunks := naturalChunkGrid * naturalChunkGrid
+	half := mapgen.NewWorldParams().Layout().Half
 	c := naturalPropCache{
 		ready:        true,
+		worldHalf:    half,
 		maxSlotCount: make([]int, layouts.total),
 		chunkBounds:  make([]math3d.AABB, nchunks),
 		chunkProps:   make([][]int32, nchunks),
@@ -110,8 +113,8 @@ func TestNaturalPropCacheChunkCullingAndLOD(t *testing.T) {
 	if c.maxSlotCount[0] != 2 || c.maxSlotCount[1] != 2 {
 		t.Fatalf("maxSlotCount=%v, want [2 2]", c.maxSlotCount)
 	}
-	ciVisible := chunkIndexFor(5, 5)
-	ciHidden := chunkIndexFor(100, 100)
+	ciVisible := chunkIndexForHalf(5, 5, half)
+	ciHidden := chunkIndexForHalf(100, 100, half)
 	if len(c.chunkProps[ciVisible]) != 1 || c.chunkProps[ciVisible][0] != 0 {
 		t.Fatalf("visible chunk props=%v, want [0]", c.chunkProps[ciVisible])
 	}
@@ -174,7 +177,7 @@ func TestNaturalPropCacheChunkCullingAndLOD(t *testing.T) {
 // TestNaturalGatherRoutesCoarseTreeSlot verifies that a far tree in coarse
 // state packs its instance record into the LOD2 slot while near state still
 // wins for close trees.
-func TestNaturalGatherRoutesCoarseTreeSlot(t *testing.T) {
+func testNaturalGatherRoutesCoarseTreeSlot(t *testing.T) {
 	layouts := propLayouts{
 		broadleafStart: 0, broadleafCount: 1,
 		lodBroadleafStart: 1, lodBroadleafCount: 1,
@@ -222,4 +225,9 @@ func TestNaturalGatherRoutesCoarseTreeSlot(t *testing.T) {
 	if len(c.visibleData[1]) != propInstanceStride || len(c.visibleData[2]) != 0 {
 		t.Fatalf("near routing failed: near=%d coarse=%d", len(c.visibleData[1]), len(c.visibleData[2]))
 	}
+}
+
+func TestNaturalPropRecordAndGather(t *testing.T) {
+	t.Run("NaturalInstanceRecordMatchesPackedLayout", testNaturalInstanceRecordMatchesPackedLayout)
+	t.Run("NaturalGatherRoutesCoarseTreeSlot", testNaturalGatherRoutesCoarseTreeSlot)
 }

@@ -3,6 +3,7 @@ package mapgen
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"math"
 	"sync"
 	"testing"
@@ -26,46 +27,149 @@ func testDefaultReadOnlyMap() *Map {
 
 func digestMap(m *Map) [32]byte {
 	h := sha256.New()
+	var buf [8]byte
+	writeU64 := func(v uint64) {
+		binary.LittleEndian.PutUint64(buf[:], v)
+		h.Write(buf[:])
+	}
+	writeInt := func(v int) { writeU64(uint64(int64(v))) }
+	writeBool := func(v bool) {
+		if v {
+			h.Write([]byte{1})
+		} else {
+			h.Write([]byte{0})
+		}
+	}
+	writeString := func(v string) {
+		writeU64(uint64(len(v)))
+		h.Write([]byte(v))
+	}
+	writeBytes := func(v []byte) {
+		writeU64(uint64(len(v)))
+		h.Write(v)
+	}
 	writeFloats := func(vs []float32) {
+		writeU64(uint64(len(vs)))
 		var buf [4]byte
 		for _, v := range vs {
 			binary.LittleEndian.PutUint32(buf[:], math.Float32bits(v))
 			h.Write(buf[:])
 		}
 	}
+	writeVec2 := func(v Vec2) { writeFloats([]float32{v.X, v.Z}) }
+	writeVec3 := func(v Vec3) { writeFloats([]float32{v.X, v.Y, v.Z}) }
+	writeJSON := func(v any) {
+		data, err := json.Marshal(v)
+		if err != nil {
+			panic(err)
+		}
+		writeBytes(data)
+	}
+
+	writeJSON(m.Params)
+	writeString(string(m.ThemeID))
+	writeU64(m.PaletteHash)
+	writeJSON(m.Palette)
+	writeFloats([]float32{m.WaterY})
+	writeInt(m.AlbedoRes)
+	writeInt(m.WaterMapRes)
 	writeFloats(m.Heights)
 	writeFloats(m.WaterSurface)
 	writeFloats(m.Slope)
 	writeFloats(m.Moisture)
 	writeFloats(m.Forest)
 	writeFloats(m.Rim)
-	h.Write(m.Albedo)
-	h.Write(m.WaterMap)
-	for _, t := range m.Trees {
-		writeFloats([]float32{t.Pos.X, t.Pos.Y, t.Pos.Z, t.Scale, t.RotY})
+	writeFloats(m.Lake)
+	writeFloats(m.bankDistance)
+	writeBytes(m.Albedo)
+	writeBytes(m.WaterMap)
+	writeString(m.WaterFallback)
+	for _, r := range m.Rivers {
+		writeVec2(r.Mouth)
+		writeVec2(r.Direction)
+		writeFloats([]float32{r.Foot, r.Length, r.Rise, r.phase})
+	}
+	for _, p := range m.Passes {
+		writeVec2(p.Exit)
+		writeVec2(p.outward)
+		writeFloats([]float32{p.phase})
+	}
+	writeTree := func(t Tree) {
+		writeVec3(t.Pos)
+		writeFloats([]float32{t.Scale, t.RotY})
 		writeFloats(t.Color[:])
-		h.Write([]byte{byte(t.Kind)})
+		writeFloats(t.SourceColor[:])
+		writeInt(int(t.Kind))
+		writeInt(int(t.Foliage))
+	}
+	for _, t := range m.Trees {
+		writeTree(t)
+	}
+	for _, t := range m.NaturalTrees {
+		writeTree(t)
 	}
 	for _, r := range m.Rocks {
-		writeFloats([]float32{r.Pos.X, r.Pos.Y, r.Pos.Z, r.Scale, r.RotY})
+		writeVec3(r.Pos)
+		writeFloats([]float32{r.Scale, r.RotY})
 		writeFloats(r.Color[:])
-		h.Write([]byte{r.Variant})
+		writeFloats(r.SourceColor[:])
+		writeInt(int(r.Variant))
 	}
 	for _, b := range m.Bushes {
-		writeFloats([]float32{b.Pos.X, b.Pos.Y, b.Pos.Z, b.Scale, b.RotY})
+		writeVec3(b.Pos)
+		writeFloats([]float32{b.Scale, b.RotY})
 		writeFloats(b.Color[:])
+		writeFloats(b.SourceColor[:])
 	}
 	for _, tu := range m.Tufts {
-		writeFloats([]float32{tu.Pos.X, tu.Pos.Y, tu.Pos.Z, tu.Scale, tu.RotY})
+		writeVec3(tu.Pos)
+		writeFloats([]float32{tu.Scale, tu.RotY})
 		writeFloats(tu.Color[:])
-		h.Write([]byte{tu.Kind})
+		writeFloats(tu.SourceColor[:])
+		writeInt(int(tu.Kind))
 	}
+	for _, st := range m.Structures {
+		writeInt(int(st.Kind))
+		writeVec3(st.Pos)
+		for _, c := range st.Cells {
+			writeInt(c.X)
+			writeInt(c.Z)
+		}
+		writeFloats([]float32{st.Width, st.Depth, st.Rot})
+		writeU64(st.Seed)
+		writeBool(st.Boundary.Smooth)
+		writeBool(st.Boundary.Organic)
+		writeInt(st.Boundary.CornerCuts)
+		writeFloats([]float32{st.Boundary.Simplify})
+		for _, p := range st.Poly {
+			writeVec2(p)
+		}
+		for _, h := range st.Huts {
+			writeVec3(h.Pos)
+			writeVec2(h.Right)
+			writeFloats([]float32{h.Width, h.Depth})
+			writeU64(h.Seed)
+		}
+	}
+	writeInt(m.Stats.Trees)
+	writeInt(m.Stats.Broadleaf)
+	writeInt(m.Stats.Conifer)
+	writeInt(m.Stats.Rocks)
+	writeInt(m.Stats.Bushes)
+	writeInt(m.Stats.Tufts)
+	writeInt(m.Stats.Fields)
+	writeInt(m.Stats.Buildings)
+	writeInt(m.Stats.Roads)
+	writeFloats([]float32{
+		m.Stats.WaterFraction, m.Stats.MeadowFraction, m.Stats.ForestFraction,
+		m.Stats.MinHeight, m.Stats.MaxHeight, m.Stats.PeakHeight,
+	})
 	var out [32]byte
 	copy(out[:], h.Sum(nil))
 	return out
 }
 
-func TestGenerateIsDeterministic(t *testing.T) {
+func testGenerateIsDeterministic(t *testing.T) {
 	p := DefaultParams()
 	m1 := Generate(p)
 	m2 := Generate(p)
@@ -153,7 +257,7 @@ func TestMapHasWaterForestAndProps(t *testing.T) {
 	}
 }
 
-func TestBankDistanceFollowsWaterline(t *testing.T) {
+func testBankDistanceFollowsWaterline(t *testing.T) {
 	m := &Map{Heights: make([]float32, gridCount*gridCount), WaterSurface: make([]float32, gridCount*gridCount)}
 	// Low plateau a few centimeters above the water, with a single wet
 	// vertex. The contour crosses at 3/4 of a cell from that vertex.
@@ -176,7 +280,7 @@ func TestBankDistanceFollowsWaterline(t *testing.T) {
 	}
 }
 
-func TestGroundCoverHasAllKinds(t *testing.T) {
+func testGroundCoverHasAllKinds(t *testing.T) {
 	m := testDefaultReadOnlyMap()
 	var counts [3]int
 	for _, tuft := range m.Tufts {
@@ -189,7 +293,7 @@ func TestGroundCoverHasAllKinds(t *testing.T) {
 	}
 }
 
-func TestParamsNormalize(t *testing.T) {
+func testParamsNormalize(t *testing.T) {
 	var p Params
 	got := p.Normalize()
 	if got != DefaultParams() {
@@ -256,21 +360,21 @@ func TestWinterSeasonsGenerateSnowyValley(t *testing.T) {
 		t.Fatal("early winter lost all meadow cover")
 	}
 
-	// Deep winter broadleaf crowns read as snow (pale, cool whites), and the
-	// painted ground is much brighter than autumn.
-	pale := 0
+	// Deep winter broadleaf crowns use the stable snow class; the painted
+	// ground is also much brighter than autumn.
+	snowy := 0
 	broadleaf := 0
 	for _, tr := range deep.Trees {
 		if tr.Kind != TreeBroadleaf {
 			continue
 		}
 		broadleaf++
-		if tr.Color[0] > 0.82 && tr.Color[1] > 0.84 && tr.Color[2] > 0.84 {
-			pale++
+		if tr.Foliage == FoliageSnow {
+			snowy++
 		}
 	}
-	if broadleaf == 0 || pale*100 < broadleaf*70 {
-		t.Fatalf("deep winter snow crowns too rare: %d of %d", pale, broadleaf)
+	if broadleaf == 0 || snowy*100 < broadleaf*70 {
+		t.Fatalf("deep winter snow crowns too rare: %d of %d", snowy, broadleaf)
 	}
 	autumnLuma := meanAlbedoLuma(autumn)
 	earlyLuma := meanAlbedoLuma(early)
@@ -511,11 +615,11 @@ func TestSpringAddsBlossomsAndMoreFlowers(t *testing.T) {
 	if flowers < 1000 {
 		t.Fatalf("spring has only %d flower clusters", flowers)
 	}
-	// Spring blossoms are pale pink/cream; at least some broadleaf trees should
-	// pick them up, proving the spring palette is wired into foliageColor.
+	// Spring blossoms use the stable blossom class that falling leaves and
+	// ambient life key off; themes can recolour them without changing it.
 	blossoms := 0
 	for _, tr := range m.Trees {
-		if tr.Kind == TreeBroadleaf && tr.Color[0] > 0.9 && tr.Color[2] > 0.7 {
+		if tr.Kind == TreeBroadleaf && tr.Foliage == FoliageBlossom {
 			blossoms++
 		}
 	}
@@ -590,4 +694,14 @@ func TestValleyReliefControlsInteriorHills(t *testing.T) {
 	if got := p.Normalize().ValleyRelief; got != 1.6 {
 		t.Fatalf("valley relief high clamp = %.2f, want 1.6", got)
 	}
+}
+
+func TestGenerationDeterminismAndNormalization(t *testing.T) {
+	t.Run("GenerateIsDeterministic", testGenerateIsDeterministic)
+	t.Run("ParamsNormalize", testParamsNormalize)
+}
+
+func TestMapCoverBaselines(t *testing.T) {
+	t.Run("BankDistanceFollowsWaterline", testBankDistanceFollowsWaterline)
+	t.Run("GroundCoverHasAllKinds", testGroundCoverHasAllKinds)
 }

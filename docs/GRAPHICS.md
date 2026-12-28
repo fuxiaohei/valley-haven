@@ -424,4 +424,4 @@ internal/render  ── WGSL 管线 ──────────────�
 ### 15.4 性能与实现索引
 
 - 历史预算与取舍见[场景美术总结](plans/SCENE-ART.md)，后续数据见[性能优化记录](PERF-OPTIMIZATION.md)。
-- 相关文件索引补充：`internal/render/camera.go`（经营镜头目标/水面可见评分）、`internal/mapgen/generate.go`（`NaturalTrees` 只读快照）、`internal/environment/lighting.go`（六季光照基调）、`internal/render/resource_stats.go`（资源生命周期计数）、`internal/app/art_019*`/`camera_019_test.go`（0.1.9 截图/调色/实操夹具）、`scripts/artevidence/recipes/0.1.9.json` 与 `patches/0.1.9-baseline-fixture.patch`（0.1.9 配方/基线补丁；`align.go` 支持 `art019 shot:` 状态解析）。
+- 相关文件索引补充：`internal/render/camera.go`（经营镜头目标/水面可见评分）、`internal/mapgen/generate.go`（`NaturalTrees` 只读快照）、`internal/environment/lighting.go`（六季光照基调）、`internal/render/resource_stats.go`（资源生命周期计数）、`internal/app/camera_019_test.go`（0.1.9 实操夹具）。0.1.9 的截图/调色夹具与 `scripts/artevidence` 历史配方已在测试清理中移除，需要时从 git 历史复现。

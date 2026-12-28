@@ -7,7 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
-func TestCameraPanOrbitZoomAndReset(t *testing.T) {
+func testCameraPanOrbitZoomAndReset(t *testing.T) {
 	c := NewCamera()
 	cam := c.Frame(16.0/9.0, 1440, 900)
 	if cam == nil {
@@ -56,7 +56,7 @@ func TestCameraPanOrbitZoomAndReset(t *testing.T) {
 	}
 }
 
-func TestDefaultCameraFacesMapEdgeHorizontally(t *testing.T) {
+func testDefaultCameraFacesMapEdgeHorizontally(t *testing.T) {
 	c := NewCamera()
 	if c.Yaw != 0 {
 		t.Fatalf("default yaw = %v, want 0 (front-facing map edge)", c.Yaw)
@@ -90,7 +90,7 @@ func TestDefaultCameraFacesMapEdgeHorizontally(t *testing.T) {
 	}
 }
 
-func TestCameraWheelAndPinchZoomSensitivity(t *testing.T) {
+func testCameraWheelAndPinchZoomSensitivity(t *testing.T) {
 	c := NewCamera()
 	base := c.Dist
 	c.Zoom(40)
@@ -111,7 +111,7 @@ func TestCameraWheelAndPinchZoomSensitivity(t *testing.T) {
 	}
 }
 
-func TestExpandedCameraClampIsOrderStableAndPitchDragDoesNotShiftTarget(t *testing.T) {
+func testExpandedCameraClampIsOrderStableAndPitchDragDoesNotShiftTarget(t *testing.T) {
 	c := NewCamera()
 	c.SetWorld(240)
 	c.SetViewSize(1440, 900)
@@ -154,7 +154,7 @@ func TestExpandedCameraClampIsOrderStableAndPitchDragDoesNotShiftTarget(t *testi
 	}
 }
 
-func TestCameraLimitsAndOperatingDefaults(t *testing.T) {
+func testCameraLimitsAndOperatingDefaults(t *testing.T) {
 	c := NewCamera()
 	if c.Yaw != camDefaultYaw || c.Pitch != camDefaultPitch || c.Dist != camDefaultDist || c.TargetX != camDefaultTargetX || c.TargetZ != camDefaultTargetZ {
 		t.Fatalf("fresh camera = %+v, want default framing", c)
@@ -212,7 +212,7 @@ func TestCameraLimitsAndOperatingDefaults(t *testing.T) {
 	}
 }
 
-func TestExpandedCameraPanLimitsKeepCentralViewportOverMap(t *testing.T) {
+func testExpandedCameraPanLimitsKeepCentralViewportOverMap(t *testing.T) {
 	c := NewCamera()
 	c.SetWorld(240)
 	c.SetViewSize(1440, 900)
@@ -269,4 +269,16 @@ func TestExpandedCameraPanLimitsKeepCentralViewportOverMap(t *testing.T) {
 	if c.TargetX >= farX || c.Dist > 360.001 {
 		t.Fatalf("zoom-out did not tighten pan target: x %.1f -> %.1f dist %.1f", farX, c.TargetX, c.Dist)
 	}
+}
+
+func TestCameraOrbitBasics(t *testing.T) {
+	t.Run("CameraPanOrbitZoomAndReset", testCameraPanOrbitZoomAndReset)
+	t.Run("DefaultCameraFacesMapEdgeHorizontally", testDefaultCameraFacesMapEdgeHorizontally)
+	t.Run("CameraWheelAndPinchZoomSensitivity", testCameraWheelAndPinchZoomSensitivity)
+}
+
+func TestCameraLimitsAndExpanded(t *testing.T) {
+	t.Run("CameraLimitsAndOperatingDefaults", testCameraLimitsAndOperatingDefaults)
+	t.Run("ExpandedCameraClampIsOrderStableAndPitchDragDoesNotShiftTarget", testExpandedCameraClampIsOrderStableAndPitchDragDoesNotShiftTarget)
+	t.Run("ExpandedCameraPanLimitsKeepCentralViewportOverMap", testExpandedCameraPanLimitsKeepCentralViewportOverMap)
 }

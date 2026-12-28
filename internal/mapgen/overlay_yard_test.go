@@ -53,7 +53,7 @@ func TestYardRuleCZonesSurvivors(t *testing.T) {
 		nearDoor := false
 		for _, hg := range plan.huts {
 			lx, lz := hg.local(tf.Pos.X, tf.Pos.Z)
-			dx := lx - hg.wallCX
+			dx := abs32(lx-hg.wallCX) - hg.h.DoorSpread()*hg.scale
 			dz := lz - (hg.wallHZ + 0.45)
 			if dx*dx+dz*dz < 1.55*1.55 {
 				nearDoor = true
@@ -175,10 +175,10 @@ func TestRoadGateSeamOnlyWhenTouching(t *testing.T) {
 	}
 }
 
-// TestMainVillage38CellMultiHutYardPathOK guards review R1: the 38-cell
-// shared yard on seed 427 (the art-village main cottage with two huts) must
-// resolve a valid shared gate and a fully inside short path using the gate's
-// inward normal, not a chord to the yard centroid.
+// TestMainVillage38CellMultiHutYardPathOK guards review R1 with the historical
+// 38-cell two-hut yard fixture on seed 427 (no longer the shifted art-village
+// placement): it must resolve a valid shared gate and a fully inside short
+// path using the gate's inward normal, not a chord to the yard centroid.
 func TestMainVillage38CellMultiHutYardPathOK(t *testing.T) {
 	var anchors []build.GridCell
 	for z := 0; z < 4; z++ {

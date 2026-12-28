@@ -2,16 +2,18 @@
 
 基线提交：`1497992`（优化前）。所有阶段在保持现有画质的前提下推进：分辨率、4x MSAA、阴影贴图 768²/2048²、LOD 阈值、素材精度、植被密度、地图生成结果、光照/季节/天气效果与玩法规则不变。
 
+> 历史记录说明：下方 0.1.x–0.2.x 阶段引用的美术评审用例与 `scripts/artevidence` 历史证据工具已从当前树清理，当时命令仅作记录，需要时从对应 git 历史复现。
+
 ## Phase 0 — 性能基准与统计（`00397be`）
 
-新增 `TestPerfSuite`（`internal/app/perf_suite_test.go`）和渲染统计（`internal/render/perf_stats.go`）：
+新增 `TestPerfSuite`（`internal/perfcheck/perf_suite_test.go`）和渲染统计（`internal/render/perf_stats.go`）：
 
 - 场景：`forest_far`、`forest_near`、`village_dense`、`orbit`（连续缩放/旋转/平移）、`building_zoom`（连续推拉跨越院落 95/72px LOD 阈值，Phase 2 补充）、`build`（连续增量建造/铺路）、`time_flow`、`season_switch`、`paused_static`。
 - 每个场景预热 2s、采样 3s；记录帧间隔 P50/P95/P99/max/mean、Draw Call、提交三角形、实例数、CPU 每帧分配字节/次数/GC、渲染资源重建次数（map upload/update、实例缓冲创建、自然物/建筑 LOD、接触影、阴影 mask）及各重建 CPU 耗时。
 - 运行单个场景（独立进程）：
-  `VALLEYHAVEN_PERF_SUITE=orbit VALLEYHAVEN_PERF_ROUND=1 go tool nsgo test -target macos -run TestPerfSuite ./internal/app`
+  `VALLEYHAVEN_PERF_SUITE=orbit VALLEYHAVEN_PERF_ROUND=1 go tool nsgo test -target macos -run TestPerfSuite ./internal/perfcheck`
 - `VALLEYHAVEN_PERF_SUITE=all` 顺序运行全部 9 个场景。
-- 原有 `TestPerfRoute`（forest/village 固定推拉路线）与 `perf_frame.go` 接口保持兼容。
+- 原有 `TestPerfRoute`（forest/village 固定推拉路线，现位于 `internal/perfcheck/perf_test.go`）与 `perf_frame.go` 接口保持兼容。
 
 初始基线日志：`.shots/perf-opt/phase0-baseline.log`（git 忽略）。
 

@@ -94,7 +94,7 @@ func decodeLifeInstances(dst []byte) []lifeInstance {
 	return out
 }
 
-func TestAmbientLifeCacheMergesGrassAndFlowers(t *testing.T) {
+func testAmbientLifeCacheMergesGrassAndFlowers(t *testing.T) {
 	m := lifeTestMap(mapgen.SeasonSummer)
 	// Three grass tufts in one 5 m cell -> one firefly home point; a second
 	// cell is a separate source; a tall stalk is never a source.
@@ -113,7 +113,7 @@ func TestAmbientLifeCacheMergesGrassAndFlowers(t *testing.T) {
 	}
 	m.Tufts = append(m.Tufts, flowers...)
 
-	c := buildLifeCache(m)
+	c := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	if !c.ready || len(c.fireflies.sources) != 2 {
 		t.Fatalf("firefly sources = %d, want 2 merged cells (stalk ignored)", len(c.fireflies.sources))
 	}
@@ -212,7 +212,7 @@ func TestAmbientLifeCacheMergesGrassAndFlowers(t *testing.T) {
 	}
 }
 
-func TestAmbientLifeInstancesCapsAndLowQuality(t *testing.T) {
+func testAmbientLifeInstancesCapsAndLowQuality(t *testing.T) {
 	m := lifeTestMap(mapgen.SeasonSummer)
 	// Many grass and flower cells around the camera focus; 10 grass cells and
 	// 6 flower cells inside the merge grid.
@@ -222,7 +222,7 @@ func TestAmbientLifeInstancesCapsAndLowQuality(t *testing.T) {
 	for i := 0; i < 18; i++ {
 		m.Tufts = append(m.Tufts, lifeTestTuft(1, -11+float32(i%6)*3.1, 0, -8+float32(i/6)*2.7))
 	}
-	c := buildLifeCache(m)
+	c := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	life := environment.AmbientLife{FireflyActivity: 1, ButterflyActivity: 1, BirdActivity: 0}
 	cam := lifeTestCamera(0, 0, 30, 0, 0.8)
 
@@ -308,7 +308,7 @@ func TestAmbientLifeInstancesCapsAndLowQuality(t *testing.T) {
 	}
 }
 
-func TestAmbientLifeNeverSpawnsInWaterOrBlockedCell(t *testing.T) {
+func testAmbientLifeNeverSpawnsInWaterOrBlockedCell(t *testing.T) {
 	m := lifeTestMap(mapgen.SeasonSummer)
 	for i := 0; i < 40; i++ {
 		m.Tufts = append(m.Tufts, lifeTestTuft(0, -10+float32(i%8)*2.4, 0, -9+float32(i/8)*2.7))
@@ -317,7 +317,7 @@ func TestAmbientLifeNeverSpawnsInWaterOrBlockedCell(t *testing.T) {
 	// area is inside that module cell, so it must be skipped and the next
 	// source chosen instead.
 	m.Structures = []build.Structure{{Cells: []build.GridCell{build.BuildingCellAt(-10, -9)}}}
-	c := buildLifeCache(m)
+	c := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	life := environment.AmbientLife{FireflyActivity: 1}
 	cam := lifeTestCamera(0, 0, 30, 0, 0.8)
 	dst, _, _, counts := buildLifeInstances(nil, nil, nil, cam, 4.0, lifeTestUS, life, false, &c, nil, 1440, 900)
@@ -333,20 +333,20 @@ func TestAmbientLifeNeverSpawnsInWaterOrBlockedCell(t *testing.T) {
 	for i := range m.WaterSurface {
 		m.WaterSurface[i] = 6
 	}
-	cm := buildLifeCache(m)
+	cm := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	dstW, _, _, cw := buildLifeInstances(nil, nil, nil, cam, 4.0, lifeTestUS, life, false, &cm, nil, 1440, 900)
 	if cw.fireflies != 0 || len(dstW) != 0 {
 		t.Fatalf("flooded map spawned %d fireflies", cw.fireflies)
 	}
 }
 
-func TestAmbientLifePositionIsCameraIndependentWhenPaused(t *testing.T) {
+func testAmbientLifePositionIsCameraIndependentWhenPaused(t *testing.T) {
 	m := lifeTestMap(mapgen.SeasonSummer)
 	// One grass clump and one flower clump at the focus: the same source is
 	// chosen from either yaw, and its animation position must not depend on
 	// where the camera is looking.
 	m.Tufts = append(m.Tufts, lifeTestTuft(0, 0, 0, 0), lifeTestTuft(1, 2, 0, 1))
-	c := buildLifeCache(m)
+	c := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	life := environment.AmbientLife{FireflyActivity: 1, ButterflyActivity: 1}
 	pos := func(yaw float32) (map[float32][3]float32, map[float32][3]float32) {
 		cam := lifeTestCamera(0, 0, 30, yaw, 0.8)
@@ -382,9 +382,9 @@ func TestAmbientLifePositionIsCameraIndependentWhenPaused(t *testing.T) {
 	}
 }
 
-func TestAmbientLifeBirdRoutesAndSchedule(t *testing.T) {
+func testAmbientLifeBirdRoutesAndSchedule(t *testing.T) {
 	m := lifeTestMap(mapgen.SeasonSummer)
-	c := buildLifeCache(m)
+	c := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	if len(c.routes) != lifeRouteCount {
 		t.Fatalf("routes = %d, want %d", len(c.routes), lifeRouteCount)
 	}
@@ -479,7 +479,7 @@ func TestAmbientLifeBirdRoutesAndSchedule(t *testing.T) {
 	}
 }
 
-func TestWindowLightUniformAndShaderGuards(t *testing.T) {
+func testWindowLightUniformAndShaderGuards(t *testing.T) {
 	l := environment.AmbientLife{WindowDusk: 0.25, WindowDawn: 0.5, RainWarm: 0.75, Starlight: 0.4}
 	if got := packSceneNight(l); got != ([4]float32{0.25, 0.5, 0.75, 0.4}) {
 		t.Fatalf("packSceneNight = %v, want dusk/dawn/rain/star order", got)
@@ -649,12 +649,12 @@ func TestWindowLightUniformAndShaderGuards(t *testing.T) {
 // TestAmbientLifeBuildPreviewKeepsBirdsInFlight is the r02 P2-2 regression:
 // with the build tool active, butterflies/fireflies are hidden but the same
 // bird flock keeps being submitted in the same frame.
-func TestAmbientLifeBuildPreviewKeepsBirdsInFlight(t *testing.T) {
+func testAmbientLifeBuildPreviewKeepsBirdsInFlight(t *testing.T) {
 	m := lifeTestMap(mapgen.SeasonSummer)
 	// Build the routes first so the flower bed can sit under the first event's
 	// midpoint (the lake corridor anchor), putting birds and butterflies in the
 	// same operating framing.
-	routes := buildBirdRoutes(m)
+	routes := buildBirdRoutesWithCrowns(m, testValleyCrowns())
 	if len(routes) == 0 {
 		t.Fatal("no bird routes built")
 	}
@@ -678,7 +678,7 @@ func TestAmbientLifeBuildPreviewKeepsBirdsInFlight(t *testing.T) {
 	for i := 0; i < 18; i++ {
 		m.Tufts = append(m.Tufts, lifeTestTuft(1, px-11+float32(i%6)*3.1, 0, pz-8+float32(i/6)*2.7))
 	}
-	c := buildLifeCache(m)
+	c := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	cam := lifeTestCamera(px, pz, 32, 0, 0.72)
 
 	clear := environment.WeatherLocked(environment.WeatherClear)
@@ -713,9 +713,9 @@ func TestAmbientLifeBuildPreviewKeepsBirdsInFlight(t *testing.T) {
 	}
 }
 
-func TestAmbientLifeBirdInstancesRenderAndFade(t *testing.T) {
+func testAmbientLifeBirdInstancesRenderAndFade(t *testing.T) {
 	m := lifeTestMap(mapgen.SeasonSummer)
-	c := buildLifeCache(m)
+	c := buildLifeCacheWithCrowns(m, testValleyCrowns())
 	// Find a day-0 summer event on the lake route and sample its midpoint.
 	var ev birdEvent
 	found := false
@@ -779,7 +779,7 @@ func TestAmbientLifeBirdInstancesRenderAndFade(t *testing.T) {
 	}
 }
 
-func TestWindowLampWeightFormula(t *testing.T) {
+func testWindowLampWeightFormula(t *testing.T) {
 	// Mirror of the shader window_lamp_weight to lock the intended timing:
 	// first house (offset 0) fades over the first 15 minutes of the hour;
 	// last house (offset 1) starts at 45 minutes and finishes at 60.
@@ -832,4 +832,22 @@ func TestWindowLampWeightFormula(t *testing.T) {
 	if got := weight(1, 1, 1); got != 0 {
 		t.Fatalf("offset1 at sunrise+30min weight = %v, want 0", got)
 	}
+}
+
+func TestAmbientLifeSourceCaches(t *testing.T) {
+	t.Run("AmbientLifeCacheMergesGrassAndFlowers", testAmbientLifeCacheMergesGrassAndFlowers)
+	t.Run("AmbientLifeInstancesCapsAndLowQuality", testAmbientLifeInstancesCapsAndLowQuality)
+	t.Run("AmbientLifeNeverSpawnsInWaterOrBlockedCell", testAmbientLifeNeverSpawnsInWaterOrBlockedCell)
+	t.Run("AmbientLifePositionIsCameraIndependentWhenPaused", testAmbientLifePositionIsCameraIndependentWhenPaused)
+}
+
+func TestAmbientLifeBirdsAndPreview(t *testing.T) {
+	t.Run("AmbientLifeBirdRoutesAndSchedule", testAmbientLifeBirdRoutesAndSchedule)
+	t.Run("AmbientLifeBuildPreviewKeepsBirdsInFlight", testAmbientLifeBuildPreviewKeepsBirdsInFlight)
+	t.Run("AmbientLifeBirdInstancesRenderAndFade", testAmbientLifeBirdInstancesRenderAndFade)
+}
+
+func TestWindowLightUniformAndFormula(t *testing.T) {
+	t.Run("WindowLightUniformAndShaderGuards", testWindowLightUniformAndShaderGuards)
+	t.Run("WindowLampWeightFormula", testWindowLampWeightFormula)
 }

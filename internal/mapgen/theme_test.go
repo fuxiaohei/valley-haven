@@ -8,7 +8,7 @@ import (
 	"valleyhaven/internal/theme/proof"
 )
 
-func TestPaletteDoesNotChangeGeneratedGeometry(t *testing.T) {
+func testPaletteDoesNotChangeGeneratedGeometry(t *testing.T) {
 	p := DefaultParams()
 	p.Seed = 427
 	p.Season = SeasonSpring
@@ -82,7 +82,7 @@ func TestPaletteDoesNotChangeGeneratedGeometry(t *testing.T) {
 	}
 }
 
-func TestGenerateFromBaseDoesNotReuseOtherPalette(t *testing.T) {
+func testGenerateFromBaseDoesNotReuseOtherPalette(t *testing.T) {
 	p := DefaultParams()
 	p.Seed = 427
 	p.Season = SeasonSpring
@@ -103,4 +103,9 @@ func TestGenerateFromBaseDoesNotReuseOtherPalette(t *testing.T) {
 	if len(reused.Trees) != len(fresh.Trees) || (len(reused.Trees) > 0 && reused.Trees[0] != fresh.Trees[0]) {
 		t.Fatal("cross-theme base repaint changed generated props")
 	}
+}
+
+func TestThemePaintContracts(t *testing.T) {
+	t.Run("PaletteDoesNotChangeGeneratedGeometry", testPaletteDoesNotChangeGeneratedGeometry)
+	t.Run("GenerateFromBaseDoesNotReuseOtherPalette", testGenerateFromBaseDoesNotReuseOtherPalette)
 }

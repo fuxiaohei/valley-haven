@@ -13,7 +13,7 @@ import (
 // TestWorldClockMidnightSaveContinueResume walks 23:59 -> next-day 00:00 ->
 // pause -> save -> Continue -> resume while verifying that the restored date,
 // clock, pause state, structures and camera all survive.
-func TestWorldClockMidnightSaveContinueResume(t *testing.T) {
+func testWorldClockMidnightSaveContinueResume(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if !a.isTimePlaying() {
@@ -112,7 +112,7 @@ func TestWorldClockMidnightSaveContinueResume(t *testing.T) {
 	}
 }
 
-func TestNaturalDayRolloverAutosavesSecondsAndCompatibilityTime(t *testing.T) {
+func testNaturalDayRolloverAutosavesSecondsAndCompatibilityTime(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.saveDirty {
@@ -153,7 +153,7 @@ func TestNaturalDayRolloverAutosavesSecondsAndCompatibilityTime(t *testing.T) {
 	}
 }
 
-func TestEphemeralSandboxDoesNotAutosaveOnRollover(t *testing.T) {
+func testEphemeralSandboxDoesNotAutosaveOnRollover(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 640))
 	if a.saveSlot != "" {
@@ -170,7 +170,7 @@ func TestEphemeralSandboxDoesNotAutosaveOnRollover(t *testing.T) {
 	}
 }
 
-func TestLoadOldSaveTimeFieldsCompatibility(t *testing.T) {
+func testLoadOldSaveTimeFieldsCompatibility(t *testing.T) {
 	disableRender(t)
 	_, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	var data saveGame
@@ -194,4 +194,11 @@ func TestLoadOldSaveTimeFieldsCompatibility(t *testing.T) {
 	if reloaded.isTimePlaying() {
 		t.Fatal("old save paused state was not restored")
 	}
+}
+
+func TestWorldClockSaveFlows(t *testing.T) {
+	t.Run("WorldClockMidnightSaveContinueResume", testWorldClockMidnightSaveContinueResume)
+	t.Run("NaturalDayRolloverAutosavesSecondsAndCompatibilityTime", testNaturalDayRolloverAutosavesSecondsAndCompatibilityTime)
+	t.Run("EphemeralSandboxDoesNotAutosaveOnRollover", testEphemeralSandboxDoesNotAutosaveOnRollover)
+	t.Run("LoadOldSaveTimeFieldsCompatibility", testLoadOldSaveTimeFieldsCompatibility)
 }

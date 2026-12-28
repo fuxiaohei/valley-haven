@@ -129,7 +129,7 @@ func TestCourtyardWingsFaceInward(t *testing.T) {
 	}
 }
 
-func TestCottageBrushFootprint(t *testing.T) {
+func testCottageBrushFootprint(t *testing.T) {
 	anchor := PlacementCell(StructureCottage, 0, 0)
 	if anchor != (GridCell{-1, -1}) {
 		t.Fatalf("unexpected brush anchor %v", anchor)
@@ -140,7 +140,7 @@ func TestCottageBrushFootprint(t *testing.T) {
 	}
 }
 
-func TestCottageBrushKeepsFixedSizeOnRoomyPlots(t *testing.T) {
+func testCottageBrushKeepsFixedSizeOnRoomyPlots(t *testing.T) {
 	for _, path := range [][]GridCell{
 		{{0, 0}, {1, 0}, {1, 1}, {0, 1}},
 		{{0, 0}, {2, 0}, {4, 0}, {0, 2}, {2, 2}, {4, 2}, {0, 4}, {2, 4}, {4, 4}},
@@ -166,4 +166,9 @@ func TestCottageBrushKeepsFixedSizeOnRoomyPlots(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCottageBrushFootprints(t *testing.T) {
+	t.Run("CottageBrushFootprint", testCottageBrushFootprint)
+	t.Run("CottageBrushKeepsFixedSizeOnRoomyPlots", testCottageBrushKeepsFixedSizeOnRoomyPlots)
 }

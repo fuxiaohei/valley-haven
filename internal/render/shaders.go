@@ -470,14 +470,6 @@ func modeSource(base, marker string, mode int) string {
 	return strings.Replace(base, marker, marker[:len(marker)-2]+string(rune('0'+mode))+";", 1)
 }
 
-func propsWGSLForMode(mode int) string {
-	return modeSource(propsWGSL, propsModeMarker, mode)
-}
-
-func waterWGSLForMode(mode int) string {
-	return modeSource(waterWGSL, waterModeMarker, mode)
-}
-
 func shadowMaskWGSLForMode(mode int) string {
 	return modeSource(shadowMaskWGSL, shadowModeMarker, mode)
 }

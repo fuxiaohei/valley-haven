@@ -2,7 +2,7 @@ package render
 
 import "testing"
 
-func TestParseShadowLayersDefaultsAndLists(t *testing.T) {
+func testParseShadowLayersDefaultsAndLists(t *testing.T) {
 	all, err := ParseShadowLayers("")
 	if err != nil || all != AllShadowLayers() {
 		t.Fatalf("empty list = %+v, %v; want all layers", all, err)
@@ -30,7 +30,7 @@ func TestParseShadowLayersDefaultsAndLists(t *testing.T) {
 	}
 }
 
-func TestParseShadowLayersRejectsMistakes(t *testing.T) {
+func testParseShadowLayersRejectsMistakes(t *testing.T) {
 	for _, in := range []string{"contacts", "contact,contact", "contact,,dir", "shadows"} {
 		if got, err := ParseShadowLayers(in); err == nil {
 			t.Fatalf("ParseShadowLayers(%q) = %+v, want an error", in, got)
@@ -39,4 +39,9 @@ func TestParseShadowLayersRejectsMistakes(t *testing.T) {
 	if got := (ShadowLayers{}).String(); got != "none" {
 		t.Fatalf("empty layers String() = %q, want none", got)
 	}
+}
+
+func TestShadowLayerParsing(t *testing.T) {
+	t.Run("ParseShadowLayersDefaultsAndLists", testParseShadowLayersDefaultsAndLists)
+	t.Run("ParseShadowLayersRejectsMistakes", testParseShadowLayersRejectsMistakes)
 }

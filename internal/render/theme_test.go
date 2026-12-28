@@ -54,11 +54,13 @@ func TestMaterialPatchesFailClosed(t *testing.T) {
 	}
 	// The proof profile's glass patch must apply to the real valley shader
 	// exactly once; other proof profiles must not alter the default source.
-	bundle := proof.Bundle()
-	if _, err := applyMaterialPatches(propsWGSLForMode(propModeGeneral), bundle.Materials.PropsPatches); err != nil {
-		t.Fatalf("proof glass patch does not apply: %v", err)
+	proofRenderer := &Renderer{}
+	proofRenderer.SetTheme(proof.Bundle())
+	if _, err := proofRenderer.materialPropsSource(propModeGeneral); err != nil {
+		t.Fatalf("proof theme material source failed: %v", err)
 	}
-	if got, err := applyMaterialPatches(propsWGSLForMode(propModeGeneral), nil); err != nil || got != propsWGSLForMode(propModeGeneral) {
+	valleyRenderer := &Renderer{}
+	if got, err := valleyRenderer.materialPropsSource(propModeGeneral); err != nil || got != propsWGSL {
 		t.Fatal("valley material changed without patches")
 	}
 }

@@ -72,10 +72,6 @@ type farmLook struct {
 	edgeBand              float32
 }
 
-func farmLookForSeason(season int) farmLook {
-	return farmLookForSeasonWithPalette(season, theme.ValleyPalette())
-}
-
 func farmLookForSeasonWithPalette(season int, pal theme.Palette) farmLook {
 	look := farmLook{
 		stage:        WheatStageForSeason(season),

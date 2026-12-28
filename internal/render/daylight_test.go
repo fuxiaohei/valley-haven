@@ -8,7 +8,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestDayShadowShadowMaskKeyTracksWeightAndTuning(t *testing.T) {
+func testDayShadowShadowMaskKeyTracksWeightAndTuning(t *testing.T) {
 	r := &Renderer{}
 	r.shadowMapWritten = shadowMaskMapping{CenterX: 1, CenterZ: 2, Half: 30}
 	res := &mapResources{rev: 7, season: mapgen.SeasonSpring}
@@ -80,7 +80,7 @@ func TestMixClearColorFollowsTransitionFade(t *testing.T) {
 	}
 }
 
-func TestShadowMaskWGWLUsesIndependentDaylightWeight(t *testing.T) {
+func testShadowMaskWGWLUsesIndependentDaylightWeight(t *testing.T) {
 	if !strings.Contains(shadowMaskWGSL, "scene.day_shadow.x") {
 		t.Fatal("shadow mask WGSL does not consume independent daylight shadow weight")
 	}
@@ -92,7 +92,7 @@ func TestShadowMaskWGWLUsesIndependentDaylightWeight(t *testing.T) {
 	}
 }
 
-func TestLeafRimGlowFollowsDirectLightAtHandoff(t *testing.T) {
+func testLeafRimGlowFollowsDirectLightAtHandoff(t *testing.T) {
 	if strings.Contains(propsWGSL, "0.35 + 0.65") {
 		t.Fatal("leaf rim glow still has a residual floor at zero direct light")
 	}
@@ -101,7 +101,7 @@ func TestLeafRimGlowFollowsDirectLightAtHandoff(t *testing.T) {
 	}
 }
 
-func TestWeatherLightingFeedsShadowMaskKeyAndClearKeepsBaseline(t *testing.T) {
+func testWeatherLightingFeedsShadowMaskKeyAndClearKeepsBaseline(t *testing.T) {
 	r := &Renderer{}
 	r.shadowMapWritten = shadowMaskMapping{CenterX: 2, CenterZ: 3, Half: 60}
 	res := &mapResources{rev: 9, season: mapgen.SeasonSpring}
@@ -123,4 +123,14 @@ func TestWeatherLightingFeedsShadowMaskKeyAndClearKeepsBaseline(t *testing.T) {
 	if cloudyKey.shadowOpacity != baseKey.shadowOpacity || overcastKey.shadowOpacity != baseKey.shadowOpacity {
 		t.Fatal("weather changed global shadow opacity shared with contact shadows")
 	}
+}
+
+func TestDaylightShadowMaskContract(t *testing.T) {
+	t.Run("DayShadowShadowMaskKeyTracksWeightAndTuning", testDayShadowShadowMaskKeyTracksWeightAndTuning)
+	t.Run("ShadowMaskWGWLUsesIndependentDaylightWeight", testShadowMaskWGWLUsesIndependentDaylightWeight)
+}
+
+func TestWeatherLightingShadowMask(t *testing.T) {
+	t.Run("WeatherLightingFeedsShadowMaskKeyAndClearKeepsBaseline", testWeatherLightingFeedsShadowMaskKeyAndClearKeepsBaseline)
+	t.Run("LeafRimGlowFollowsDirectLightAtHandoff", testLeafRimGlowFollowsDirectLightAtHandoff)
 }

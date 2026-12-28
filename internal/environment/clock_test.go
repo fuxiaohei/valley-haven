@@ -8,7 +8,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestClockDefaultRates(t *testing.T) {
+func testClockDefaultRates(t *testing.T) {
 	var c Clock // zero value uses the default 360 s day
 	c.Advance(250 * time.Millisecond)
 	if got := c.MinuteOfDay(); got != 1 {
@@ -34,7 +34,7 @@ func TestClockDefaultRates(t *testing.T) {
 	}
 }
 
-func TestClockConfiguredDayLength(t *testing.T) {
+func testClockConfiguredDayLength(t *testing.T) {
 	c := NewClock(300 * time.Second)
 	c.Advance(300 * time.Second)
 	if c.DayIndex() != 1 || c.MinuteOfDay() != 0 {
@@ -48,7 +48,7 @@ func TestClockConfiguredDayLength(t *testing.T) {
 	}
 }
 
-func TestClockZeroAndNegativeAdvance(t *testing.T) {
+func testClockZeroAndNegativeAdvance(t *testing.T) {
 	c := NewClock(DefaultDayLength)
 	c.Advance(0)
 	c.Advance(-time.Second)
@@ -63,7 +63,7 @@ func TestClockZeroAndNegativeAdvance(t *testing.T) {
 	}
 }
 
-func TestClockCrossesMultipleDays(t *testing.T) {
+func testClockCrossesMultipleDays(t *testing.T) {
 	c := NewClock(DefaultDayLength)
 	c.Advance(900 * time.Second) // 2.5 game days at 360 s/day
 	if c.DayIndex() != 2 {
@@ -77,7 +77,7 @@ func TestClockCrossesMultipleDays(t *testing.T) {
 	}
 }
 
-func TestClockFrameSequenceIndependence(t *testing.T) {
+func testClockFrameSequenceIndependence(t *testing.T) {
 	total := 5*time.Second + 123*time.Nanosecond
 	one := NewClock(DefaultDayLength)
 	one.Advance(total)
@@ -105,7 +105,7 @@ func TestClockFrameSequenceIndependence(t *testing.T) {
 	}
 }
 
-func TestClockCarriesSubMicrosecondRemainder(t *testing.T) {
+func testClockCarriesSubMicrosecondRemainder(t *testing.T) {
 	c := NewClock(DefaultDayLength)
 	// 1 ns = 6/25 us at the default rate. Four 1ns advances stay below one
 	// microsecond, the fifth crosses it, and 25 ns total six microseconds.
@@ -128,7 +128,7 @@ func TestClockCarriesSubMicrosecondRemainder(t *testing.T) {
 	}
 }
 
-func TestClockMidnightBoundary(t *testing.T) {
+func testClockMidnightBoundary(t *testing.T) {
 	c := NewClock(DefaultDayLength)
 	c.SetMicroseconds(MicrosecondsPerDay - 1) // 23:59:59.999999
 	if c.DayIndex() != 0 || c.MinuteOfDay() != 23*60+59 {
@@ -143,7 +143,7 @@ func TestClockMidnightBoundary(t *testing.T) {
 	}
 }
 
-func TestClockSetMinutePreservesDay(t *testing.T) {
+func testClockSetMinutePreservesDay(t *testing.T) {
 	c := NewClock(DefaultDayLength)
 	c.Advance(3*DefaultDayLength + 4*time.Second) // 3 game days + 16 game minutes
 	if c.DayIndex() != 3 {
@@ -166,7 +166,7 @@ func TestClockSetMinutePreservesDay(t *testing.T) {
 	}
 }
 
-func TestClockLongAdvanceDoesNotOverflow(t *testing.T) {
+func testClockLongAdvanceDoesNotOverflow(t *testing.T) {
 	c := NewClock(DefaultDayLength)
 	c.Advance(time.Duration(math.MaxInt64))
 	if c.DayIndex() <= 0 || c.Microseconds() <= 0 {
@@ -180,7 +180,7 @@ func TestClockLongAdvanceDoesNotOverflow(t *testing.T) {
 	}
 }
 
-func TestClockFormattingAndDayMinute(t *testing.T) {
+func testClockFormattingAndDayMinute(t *testing.T) {
 	for minute, want := range map[int]string{0: "00:00", 359: "05:59", 720: "12:00", 1439: "23:59"} {
 		if got := FormatMinute(minute); got != want {
 			t.Fatalf("FormatMinute(%d) = %q, want %q", minute, got, want)
@@ -200,7 +200,7 @@ func TestClockFormattingAndDayMinute(t *testing.T) {
 	}
 }
 
-func TestClockFractionPrecisionRangeAndOverflowSafeSetMinute(t *testing.T) {
+func testClockFractionPrecisionRangeAndOverflowSafeSetMinute(t *testing.T) {
 	c := NewClock(DefaultDayLength)
 	c.SetMicroseconds(MicrosecondsPerDay - 1) // last microsecond of day 0
 	f := c.Fraction()
@@ -235,7 +235,7 @@ func TestClockFractionPrecisionRangeAndOverflowSafeSetMinute(t *testing.T) {
 	}
 }
 
-func TestClockFractionMatchesMinuteFractions(t *testing.T) {
+func testClockFractionMatchesMinuteFractions(t *testing.T) {
 	for m := 0; m < MinutesPerDay; m++ {
 		c := NewClock(DefaultDayLength)
 		c.SetMinute(m)
@@ -244,4 +244,25 @@ func TestClockFractionMatchesMinuteFractions(t *testing.T) {
 			t.Fatalf("minute %d clock fraction = %.9v, want %.9v", m, got, want)
 		}
 	}
+}
+
+func TestClockStepping(t *testing.T) {
+	t.Run("ClockDefaultRates", testClockDefaultRates)
+	t.Run("ClockConfiguredDayLength", testClockConfiguredDayLength)
+	t.Run("ClockZeroAndNegativeAdvance", testClockZeroAndNegativeAdvance)
+	t.Run("ClockCrossesMultipleDays", testClockCrossesMultipleDays)
+	t.Run("ClockFrameSequenceIndependence", testClockFrameSequenceIndependence)
+	t.Run("ClockLongAdvanceDoesNotOverflow", testClockLongAdvanceDoesNotOverflow)
+}
+
+func TestClockBoundariesAndPrecision(t *testing.T) {
+	t.Run("ClockCarriesSubMicrosecondRemainder", testClockCarriesSubMicrosecondRemainder)
+	t.Run("ClockMidnightBoundary", testClockMidnightBoundary)
+	t.Run("ClockSetMinutePreservesDay", testClockSetMinutePreservesDay)
+	t.Run("ClockFractionPrecisionRangeAndOverflowSafeSetMinute", testClockFractionPrecisionRangeAndOverflowSafeSetMinute)
+}
+
+func TestClockFormattingAndFractions(t *testing.T) {
+	t.Run("ClockFormattingAndDayMinute", testClockFormattingAndDayMinute)
+	t.Run("ClockFractionMatchesMinuteFractions", testClockFractionMatchesMinuteFractions)
 }

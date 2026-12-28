@@ -100,7 +100,7 @@ VALLEYHAVEN_DEMO_SITES=1 VALLEYHAVEN_DEMO_ROAD=1 VALLEYHAVEN_SHOT="$PWD/.shots/a
   go tool nsgo test -target macos -run TestValleyRenders ./internal/app
 ```
 
-沿用村庄、全景、院落、密林、河岸五组固定场景，按版本补充专项取景。保持前后机位、种子、时间、分辨率和设备一致。保留原图、运动帧、性能数据和复现命令，标明未覆盖项。工具用法见 [artevidence](../../scripts/artevidence/README.md)。
+沿用村庄、全景、院落、密林、河岸五组固定场景，按版本补充专项取景。保持前后机位、种子、时间、分辨率和设备一致。保留原图、运动帧、性能数据和复现命令，标明未覆盖项。历史版本（0.1.6–0.1.9）的批量证据采集配方与补丁已从当前树移除，需要时从对应 git 历史提交复现；当前固定场景截图使用 `scripts/shots.sh` 与 `TestValleyRenders` / `TestArtRenders`。
 
 ## 执行者回填模板
 

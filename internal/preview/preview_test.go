@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	oldassets "valleyhaven/internal/assets"
 	"valleyhaven/internal/mesh"
+	"valleyhaven/internal/theme/kit"
 )
 
 func packMesh(m *mesh.PropMesh) []byte {
@@ -27,8 +27,14 @@ func different(a, b []byte) bool {
 	return false
 }
 
+// valleyStaticScene exercises the same entry the renderer calls, with the
+// default valley theme, and returns only the static batches these tests check.
+func valleyStaticScene(seed uint64, season int, category string) []Batch {
+	return AnimatedSceneWithTheme(seed, season, category, kit.ValleyBundle()).Static
+}
+
 func TestPreviewSceneIsFiniteAndComplete(t *testing.T) {
-	scene := Scene(7, SeasonSpring, CategoryMixed)
+	scene := valleyStaticScene(7, SeasonSpring, CategoryMixed)
 	if len(scene) < 2 {
 		t.Fatalf("scene has only %d batches", len(scene))
 	}
@@ -78,22 +84,34 @@ func TestPreviewSceneIsFiniteAndComplete(t *testing.T) {
 }
 
 func TestPreviewShowsOnlyInGameAssets(t *testing.T) {
-	variants := make([][]byte, 0, 16)
-	families := []string{}
-	addVariants := func(family string, meshes []*mesh.PropMesh) {
-		families = append(families, family)
-		for _, m := range meshes {
-			variants = append(variants, packMesh(m))
+	bundle := kit.ValleyBundle()
+	type variantGroup struct {
+		family  string
+		meshes  []*mesh.PropMesh
+		require bool
+	}
+	groups := []variantGroup{
+		{family: "broadleaf", meshes: bundle.Natural.Broadleaf, require: true},
+		{family: "conifer", meshes: bundle.Natural.Conifer, require: true},
+		{family: "shrub", meshes: bundle.Natural.Bush, require: true},
+		{family: "grass", meshes: []*mesh.PropMesh{bundle.Natural.Grass}, require: true},
+	}
+	type variant struct {
+		family string
+		data   []byte
+	}
+	variants := make([]variant, 0, 16)
+	for _, g := range groups {
+		for _, m := range g.meshes {
+			if m == nil {
+				continue
+			}
+			variants = append(variants, variant{family: g.family, data: packMesh(m)})
 		}
 	}
-	addVariants("broadleaf", oldassets.BroadleafVariants())
-	addVariants("conifer", oldassets.ConiferVariants())
-	addVariants("shrub", oldassets.BushVariants())
-	addVariants("grass", []*mesh.PropMesh{oldassets.GrassTuftMesh()})
-	familyStart := []int{0, 6, 10, 12, 13}
 
-	seenFamily := make([]bool, len(families))
-	for _, b := range Scene(11, SeasonSpring, CategoryMixed) {
+	seenFamily := make(map[string]bool, len(groups))
+	for _, b := range valleyStaticScene(11, SeasonSpring, CategoryMixed) {
 		if b.Label == "ground" {
 			continue
 		}
@@ -102,14 +120,9 @@ func TestPreviewShowsOnlyInGameAssets(t *testing.T) {
 		}
 		got := packMesh(b.Mesh)
 		match := false
-		for i, want := range variants {
-			if !different(got, want) {
-				for f := 0; f < len(families); f++ {
-					if i >= familyStart[f] && i < familyStart[f+1] {
-						seenFamily[f] = true
-						break
-					}
-				}
+		for _, want := range variants {
+			if !different(got, want.data) {
+				seenFamily[want.family] = true
 				match = true
 				break
 			}
@@ -118,9 +131,9 @@ func TestPreviewShowsOnlyInGameAssets(t *testing.T) {
 			t.Fatalf("batch %q does not match any in-game vegetation mesh", b.Label)
 		}
 	}
-	for i, ok := range seenFamily {
-		if !ok {
-			t.Fatalf("scene is missing in-game %s vegetation", families[i])
+	for _, g := range groups {
+		if g.require && !seenFamily[g.family] {
+			t.Fatalf("scene is missing in-game %s vegetation", g.family)
 		}
 	}
 }
@@ -128,7 +141,7 @@ func TestPreviewShowsOnlyInGameAssets(t *testing.T) {
 func TestPreviewMeshesAreDeterministic(t *testing.T) {
 	pack := func() []byte {
 		var out []byte
-		for _, b := range Scene(19, SeasonSpring, CategoryMixed) {
+		for _, b := range valleyStaticScene(19, SeasonSpring, CategoryMixed) {
 			out = append(out, packMesh(b.Mesh)...)
 		}
 		return out
@@ -139,7 +152,7 @@ func TestPreviewMeshesAreDeterministic(t *testing.T) {
 }
 
 func TestPreviewShuffleChangesArrangement(t *testing.T) {
-	a, b := Scene(1, SeasonSpring, CategoryMixed), Scene(2, SeasonSpring, CategoryMixed)
+	a, b := valleyStaticScene(1, SeasonSpring, CategoryMixed), valleyStaticScene(2, SeasonSpring, CategoryMixed)
 	if len(a) != len(b) {
 		t.Fatalf("scene batches changed with seed: %d vs %d", len(a), len(b))
 	}
@@ -171,8 +184,8 @@ func TestPreviewShuffleChangesArrangement(t *testing.T) {
 }
 
 func TestPreviewSeasonsChangePalette(t *testing.T) {
-	spring := Scene(5, SeasonSpring, CategoryMixed)
-	winter := Scene(5, SeasonDeepWinter, CategoryMixed)
+	spring := valleyStaticScene(5, SeasonSpring, CategoryMixed)
+	winter := valleyStaticScene(5, SeasonDeepWinter, CategoryMixed)
 	if len(spring) != len(winter) {
 		t.Fatalf("season changed batch layout: %d vs %d", len(spring), len(winter))
 	}
@@ -197,7 +210,7 @@ func TestPreviewSeasonsChangePalette(t *testing.T) {
 		t.Fatalf("season palettes did not change scene appearance (colors same=%v mesh changed=%v)", same, changed)
 	}
 	for _, season := range []int{SeasonSpring, SeasonSummer, SeasonEarly, SeasonLate, SeasonEarlyWinter, SeasonDeepWinter} {
-		a, b := Scene(3, season, CategoryMixed), Scene(3, season, CategoryMixed)
+		a, b := valleyStaticScene(3, season, CategoryMixed), valleyStaticScene(3, season, CategoryMixed)
 		for i := range a {
 			if different(packMesh(a[i].Mesh), packMesh(b[i].Mesh)) {
 				t.Fatalf("season %d preview is not deterministic", season)
@@ -208,7 +221,7 @@ func TestPreviewSeasonsChangePalette(t *testing.T) {
 
 func TestCottageSceneShowsRandomizedBuildingAndFence(t *testing.T) {
 	for seed := uint64(1); seed <= 4; seed++ {
-		scene := Scene(seed, SeasonSpring, CategoryCottage)
+		scene := valleyStaticScene(seed, SeasonSpring, CategoryCottage)
 		if len(scene) < 2 {
 			t.Fatalf("cottage scene has only %d batches", len(scene))
 		}
@@ -233,15 +246,15 @@ func TestCottageSceneShowsRandomizedBuildingAndFence(t *testing.T) {
 		if !ground || !cottage {
 			t.Fatalf("cottage scene missing ground/cottage: ground=%v cottage=%v", ground, cottage)
 		}
-		again := Scene(seed, SeasonSpring, CategoryCottage)
+		again := valleyStaticScene(seed, SeasonSpring, CategoryCottage)
 		for i := range scene {
 			if different(packMesh(scene[i].Mesh), packMesh(again[i].Mesh)) {
 				t.Fatalf("seed %d cottage scene is not deterministic", seed)
 			}
 		}
 	}
-	a := Scene(1, SeasonSpring, CategoryCottage)[1]
-	b := Scene(2, SeasonSpring, CategoryCottage)[1]
+	a := valleyStaticScene(1, SeasonSpring, CategoryCottage)[1]
+	b := valleyStaticScene(2, SeasonSpring, CategoryCottage)[1]
 	if !different(packMesh(a.Mesh), packMesh(b.Mesh)) {
 		t.Fatal("shuffle did not change cottage components/fence")
 	}

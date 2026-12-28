@@ -12,7 +12,7 @@ import (
 // TestContactMeshSticksToTerrainAndWater guards the 0.1.6 contact layer: every
 // baked foot patch sits exactly on the terrain surface, fades out at the
 // waterline and rebuilds bit-identically for equal maps.
-func TestContactMeshSticksToTerrainAndWater(t *testing.T) {
+func testContactMeshSticksToTerrainAndWater(t *testing.T) {
 	p := mapgen.DefaultParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
@@ -66,7 +66,7 @@ func TestContactMeshSticksToTerrainAndWater(t *testing.T) {
 // roads carry a Poly rim but no fence posts, and a rotated cottage wall foot
 // must follow its Right axis like the building mesh instead of staying
 // axis-aligned.
-func TestContactMeshSkipsRoadPostsAndOrientsHuts(t *testing.T) {
+func testContactMeshSkipsRoadPostsAndOrientsHuts(t *testing.T) {
 	p := mapgen.DefaultParams()
 	p.Seed = 427
 	p.Season = mapgen.SeasonSpring
@@ -143,4 +143,9 @@ func TestHutShadowTransformCarriesRightAndPerpendicular(t *testing.T) {
 			t.Fatalf("Right=%v: translation column = (%.3f,%.3f,%.3f)", right, m[12], m[13], m[14])
 		}
 	}
+}
+
+func TestContactMeshRules(t *testing.T) {
+	t.Run("ContactMeshSticksToTerrainAndWater", testContactMeshSticksToTerrainAndWater)
+	t.Run("ContactMeshSkipsRoadPostsAndOrientsHuts", testContactMeshSkipsRoadPostsAndOrientsHuts)
 }

@@ -9,18 +9,6 @@ import (
 	"valleyhaven/internal/build"
 )
 
-// FenceMesh is the closed version used by fields. A yard replaces one span
-// facing the principal cottage with a cross-braced wooden gate.
-func FenceMesh(poly [][2]float32, heightAt func(float32, float32) float32) *mesh.PropMesh {
-	return FenceMeshStyled(poly, heightAt, false, DefaultYardStyle().Fence)
-}
-
-// FenceMeshDetailed is the near-camera LOD0 fence with closer posts, stone
-// post shoes, a third rail and added cap/brace detail.
-func FenceMeshDetailed(poly [][2]float32, heightAt func(float32, float32) float32) *mesh.PropMesh {
-	return FenceMeshStyled(poly, heightAt, true, DefaultYardStyle().Fence)
-}
-
 // FenceMeshStyled builds a closed field fence for a review style at the
 // requested LOD. Both style choices keep the same polygon and gate rules.
 func FenceMeshStyled(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, fence FenceStyle) *mesh.PropMesh {
@@ -177,14 +165,6 @@ func fenceWalk(poly [][2]float32, heightAt func(float32, float32) float32, detai
 		}
 	}
 	return nodes, midpoints, -1
-}
-
-// FencePostPositions returns the post centres of a fence loop at the same
-// spacing the fence mesh uses for the requested LOD: detail=true is the close
-// LOD0 fence, false the coarse field/yard LOD1 fence. Ground-contact shadows
-// use them so every visible post has a foot darkening at its real position.
-func FencePostPositions(poly [][2]float32, heightAt func(float32, float32) float32, detail bool, gates ...build.YardGateInfo) []math3d.Vec3 {
-	return FencePostPositionsStyled(poly, heightAt, detail, DefaultYardStyle().Fence, gates...)
 }
 
 // FencePostPositionsStyled returns the visible post centres for a review

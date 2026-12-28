@@ -181,16 +181,6 @@ func TestSampleSceneHasStaticActorsAndBuildings(t *testing.T) {
 	if len(scene.Static) < 5 {
 		t.Fatalf("sample static batches = %d, want ground + grass + cottage + tree + log item", len(scene.Static))
 	}
-	// SceneWithTheme sample keeps the same static batches as the legacy entry.
-	legacy := SceneWithTheme(11, SeasonSpring, CategorySample, bundle)
-	if len(legacy) != len(scene.Static) {
-		t.Fatalf("SceneWithTheme sample static batches = %d, animated Static = %d", len(legacy), len(scene.Static))
-	}
-	for i := range legacy {
-		if legacy[i].Label != scene.Static[i].Label || !bytes.Equal(meshBytes(legacy[i].Mesh), meshBytes(scene.Static[i].Mesh)) {
-			t.Fatalf("legacy sample batch %d differs from AnimatedScene static", i)
-		}
-	}
 }
 
 func TestSampleSceneMatchesThemeAssetData(t *testing.T) {
@@ -391,21 +381,15 @@ func TestSampleSceneUsesThemeAndKeepsLayout(t *testing.T) {
 	}
 }
 
-func TestAnimatedSceneWithThemeMixedAndCottageStayStatic(t *testing.T) {
+func TestAnimatedSceneWithThemeMixedAndCottageHaveNoDynamicActors(t *testing.T) {
 	bundle := kit.ValleyBundle()
 	for _, cat := range []string{CategoryMixed, CategoryCottage} {
 		scene := AnimatedSceneWithTheme(4, SeasonSpring, cat, bundle)
 		if len(scene.Actors) != 0 || len(scene.Buildings) != 0 {
 			t.Fatalf("category %q unexpectedly has dynamic actors/buildings", cat)
 		}
-		legacy := SceneWithTheme(4, SeasonSpring, cat, bundle)
-		if len(scene.Static) != len(legacy) {
-			t.Fatalf("category %q Static length %d != SceneWithTheme %d", cat, len(scene.Static), len(legacy))
-		}
-		for i := range legacy {
-			if scene.Static[i].Label != legacy[i].Label || !bytes.Equal(meshBytes(scene.Static[i].Mesh), meshBytes(legacy[i].Mesh)) {
-				t.Fatalf("category %q batch %d differs between legacy and animated entry", cat, i)
-			}
+		if len(scene.Static) == 0 {
+			t.Fatalf("category %q has no static batches", cat)
 		}
 	}
 }

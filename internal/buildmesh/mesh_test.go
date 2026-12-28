@@ -11,14 +11,15 @@ import (
 )
 
 // The layout tests reserve an oriented rectangle, not just the foundations.
-// Include all straw tips, the lean-to, doorstep and ridge pole in that budget.
+// Include all straw tips, chimney/twin-entry parts, doorstep and ridge pole in
+// that budget.
 func TestCottageEnvelope(t *testing.T) {
 	for seed := range 24 {
 		right := geom.Vec2{X: 0.6, Z: -0.8}
 		width := float32(2.4) + float32(seed)*0.1
 		h := build.Cottage{Pos: geom.Vec3{X: -41, Y: 2, Z: 63}, Right: right, Width: width, Depth: 0.59 * width, Seed: uint64(seed)}
 		var prop mesh.PropMesh
-		AppendYard(&prop, &build.Structure{Huts: []build.Cottage{h}}, nil)
+		AppendYardStyled(&prop, &build.Structure{Huts: []build.Cottage{h}}, nil, false, DefaultYardStyle())
 		var straw, wood, stone, plaster, pane, rope, grass int
 		for _, v := range prop.Vertices {
 			dx, dz := v.Pos.X-h.Pos.X, v.Pos.Z-h.Pos.Z
@@ -62,12 +63,12 @@ func TestStructureMeshesAreValidAndDeterministic(t *testing.T) {
 		"cottage": func() []*mesh.PropMesh {
 			st := build.Structure{Poly: []geom.Vec2{{X: -3, Z: -2}, {X: 3, Z: -2}, {X: 3, Z: 2}, {X: -3, Z: 2}}, Huts: []build.Cottage{{Right: geom.Vec2{X: 1}, Width: 4, Depth: 2.36, Seed: 43}}}
 			prop := &mesh.PropMesh{}
-			AppendYard(prop, &st, func(x, z float32) float32 { return x * 0.04 })
+			AppendYardStyled(prop, &st, func(x, z float32) float32 { return x * 0.04 }, false, DefaultYardStyle())
 			return []*mesh.PropMesh{prop}
 		},
 		"fence": func() []*mesh.PropMesh {
 			poly := [][2]float32{{-4, -3}, {4, -3}, {5, 0}, {3.5, 3}, {-4, 3}, {-4.8, 0}}
-			return []*mesh.PropMesh{FenceMesh(poly, func(x, z float32) float32 { return 0.15*x - 0.1*z })}
+			return []*mesh.PropMesh{FenceMeshStyled(poly, func(x, z float32) float32 { return 0.15*x - 0.1*z }, false, DefaultYardStyle().Fence)}
 		},
 		"wheat-growing":  func() []*mesh.PropMesh { return WheatVariants(build.CropGrowing) },
 		"wheat-full":     func() []*mesh.PropMesh { return WheatVariants(build.CropFull) },
@@ -145,10 +146,11 @@ func TestDetailedYardAndFenceVariants(t *testing.T) {
 	}
 	height := func(x, z float32) float32 { return 0.04*x - 0.03*z }
 	baseYard, detailYard := &mesh.PropMesh{}, &mesh.PropMesh{}
-	AppendYard(baseYard, &st, height)
-	AppendYardDetailed(detailYard, &st, height)
+	AppendYardStyled(baseYard, &st, height, false, DefaultYardStyle())
+	AppendYardStyled(detailYard, &st, height, true, DefaultYardStyle())
 	poly := [][2]float32{{-4.5, -3}, {4.5, -3}, {4.5, 3}, {-4.5, 3}}
-	baseFence, detailFence := FenceMesh(poly, height), FenceMeshDetailed(poly, height)
+	baseFence := FenceMeshStyled(poly, height, false, DefaultYardStyle().Fence)
+	detailFence := FenceMeshStyled(poly, height, true, DefaultYardStyle().Fence)
 	cases := []struct {
 		name       string
 		base, near *mesh.PropMesh
@@ -162,7 +164,7 @@ func TestDetailedYardAndFenceVariants(t *testing.T) {
 		ratio := float64(nt) / float64(bt)
 		t.Logf("%s detailed/base triangles = %d/%d (%.2fx)", tc.name, nt, bt, ratio)
 		if ratio < tc.min || ratio > tc.max {
-			t.Fatalf("%s detailed/base triangles = %d/%d (%.2fx), want %.1fx..%.1fx (see 0.1.8 plan)", tc.name, nt, bt, ratio, tc.min, tc.max)
+			t.Fatalf("%s detailed/base triangles = %d/%d (%.2fx), want %.1fx..%.1fx (see AGENTS.md 0.1.8 contract)", tc.name, nt, bt, ratio, tc.min, tc.max)
 		}
 		if len(tc.near.Indices)%3 != 0 {
 			t.Fatalf("%s detailed indices are not triangles", tc.name)
@@ -182,7 +184,7 @@ func TestDetailedYardAndFenceVariants(t *testing.T) {
 	}
 	// Deterministic repeat.
 	again := &mesh.PropMesh{}
-	AppendYardDetailed(again, &st, height)
+	AppendYardStyled(again, &st, height, true, DefaultYardStyle())
 	v1, i1 := detailYard.Pack()
 	v2, i2 := again.Pack()
 	if !bytes.Equal(v1, v2) || !bytes.Equal(i1, i2) {

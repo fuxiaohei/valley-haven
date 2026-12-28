@@ -47,7 +47,7 @@ func woodVertices(m *mesh.PropMesh) [][3]float32 {
 // TestLODCanopyVariantsShareSkeletonAndEnvelope guards the 0.1.5 r02 R1 fix:
 // LOD1 and LOD0 must keep the same branch/tier skeleton (same wood vertices)
 // and a close crown envelope while only the small leaf-edge detailing differs.
-func TestLODCanopyVariantsShareSkeletonAndEnvelope(t *testing.T) {
+func testLODCanopyVariantsShareSkeletonAndEnvelope(t *testing.T) {
 	groups := []struct {
 		name         string
 		base, detail []*mesh.PropMesh
@@ -112,7 +112,7 @@ func TestLODCanopyVariantsShareSkeletonAndEnvelope(t *testing.T) {
 // trees: each far variant keeps its LOD1 species envelope/height but cuts the
 // triangle count to roughly a fifth, so wide views stay GPU-bound on terrain,
 // not thousands of full-detail crowns.
-func TestFarTreeVariantsStayCompactAndMatchEnvelope(t *testing.T) {
+func testFarTreeVariantsStayCompactAndMatchEnvelope(t *testing.T) {
 	groups := []struct {
 		name      string
 		base, far []*mesh.PropMesh
@@ -159,4 +159,9 @@ func TestFarTreeVariantsStayCompactAndMatchEnvelope(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFoliageLODVariants(t *testing.T) {
+	t.Run("LODCanopyVariantsShareSkeletonAndEnvelope", testLODCanopyVariantsShareSkeletonAndEnvelope)
+	t.Run("FarTreeVariantsStayCompactAndMatchEnvelope", testFarTreeVariantsStayCompactAndMatchEnvelope)
 }

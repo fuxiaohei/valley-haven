@@ -40,7 +40,7 @@ func testStructureContactMap(t *testing.T) *mapgen.Map {
 // TestContactSplitMatchesCombinedMesh guards the Phase 2 contact-layer split:
 // drawing the natural and structure halves separately must cover the exact
 // same patches as the combined builder for both LODs and fence styles.
-func TestContactSplitMatchesCombinedMesh(t *testing.T) {
+func testContactSplitMatchesCombinedMesh(t *testing.T) {
 	m := testStructureContactMap(t)
 	natural := buildNaturalContactMesh(m)
 	for _, fence := range []buildmesh.FenceStyle{buildmesh.FenceLight, buildmesh.FenceOriginal} {
@@ -73,7 +73,7 @@ func TestContactSplitMatchesCombinedMesh(t *testing.T) {
 // TestPostShadowCacheMatchesDirectBatch guards that the per-structure post
 // shadow cache produces the same fence-post silhouettes as the uncached
 // builder across LOD toggles and fence styles.
-func TestPostShadowCacheMatchesDirectBatch(t *testing.T) {
+func testPostShadowCacheMatchesDirectBatch(t *testing.T) {
 	m := testStructureContactMap(t)
 	for _, fence := range []buildmesh.FenceStyle{buildmesh.FenceLight, buildmesh.FenceOriginal} {
 		var r Renderer
@@ -112,4 +112,9 @@ func TestStructureFingerprintTracksYardInputs(t *testing.T) {
 	if structureFingerprint(&resized) == base {
 		t.Fatal("yard polygon change did not change the structure fingerprint")
 	}
+}
+
+func TestBuildingCaches(t *testing.T) {
+	t.Run("ContactSplitMatchesCombinedMesh", testContactSplitMatchesCombinedMesh)
+	t.Run("PostShadowCacheMatchesDirectBatch", testPostShadowCacheMatchesDirectBatch)
 }

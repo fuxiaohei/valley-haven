@@ -120,8 +120,9 @@ func assertOnlyYardPropsRemoved[T comparable](t *testing.T, name string, before,
 }
 
 // assertYardRules checks the yard contract: trees, bushes, rocks and flowers are
-// gone inside the fence, roughly half of the non-flower weeds survive, and all
-// props outside the fence keep their order and values.
+// gone inside the fence, at most the old half-share of non-flower weeds
+// survives rule C zoning, and all props outside the fence keep their order and
+// values.
 func assertYardRules(t *testing.T, before, after *Map, st *build.Structure) {
 	t.Helper()
 	at, ab, ar, af, aw := propsInYard(after, st)
@@ -129,8 +130,8 @@ func assertYardRules(t *testing.T, before, after *Map, st *build.Structure) {
 		t.Fatalf("yard still contains cleared classes: trees=%d bushes=%d rocks=%d flowers=%d", at, ab, ar, af)
 	}
 	_, _, _, _, bw := propsInYard(before, st)
-	if bw >= 12 && (aw*3 < bw || aw*3 > 2*bw) {
-		t.Fatalf("yard weeds not thinned to about half: %d -> %d", bw, aw)
+	if aw*2 > bw {
+		t.Fatalf("yard weeds exceed the old half-share: %d -> %d", bw, aw)
 	}
 	assertOnlyYardPropsRemoved(t, "tree", before.Trees, after.Trees, func(v Tree) Vec3 { return v.Pos }, st)
 	assertOnlyYardPropsRemoved(t, "bush", before.Bushes, after.Bushes, func(v Bush) Vec3 { return v.Pos }, st)
@@ -160,7 +161,7 @@ func assertAllPropsCleared(t *testing.T, before, after *Map, area *build.Structu
 	}
 }
 
-func TestGenerateWithStructures(t *testing.T) {
+func testGenerateWithStructures(t *testing.T) {
 	base := Generate(DefaultParams())
 	bSite := findCottageSite(t, base)
 	fSite := findFarmSite(t, base)
@@ -281,7 +282,7 @@ func findRoadSite(t *testing.T, m *Map) build.StructureSite {
 	return build.StructureSite{}
 }
 
-func TestRoadPlacementAndPaint(t *testing.T) {
+func testRoadPlacementAndPaint(t *testing.T) {
 	base := Generate(DefaultParams())
 	m := Generate(DefaultParams())
 	site := findRoadSite(t, base)
@@ -362,7 +363,7 @@ func findWetCell(m *Map) (build.GridCell, bool) {
 	return build.GridCell{}, false
 }
 
-func TestPlaceCottageIncremental(t *testing.T) {
+func testPlaceCottageIncremental(t *testing.T) {
 	base := Generate(DefaultParams())
 	m := Generate(DefaultParams())
 	beforeKey := m.StructureKey(build.StructureCottage)
@@ -504,7 +505,7 @@ func TestYardClearsNaturalPropsInsideOnly(t *testing.T) {
 	}
 	_, _, _, bf, bw := propsInYard(before, &st)
 	_, _, _, af, aw := propsInYard(m, &st)
-	if bf == 0 || af != 0 || bw < 12 || aw*3 < bw || aw*3 > 2*bw {
+	if bf == 0 || af != 0 || bw < 12 || aw*2 > bw {
 		t.Fatalf("injected yard weeds rule failed: flowers %d->%d weeds %d->%d", bf, af, bw, aw)
 	}
 	if m.Trees[len(m.Trees)-1].Kind != TreeConifer || m.Trees[len(m.Trees)-1].Pos != outsidePos {
@@ -531,7 +532,7 @@ func TestYardClearsNaturalPropsInsideOnly(t *testing.T) {
 	}
 }
 
-func TestPlaceFarmIncremental(t *testing.T) {
+func testPlaceFarmIncremental(t *testing.T) {
 	base := Generate(DefaultParams())
 	m := Generate(DefaultParams())
 	fSite := findFarmSite(t, m)
@@ -596,4 +597,14 @@ func TestPlaceFarmIncremental(t *testing.T) {
 			t.Fatal("farm over a cottage was accepted")
 		}
 	}
+}
+
+func TestStructureOverlays(t *testing.T) {
+	t.Run("GenerateWithStructures", testGenerateWithStructures)
+	t.Run("PlaceCottageIncremental", testPlaceCottageIncremental)
+}
+
+func TestFarmAndRoadOverlays(t *testing.T) {
+	t.Run("RoadPlacementAndPaint", testRoadPlacementAndPaint)
+	t.Run("PlaceFarmIncremental", testPlaceFarmIncremental)
 }

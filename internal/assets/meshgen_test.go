@@ -8,7 +8,7 @@ import (
 	"valleyhaven/internal/mesh"
 )
 
-func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
+func testProceduralMeshesAreValidAndDeterministic(t *testing.T) {
 	groups := map[string]func() []*mesh.PropMesh{
 		"broadleaf": BroadleafVariants,
 		"conifer":   ConiferVariants,
@@ -55,7 +55,7 @@ func TestProceduralMeshesAreValidAndDeterministic(t *testing.T) {
 	}
 }
 
-func TestDetailedNaturalVariantsQuadrupleDetail(t *testing.T) {
+func testDetailedNaturalVariantsQuadrupleDetail(t *testing.T) {
 	pairs := []struct {
 		name     string
 		base     func() []*mesh.PropMesh
@@ -93,7 +93,7 @@ func TestDetailedNaturalVariantsQuadrupleDetail(t *testing.T) {
 	}
 }
 
-func TestRockVariantsHaveChiselledFacets(t *testing.T) {
+func testRockVariantsHaveChiselledFacets(t *testing.T) {
 	for vi, m := range RockVariants() {
 		counts := map[[3]int32]int{}
 		for i := 0; i < len(m.Indices); i += 3 {
@@ -114,4 +114,10 @@ func TestRockVariantsHaveChiselledFacets(t *testing.T) {
 			t.Fatalf("rock %d lacks broad chiselled facets: %d coplanar groups, widest %d", vi, coplanar, widest)
 		}
 	}
+}
+
+func TestProceduralNaturalMeshes(t *testing.T) {
+	t.Run("ProceduralMeshesAreValidAndDeterministic", testProceduralMeshesAreValidAndDeterministic)
+	t.Run("DetailedNaturalVariantsQuadrupleDetail", testDetailedNaturalVariantsQuadrupleDetail)
+	t.Run("RockVariantsHaveChiselledFacets", testRockVariantsHaveChiselledFacets)
 }

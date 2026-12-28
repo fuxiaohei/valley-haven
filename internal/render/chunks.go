@@ -74,10 +74,6 @@ type naturalPropCache struct {
 	visKeyValid  bool
 }
 
-func chunkIndexFor(x, z float32) int {
-	return chunkIndexForHalf(x, z, float32(mapgen.WorldHalf))
-}
-
 func chunkIndexForHalf(x, z, half float32) int {
 	cell := half * 2 / float32(naturalChunkGrid)
 	cx := int((x + half) / cell)

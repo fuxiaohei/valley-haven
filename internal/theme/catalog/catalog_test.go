@@ -6,7 +6,7 @@ import (
 	"valleyhaven/internal/theme"
 )
 
-func TestSelectableListHidesProofByDefault(t *testing.T) {
+func testSelectableListHidesProofByDefault(t *testing.T) {
 	if len(Selectable(false)) != 1 || Selectable(false)[0].ID != theme.Valley {
 		t.Fatalf("player list = %+v", Selectable(false))
 	}
@@ -15,7 +15,7 @@ func TestSelectableListHidesProofByDefault(t *testing.T) {
 	}
 }
 
-func TestResolve(t *testing.T) {
+func testResolve(t *testing.T) {
 	b, err := Resolve(theme.Valley)
 	if err != nil || b.ID != theme.Valley {
 		t.Fatalf("Resolve(valley) = %+v, %v", b.ID, err)
@@ -27,4 +27,9 @@ func TestResolve(t *testing.T) {
 	if _, err := Resolve("no-such-theme"); err == nil {
 		t.Fatal("unknown theme resolved")
 	}
+}
+
+func TestCatalogSelection(t *testing.T) {
+	t.Run("SelectableListHidesProofByDefault", testSelectableListHidesProofByDefault)
+	t.Run("Resolve", testResolve)
 }

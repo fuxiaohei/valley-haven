@@ -11,7 +11,7 @@ import (
 	"valleyhaven/internal/app/worldname"
 )
 
-func TestWorldNameTranslationsBilingual(t *testing.T) {
+func testWorldNameTranslationsBilingual(t *testing.T) {
 	seenZh := map[string]bool{}
 	seenEn := map[string]bool{}
 	for _, key := range worldname.Keys() {
@@ -40,7 +40,7 @@ func TestWorldNameTranslationsBilingual(t *testing.T) {
 	}
 }
 
-func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
+func testNewGameNameRandomCustomAndValidation(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -134,7 +134,7 @@ func TestNewGameNameRandomCustomAndValidation(t *testing.T) {
 	}
 }
 
-func TestNewGameCustomNameLoadingHUDAndSave(t *testing.T) {
+func testNewGameCustomNameLoadingHUDAndSave(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1000, 700))
 	app.Press("id:title-new-game")
@@ -192,7 +192,7 @@ func TestNewGameCustomNameLoadingHUDAndSave(t *testing.T) {
 	}
 }
 
-func TestNewGamePresetNameLocalizesInHUDAndSandboxLabel(t *testing.T) {
+func testNewGamePresetNameLocalizesInHUDAndSandboxLabel(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1000, 700))
 	app.Press("id:title-sandbox")
@@ -222,7 +222,7 @@ func TestNewGamePresetNameLocalizesInHUDAndSandboxLabel(t *testing.T) {
 	}
 }
 
-func TestWorldNameErrorSaveSummaryAndLongHUDFit(t *testing.T) {
+func testWorldNameErrorSaveSummaryAndLongHUDFit(t *testing.T) {
 	disableRender(t)
 	long := strings.Repeat("长", worldname.MaxRunes)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1000, 700))
@@ -257,7 +257,7 @@ func TestWorldNameErrorSaveSummaryAndLongHUDFit(t *testing.T) {
 	}
 }
 
-func TestOldSaveWithoutWorldNameGetsSeedFallback(t *testing.T) {
+func testOldSaveWithoutWorldNameGetsSeedFallback(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, []string{"--game=427"}, nsgotest.Size(900, 640))
 	if a.worldName.Key == "" {
@@ -312,7 +312,7 @@ func TestOldSaveWithoutWorldNameGetsSeedFallback(t *testing.T) {
 	}
 }
 
-func TestNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
+func testNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -365,7 +365,7 @@ func TestNewGameFocusedInputsDoNotRemountEveryFrame(t *testing.T) {
 	}
 }
 
-func TestNewGameSeedFieldStillTypesWhileFocused(t *testing.T) {
+func testNewGameSeedFieldStillTypesWhileFocused(t *testing.T) {
 	disableRender(t)
 	app, a := startValleyWithArgs(t, nil, nsgotest.Size(900, 640))
 	app.Press("id:title-new-game")
@@ -388,4 +388,21 @@ func TestNewGameSeedFieldStillTypesWhileFocused(t *testing.T) {
 	if a.NewGame.Seed != 427 || a.NewGame.SeedFocused.GetUntracked() {
 		t.Fatalf("seed after Enter = %d focused=%v", a.NewGame.Seed, a.NewGame.SeedFocused.GetUntracked())
 	}
+}
+
+func TestNewGameNameFlows(t *testing.T) {
+	t.Run("NewGameNameRandomCustomAndValidation", testNewGameNameRandomCustomAndValidation)
+	t.Run("NewGameCustomNameLoadingHUDAndSave", testNewGameCustomNameLoadingHUDAndSave)
+}
+
+func TestWorldNameLocaleAndHUD(t *testing.T) {
+	t.Run("WorldNameTranslationsBilingual", testWorldNameTranslationsBilingual)
+	t.Run("NewGamePresetNameLocalizesInHUDAndSandboxLabel", testNewGamePresetNameLocalizesInHUDAndSandboxLabel)
+	t.Run("WorldNameErrorSaveSummaryAndLongHUDFit", testWorldNameErrorSaveSummaryAndLongHUDFit)
+}
+
+func TestWorldNameLegacyAndFocus(t *testing.T) {
+	t.Run("OldSaveWithoutWorldNameGetsSeedFallback", testOldSaveWithoutWorldNameGetsSeedFallback)
+	t.Run("NewGameFocusedInputsDoNotRemountEveryFrame", testNewGameFocusedInputsDoNotRemountEveryFrame)
+	t.Run("NewGameSeedFieldStillTypesWhileFocused", testNewGameSeedFieldStillTypesWhileFocused)
 }

@@ -10,7 +10,7 @@ import (
 	"valleyhaven/internal/render/camera"
 )
 
-func TestGameCameraTargetAndReset(t *testing.T) {
+func testGameCameraTargetAndReset(t *testing.T) {
 	p := mapgen.Params{
 		Seed: 427, ValleySize: 1.0, MountainHeight: 28.0, WaterLevel: 0.5,
 		ValleyRelief: 1.0, ForestDensity: 0.5, Season: mapgen.SeasonSpring,
@@ -79,7 +79,7 @@ func TestGameCameraTargetAndReset(t *testing.T) {
 	}
 }
 
-func TestExpandedCameraOpeningFramingAndPicking(t *testing.T) {
+func testExpandedCameraOpeningFramingAndPicking(t *testing.T) {
 	p := mapgen.NewWorldParams()
 	p.Seed = 427
 	m := mapgen.GeneratePreview(p)
@@ -135,7 +135,7 @@ func TestExpandedCameraOpeningFramingAndPicking(t *testing.T) {
 	}
 }
 
-func TestGameCameraTargetSeesWaterWithoutFlooding(t *testing.T) {
+func testGameCameraTargetSeesWaterWithoutFlooding(t *testing.T) {
 	cases := []struct {
 		name       string
 		seed       uint64
@@ -188,7 +188,7 @@ func TestGameCameraTargetSeesWaterWithoutFlooding(t *testing.T) {
 	}
 }
 
-func TestGameCameraTargetIgnoresStructureSites(t *testing.T) {
+func testGameCameraTargetIgnoresStructureSites(t *testing.T) {
 	p := mapgen.Params{Seed: 427, ValleySize: 1.0, MountainHeight: 28.0, WaterLevel: 0.5,
 		ValleyRelief: 1.0, ForestDensity: 0.5, Season: mapgen.SeasonSpring}.Normalize()
 	base := mapgen.Generate(p)
@@ -286,4 +286,14 @@ func TestGameCameraTargetSeed5OpensOnWater(t *testing.T) {
 	if tx2, tz2 := camera.GameCameraTarget(m); tx2 != tx || tz2 != tz {
 		t.Fatalf("seed 5 opening target not deterministic")
 	}
+}
+
+func TestCameraTargetAndOpening(t *testing.T) {
+	t.Run("GameCameraTargetAndReset", testGameCameraTargetAndReset)
+	t.Run("ExpandedCameraOpeningFramingAndPicking", testExpandedCameraOpeningFramingAndPicking)
+}
+
+func TestGameCameraTargetScenarios(t *testing.T) {
+	t.Run("GameCameraTargetSeesWaterWithoutFlooding", testGameCameraTargetSeesWaterWithoutFlooding)
+	t.Run("GameCameraTargetIgnoresStructureSites", testGameCameraTargetIgnoresStructureSites)
 }

@@ -25,7 +25,7 @@ func functionalClock(seed uint64) environment.Clock {
 	return c
 }
 
-func TestWeatherPriorityEnvManualAuto(t *testing.T) {
+func testWeatherPriorityEnvManualAuto(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_WEATHER", "overcast")
 	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
 	a.parseWeatherOverrideEnv()
@@ -69,7 +69,7 @@ func TestWeatherPriorityEnvManualAuto(t *testing.T) {
 	}
 }
 
-func TestWeatherInvalidEnvFallsBackToAuto(t *testing.T) {
+func testWeatherInvalidEnvFallsBackToAuto(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_WEATHER", "blizzard")
 	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
 	a.parseWeatherOverrideEnv()
@@ -81,7 +81,7 @@ func TestWeatherInvalidEnvFallsBackToAuto(t *testing.T) {
 	}
 }
 
-func TestWeatherManualWinterSnowClearedOutsideWinter(t *testing.T) {
+func testWeatherManualWinterSnowClearedOutsideWinter(t *testing.T) {
 	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonEarlyWinter)
 	if !a.setWeather(environment.WeatherHeavySnow, false) {
 		t.Fatal("winter snow selection rejected")
@@ -104,7 +104,7 @@ func TestWeatherManualWinterSnowClearedOutsideWinter(t *testing.T) {
 	}
 }
 
-func TestWeatherFormalGameReadOnly(t *testing.T) {
+func testWeatherFormalGameReadOnly(t *testing.T) {
 	a := weatherTestApp(modeGame, 427, mapgen.SeasonSpring)
 	before := a.currentWeatherState()
 	for _, kind := range []environment.WeatherKind{environment.WeatherClear, environment.WeatherCloudy, environment.WeatherOvercast} {
@@ -428,4 +428,11 @@ func TestWeatherSurfaceManualSnapshotAndAutoReset(t *testing.T) {
 	if got := a.currentSurfaceState(); got.Wetness != 0.85 || got.FreshSnow != 0 {
 		t.Fatalf("env heavy-rain steady surface = %+v, want wetness 0.85", got)
 	}
+}
+
+func TestWeatherOverrideAndManualRules(t *testing.T) {
+	t.Run("WeatherPriorityEnvManualAuto", testWeatherPriorityEnvManualAuto)
+	t.Run("WeatherInvalidEnvFallsBackToAuto", testWeatherInvalidEnvFallsBackToAuto)
+	t.Run("WeatherManualWinterSnowClearedOutsideWinter", testWeatherManualWinterSnowClearedOutsideWinter)
+	t.Run("WeatherFormalGameReadOnly", testWeatherFormalGameReadOnly)
 }

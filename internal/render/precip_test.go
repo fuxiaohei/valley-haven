@@ -11,7 +11,7 @@ import (
 	"valleyhaven/internal/environment"
 )
 
-func TestPrecipSurfaceUniformPacking(t *testing.T) {
+func testPrecipSurfaceUniformPacking(t *testing.T) {
 	rain := environment.WeatherLocked(environment.WeatherLightRain)
 	s := environment.SurfaceState{Wetness: 0.42, FreshSnow: 0}
 	if got := packSceneSurface(rain, s); !near4(got, [4]float32{0.38, 0, 0.42, 0}) {
@@ -44,7 +44,7 @@ func precipTestCam(x, y, z float32) *scene3d.Camera {
 	return cam
 }
 
-func TestPrecipZeroIntensitySkipsAndBudgetCaps(t *testing.T) {
+func testPrecipZeroIntensitySkipsAndBudgetCaps(t *testing.T) {
 	cam := precipTestCam(0, 35, 55)
 	// Wetness/snow cover alone produce no falling particles.
 	if _, n := buildPrecipInstances(nil, cam, 427, 12, [4]float32{0, 0, 1, 1}, 1440, 900); n != 0 {
@@ -125,7 +125,7 @@ func TestPrecipPausedCameraMoveKeepsWorldCellsStable(t *testing.T) {
 	}
 }
 
-func TestPrecipFrameTimeSurfaceValidatesEachSeason(t *testing.T) {
+func testPrecipFrameTimeSurfaceValidatesEachSeason(t *testing.T) {
 	ft := FrameTime{
 		WorldUS:            int64(60) * environment.MicrosecondsPerMinute,
 		Seed:               427,
@@ -166,7 +166,7 @@ func TestPrecipFrameTimeSurfaceValidatesEachSeason(t *testing.T) {
 	}
 }
 
-func TestPrecipWaterRippleAndWetMaterialShaderGuards(t *testing.T) {
+func testPrecipWaterRippleAndWetMaterialShaderGuards(t *testing.T) {
 	if strings.Contains(waterWGSL, "fwidth(d)") {
 		t.Fatal("rain ripple still uses discontinuous distance-to-center derivative")
 	}
@@ -191,4 +191,14 @@ func TestPrecipWaterRippleAndWetMaterialShaderGuards(t *testing.T) {
 			t.Fatalf("wet material shader missing behavior: %s", need)
 		}
 	}
+}
+
+func TestPrecipUniformAndBudget(t *testing.T) {
+	t.Run("PrecipSurfaceUniformPacking", testPrecipSurfaceUniformPacking)
+	t.Run("PrecipZeroIntensitySkipsAndBudgetCaps", testPrecipZeroIntensitySkipsAndBudgetCaps)
+	t.Run("PrecipFrameTimeSurfaceValidatesEachSeason", testPrecipFrameTimeSurfaceValidatesEachSeason)
+}
+
+func TestPrecipShaderGuards(t *testing.T) {
+	t.Run("PrecipWaterRippleAndWetMaterialShaderGuards", testPrecipWaterRippleAndWetMaterialShaderGuards)
 }

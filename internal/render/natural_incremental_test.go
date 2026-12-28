@@ -26,7 +26,7 @@ func newIncrementalTestCache(layouts propLayouts, nchunks int) naturalPropCache 
 // cache diff: placement removals must retire only missing props, preserve
 // surviving records byte-for-byte, remap new map indices, and let gather skip
 // retired IDs. A non-subsequence change must fail so the caller falls back.
-func TestIncrementalNaturalRemovalsRetireAndRemap(t *testing.T) {
+func testIncrementalNaturalRemovalsRetireAndRemap(t *testing.T) {
 	layouts := propLayouts{
 		broadleafStart: 0, broadleafCount: 1,
 		lodBroadleafStart: 1, lodBroadleafCount: 1,
@@ -171,7 +171,7 @@ func TestIncrementalTuftRecolorMatchesFullUpload(t *testing.T) {
 	}
 }
 
-func TestIncrementalRemovalPreservesLODAndCullHysteresis(t *testing.T) {
+func testIncrementalRemovalPreservesLODAndCullHysteresis(t *testing.T) {
 	layouts := propLayouts{
 		broadleafStart: 0, broadleafCount: 1,
 		lodBroadleafStart: 1, lodBroadleafCount: 1,
@@ -207,11 +207,12 @@ func TestIncrementalRemovalPreservesLODAndCullHysteresis(t *testing.T) {
 	c.kindLen[3] = len(c.props) - c.kindStart[3]
 
 	prev := naturalLODState{
-		ready:     true,
-		trees:     []bool{false, true, false},
-		tufts:     []bool{false, true},
-		hideTrees: []bool{true, false, true},
-		hideTufts: []bool{true, false},
+		ready:      true,
+		trees:      []bool{false, true, false},
+		treeCoarse: []bool{true, true, false},
+		tufts:      []bool{false, true},
+		hideTrees:  []bool{true, false, true},
+		hideTufts:  []bool{true, false},
 	}
 	m := &mapgen.Map{
 		Trees: []mapgen.Tree{trees[0], trees[2]},
@@ -221,16 +222,26 @@ func TestIncrementalRemovalPreservesLODAndCullHysteresis(t *testing.T) {
 		t.Fatal("removal was rejected")
 	}
 	got := c.remapNaturalLOD(prev, m)
-	if len(got.trees) != 2 || len(got.hideTrees) != 2 || len(got.tufts) != 1 || len(got.hideTufts) != 1 {
-		t.Fatalf("remapped slice lengths trees=%d hide=%d tufts=%d hide=%d",
-			len(got.trees), len(got.hideTrees), len(got.tufts), len(got.hideTufts))
+	if len(got.trees) != 2 || len(got.treeCoarse) != 2 || len(got.hideTrees) != 2 ||
+		len(got.tufts) != 1 || len(got.hideTufts) != 1 {
+		t.Fatalf("remapped slice lengths trees=%d coarse=%d hide=%d tufts=%d hide=%d",
+			len(got.trees), len(got.treeCoarse), len(got.hideTrees), len(got.tufts), len(got.hideTufts))
 	}
-	// tree0 kept (false, hidden); old tree2 shifted to index 1 keeping its hide
-	// flag; old tuft1 shifted to index 0 keeping near=true/hide=false.
+	// tree0 kept (near=false, coarse=true, hidden); old tree2 shifted to index 1
+	// keeping coarse=false and its hide flag; old tuft1 shifted to index 0
+	// keeping near=true/hide=false.
 	if got.trees[0] != false || got.hideTrees[0] != true || got.trees[1] != false || got.hideTrees[1] != true {
 		t.Fatalf("remapped trees near=%v hide=%v", got.trees, got.hideTrees)
+	}
+	if got.treeCoarse[0] != true || got.treeCoarse[1] != false {
+		t.Fatalf("remapped tree coarse=%v, want [true false]", got.treeCoarse)
 	}
 	if got.tufts[0] != true || got.hideTufts[0] != false {
 		t.Fatalf("remapped tufts near=%v hide=%v", got.tufts, got.hideTufts)
 	}
+}
+
+func TestIncrementalNaturalLOD(t *testing.T) {
+	t.Run("IncrementalNaturalRemovalsRetireAndRemap", testIncrementalNaturalRemovalsRetireAndRemap)
+	t.Run("IncrementalRemovalPreservesLODAndCullHysteresis", testIncrementalRemovalPreservesLODAndCullHysteresis)
 }

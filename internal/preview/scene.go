@@ -83,12 +83,6 @@ var valleyPreviewOnce = sync.OnceValue(kit.ValleyBundle)
 
 func defaultPreviewBundle() kit.Bundle { return valleyPreviewOnce() }
 
-// Scene builds the default (valley) preview diorama. Existing tests and
-// callers that do not need a theme use this entry.
-func Scene(seed uint64, season int, category string) []Batch {
-	return SceneWithTheme(seed, season, category, defaultPreviewBundle())
-}
-
 // normalizePreviewInputs applies the shared seed/theme/season fallbacks used
 // by both static and animated preview builders.
 func normalizePreviewInputs(seed uint64, season int, bundle kit.Bundle) (uint64, int, kit.Bundle, seasonPalette) {
@@ -106,18 +100,6 @@ func normalizePreviewInputs(seed uint64, season int, bundle kit.Bundle) (uint64,
 		pp = bundle.Palette.Preview[4]
 	}
 	return seed, season, bundle, previewPaletteFor(pp)
-}
-
-// SceneWithTheme builds one preview diorama from the supplied theme: palette,
-// natural meshes, yard/fence providers all come from the same snapshot. For
-// CategorySample this returns only the static batches; use
-// AnimatedSceneWithTheme to obtain actors and building animation descriptors.
-func SceneWithTheme(seed uint64, season int, category string, bundle kit.Bundle) []Batch {
-	seed, season, bundle, pal := normalizePreviewInputs(seed, season, bundle)
-	if category == CategorySample {
-		return sampleScene(seed, season, bundle, pal).Static
-	}
-	return staticSceneWithPalette(seed, season, category, bundle, pal)
 }
 
 func staticSceneWithPalette(seed uint64, season int, category string, bundle kit.Bundle, pal seasonPalette) []Batch {

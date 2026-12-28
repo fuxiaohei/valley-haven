@@ -9,7 +9,7 @@ import (
 	"valleyhaven/internal/render/camera"
 )
 
-func TestNewWorldUsesExpandedLayout(t *testing.T) {
+func testNewWorldUsesExpandedLayout(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(1440, 900))
 	if a.params.LayoutVersion != mapgen.Layout480 {
@@ -34,7 +34,7 @@ func TestNewWorldUsesExpandedLayout(t *testing.T) {
 	}
 }
 
-func TestOldLayoutSaveRebuildsLegacyMapAndKeepsVersion(t *testing.T) {
+func testOldLayoutSaveRebuildsLegacyMapAndKeepsVersion(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(1440, 900))
 	slot := "layout-legacy-save"
@@ -79,7 +79,7 @@ func TestOldLayoutSaveRebuildsLegacyMapAndKeepsVersion(t *testing.T) {
 	}
 }
 
-func TestUnknownLayoutVersionIsRejectedOnLoad(t *testing.T) {
+func testUnknownLayoutVersionIsRejectedOnLoad(t *testing.T) {
 	disableRender(t)
 	_, a := startValley(t, nsgotest.Size(1440, 900))
 	slot := "layout-unknown-save"
@@ -101,4 +101,10 @@ func TestUnknownLayoutVersionIsRejectedOnLoad(t *testing.T) {
 	if a.params.LayoutVersion != mapgen.Layout480 {
 		t.Fatal("failed load overwrote the live session")
 	}
+}
+
+func TestWorldLayoutLoadingFlows(t *testing.T) {
+	t.Run("NewWorldUsesExpandedLayout", testNewWorldUsesExpandedLayout)
+	t.Run("OldLayoutSaveRebuildsLegacyMapAndKeepsVersion", testOldLayoutSaveRebuildsLegacyMapAndKeepsVersion)
+	t.Run("UnknownLayoutVersionIsRejectedOnLoad", testUnknownLayoutVersionIsRejectedOnLoad)
 }

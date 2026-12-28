@@ -2,7 +2,7 @@ package theme
 
 import "testing"
 
-func TestValleyPaletteCoversAllSeasons(t *testing.T) {
+func testValleyPaletteCoversAllSeasons(t *testing.T) {
 	p := ValleyPalette()
 	for season := 1; season <= 6; season++ {
 		if p.Ground[season] == (GroundPalette{}) {
@@ -19,7 +19,7 @@ func TestValleyPaletteCoversAllSeasons(t *testing.T) {
 	}
 }
 
-func TestPaletteHashAndClone(t *testing.T) {
+func testPaletteHashAndClone(t *testing.T) {
 	a := ValleyPalette()
 	b := ValleyPalette()
 	if a.Hash() != b.Hash() {
@@ -39,4 +39,9 @@ func TestPaletteHashAndClone(t *testing.T) {
 	if (&Palette{}).Hash() == a.Hash() {
 		t.Fatal("zero palette hash must differ from valley")
 	}
+}
+
+func TestPaletteContracts(t *testing.T) {
+	t.Run("ValleyPaletteCoversAllSeasons", testValleyPaletteCoversAllSeasons)
+	t.Run("PaletteHashAndClone", testPaletteHashAndClone)
 }

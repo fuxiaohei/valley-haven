@@ -46,7 +46,7 @@ func newTestTool(kind build.StructureKind) (*Controller, *testHost) {
 
 // Roads use a 1×1 brush: a single click makes one cell, a drag traces a
 // one-cell-wide chain, and closing a loop must not flood-fill its interior.
-func TestRoadBrush(t *testing.T) {
+func testRoadBrush(t *testing.T) {
 	c, h := newTestTool(build.StructureRoad)
 	c.StartPaint(build.GridCell{X: 0, Z: 0})
 	c.FinishPaint()
@@ -101,7 +101,7 @@ func TestRoadBrush(t *testing.T) {
 	}
 }
 
-func TestBrushPolygon(t *testing.T) {
+func testBrushPolygon(t *testing.T) {
 	type cell = build.GridCell
 	for _, kind := range []build.StructureKind{build.StructureCottage, build.StructureFarm} {
 		t.Run(kind.String(), func(t *testing.T) {
@@ -204,4 +204,9 @@ func TestBrushPolygon(t *testing.T) {
 				len(h.m.Trees), len(h.m.Bushes), len(h.m.Rocks), len(h.m.Tufts))
 		}
 	})
+}
+
+func TestPlacementBrushes(t *testing.T) {
+	t.Run("RoadBrush", testRoadBrush)
+	t.Run("BrushPolygon", testBrushPolygon)
 }

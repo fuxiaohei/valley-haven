@@ -9,7 +9,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestAtmosphereUniformPackingAndPreviewZero(t *testing.T) {
+func testAtmosphereUniformPackingAndPreviewZero(t *testing.T) {
 	in := environment.Atmosphere{CloudOffsetX: 12.5, CloudOffsetZ: -3.25, CloudShadow: 0.30, LowFog: 0.55}
 	if got := packSceneAtmosphere(in); !near4(got, [4]float32{12.5, -3.25, 0.30, 0.55}) {
 		t.Fatalf("packSceneAtmosphere = %v, want offset/strength/low fog order", got)
@@ -19,8 +19,8 @@ func TestAtmosphereUniformPackingAndPreviewZero(t *testing.T) {
 	if got := packSceneAtmosphere(environment.Atmosphere{CloudShadow: 3, LowFog: -0.4}); !near4(got, [4]float32{0, 0, 1, 0}) {
 		t.Fatalf("clamped atmosphere = %v, want [0 0 1 0]", got)
 	}
-	// The old preview wrapper entry keeps the pre-0.2.3 baseline: its
-	// atmosphere vec4 is all zero and the aerial-perspective gate is off.
+	// Preview keeps the pre-0.2.3 baseline: its atmosphere vec4 is all zero and
+	// the aerial-perspective gate is off.
 	st := previewSceneState(0.42, mapgen.SeasonSpring)
 	if st.atmosphere != ([4]float32{}) {
 		t.Fatalf("preview atmosphere = %v, want zero", st.atmosphere)
@@ -33,7 +33,7 @@ func TestAtmosphereUniformPackingAndPreviewZero(t *testing.T) {
 	}
 }
 
-func TestAtmosphereFrameTimePerSeasonAndFixtureSwitch(t *testing.T) {
+func testAtmosphereFrameTimePerSeasonAndFixtureSwitch(t *testing.T) {
 	minute := environment.MicrosecondsPerMinute
 	ft := FrameTime{
 		WorldUS:            375 * minute, // spring 06:15, sunrise+15 peak
@@ -101,7 +101,7 @@ func TestAtmosphereFrameTimePerSeasonAndFixtureSwitch(t *testing.T) {
 	}
 }
 
-func TestAtmosphereShaderGuards(t *testing.T) {
+func testAtmosphereShaderGuards(t *testing.T) {
 	for _, need := range []string{
 		"fn cloud_shadow_direct(world_pos: vec3<f32>) -> f32",
 		"let field = (world_pos.xz + scene.atmosphere.xy) * (1.0 / 45.0);",
@@ -262,7 +262,7 @@ func TestAtmosphereAerialAddsToDistanceFog(t *testing.T) {
 	}
 }
 
-func TestAtmosphereAerialShaderCompositeGuard(t *testing.T) {
+func testAtmosphereAerialShaderCompositeGuard(t *testing.T) {
 	// Keep the CPU check above tied to the actual WGSL: the additive formula
 	// must be present and the old swallowed-by-max expression must be gone.
 	for _, need := range []string{
@@ -280,4 +280,14 @@ func TestAtmosphereAerialShaderCompositeGuard(t *testing.T) {
 		strings.Contains(commonWGSL, "max(max(fog, air), edge_fog)") {
 		t.Fatal("sky_fog_mix still contains the old max()-swallowed aerial composite")
 	}
+}
+
+func TestAtmosphereUniformAndFrameTime(t *testing.T) {
+	t.Run("AtmosphereUniformPackingAndPreviewZero", testAtmosphereUniformPackingAndPreviewZero)
+	t.Run("AtmosphereFrameTimePerSeasonAndFixtureSwitch", testAtmosphereFrameTimePerSeasonAndFixtureSwitch)
+}
+
+func TestAtmosphereShaderContract(t *testing.T) {
+	t.Run("AtmosphereShaderGuards", testAtmosphereShaderGuards)
+	t.Run("AtmosphereAerialShaderCompositeGuard", testAtmosphereAerialShaderCompositeGuard)
 }

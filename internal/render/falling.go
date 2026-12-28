@@ -57,14 +57,11 @@ type fallingSource struct {
 	chunk       int
 }
 
-// fallingBroadleafCrown returns the measured outer canopy of the broadleaf mesh
-// variant the renderer picks for this tree (same pickVariantHash as
-// uploadInstances). Both LOD meshes share the variant order and spec, so the
-// extent stays stable when the tree crosses a natural-LOD switch.
-func fallingBroadleafCrown(t *mapgen.Tree) kit.CrownExtent {
-	return fallingBroadleafCrownWith(t, valleyCrowns())
-}
-
+// fallingBroadleafCrownWith returns the measured outer canopy of the broadleaf
+// mesh variant the renderer picks for this tree (same pickVariantHash as
+// uploadInstances) from the active theme's crown table. Both LOD meshes share
+// the variant order and spec, so the extent stays stable across a natural-LOD
+// switch.
 func fallingBroadleafCrownWith(t *mapgen.Tree, crowns []kit.CrownExtent) kit.CrownExtent {
 	if len(crowns) == 0 {
 		return kit.CrownExtent{Top: 8.5, Radius: 3.5}
@@ -160,12 +157,9 @@ func fallingKindForTree(season int, t *mapgen.Tree) (uint8, bool) {
 	}
 }
 
-// collectFallingSources builds the stable source list for one map. It is only
-// run on a full prop upload or when trees actually changed, never per frame.
-func collectFallingSources(seed uint64, season int, trees []mapgen.Tree, half float32) []fallingSource {
-	return collectFallingSourcesWithCrowns(seed, season, trees, half, valleyCrowns())
-}
-
+// collectFallingSourcesWithCrowns builds the stable source list for one map
+// from the active theme's crown table. It is only run on a full prop upload or
+// when trees actually changed, never per frame.
 func collectFallingSourcesWithCrowns(seed uint64, season int, trees []mapgen.Tree, half float32, crowns []kit.CrownExtent) []fallingSource {
 	if season != mapgen.SeasonSpring && season != mapgen.SeasonEarly && season != mapgen.SeasonLate {
 		return nil
@@ -229,11 +223,8 @@ func (c *fallingCache) refreshOccupancy(m *mapgen.Map) {
 	c.terrain = m
 }
 
-// buildFallingCache constructs the map-lifetime source and collision caches.
-func buildFallingCache(m *mapgen.Map) fallingCache {
-	return buildFallingCacheWithCrowns(m, valleyCrowns())
-}
-
+// buildFallingCacheWithCrowns constructs the map-lifetime source and collision
+// caches from the active theme's crown table.
 func buildFallingCacheWithCrowns(m *mapgen.Map, crowns []kit.CrownExtent) fallingCache {
 	if m == nil {
 		return fallingCache{}

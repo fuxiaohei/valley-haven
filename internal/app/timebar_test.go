@@ -12,7 +12,7 @@ func timeBarCameraState(a *valleyApp) [5]float32 {
 	return [5]float32{a.cam.TargetX, a.cam.TargetZ, a.cam.Dist, a.cam.Yaw, a.cam.Pitch}
 }
 
-func TestTimeBarRealEventsSandboxScrubAndSave(t *testing.T) {
+func testTimeBarRealEventsSandboxScrubAndSave(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
@@ -144,7 +144,7 @@ func TestTimeBarRealEventsSandboxScrubAndSave(t *testing.T) {
 	}
 }
 
-func TestTimeBarFormalGameReadOnlyAndNarrowHUD(t *testing.T) {
+func testTimeBarFormalGameReadOnlyAndNarrowHUD(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "0")
@@ -193,7 +193,7 @@ func TestTimeBarFormalGameReadOnlyAndNarrowHUD(t *testing.T) {
 	app.Find("id:toggle-time-play")
 }
 
-func TestTimeBarFocusLossCancelsScrubInApp(t *testing.T) {
+func testTimeBarFocusLossCancelsScrubInApp(t *testing.T) {
 	disableRender(t)
 	t.Setenv("VALLEYHAVEN_TIME", "10:05")
 	t.Setenv("VALLEYHAVEN_TIME_PLAY", "1")
@@ -221,4 +221,10 @@ func TestTimeBarFocusLossCancelsScrubInApp(t *testing.T) {
 	if a.clock.Microseconds() <= before {
 		t.Fatal("clock did not resume after focus-loss cancel")
 	}
+}
+
+func TestTimeBarFlows(t *testing.T) {
+	t.Run("TimeBarRealEventsSandboxScrubAndSave", testTimeBarRealEventsSandboxScrubAndSave)
+	t.Run("TimeBarFormalGameReadOnlyAndNarrowHUD", testTimeBarFormalGameReadOnlyAndNarrowHUD)
+	t.Run("TimeBarFocusLossCancelsScrubInApp", testTimeBarFocusLossCancelsScrubInApp)
 }

@@ -157,7 +157,7 @@ func norm3(v [3]float32) float32 {
 	return float32(math.Sqrt(float64(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])))
 }
 
-func TestDaylightWindowPerSeason(t *testing.T) {
+func testDaylightWindowPerSeason(t *testing.T) {
 	cases := []struct {
 		season       int
 		sunriseMin   int
@@ -183,7 +183,7 @@ func TestDaylightWindowPerSeason(t *testing.T) {
 	}
 }
 
-func TestSolarAndLightingBoundariesPerSeason(t *testing.T) {
+func testSolarAndLightingBoundariesPerSeason(t *testing.T) {
 	seasons := []int{
 		mapgen.SeasonSpring, mapgen.SeasonSummer, mapgen.SeasonEarly,
 		mapgen.SeasonLate, mapgen.SeasonEarlyWinter, mapgen.SeasonDeepWinter,
@@ -342,7 +342,7 @@ func TestSolarDirectionCardinalAtKeyTimes(t *testing.T) {
 	}
 }
 
-func TestSolarFullDaySweepPerSeason(t *testing.T) {
+func testSolarFullDaySweepPerSeason(t *testing.T) {
 	seasons := []int{
 		mapgen.SeasonSpring, mapgen.SeasonSummer, mapgen.SeasonEarly,
 		mapgen.SeasonLate, mapgen.SeasonEarlyWinter, mapgen.SeasonDeepWinter,
@@ -470,7 +470,7 @@ func TestDayShadowWeightFadesBeforeSunsetAndIsZeroAtNight(t *testing.T) {
 	}
 }
 
-func TestClockToSolarDaylightBoundariesAllSeasons(t *testing.T) {
+func testClockToSolarDaylightBoundariesAllSeasons(t *testing.T) {
 	seasons := []int{
 		mapgen.SeasonSpring, mapgen.SeasonSummer, mapgen.SeasonEarly,
 		mapgen.SeasonLate, mapgen.SeasonEarlyWinter, mapgen.SeasonDeepWinter,
@@ -567,4 +567,11 @@ func TestNightAmbientLiftedForReadability(t *testing.T) {
 			t.Fatalf("season %d night ambient luminance = %.4f, want %.4f", season, got, want)
 		}
 	}
+}
+
+func TestLightingSeasonalBoundaries(t *testing.T) {
+	t.Run("DaylightWindowPerSeason", testDaylightWindowPerSeason)
+	t.Run("SolarAndLightingBoundariesPerSeason", testSolarAndLightingBoundariesPerSeason)
+	t.Run("SolarFullDaySweepPerSeason", testSolarFullDaySweepPerSeason)
+	t.Run("ClockToSolarDaylightBoundariesAllSeasons", testClockToSolarDaylightBoundariesAllSeasons)
 }

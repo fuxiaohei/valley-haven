@@ -210,6 +210,7 @@ var artEnvCleared = []string{
 	"VALLEYHAVEN_DEMO_SITES", "VALLEYHAVEN_DEMO_ROAD", "VALLEYHAVEN_DEMO_HOVER", "VALLEYHAVEN_CAM",
 	"VALLEYHAVEN_RELIEF", "VALLEYHAVEN_LOADING_PREVIEW",
 	"VALLEYHAVEN_WIND", "VALLEYHAVEN_FALLING", "VALLEYHAVEN_FAUNA", "VALLEYHAVEN_NIGHT",
+	"VALLEYHAVEN_THEME", "VALLEYHAVEN_THEME_DEV",
 }
 
 // artLockEnv pins the fixed scene inputs (seed, season, the 10:05 clock,
@@ -294,17 +295,6 @@ func artCheckTerrain(t *testing.T, a *valleyApp) mapgen.Params {
 		t.Fatal(err)
 	}
 	return p
-}
-
-// art017Params is the fixed 0.1.7 fixture parameter set.
-func art017Params(season int) mapgen.Params {
-	if season <= 0 {
-		season = art017SeasonSpring
-	}
-	return mapgen.Params{
-		Seed: artSeed, ValleySize: 1.0, MountainHeight: 28.0, WaterLevel: 0.5,
-		ValleyRelief: 1.0, ForestDensity: 0.5, Season: season,
-	}.Normalize()
 }
 
 // artAutoShiftSpecs keeps legacy fixed fixtures usable on the expanded layout:
@@ -582,8 +572,6 @@ func BrushCells(anchors []build.GridCell, ax, az int) []build.GridCell {
 func SmallCottageAnchors() []build.GridCell { return artSmallCottageAnchors() }
 
 func SceneByKey(key string) Scene { return artScenes[key] }
-
-func Params(season int) mapgen.Params { return art017Params(season) }
 
 func runTestMain(m *testing.M) { RunTestMain(m) }
 

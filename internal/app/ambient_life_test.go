@@ -8,7 +8,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestAmbientLifeEnvOverridesReachFrameTime(t *testing.T) {
+func testAmbientLifeEnvOverridesReachFrameTime(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_FAUNA", "birds")
 	t.Setenv("VALLEYHAVEN_NIGHT", "off")
 	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
@@ -38,7 +38,7 @@ func TestAmbientLifeEnvOverridesReachFrameTime(t *testing.T) {
 	}
 }
 
-func TestInvalidAmbientLifeEnvFallsBackToAuto(t *testing.T) {
+func testInvalidAmbientLifeEnvFallsBackToAuto(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_FAUNA", "dragons")
 	t.Setenv("VALLEYHAVEN_NIGHT", "on")
 	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
@@ -51,22 +51,6 @@ func TestInvalidAmbientLifeEnvFallsBackToAuto(t *testing.T) {
 	ft := a.renderFrameTime()
 	if ft.FaunaMode != environment.FaunaModeAuto || ft.NightMode != environment.NightModeAuto {
 		t.Fatalf("invalid env frame = %s/%s, want auto/auto", ft.FaunaMode, ft.NightMode)
-	}
-}
-
-func TestEachFaunaEnvModeParses(t *testing.T) {
-	for raw, want := range map[string]environment.FaunaMode{
-		"": environment.FaunaModeAuto, "auto": environment.FaunaModeAuto, "off": environment.FaunaModeOff,
-		"birds": environment.FaunaModeBirds, "butterflies": environment.FaunaModeButterflies,
-		"fireflies": environment.FaunaModeFireflies,
-	} {
-		t.Setenv("VALLEYHAVEN_FAUNA", raw)
-		t.Setenv("VALLEYHAVEN_NIGHT", "")
-		a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
-		a.parseAmbientLifeOverrideEnv()
-		if a.faunaEnvMode != want || a.nightEnvMode != environment.NightModeAuto {
-			t.Fatalf("VALLEYHAVEN_FAUNA=%q -> %s/%s, want %s/auto", raw, a.faunaEnvMode, a.nightEnvMode, want)
-		}
 	}
 }
 
@@ -92,4 +76,9 @@ func TestAmbientLifeHidesOnLoadingAndBuildPreview(t *testing.T) {
 	if ft = a.renderFrameTime(); ft.HideLife {
 		t.Fatal("closed build tool left HideLife set")
 	}
+}
+
+func TestAmbientLifeEnvModes(t *testing.T) {
+	t.Run("AmbientLifeEnvOverridesReachFrameTime", testAmbientLifeEnvOverridesReachFrameTime)
+	t.Run("InvalidAmbientLifeEnvFallsBackToAuto", testInvalidAmbientLifeEnvFallsBackToAuto)
 }

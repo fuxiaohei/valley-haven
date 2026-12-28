@@ -7,7 +7,7 @@ import (
 	"valleyhaven/internal/mapgen"
 )
 
-func TestWindAndFallingEnvOverridesReachFrameTime(t *testing.T) {
+func testWindAndFallingEnvOverridesReachFrameTime(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_WIND", "gust")
 	t.Setenv("VALLEYHAVEN_FALLING", "off")
 	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
@@ -38,7 +38,7 @@ func TestWindAndFallingEnvOverridesReachFrameTime(t *testing.T) {
 	}
 }
 
-func TestInvalidWindAndFallingEnvFallBack(t *testing.T) {
+func testInvalidWindAndFallingEnvFallBack(t *testing.T) {
 	t.Setenv("VALLEYHAVEN_WIND", "storm")
 	t.Setenv("VALLEYHAVEN_FALLING", "sometimes")
 	a := weatherTestApp(modeSandbox, 427, mapgen.SeasonSpring)
@@ -54,4 +54,9 @@ func TestInvalidWindAndFallingEnvFallBack(t *testing.T) {
 	if ft.WindMode != environment.WindModeAuto || ft.FallingOff {
 		t.Fatalf("invalid env frame = %s/%v, want auto/on", ft.WindMode, ft.FallingOff)
 	}
+}
+
+func TestWindAndFallingEnvModes(t *testing.T) {
+	t.Run("WindAndFallingEnvOverridesReachFrameTime", testWindAndFallingEnvOverridesReachFrameTime)
+	t.Run("InvalidWindAndFallingEnvFallBack", testInvalidWindAndFallingEnvFallBack)
 }

@@ -8,7 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func TestWindowedHUD(t *testing.T) {
+func testWindowedHUD(t *testing.T) {
 	disableRender(t)
 	env := core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Locale: "en", TitleBar: core.Edges{Top: TitleBarHeight, Left: 92}}
 	app, _ := startValley(t, nsgotest.Size(1440, 900), nsgotest.Environment(env))
@@ -78,7 +78,7 @@ func TestWindowedHUD(t *testing.T) {
 	}
 }
 
-func TestSandboxTools(t *testing.T) {
+func testSandboxTools(t *testing.T) {
 	disableRender(t)
 	app, a := startValley(t, nsgotest.Size(900, 600))
 	press := func(id string) { app.Press("id:" + id); app.Advance(32 * time.Millisecond) }
@@ -98,4 +98,9 @@ func TestSandboxTools(t *testing.T) {
 	if app.Exists("id:tool-panel") || a.mapRev != 1 {
 		t.Fatal("Esc should dismiss without regenerating")
 	}
+}
+
+func TestHudShellFlows(t *testing.T) {
+	t.Run("WindowedHUD", testWindowedHUD)
+	t.Run("SandboxTools", testSandboxTools)
 }
