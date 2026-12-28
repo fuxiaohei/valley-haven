@@ -128,7 +128,10 @@ func (a *valleyApp) setPreviewCategory(category string) {
 	a.resetPreviewCamera()
 	a.dragging = false
 	a.pinchScale = 0
-	a.Hud.ClearUIHover()
+	// The preview HUD stays mounted under the pointer across category
+	// switches. Keep its hover flag: NSGo only fires OnMouseEnter when the
+	// pointer re-enters the card, so clearing it here would let the next
+	// click inside the same card start a camera drag.
 }
 
 func (a *valleyApp) previewClipValue() string {
@@ -602,105 +605,132 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				{"preview-state-build", previewAnimBuild, "preview.building.build"},
 				{"preview-state-done", previewAnimDone, "preview.building.done"},
 			}
+			// Selection getters are intentionally called only inside leaf bindings
+			// (Selected/StyleFunc/ContentFunc). The buttons themselves are built
+			// once when the sample category opens, so a press can span frames and
+			// a state change updates style/text without replacing the control.
+			selectedClip := func() string {
+				if a.previewClip != nil {
+					if v := a.previewClip.Get(); v != "" {
+						return v
+					}
+				}
+				return previewClipAuto
+			}
+			selectedMode := func() string {
+				if a.previewBuildingMode != nil {
+					if v := a.previewBuildingMode.Get(); v != "" {
+						return v
+					}
+				}
+				return previewAnimBuild
+			}
+			stateStyle := func(active bool) core.Style {
+				st := core.Style{
+					Padding:      core.Symmetric(pt(3), pt(8)),
+					CornerRadius: pt(6),
+					Background:   core.RGBA(0xf5e5bc, 0.10),
+					BorderWidth:  pt(1),
+					BorderColor:  core.RGBA(0xe8dcc0, 0.20),
+					Hover:        &core.Style{Background: core.RGBA(0xf5e5bc, 0.20)},
+					Active:       &core.Style{Opacity: core.Alpha(0.82)},
+				}
+				if active {
+					st.Background = core.RGBA(0xfad99b, 0.96)
+					st.BorderColor = core.RGBA(0xd3a24b, 0.95)
+					st.Hover = &core.Style{Background: core.RGB(0xffe5a8)}
+				}
+				return st
+			}
+			stateTextStyle := func(active bool) core.Style {
+				fg := uint32(0xf2e8cf)
+				if active {
+					fg = 0x1f4b3d
+				}
+				return core.Style{
+					Color:      core.RGB(fg),
+					FontSize:   sz(10.5),
+					FontWeight: core.FontWeightMedium,
+				}
+			}
+			stateButton := func(d previewStateDef, selected func() bool, onPress func()) core.Node {
+				isSelected := func() bool { return selected != nil && selected() }
+				return base.Button{
+					TestID:    d.id,
+					LabelFunc: func() string { return localized(d.labelKey) },
+					Selected:  isSelected,
+					OnPress:   func(core.PressEvent) { onPress() },
+					StyleFunc: func() core.Style { return stateStyle(isSelected()) },
+					Children: []core.Node{core.Text{
+						ContentFunc: func() string { return localized(d.labelKey) },
+						StyleFunc:   func() core.Style { return stateTextStyle(isSelected()) },
+					}},
+				}
+			}
+			makeRow := func(testID, labelKey, currentID string, defs []previewStateDef, selected func(string) bool, onSelect func(string), currentText func() string) core.Node {
+				children := make([]core.Node, 0, len(defs)+2)
+				children = append(children, core.Text{
+					TestID:      testID + "-label",
+					ContentFunc: func() string { return localized(labelKey) },
+					Style: core.Style{
+						Color:      core.RGBA(0xf2e8cf, 0.78),
+						FontSize:   sz(10.0),
+						FontWeight: core.FontWeightMedium,
+					},
+				})
+				for _, def := range defs {
+					d := def
+					children = append(children, stateButton(d, func() bool { return selected(d.value) }, func() { onSelect(d.value) }))
+				}
+				children = append(children, core.Text{
+					TestID:      currentID,
+					ContentFunc: currentText,
+					Style: core.Style{
+						Color:    core.RGBA(0xfad99b, 0.94),
+						FontSize: sz(10.0),
+					},
+				})
+				return core.View{
+					TestID:   testID,
+					Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, Gap: pt(4)},
+					Children: children,
+				}
+			}
+			// Auto mode displays the clip actually being sampled. Only this leaf
+			// text subscribes to the frame clock; the buttons do not.
+			currentActionText := func() string {
+				clip := selectedClip()
+				if clip == previewClipAuto {
+					_ = a.frame.Get()
+					clip = a.previewCurrentClipValue()
+				}
+				return localized(previewClipLabelKey(clip))
+			}
+			currentBuildingText := func() string {
+				return localized(previewBuildingLabelKey(selectedMode()))
+			}
 			sampleControls := core.Show{
 				When: func() bool {
 					return a.previewCategory != nil && a.previewCategory.Get() == previewCategorySample
 				},
-				Then: func(cx *core.Scope) core.Node {
-					return core.Dynamic(func(cx *core.Scope) core.Node {
-						clip := previewClipAuto
-						if a.previewClip != nil {
-							clip = a.previewClip.Get()
-						}
-						mode := previewAnimBuild
-						if a.previewBuildingMode != nil {
-							mode = a.previewBuildingMode.Get()
-						}
-						// Auto mode displays the clip actually being sampled; read
-						// the frame signal while auto is active so the label follows
-						// the animation cycle.
-						currentClip := clip
-						if clip == previewClipAuto {
-							_ = a.frame.Get()
-							currentClip = a.previewCurrentClipValue()
-						}
-						stateButton := func(d previewStateDef, active bool, onPress func()) core.Node {
-							st := core.Style{
-								Padding:      core.Symmetric(pt(3), pt(8)),
-								CornerRadius: pt(6),
-								Background:   core.RGBA(0xf5e5bc, 0.10),
-								BorderWidth:  pt(1),
-								BorderColor:  core.RGBA(0xe8dcc0, 0.20),
-								Hover:        &core.Style{Background: core.RGBA(0xf5e5bc, 0.20)},
-								Active:       &core.Style{Opacity: core.Alpha(0.82)},
-							}
-							fg := uint32(0xf2e8cf)
-							if active {
-								st.Background = core.RGBA(0xfad99b, 0.96)
-								st.BorderColor = core.RGBA(0xd3a24b, 0.95)
-								st.Hover = &core.Style{Background: core.RGB(0xffe5a8)}
-								fg = 0x1f4b3d
-							}
-							return base.Button{
-								TestID:    d.id,
-								LabelFunc: func() string { return localized(d.labelKey) },
-								OnPress:   func(core.PressEvent) { onPress() },
-								Style:     st,
-								Children: []core.Node{core.Text{
-									ContentFunc: func() string { return localized(d.labelKey) },
-									Style: core.Style{
-										Color:      core.RGB(fg),
-										FontSize:   sz(10.5),
-										FontWeight: core.FontWeightMedium,
-									},
-								}},
-							}
-						}
-						makeRow := func(testID, labelKey, currentID string, defs []previewStateDef, current, currentLabelKey string, onSelect func(string)) core.Node {
-							children := make([]core.Node, 0, len(defs)+2)
-							children = append(children, core.Text{
-								TestID:      testID + "-label",
-								ContentFunc: func() string { return localized(labelKey) },
-								Style: core.Style{
-									Color:      core.RGBA(0xf2e8cf, 0.78),
-									FontSize:   sz(10.0),
-									FontWeight: core.FontWeightMedium,
-								},
-							})
-							for _, def := range defs {
-								d := def
-								children = append(children, stateButton(d, current == d.value, func() { onSelect(d.value) }))
-							}
-							children = append(children, core.Text{
-								TestID:      currentID,
-								ContentFunc: func() string { return localized(currentLabelKey) },
-								Style: core.Style{
-									Color:    core.RGBA(0xfad99b, 0.94),
-									FontSize: sz(10.0),
-								},
-							})
-							return core.View{
-								TestID:   testID,
-								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, Gap: pt(4)},
-								Children: children,
-							}
-						}
-						actionRow := makeRow("preview-action-row", "preview.sample.action", "preview-current-action", clipDefs, clip, previewClipLabelKey(currentClip), a.setPreviewClip)
-						buildingRow := makeRow("preview-building-row", "preview.sample.building", "preview-current-building", animDefs, mode, previewBuildingLabelKey(mode), a.setPreviewBuildingMode)
-						return core.View{
-							TestID: "preview-sample-controls",
-							Style:  core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
-							Children: []core.Node{actionRow, buildingRow, core.View{Style: core.Style{Direction: core.Row, Gap: pt(4)}, Children: []core.Node{
-								stateButton(previewStateDef{id: "preview-focus-resident", labelKey: "preview.focus.resident"}, false, func() {
-									a.resetPreviewCamera()
-									a.previewCam.TargetX, a.previewCam.TargetZ = .5, 1
-									a.previewCam.Dist, a.previewCam.Pitch, a.previewCam.Yaw = 4.4, .42, -.23
-									a.clampPreviewCamera()
-								}),
-								stateButton(previewStateDef{id: "preview-focus-yard", labelKey: "preview.focus.yard"}, false, a.resetPreviewCamera),
-							}}},
-						}
-					})
+				Then: func(*core.Scope) core.Node {
+					actionRow := makeRow("preview-action-row", "preview.sample.action", "preview-current-action", clipDefs,
+						func(v string) bool { return selectedClip() == v }, a.setPreviewClip, currentActionText)
+					buildingRow := makeRow("preview-building-row", "preview.sample.building", "preview-current-building", animDefs,
+						func(v string) bool { return selectedMode() == v }, a.setPreviewBuildingMode, currentBuildingText)
+					return core.View{
+						TestID: "preview-sample-controls",
+						Style:  core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
+						Children: []core.Node{actionRow, buildingRow, core.View{Style: core.Style{Direction: core.Row, Gap: pt(4)}, Children: []core.Node{
+							stateButton(previewStateDef{id: "preview-focus-resident", labelKey: "preview.focus.resident"}, nil, func() {
+								a.resetPreviewCamera()
+								a.previewCam.TargetX, a.previewCam.TargetZ = .5, 1
+								a.previewCam.Dist, a.previewCam.Pitch, a.previewCam.Yaw = 4.4, .42, -.23
+								a.clampPreviewCamera()
+							}),
+							stateButton(previewStateDef{id: "preview-focus-yard", labelKey: "preview.focus.yard"}, nil, a.resetPreviewCamera),
+						}}},
+					}
 				},
 			}
 
