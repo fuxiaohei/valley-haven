@@ -233,7 +233,7 @@
   - `valley` 填满并校验，`proof` 继承同一提供者（只做覆盖）；资产元数据统一放 `kit`，业务/预览代码不按主题 ID 或资产 ID 猜挂点/动作。
 - 名称 key：本节所有资产统一 `preview.asset.<asset-id>`；下表列出 ID、中英文名与 key，Step 14 必须补齐中英文文案，冻结后不改 ID/key。
 - 挂点（固定 3 个）：`hand_r_tool`（右手/双手主握）、`hand_l_tool`（左手握持/副握，0.3.1 新增；`resident-base` 保留原 2 挂点不变）、`back_carry`（背负原木、麻袋等）。工具与物品只通过挂点随动，不烘进角色网格。居民 20 变体全部带这 3 个挂点；牲畜与猎物 actor 无必填挂点（0 挂点，保留扩展位）。
-- 握持约定：工具原点在握柄中心，+Y 沿柄朝工作端，+X 朝刃/工作面；右手握持沿用 0.3.0 斧的局部变换 `Rz(-π/2)×Rx(π/2)`（柄轴→挂点 +Z、刃向→挂点 −Y）。左手/背负的握持变换在 Step 3 写入 `kit.ItemAsset` 的可用挂点列表，同挂点资产共用约定，不散落在 app。
+- 握持约定：工具原点在握柄中心，+Y 沿柄朝工作端，+X 朝刃/工作面；右手握持沿用 0.3.0 斧的局部变换 `Rz(-π/2)×Rx(π/2)`（柄轴→挂点 +Z、刃向→挂点 −Y）。左手/背负的握持变换在 Step 3 写入 `kit.ItemAsset` 的可用挂点列表，同挂点资产共用约定，不散落在 app。第 7 步落地：24 件工具的挂点局部变换统一为原点 `(0,0,0)` + 同一旋转（`toolGripLocal`），左右手不镜像工具网格；左手动作本身已镜像手臂姿态（例如 `hunt-bow` 左臂前举时弓背 +X 朝目标、`milk` 左臂前举时桶身 −Y 自然下垂）。forge-tools 的锤（右手）与钳（左手）分别在各自资产上登记一个挂点。
 - 物品原点：除 `item-log` 保持 0.3.0「原点地面中心、沿 X 长约 0.9 m」外，物品默认原点在几何中心（+Y 朝上、正面 +Z）；袋/罐/桶/束类原点在底面中心，便于落地与背负。
 - 动画来源：居民/牲畜/猎物动作 clip 与节点/库存堆状态时间线为纯 Go 数据，放 `internal/animation`/`internal/character`/`internal/items`，确定性、可循环/单次/跳转/暂停，不依赖随机数（需要种子时显式传入）；树叶风摆复用既有着色器风场。
 - 状态口径：本节 20 个居民变体、24 件工具、29 件物品、8 个资源节点、3 个猎物点、8 个库存堆、4 个必备牲畜均为**必备**；`animal-horse`/`animal-donkey` 为**预留**、`animal-sheepdog` 为**可选**，三者延后至 0.3.6 前补齐，默认不作为 0.3.1 完成门槛，允许不出现在最终 Bundle，不留半成品。2D 图标（`icon-*`）不在本版绘制，只在工具/物品条目登记 `IconKey` 给 0.3.5 使用。
@@ -360,65 +360,87 @@
 | 资产 ID | 中文名 | English | 名称 key | 档位 | tool tag / 使用 clip | 预设挂点 | 原点 / 朝向 | 预算 | IconKey | 两档差异 / 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `item-axe-crude` | 简陋斧 | Crude Axe | `preview.asset.item-axe-crude` | 简陋 | `axe` / `chop` | `hand_r_tool` | 握柄中心；+Y 沿柄，刃 +X | 实测 108 / ≤120 | `icon-item-axe` | 0.3.0 既有，保留 ID/网格 |
-| `item-axe-upgraded` | 锻钢斧 | Upgraded Axe | `preview.asset.item-axe-upgraded` | 升级 | `axe` / `chop` | `hand_r_tool` | 同上 | ≤140 | `icon-item-axe` | 锻钢宽刃、缠皮柄、铜箍 |
-| `item-pickaxe-crude` | 简陋镐 | Crude Pickaxe | `preview.asset.item-pickaxe-crude` | 简陋 | `pickaxe` / `mine` | `hand_r_tool` | 握把中点；+Y 沿柄，镐尖 ±X | ≤140 | `icon-item-pickaxe` | 木柄 + 粗铁尖 |
-| `item-pickaxe-upgraded` | 锻钢镐 | Upgraded Pickaxe | `preview.asset.item-pickaxe-upgraded` | 升级 | `pickaxe` / `mine` | `hand_r_tool` | 同上 | ≤160 | `icon-item-pickaxe` | 双尖钢镐、铁箍包柄 |
-| `item-fishing-rod-crude` | 简陋钓鱼竿 | Crude Fishing Rod | `preview.asset.item-fishing-rod-crude` | 简陋 | `fishing-rod` / `fish` | `hand_r_tool` | 握把上方握点；+Y 沿竿向竿尖，导线 +X；长约 1.8 m | ≤130 | `icon-item-fishing-rod` | 木/竹竿 + 麻线 + 羽漂 |
-| `item-fishing-rod-upgraded` | 升级钓鱼竿 | Upgraded Fishing Rod | `preview.asset.item-fishing-rod-upgraded` | 升级 | `fishing-rod` / `fish` | `hand_r_tool` | 同上 | ≤150 | `icon-item-fishing-rod` | 双节细竿 + 铜轮座 + 彩漂 |
-| `item-hoe-crude` | 简陋锄头 | Crude Hoe | `preview.asset.item-hoe-crude` | 简陋 | `hoe` / `farm-hoe` | `hand_r_tool` | 握柄中心；+Y 沿柄，锄刃 +X | ≤130 | `icon-item-hoe` | 整木柄 + 绑绳石/粗铁刃 |
-| `item-hoe-upgraded` | 铁锄 | Upgraded Hoe | `preview.asset.item-hoe-upgraded` | 升级 | `hoe` / `farm-hoe` | `hand_r_tool` | 同上 | ≤150 | `icon-item-hoe` | 铁锄刃 + 木柄 + 铁箍 |
-| `item-scythe-crude` | 简陋镰刀 | Crude Scythe | `preview.asset.item-scythe-crude` | 简陋 | `scythe` / `farm-harvest` | `hand_r_tool` | 握柄中心；+Y 沿长柄，镰刃 +X；柄长约 1.2 m | ≤140 | `icon-item-scythe` | 弯木柄 + 粗铁弯镰 |
-| `item-scythe-upgraded` | 长柄镰 | Upgraded Scythe | `preview.asset.item-scythe-upgraded` | 升级 | `scythe` / `farm-harvest` | `hand_r_tool` | 同上 | ≤160 | `icon-item-scythe` | 长钢镰 + 双握把 + 铜箍 |
-| `item-hammer-crude` | 简陋锤 | Crude Hammer | `preview.asset.item-hammer-crude` | 简陋 | `hammer` / `build-hammer` | `hand_r_tool` | 握柄中心；+Y 沿柄，锤面 +X | ≤100 | `icon-item-hammer` | 木槌/粗铁锤头 |
-| `item-hammer-upgraded` | 铁锤 | Upgraded Hammer | `preview.asset.item-hammer-upgraded` | 升级 | `hammer` / `build-hammer` | `hand_r_tool` | 同上 | ≤120 | `icon-item-hammer` | 铁头 + 皮缠柄 |
-| `item-blacksmith-hammer-crude` | 简陋铁匠锤 | Crude Smith Hammer | `preview.asset.item-blacksmith-hammer-crude` | 简陋 | `forge-tools` / `blacksmith` | `hand_r_tool` | 握柄中心；+Y 沿柄，锤面 +X | ≤110 | `icon-item-blacksmith-hammer` | 粗铸方头锤 |
-| `item-blacksmith-hammer-upgraded` | 精钢铁匠锤 | Upgraded Smith Hammer | `preview.asset.item-blacksmith-hammer-upgraded` | 升级 | `forge-tools` / `blacksmith` | `hand_r_tool` | 同上 | ≤130 | `icon-item-blacksmith-hammer` | 精钢锤 + 平衡尾 + 铜箍 |
-| `item-tongs-crude` | 简陋钳子 | Crude Tongs | `preview.asset.item-tongs-crude` | 简陋 | `forge-tools` / `blacksmith` | `hand_l_tool` | 握点中心；+Y 向钳口，钳口 +X | ≤90 | `icon-item-tongs` | 木/粗铁钳两片 |
-| `item-tongs-upgraded` | 铁钳 | Upgraded Tongs | `preview.asset.item-tongs-upgraded` | 升级 | `forge-tools` / `blacksmith` | `hand_l_tool` | 同上 | ≤110 | `icon-item-tongs` | 铁钳 + 铆钉转轴 |
-| `item-shepherd-staff-crude` | 简陋牧杖 | Crude Shepherd's Staff | `preview.asset.item-shepherd-staff-crude` | 简陋 | `shepherd-staff` / `pasture` | `hand_r_tool` | 握点中心；+Y 向杖头弯钩，弯钩 +X；长约 1.5 m | ≤90 | `icon-item-shepherd-staff` | 弯木杖 |
-| `item-shepherd-staff-upgraded` | 铜箍牧杖 | Upgraded Shepherd's Staff | `preview.asset.item-shepherd-staff-upgraded` | 升级 | `shepherd-staff` / `pasture` | `hand_r_tool` | 同上 | ≤110 | `icon-item-shepherd-staff` | 铜箍弯杖 + 穗饰 |
-| `item-hunting-bow-crude` | 简陋猎弓 | Crude Hunting Bow | `preview.asset.item-hunting-bow-crude` | 简陋 | `hunting-bow` / `hunt-bow` | `hand_l_tool` | 握把中心；+Y 上弓臂，+X 弓背，+Z 弦向 | ≤120 | `icon-item-hunting-bow` | 短木弓 + 麻弦 |
-| `item-hunting-bow-upgraded` | 复合猎弓 | Upgraded Hunting Bow | `preview.asset.item-hunting-bow-upgraded` | 升级 | `hunting-bow` / `hunt-bow` | `hand_l_tool` | 同上 | ≤140 | `icon-item-hunting-bow` | 复合角弓 + 皮握把 + 彩羽弦结 |
-| `item-milking-bucket-crude` | 简陋挤奶桶 | Crude Milking Bucket | `preview.asset.item-milking-bucket-crude` | 简陋 | `milking-bucket` / `milk` | `hand_l_tool` | 提手中心（握点）；−Y 垂桶身，+X 桶嘴 | ≤90 | `icon-item-milking-bucket` | 木桶 + 绳提手 |
-| `item-milking-bucket-upgraded` | 铜箍挤奶桶 | Upgraded Milking Bucket | `preview.asset.item-milking-bucket-upgraded` | 升级 | `milking-bucket` / `milk` | `hand_l_tool` | 同上 | ≤110 | `icon-item-milking-bucket` | 铜箍木桶 + 木提手 |
-| `item-shears-crude` | 简陋剪毛剪 | Crude Shears | `preview.asset.item-shears-crude` | 简陋 | `shears` / `shear` | `hand_r_tool` | 握点中心；+Y 向刀尖，剪切面 +X | ≤100 | `icon-item-shears` | 单铰粗剪 |
-| `item-shears-upgraded` | 弹簧剪毛剪 | Upgraded Shears | `preview.asset.item-shears-upgraded` | 升级 | `shears` / `shear` | `hand_r_tool` | 同上 | ≤120 | `icon-item-shears` | 弹簧钢剪 + 皮套 |
+| `item-axe-upgraded` | 锻钢斧 | Upgraded Axe | `preview.asset.item-axe-upgraded` | 升级 | `axe` / `chop` | `hand_r_tool` | 同上 | 实测 132 / ≤140 | `icon-item-axe` | 锻钢宽刃、缠皮柄、铜箍 |
+| `item-pickaxe-crude` | 简陋镐 | Crude Pickaxe | `preview.asset.item-pickaxe-crude` | 简陋 | `pickaxe` / `mine` | `hand_r_tool` | 握把中点；+Y 沿柄，镐尖 ±X | 实测 108 / ≤140 | `icon-item-pickaxe` | 木柄 + 粗铁尖 |
+| `item-pickaxe-upgraded` | 锻钢镐 | Upgraded Pickaxe | `preview.asset.item-pickaxe-upgraded` | 升级 | `pickaxe` / `mine` | `hand_r_tool` | 同上 | 实测 140 / ≤160 | `icon-item-pickaxe` | 双尖钢镐、铁箍包柄 |
+| `item-fishing-rod-crude` | 简陋钓鱼竿 | Crude Fishing Rod | `preview.asset.item-fishing-rod-crude` | 简陋 | `fishing-rod` / `fish` | `hand_r_tool` | 握把上方握点；+Y 沿竿向竿尖，导线 +X；长约 1.8 m | 实测 124 / ≤130 | `icon-item-fishing-rod` | 木/竹竿 + 麻线 + 羽漂 |
+| `item-fishing-rod-upgraded` | 升级钓鱼竿 | Upgraded Fishing Rod | `preview.asset.item-fishing-rod-upgraded` | 升级 | `fishing-rod` / `fish` | `hand_r_tool` | 同上 | 实测 148 / ≤150 | `icon-item-fishing-rod` | 双节细竿 + 铜轮座 + 彩漂 |
+| `item-hoe-crude` | 简陋锄头 | Crude Hoe | `preview.asset.item-hoe-crude` | 简陋 | `hoe` / `farm-hoe` | `hand_r_tool` | 握柄中心；+Y 沿柄，锄刃 +X | 实测 100 / ≤130 | `icon-item-hoe` | 整木柄 + 绑绳石/粗铁刃 |
+| `item-hoe-upgraded` | 铁锄 | Upgraded Hoe | `preview.asset.item-hoe-upgraded` | 升级 | `hoe` / `farm-hoe` | `hand_r_tool` | 同上 | 实测 112 / ≤150 | `icon-item-hoe` | 铁锄刃 + 木柄 + 铁箍 |
+| `item-scythe-crude` | 简陋镰刀 | Crude Scythe | `preview.asset.item-scythe-crude` | 简陋 | `scythe` / `farm-harvest` | `hand_r_tool` | 握柄中心；+Y 沿长柄，镰刃 +X；柄长约 1.2 m | 实测 132 / ≤140 | `icon-item-scythe` | 弯木柄 + 粗铁弯镰 |
+| `item-scythe-upgraded` | 长柄镰 | Upgraded Scythe | `preview.asset.item-scythe-upgraded` | 升级 | `scythe` / `farm-harvest` | `hand_r_tool` | 同上 | 实测 148 / ≤160 | `icon-item-scythe` | 长钢镰 + 双握把 + 铜箍 |
+| `item-hammer-crude` | 简陋锤 | Crude Hammer | `preview.asset.item-hammer-crude` | 简陋 | `hammer` / `build-hammer` | `hand_r_tool` | 握柄中心；+Y 沿柄，锤面 +X | 实测 88 / ≤100 | `icon-item-hammer` | 木槌/粗铁锤头 |
+| `item-hammer-upgraded` | 铁锤 | Upgraded Hammer | `preview.asset.item-hammer-upgraded` | 升级 | `hammer` / `build-hammer` | `hand_r_tool` | 同上 | 实测 116 / ≤120 | `icon-item-hammer` | 铁头 + 皮缠柄 |
+| `item-blacksmith-hammer-crude` | 简陋铁匠锤 | Crude Smith Hammer | `preview.asset.item-blacksmith-hammer-crude` | 简陋 | `forge-tools` / `blacksmith` | `hand_r_tool` | 握柄中心；+Y 沿柄，锤面 +X | 实测 104 / ≤110 | `icon-item-blacksmith-hammer` | 粗铸方头锤 |
+| `item-blacksmith-hammer-upgraded` | 精钢铁匠锤 | Upgraded Smith Hammer | `preview.asset.item-blacksmith-hammer-upgraded` | 升级 | `forge-tools` / `blacksmith` | `hand_r_tool` | 同上 | 实测 116 / ≤130 | `icon-item-blacksmith-hammer` | 精钢锤 + 平衡尾 + 铜箍 |
+| `item-tongs-crude` | 简陋钳子 | Crude Tongs | `preview.asset.item-tongs-crude` | 简陋 | `forge-tools` / `blacksmith` | `hand_l_tool` | 握点中心；+Y 向钳口，钳口 +X | 实测 80 / ≤90 | `icon-item-tongs` | 木/粗铁钳两片 |
+| `item-tongs-upgraded` | 铁钳 | Upgraded Tongs | `preview.asset.item-tongs-upgraded` | 升级 | `forge-tools` / `blacksmith` | `hand_l_tool` | 同上 | 实测 108 / ≤110 | `icon-item-tongs` | 铁钳 + 铆钉转轴 |
+| `item-shepherd-staff-crude` | 简陋牧杖 | Crude Shepherd's Staff | `preview.asset.item-shepherd-staff-crude` | 简陋 | `shepherd-staff` / `pasture` | `hand_r_tool` | 握点中心；+Y 向杖头弯钩，弯钩 +X；长约 1.5 m | 实测 88 / ≤90 | `icon-item-shepherd-staff` | 弯木杖 |
+| `item-shepherd-staff-upgraded` | 铜箍牧杖 | Upgraded Shepherd's Staff | `preview.asset.item-shepherd-staff-upgraded` | 升级 | `shepherd-staff` / `pasture` | `hand_r_tool` | 同上 | 实测 108 / ≤110 | `icon-item-shepherd-staff` | 铜箍弯杖 + 穗饰 |
+| `item-hunting-bow-crude` | 简陋猎弓 | Crude Hunting Bow | `preview.asset.item-hunting-bow-crude` | 简陋 | `hunting-bow` / `hunt-bow` | `hand_l_tool` | 握把中心；+Y 上弓臂，+X 弓背，+Z 弦向 | 实测 108 / ≤120 | `icon-item-hunting-bow` | 短木弓 + 麻弦 |
+| `item-hunting-bow-upgraded` | 复合猎弓 | Upgraded Hunting Bow | `preview.asset.item-hunting-bow-upgraded` | 升级 | `hunting-bow` / `hunt-bow` | `hand_l_tool` | 同上 | 实测 136 / ≤140 | `icon-item-hunting-bow` | 复合角弓 + 皮握把 + 彩羽弦结 |
+| `item-milking-bucket-crude` | 简陋挤奶桶 | Crude Milking Bucket | `preview.asset.item-milking-bucket-crude` | 简陋 | `milking-bucket` / `milk` | `hand_l_tool` | 提手中心（握点）；−Y 垂桶身，+X 桶嘴 | 实测 90 / ≤90 | `icon-item-milking-bucket` | 木桶 + 绳提手 |
+| `item-milking-bucket-upgraded` | 铜箍挤奶桶 | Upgraded Milking Bucket | `preview.asset.item-milking-bucket-upgraded` | 升级 | `milking-bucket` / `milk` | `hand_l_tool` | 同上 | 实测 104 / ≤110 | `icon-item-milking-bucket` | 铜箍木桶 + 木提手 |
+| `item-shears-crude` | 简陋剪毛剪 | Crude Shears | `preview.asset.item-shears-crude` | 简陋 | `shears` / `shear` | `hand_r_tool` | 握点中心；+Y 向刀尖，剪切面 +X | 实测 80 / ≤100 | `icon-item-shears` | 单铰粗剪 |
+| `item-shears-upgraded` | 弹簧剪毛剪 | Upgraded Shears | `preview.asset.item-shears-upgraded` | 升级 | `shears` / `shear` | `hand_r_tool` | 同上 | 实测 120 / ≤120 | `icon-item-shears` | 弹簧钢剪 + 皮套 |
+
+[24 件工具持握对照](screenshots/valley-tools.png)按表格顺序排列，每对左侧简陋、右侧升级。[物品默认机位](screenshots/valley-tool-fishing.png)从斜侧面展示工作面，给竿尖和鱼线留出空间。两档奶桶均有内沿、桶嘴和可见奶面，`milk` 左臂抵消躯干前倾，`farm-harvest` 调整挥镰最低点，沿用共享握持旋转。镐尖向握柄回弯，镰刃收尖，复合弓弦固定在反曲段根部，升级剪具保留镂空指环。
+
+> 实施进度（2026-12-28，第 7 步）：24 件工具全部落地（12 类 × 简陋/升级；实测 80–148 tris，均 ≤ 各自目标上限与 160 封顶，列表见上表）。`internal/items` 的 `Tools()`/`LookupTool` 按上表规范顺序提供 ID、Class/Tier、共用 `IconKey`、逐件 Budget 与确定性网格构建器（`tools.go`，0.3.0 `Axe()`/`ItemMeshes` 保留原网格）；`valley.Items` 现为 24 工具 + `item-log`（`Find` 旧入口与 `Asset` 元数据均由同一批网格解析，`proof` 继承），每件工具登记名称 key、唯一挂点与共享握持旋转（原点+`Rz(-π/2)×Rx(π/2)`）、`UseClip`/`ToolTag`、`PreviewGroup=items` 与 `IconKey`；`forge-tools` 拆为右手铁匠锤 + 左手钳两件资产。标题页 `residents` 预览按 (tool tag, 挂点) 只挂第一件（当前为简陋档），`blacksmith` 同时显示锤与钳；尚无 `items` 预览分类（按计划留第 13 步）。
 
 ### 4.6 物品与食材（29 件）
 
-分组冻结：原料/建材 7、采集/农产 9、加工/食物 9、纺织/衣着 4。主题槽位均为 `Items["<asset-id>"]`、预览分类均为 `items`、名称 key 为 `preview.asset.<asset-id>`、状态均为**必备**。每件至少登记一种可动挂载（全部支持手持/背负两类，表中“默认”用于 `items` 预览被选中时）；“使用动作”为 `—` 表示没有专用使用 clip，预览按 `idle` 手持 / `carry-walk` 背负展示，并可用通用 `pickup`/`place` 观察搬运；`eat` 为 `eat` 循环（进食与饮用共用），`heal`/`bake` 为循环。预算分档：小件 ≤100 tris、常规 ≤120 tris、组合件 ≤170 tris。
+分组冻结：原料/建材 7、采集/农产 9、加工/食物 9、纺织/衣着 4。主题槽位均为 `Items["<asset-id>"]`、预览分类均为 `items`、名称 key 为 `preview.asset.<asset-id>`、状态均为**必备**。每件至少登记一种可动挂载（餐食仅手持，其余支持手持和背负，表中“默认”用于 `items` 预览被选中时）；“使用动作”为 `—` 表示没有专用使用 clip，当前手持和背负预览使用 `idle`，表中的 `carry-walk` 为搬运动作；`eat` 为 `eat` 循环（进食与饮用共用），`heal`/`bake` 为循环。预算分档：小件 ≤100 tris、常规 ≤120 tris、组合件 ≤170 tris。
 
 | 资产 ID | 中文名 | English | 名称 key | 分组 | 挂载（默认 / 可选） | 使用 / 展示 clip | 原点 / 尺度 | 预算 | IconKey | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `item-stick` | 树枝 | Stick | `preview.asset.item-stick` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；长约 0.45 m，沿 X | ≤50 | `icon-item-stick` | 小捆 2–3 根也可读 |
-| `item-log` | 原木 | Log | `preview.asset.item-log` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 地面中心；沿 X 长约 0.9 m | ≤160（实测 116） | `icon-item-log` | 0.3.0 既有，保留 ID/网格与 `back_carry` 占位 |
-| `item-plank` | 木板 | Plank | `preview.asset.item-plank` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.8×0.16×0.05 m | ≤110 | `icon-item-plank` | 2–3 块错叠 |
-| `item-stone` | 石头 | Stone | `preview.asset.item-stone` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.22 m | ≤60 | `icon-item-stone` | 棱面石块 |
-| `item-brick` | 砖 | Brick | `preview.asset.item-brick` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.22×0.10×0.07 m | ≤70 | `icon-item-brick` | 红褐色切面砖 |
-| `item-lime` | 石灰 | Lime | `preview.asset.item-lime` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 底面中心；麻袋高约 0.42 m | ≤120 | `icon-item-lime` | 灰白撒粉口麻袋 |
-| `item-charcoal` | 木炭 | Charcoal | `preview.asset.item-charcoal` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 底面中心；篮高约 0.30 m | ≤100 | `icon-item-charcoal` | 编织篮 + 黑色炭块 |
-| `item-berries` | 浆果 | Berries | `preview.asset.item-berries` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；一把约 0.18 m | ≤80 | `icon-item-berries` | 红/紫浆果小把 |
-| `item-mushroom` | 蘑菇 | Mushroom | `preview.asset.item-mushroom` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.16 m | ≤70 | `icon-item-mushroom` | 2–3 朵伞菌 |
-| `item-herb` | 草药 | Herb | `preview.asset.item-herb` | 采集/农产 | 手持 / 背负 | `heal`；idle / carry-walk | 中心；束长约 0.30 m | ≤80 | `icon-item-herb` | 绿叶束 + 细绳 |
-| `item-fish` | 鱼 | Fish | `preview.asset.item-fish` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；长约 0.42 m | ≤110 | `icon-item-fish` | 银蓝鱼身 + 尾鳍 |
-| `item-game` | 野味 | Wild Game | `preview.asset.item-game` | 采集/农产 | 背负 / 手持 | —；idle / carry-walk | 中心；倒挂长约 0.55 m | ≤150 | `icon-item-game` | 生肉/倒挂猎物造型；无专用使用 action |
-| `item-wheat` | 小麦 | Wheat | `preview.asset.item-wheat` | 采集/农产 | 手持 / 背负 | —；idle / carry-walk | 中心；束长约 0.45 m | ≤90 | `icon-item-wheat` | 麦穗束 + 绑绳 |
-| `item-vegetable` | 蔬菜 | Vegetable | `preview.asset.item-vegetable` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.20 m | ≤100 | `icon-item-vegetable` | 根/叶蔬菜（甘蓝/根菜） |
-| `item-fruit` | 水果 | Fruit | `preview.asset.item-fruit` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.12 m | ≤100 | `icon-item-fruit` | 2–3 枚暖色水果 |
-| `item-grapes` | 葡萄 | Grapes | `preview.asset.item-grapes` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.22 m | ≤100 | `icon-item-grapes` | 紫色串 + 叶 |
-| `item-flour` | 面粉 | Flour | `preview.asset.item-flour` | 加工/食物 | 手持 / 背负 | `bake`；idle / carry-walk | 底面中心；袋高约 0.38 m | ≤110 | `icon-item-flour` | 白粉麻袋，可作粮袋原型 |
-| `item-bread` | 面包 | Bread | `preview.asset.item-bread` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.32 m | ≤90 | `icon-item-bread` | 割纹圆面包 |
-| `item-meal` | 餐食 | Meal | `preview.asset.item-meal` | 加工/食物 | 手持（默认） | `eat`；idle | 中心；碗盘约 0.28 m | ≤170 | `icon-item-meal` | 碗/盘组合餐 |
-| `item-honey` | 蜂蜜 | Honey | `preview.asset.item-honey` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 底面中心；罐高约 0.24 m | ≤90 | `icon-item-honey` | 陶罐 + 封布/木盖 |
-| `item-egg` | 蛋 | Egg | `preview.asset.item-egg` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.10 m | ≤60 | `icon-item-egg` | 2–3 枚蛋（草托可选） |
-| `item-milk` | 奶 | Milk | `preview.asset.item-milk` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 底面中心；罐/桶高约 0.28 m | ≤110 | `icon-item-milk` | 奶罐/提桶 |
-| `item-meat` | 肉 | Meat | `preview.asset.item-meat` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.28 m | ≤110 | `icon-item-meat` | 切块肉/熏肉 |
-| `item-ale` | 麦酒 | Ale | `preview.asset.item-ale` | 加工/食物 | 手持 / 背负 | `eat`（饮用）；idle / carry-walk | 底面中心；杯高约 0.22 m | ≤110 | `icon-item-ale` | 木杯/酒杯 + 泡沫边 |
-| `item-wine` | 葡萄酒 | Wine | `preview.asset.item-wine` | 加工/食物 | 手持 / 背负 | `eat`（饮用）；idle / carry-walk | 底面中心；瓶高约 0.34 m | ≤130 | `icon-item-wine` | 细颈陶瓶 + 封蜡/布塞 |
-| `item-wool` | 羊毛 | Wool | `preview.asset.item-wool` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.32 m | ≤90 | `icon-item-wool` | 蓬松羊毛团/捆 |
-| `item-leather` | 皮革 | Leather | `preview.asset.item-leather` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；卷长约 0.36 m | ≤100 | `icon-item-leather` | 卷皮 + 皮绳 |
-| `item-cloth` | 布料 | Cloth | `preview.asset.item-cloth` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；卷长约 0.42 m | ≤110 | `icon-item-cloth` | 布卷 + 色边 |
-| `item-clothes` | 衣服 | Clothes | `preview.asset.item-clothes` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；叠衣约 0.34 m | ≤140 | `icon-item-clothes` | 折叠衣+腰带 |
+| `item-stick` | 树枝 | Stick | `preview.asset.item-stick` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；长约 0.45 m，沿 X | 实测 48 / ≤50 | `icon-item-stick` | 小捆 2–3 根也可读 |
+| `item-log` | 原木 | Log | `preview.asset.item-log` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 地面中心；沿 X 长约 0.9 m | 实测 116 / ≤160 | `icon-item-log` | 0.3.0 既有，保留 ID/网格与 `back_carry` 占位 |
+| `item-plank` | 木板 | Plank | `preview.asset.item-plank` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.8×0.16×0.05 m | 实测 72 / ≤110 | `icon-item-plank` | 2–3 块错叠 |
+| `item-stone` | 石头 | Stone | `preview.asset.item-stone` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.22 m | 实测 42 / ≤60 | `icon-item-stone` | 棱面石块 |
+| `item-brick` | 砖 | Brick | `preview.asset.item-brick` | 原料/建材 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.22×0.10×0.07 m | 实测 60 / ≤70 | `icon-item-brick` | 红褐色切面砖 |
+| `item-lime` | 石灰 | Lime | `preview.asset.item-lime` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 底面中心；麻袋高约 0.42 m | 实测 110 / ≤120 | `icon-item-lime` | 灰白撒粉口麻袋 |
+| `item-charcoal` | 木炭 | Charcoal | `preview.asset.item-charcoal` | 原料/建材 | 背负 / 手持 | —；idle / carry-walk | 底面中心；篮高约 0.30 m | 实测 96 / ≤100 | `icon-item-charcoal` | 编织篮 + 黑色炭块 |
+| `item-berries` | 浆果 | Berries | `preview.asset.item-berries` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；一把约 0.18 m | 实测 76 / ≤80 | `icon-item-berries` | 红/紫浆果小把 |
+| `item-mushroom` | 蘑菇 | Mushroom | `preview.asset.item-mushroom` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.16 m | 实测 68 / ≤70 | `icon-item-mushroom` | 一大一小两朵伞菌，红褐和金黄菌盖 |
+| `item-herb` | 草药 | Herb | `preview.asset.item-herb` | 采集/农产 | 手持 / 背负 | `heal`；idle / carry-walk | 中心；束长约 0.30 m | 实测 80 / ≤80 | `icon-item-herb` | 绿叶束 + 细绳 |
+| `item-fish` | 鱼 | Fish | `preview.asset.item-fish` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；长约 0.42 m | 实测 106 / ≤110 | `icon-item-fish` | 银蓝鱼身 + 尾鳍 |
+| `item-game` | 野味 | Wild Game | `preview.asset.item-game` | 采集/农产 | 背负 / 手持 | —；idle / carry-walk | 中心；倒挂长约 0.55 m | 实测 148 / ≤150 | `icon-item-game` | 生肉/倒挂猎物造型；无专用使用 action |
+| `item-wheat` | 小麦 | Wheat | `preview.asset.item-wheat` | 采集/农产 | 手持 / 背负 | —；idle / carry-walk | 中心；束长约 0.45 m | 实测 88 / ≤90 | `icon-item-wheat` | 麦穗束 + 绑绳 |
+| `item-vegetable` | 蔬菜 | Vegetable | `preview.asset.item-vegetable` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；高约 0.31 m | 实测 96 / ≤100 | `icon-item-vegetable` | 根/叶蔬菜（甘蓝/根菜） |
+| `item-fruit` | 水果 | Fruit | `preview.asset.item-fruit` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.12 m | 实测 96 / ≤100 | `icon-item-fruit` | 2–3 枚暖色水果 |
+| `item-grapes` | 葡萄 | Grapes | `preview.asset.item-grapes` | 采集/农产 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.22 m | 实测 92 / ≤100 | `icon-item-grapes` | 紫色串 + 叶 |
+| `item-flour` | 面粉 | Flour | `preview.asset.item-flour` | 加工/食物 | 手持 / 背负 | `bake`；idle / carry-walk | 底面中心；袋高约 0.38 m | 实测 96 / ≤110 | `icon-item-flour` | 白粉麻袋，可作粮袋原型 |
+| `item-bread` | 面包 | Bread | `preview.asset.item-bread` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.32 m | 实测 78 / ≤90 | `icon-item-bread` | 割纹圆面包 |
+| `item-meal` | 餐食 | Meal | `preview.asset.item-meal` | 加工/食物 | 手持（默认） | `eat`；idle | 中心；碗盘约 0.28 m | 实测 156 / ≤170 | `icon-item-meal` | 碗/盘组合餐 |
+| `item-honey` | 蜂蜜 | Honey | `preview.asset.item-honey` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 底面中心；罐高约 0.24 m | 实测 88 / ≤90 | `icon-item-honey` | 陶罐 + 封布/木盖 |
+| `item-egg` | 蛋 | Egg | `preview.asset.item-egg` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.10 m | 实测 60 / ≤60 | `icon-item-egg` | 三枚蛋和浅草托 |
+| `item-milk` | 奶 | Milk | `preview.asset.item-milk` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 底面中心；罐/桶高约 0.28 m | 实测 104 / ≤110 | `icon-item-milk` | 奶罐/提桶 |
+| `item-meat` | 肉 | Meat | `preview.asset.item-meat` | 加工/食物 | 手持 / 背负 | `eat`；idle / carry-walk | 中心；约 0.28 m | 实测 96 / ≤110 | `icon-item-meat` | 切块肉/熏肉 |
+| `item-ale` | 麦酒 | Ale | `preview.asset.item-ale` | 加工/食物 | 手持 / 背负 | `eat`（饮用）；idle / carry-walk | 底面中心；杯高约 0.22 m | 实测 106 / ≤110 | `icon-item-ale` | 木杯/酒杯 + 泡沫边 |
+| `item-wine` | 葡萄酒 | Wine | `preview.asset.item-wine` | 加工/食物 | 手持 / 背负 | `eat`（饮用）；idle / carry-walk | 底面中心；瓶高约 0.34 m | 实测 120 / ≤130 | `icon-item-wine` | 细颈陶瓶 + 封蜡/布塞 |
+| `item-wool` | 羊毛 | Wool | `preview.asset.item-wool` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；约 0.32 m | 实测 84 / ≤90 | `icon-item-wool` | 蓬松羊毛团/捆 |
+| `item-leather` | 皮革 | Leather | `preview.asset.item-leather` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；卷长约 0.36 m | 实测 100 / ≤100 | `icon-item-leather` | 卷皮 + 皮绳 |
+| `item-cloth` | 布料 | Cloth | `preview.asset.item-cloth` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；卷长约 0.42 m | 实测 100 / ≤110 | `icon-item-cloth` | 布卷 + 色边 |
+| `item-clothes` | 衣服 | Clothes | `preview.asset.item-clothes` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；叠衣约 0.34 m | 实测 120 / ≤140 | `icon-item-clothes` | 折叠衣+腰带 |
+
+**携带比例**　上表记录基础网格尺寸。手持和背负使用主题挂点的等比缩放，原木和木板保持原尺寸。[手持全览](screenshots/valley-goods.png)按上表顺序每行 6 件，[蘑菇近景](screenshots/valley-mushroom.png)展示菌盖和手掌的比例。
+
+| 携带倍率 | 物品 |
+| --- | --- |
+| 1.80 | 蛋 |
+| 1.65 | 蘑菇 |
+| 1.55 | 水果、浆果 |
+| 1.35 | 葡萄、砖、石头 |
+| 1.25 | 蜂蜜、草药 |
+| 1.16 | 面包、蔬菜、小麦、树枝 |
+| 1.10 | 奶、啤酒、鱼、肉 |
+| 0.90 | 石灰、面粉、猎物 |
+| 1.00 | 其余物品 |
+
+普通物品手持展示沿用手掌位置，采用角色自身的朝上方向，以免碗、罐随前臂翻倒。`eat` 抬手高度给菌盖和果叶留出空间。切换背负时角色侧转展示背部，工具仍按原握点旋转。
+
+> 实施进度（2026-12-28，第 8 步）：29 件物品全部落地（实测 42–156 tris，均 ≤ 各自预算与分档上限；列表见上表）。`internal/items` 新增 `goods.go` 目录（`Items()`/`LookupItem`/`ItemSpec{ID,Group,IconKey,Budget,Origin,Height,Build}`，按上表四组顺序：原料/建材 7、采集/农产 9、加工/食物 9、纺织/衣着 4，含保留的 `item-log`）与分组构造 `goods_raw.go`/`goods_farm.go`/`goods_food.go`/`goods_textile.go`，共享 `appendGem`/`appendTri`/`appendSack` 等低面数构造器；`item-log` 仍复用原 `Log()` 网格（116 tris）。`valley.Items` 现为 24 工具 + 29 物品，逐件生成 `ItemAsset`：名称 key=`preview.asset.<id>`、`PreviewGroup=items`、共用 `IconKey=icon-<id>`、留空 `ToolTag`、使用 clip（`eat` 14 件 / `heal` 草药 / `bake` 面粉 / 其余空）、手持+背负两挂点（`item-meal` 仅手持；默认背负：`item-log`/`item-lime`/`item-charcoal`/`item-game`，其余默认手持），物品挂点旋转保持零（竖直携带），袋口、瓶身和餐盘分别对齐提握、环握和掌托位置，背负时按厚度贴近躯干；`item-log` 的旧握持变换不变。新物品不进入居民自动工具附件（`ToolTag` 为空）。中英文补齐 29 个物品名。已接入标题页「工具与物品」分类。未新增材质 alpha 编码。
 
 ### 4.7 资源节点（8 个）与猎物点（3 个）
 
@@ -468,6 +490,8 @@
 | `livestock` | 牲畜 | 1 只牲畜 + 中性地面 | `animal-cow` | 牛 → 羊 → 猪 → 鸡 →（如已制作）马 → 驴 → 牧羊犬 | `idle` | 自动循环该物种 clip 集 | 资产上一个/下一个 + 当前名称；动作上一个/下一个 + 自动/暂停；有根速度的移动 clip 显示原地/位移 |
 | `items` | 工具与物品 | 1 件工具/物品 + 1 名居民（固定 `resident-start-a`）持握/背负；工具按元数据自动使用对应动作 | `item-axe-crude` | §4.5 24 件工具（按表序，每类简陋→升级）→ §4.6 29 件物品（按表序，共 53） | 工具：其 tool tag 使用 clip（斧=`chop`）；物品：有使用动作播该 clip，否则 `idle` 手持 | 自动/循环播放当前使用或展示 clip | 资产上一个/下一个 + 当前名称；可用挂点多于一个时显示手持/背负切换（默认按“默认挂载”列）；自动/暂停 + 当前动作名（无专用动作时显示持握/背负） |
 | `nodes` | 资源节点与库存堆 | 1 个资源节点/猎物点/库存堆 + 中性地面 | 资源节点组：`resource-tree-broadleaf`；库存堆组：`stock-log-pile` | 资源节点组：§4.7 8 个资源节点 → 3 个猎物点；库存堆组：§4.8 表序 8 项 | 状态 `full`；节点播 `idle`，库存堆 `static_with_state` | 自动：节点 `grow→full→depleted→regrow` 循环并在 `full` 停留播 idle；库存堆 `empty→half→full→empty` 经 `add`/`remove` 逐层过渡；game 点 `full` 时 actor 自动 `idle→startle→run` | 分组切换（资源节点/库存堆）；资产上一个/下一个 + 当前名称；状态上一个/下一个 + 自动/暂停（`grow/full/depleted/regrow` 或 `empty/half/full`，过渡状态可单步查看 `add`/`remove`）；game 点在 `full` 时另显示其 `idle/startle/run` 动作切换 |
+
+> 实施进度（2026-12-28，第 7/8 步后人工预览检查点）：`items` 分类已提前接入标题页，`CategoryItems`/`AnimatedSceneWithSelection`/`ItemAssetIDs`/`ItemMountFor`/`ItemClipFor`/`ItemHasMountChoice` 与 `itemScene` 读取 `Items` 元数据（`internal/preview/items.go`），顺序为 24 工具 + 29 物品（53 项），默认 `item-axe-crude`，固定 `resident-start-a`。工具播其使用 clip；手持物品播使用 clip，无专用动作或切到背负时播 `idle`；单 clip 自动循环（含 `hunt-bow` 单次 clip 的循环重播）、自动重播、暂停/继续；可手持+背负的物品显示 `preview-mount-hand/back`，工具和 `item-meal` 不显示切换；未知资产/挂载回退首项/默认挂载。控件已用 `preview-cat-items`、`preview-item-controls`、`preview-asset-prev/next`、`preview-current-asset`、`preview-state-auto/pause`、`preview-item-current-action`；另有 `preview-item-group-tools/items` 快捷跳转（`preview.item.group*` 文案），直接选到第一件工具/第一件物品，不改变冻结的 53 项顺序与默认值，中英文包含 `preview.cat.items`、`preview.subtitle.items`、`preview.item.asset/mount/action`、`preview.mount.hand/back`。`render.PreviewAnimState` 增 `Mount` 并纳入 `ensurePreview` 缓存键，挂载切换按该键重建一次预览；其余 `livestock`/`nodes` 分类、自动包围盒取景、位移模式与其他状态控件仍待第 13/14 步。
 
 未知对象回退（不 panic、不换主题/分类）：未知预览分类 → `mixed`；未知资产 → 当前分类/分组顺序的首个有效资产（`items` 先工具后物品）；未知 clip/动作 → `idle`；未知节点/库存堆状态 → `full`；未知分组 → 资源节点；未知挂载方式 → 该资产默认挂载；未知位移模式 → 原地。缺少 clip 的模型/资产仍按 `idle` 稳定兜底；主题缺失/资产未注册由 `kit.Bundle.Validate` 报出主题/槽位/资产 ID。
 

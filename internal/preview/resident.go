@@ -99,9 +99,14 @@ func residentScene(seed uint64, season int, bundle kit.Bundle, pal seasonPalette
 			defaultClip = ""
 		}
 	}
-	// Attach every themed tool asset to its default mount; the renderer shows
-	// an attachment only while the sampled clip's tool tag matches.
+	// Attach one themed tool per (tool tag, grip mount); the renderer shows an
+	// attachment only while the sampled clip's tool tag matches. The theme's
+	// Items order is the frozen catalog order, so the crude tier wins over the
+	// upgraded tier here; the dedicated items preview (step 13) chooses tiers
+	// explicitly. Forge tools need both hands, so the right-hand hammer and
+	// left-hand tongs are both kept because their mounts differ.
 	attachments := make([]ActorAttachment, 0)
+	seenGrip := make(map[string]bool)
 	for _, id := range bundle.Items.IDs {
 		asset, ok := bundle.Items.Asset(id)
 		if !ok || asset.ToolTag == "" || asset.Mesh == nil {
@@ -111,6 +116,18 @@ func residentScene(seed uint64, season int, bundle kit.Bundle, pal seasonPalette
 		if !ok || mount.Mount == "" {
 			continue
 		}
+		info, ok := character.ActionInfoFor(asset.UseClip)
+		if !ok || string(info.ToolTag) != asset.ToolTag {
+			continue
+		}
+		if mount.Mount != info.PrimaryMount && mount.Mount != info.SecondaryMount {
+			continue
+		}
+		key := asset.ToolTag + ":" + string(mount.Mount)
+		if seenGrip[key] {
+			continue
+		}
+		seenGrip[key] = true
 		attachments = append(attachments, ActorAttachment{
 			ItemID:  id,
 			Mount:   mount.Mount,

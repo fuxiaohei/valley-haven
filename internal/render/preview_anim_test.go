@@ -465,3 +465,55 @@ func TestPreviewActorAnimation(t *testing.T) {
 	t.Run("PreviewActorMatricesFiniteDeterministicAndAnimated", testPreviewActorMatricesFiniteDeterministicAndAnimated)
 	t.Run("PreviewAttachmentFollowsHandMount", testPreviewAttachmentFollowsHandMount)
 }
+
+func TestItemPreviewAutoLoopsTheResolvedClip(t *testing.T) {
+	bundle := kit.ValleyBundle()
+	scene := preview.AnimatedSceneWithSelection(3, preview.SeasonSpring, preview.CategoryItems,
+		"item-hunting-bow-crude", "", bundle)
+	if len(scene.Actors) != 1 {
+		t.Fatalf("item scene actors = %d, want 1", len(scene.Actors))
+	}
+	actor := scene.Actors[0]
+	state := PreviewAnimState{Clip: PreviewClipAuto}
+	// hunt-bow is a once clip. The items preview's one-clip auto list still
+	// restarts it after its duration, so a paused/held end frame is not the
+	// permanent display.
+	dur := actor.Model.Clips[character.ClipHuntBow].Duration
+	clip, local := previewActorClipAt(actor, dur+0.2, state)
+	if clip != character.ClipHuntBow {
+		t.Fatalf("item auto clip = %q, want hunt-bow", clip)
+	}
+	if !previewTestApprox(local, 0.2, 1e-4) {
+		t.Fatalf("item auto local time = %v, want 0.2 after wrap", local)
+	}
+	// A back-carried use item shows idle (the attachment remains visible).
+	back := preview.AnimatedSceneWithSelection(3, preview.SeasonSpring, preview.CategoryItems,
+		"item-berries", preview.ItemMountBack, bundle)
+	clip, _ = previewActorClipAt(back.Actors[0], 0.5, state)
+	if clip != character.ClipIdle {
+		t.Fatalf("back-carried berries auto clip = %q, want idle", clip)
+	}
+}
+
+func TestPreviewGoodsStayLevelOnMovingPalm(t *testing.T) {
+	bundle := kit.ValleyBundle()
+	for _, id := range []string{"item-mushroom", "item-meal", "item-wine", "item-egg"} {
+		scene := preview.AnimatedSceneWithSelection(3, preview.SeasonSpring, preview.CategoryItems, id, preview.ItemMountHand, bundle)
+		actor := scene.Actors[0]
+		att := actor.Attachments[0]
+		for _, at := range []float32{0, .4, .8, 1.2, 1.6} {
+			frame := samplePreviewActor(actor, at, PreviewAnimState{Clip: PreviewClipAuto})
+			mount := frame.Mounts[att.Mount]
+			hand := actor.Model.Pose(frame.Clip, frame.Time).Mounts[att.Mount]
+			want := actor.Transform.Mul(animationTransformMat4(hand)).TransformPoint(math3d.Vec3{})
+			if !previewTestVecApprox(mount.TransformPoint(math3d.Vec3{}), want, 1e-5) {
+				t.Fatalf("%s lost palm at %.2f", id, at)
+			}
+			mat := previewAttachmentMatrix(mount, att.Local)
+			up := mat.TransformPoint(math3d.Vec3{Y: 1}).Sub(mat.TransformPoint(math3d.Vec3{}))
+			if !previewTestVecApprox(up, math3d.Vec3{Y: att.Local.Scale.Y}, 1e-5) {
+				t.Fatalf("%s tilted at %.2f: %+v", id, at, up)
+			}
+		}
+	}
+}

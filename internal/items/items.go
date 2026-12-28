@@ -1,6 +1,8 @@
 // Package items holds procedural tool and item meshes used by gameplay
 // asset slots and previews. It is pure CPU mesh construction: it depends on
 // internal/mesh and math3d only, never on render, theme or NSGo runtime code.
+// items.go keeps the 0.3.0 axe/log builders; tools.go holds the 24 frozen
+// 0.3.1 tools (12 classes x crude/upgraded).
 package items
 
 import (

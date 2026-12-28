@@ -10,8 +10,10 @@ import (
 	"valleyhaven/internal/app/hud"
 	"valleyhaven/internal/character"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/preview"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/render/camera"
+	"valleyhaven/internal/theme/kit"
 	"valleyhaven/internal/ui"
 )
 
@@ -33,6 +35,7 @@ const (
 	previewCategoryCottage   = "cottage"
 	previewCategorySample    = "sample"
 	previewCategoryResidents = "residents"
+	previewCategoryItems     = "items"
 
 	previewClipAuto  = "auto"
 	previewClipIdle  = "idle"
@@ -63,6 +66,11 @@ var previewCameras = map[string]previewCameraPreset{
 	previewCategoryResidents: {
 		minDist: 2.4, maxDist: 14, focusY: 0.95,
 		targetX: 0, targetZ: 0, dist: 4.6, pitch: 0.38, yaw: 0.18,
+		panX: 1.2, panZ: 1.2,
+	},
+	previewCategoryItems: {
+		minDist: 2.4, maxDist: 14, focusY: 1.0,
+		targetX: -0.18, targetZ: 0.87, dist: 5.2, pitch: 0.26, yaw: 1.24,
 		panX: 1.2, panZ: 1.2,
 	},
 }
@@ -127,8 +135,27 @@ func (a *valleyApp) previewResidentModel(id string) *character.Model {
 	return nil
 }
 
+// previewItemAssetIDs lists the 24 tools and 29 items exposed by the active
+// theme's Items provider in frozen preview order.
+func (a *valleyApp) previewItemAssetIDs() []string {
+	return preview.ItemAssetIDs(a.themeKit())
+}
+
+// previewAssetIDs returns the selectable assets for the current preview
+// category. sample/mixed/cottage have no asset stepper and return none.
+func (a *valleyApp) previewAssetIDs() []string {
+	switch a.previewCategoryValue() {
+	case previewCategoryResidents:
+		return a.previewResidentIDs()
+	case previewCategoryItems:
+		return a.previewItemAssetIDs()
+	default:
+		return nil
+	}
+}
+
 func (a *valleyApp) previewAssetValue() string {
-	ids := a.previewResidentIDs()
+	ids := a.previewAssetIDs()
 	if len(ids) == 0 {
 		return ""
 	}
@@ -155,6 +182,140 @@ func (a *valleyApp) previewResidentActionValue() string {
 
 func (a *valleyApp) previewPausedValue() bool {
 	return a.previewPaused != nil && a.previewPaused.GetUntracked()
+}
+
+// previewItemAssetValue resolves the current items-preview asset metadata.
+func (a *valleyApp) previewItemAssetValue() (kit.ItemAsset, bool) {
+	id := a.previewAssetValue()
+	if id == "" {
+		return kit.ItemAsset{}, false
+	}
+	asset, ok := a.themeKit().Items.Asset(id)
+	if !ok || asset.PreviewGroup != "items" {
+		return kit.ItemAsset{}, false
+	}
+	return asset, true
+}
+
+// previewItemMountRawValue is the category-local hand/back selection. An
+// empty value means "use the asset's default mount".
+func (a *valleyApp) previewItemMountRawValue() string {
+	if a.previewMount != nil {
+		return a.previewMount.GetUntracked()
+	}
+	return ""
+}
+
+// previewItemMountValue resolves the effective hand/back mode, falling back
+// to the asset's default mount for an unknown or unavailable selection.
+func (a *valleyApp) previewItemMountValue() string {
+	asset, ok := a.previewItemAssetValue()
+	if !ok {
+		return ""
+	}
+	mount, ok := preview.ItemMountFor(asset, a.previewItemMountRawValue())
+	if !ok {
+		return ""
+	}
+	return preview.ItemMountMode(mount.Mount)
+}
+
+// previewItemMount resolves the actual character mount binding selected for
+// the current item (right or left hand, or the back carry point).
+func (a *valleyApp) previewItemMount() (kit.ItemMount, bool) {
+	asset, ok := a.previewItemAssetValue()
+	if !ok {
+		return kit.ItemMount{}, false
+	}
+	return preview.ItemMountFor(asset, a.previewItemMountRawValue())
+}
+
+// previewItemClipValue is the clip the renderer's one-clip auto list loops:
+// the tool use clip, an item's hand-held use clip, or idle.
+func (a *valleyApp) previewItemClipValue() string {
+	asset, ok := a.previewItemAssetValue()
+	if !ok {
+		return string(character.ClipIdle)
+	}
+	mount, ok := a.previewItemMount()
+	if !ok {
+		return string(character.ClipIdle)
+	}
+	return string(preview.ItemClipFor(asset, mount))
+}
+
+// previewItemHasMountChoice reports whether the selected asset offers both a
+// hand and a back mount, which is when the items preview shows the switch.
+func (a *valleyApp) previewItemHasMountChoice() bool {
+	asset, ok := a.previewItemAssetValue()
+	return ok && preview.ItemHasMountChoice(asset)
+}
+
+// previewItemActionLabelKey is the current action name for the items
+// preview. Tools and hand-held food/herb/flour show their use action; items
+// without a dedicated action (or carried on the back) show their mount name.
+func (a *valleyApp) previewItemActionLabelKey() string {
+	asset, ok := a.previewItemAssetValue()
+	if !ok {
+		return "preview.action.idle"
+	}
+	if mount, ok := a.previewItemMount(); ok && asset.UseClip != "" && mount.Mount != character.MountBackCarry &&
+		preview.ItemClipFor(asset, mount) == asset.UseClip {
+		return previewClipLabelKey(string(asset.UseClip))
+	}
+	if a.previewItemMountValue() == preview.ItemMountBack {
+		return "preview.mount.back"
+	}
+	return "preview.mount.hand"
+}
+
+// setPreviewItemMount selects hand or back for items that support both. An
+// unavailable mode falls back to the asset's default (empty selection).
+func (a *valleyApp) setPreviewItemMount(mode string) {
+	if a.previewMount == nil {
+		return
+	}
+	raw := ""
+	if asset, ok := a.previewItemAssetValue(); ok && mode != "" {
+		if mount, ok := preview.ItemMountFor(asset, mode); ok && preview.ItemMountMode(mount.Mount) == mode {
+			raw = mode
+		}
+	}
+	if a.previewMount.GetUntracked() != raw {
+		a.previewMount.Set(raw)
+	}
+	a.resetPreviewClock()
+	log.Printf("item preview mount: %s", a.previewItemMountValue())
+}
+
+// jumpPreviewItemGroup selects the first asset of the tools or items group.
+// The frozen list order stays tools-then-items; this only provides a direct
+// shortcut so the 29 ordinary items do not require 24 Next presses to reach.
+func (a *valleyApp) jumpPreviewItemGroup(group string) {
+	if group != preview.ItemKindTools && group != preview.ItemKindItems {
+		return
+	}
+	for _, id := range a.previewItemAssetIDs() {
+		if preview.ItemAssetKind(id) != group {
+			continue
+		}
+		if a.previewAsset != nil {
+			a.previewAsset.Set(id)
+		}
+		if a.previewMount != nil && a.previewMount.GetUntracked() != "" {
+			a.previewMount.Set("")
+		}
+		a.resetPreviewClock()
+		log.Printf("preview item group: %s", group)
+		return
+	}
+}
+
+// previewPauseApplies reports whether the current category exposes the
+// auto/pause controls (residents and items).
+func (a *valleyApp) previewPauseApplies() bool {
+	c := a.previewCategoryValue()
+	return c == previewCategoryResidents || c == previewCategoryItems
 }
 
 func (a *valleyApp) previewResidentActions() []animation.ClipID {
@@ -202,9 +363,12 @@ func (a *valleyApp) resetPreviewClock() {
 	a.previewClockStart = a.elapsed
 }
 
-func (a *valleyApp) resetResidentPreviewState() {
+func (a *valleyApp) resetPreviewAssetSelection() {
 	if a.previewAsset != nil && a.previewAsset.GetUntracked() != "" {
 		a.previewAsset.Set("")
+	}
+	if a.previewMount != nil && a.previewMount.GetUntracked() != "" {
+		a.previewMount.Set("")
 	}
 	if a.previewResidentAction != nil && a.previewResidentAction.GetUntracked() != previewClipAuto {
 		a.previewResidentAction.Set(previewClipAuto)
@@ -216,7 +380,7 @@ func (a *valleyApp) resetResidentPreviewState() {
 }
 
 func (a *valleyApp) stepPreviewAsset(delta int) {
-	ids := a.previewResidentIDs()
+	ids := a.previewAssetIDs()
 	if len(ids) == 0 {
 		return
 	}
@@ -238,8 +402,13 @@ func (a *valleyApp) stepPreviewAsset(delta int) {
 	if a.previewAsset != nil {
 		a.previewAsset.Set(ids[next])
 	}
+	// A new asset starts from its default mount; the hand/back choice is
+	// per-asset rather than sticky across the list.
+	if a.previewCategoryValue() == previewCategoryItems && a.previewMount != nil && a.previewMount.GetUntracked() != "" {
+		a.previewMount.Set("")
+	}
 	a.resetPreviewClock()
-	log.Printf("resident preview asset: %s", ids[next])
+	log.Printf("preview asset: %s", ids[next])
 }
 
 func (a *valleyApp) setPreviewResidentAction(action string) {
@@ -299,12 +468,12 @@ func (a *valleyApp) togglePreviewPause() {
 		}
 		a.previewPauseStarted = 0
 		a.previewPaused.Set(false)
-		log.Printf("resident preview resumed")
+		log.Printf("preview resumed")
 		return
 	}
 	a.previewPauseStarted = a.elapsed
 	a.previewPaused.Set(true)
-	log.Printf("resident preview paused")
+	log.Printf("preview paused")
 }
 
 func (a *valleyApp) resetPreviewCamera() {
@@ -334,7 +503,7 @@ func (a *valleyApp) clampPreviewCamera() {
 
 func (a *valleyApp) setPreviewCategory(category string) {
 	switch category {
-	case previewCategoryMixed, previewCategoryCottage, previewCategorySample, previewCategoryResidents:
+	case previewCategoryMixed, previewCategoryCottage, previewCategorySample, previewCategoryResidents, previewCategoryItems:
 	default:
 		category = previewCategoryMixed
 	}
@@ -342,7 +511,7 @@ func (a *valleyApp) setPreviewCategory(category string) {
 		a.previewCategory.Set(category)
 	}
 	a.resetPreviewAnimation()
-	a.resetResidentPreviewState()
+	a.resetPreviewAssetSelection()
 	a.previewClockStart = a.elapsed
 	a.resetPreviewCamera()
 	a.dragging = false
@@ -418,6 +587,15 @@ func (a *valleyApp) previewAnimState() render.PreviewAnimState {
 		state.Asset = a.previewAssetValue()
 		state.Paused = a.previewPausedValue()
 	}
+	if a.previewCategoryValue() == previewCategoryItems {
+		// The items preview always auto-plays the single resolved use/display
+		// clip (including once clips such as hunt-bow), so the renderer loops
+		// the item scene's one-clip actor list.
+		state.Clip = previewClipAuto
+		state.Asset = a.previewAssetValue()
+		state.Mount = a.previewItemMountValue()
+		state.Paused = a.previewPausedValue()
+	}
 	return state
 }
 
@@ -426,7 +604,7 @@ func (a *valleyApp) previewAnimState() render.PreviewAnimState {
 // category or season switch) and advances with elapsed.
 func (a *valleyApp) previewSeconds() float32 {
 	end := a.elapsed
-	if a.previewCategoryValue() == previewCategoryResidents && a.previewPausedValue() {
+	if a.previewPauseApplies() && a.previewPausedValue() {
 		end = a.previewPauseStarted
 	}
 	d := end - a.previewClockStart
@@ -490,7 +668,7 @@ func (a *valleyApp) openAssetsPreview() {
 		a.previewSeasonOpen.Set(false)
 	}
 	a.resetPreviewAnimation()
-	a.resetResidentPreviewState()
+	a.resetPreviewAssetSelection()
 	a.previewClockStart = a.elapsed
 	a.resetPreviewCamera()
 	a.previewOpen.Set(true)
@@ -509,7 +687,7 @@ func (a *valleyApp) closeAssetsPreview() {
 	}
 	a.previewOpen.Set(false)
 	a.resetPreviewAnimation()
-	a.resetResidentPreviewState()
+	a.resetPreviewAssetSelection()
 	a.dragging = false
 	a.pinchScale = 0
 	a.Hud.ClearUIHover()
@@ -728,6 +906,8 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 							return localized("preview.subtitle.sample")
 						case previewCategoryResidents:
 							return localized("preview.subtitle.residents")
+						case previewCategoryItems:
+							return localized("preview.subtitle.items")
 						}
 					}
 					return localized("preview.subtitle")
@@ -756,6 +936,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				{previewCategoryCottage, "preview.cat.cottage"},
 				{previewCategorySample, "preview.cat.sample"},
 				{previewCategoryResidents, "preview.cat.residents"},
+				{previewCategoryItems, "preview.cat.items"},
 			}
 			tabRow := core.Dynamic(func(cx *core.Scope) core.Node {
 				current := previewCategoryMixed
@@ -1101,6 +1282,168 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				},
 			}
 
+			// Item preview (0.3.1 steps 7/8 assets): one tool or item on the
+			// fixed resident-start-a. Tools play their registered use clip,
+			// items play their hand-held use clip or idle; assets that support
+			// both grips offer the hand/back switch. Controls are built once
+			// per category mount and only leaf text/selection reads signals.
+			itemControls := core.Show{
+				When: func() bool {
+					return a.previewCategory != nil && a.previewCategory.Get() == previewCategoryItems
+				},
+				Then: func(*core.Scope) core.Node {
+					itemRowStyle := core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, Gap: pt(4)}
+					itemRowLabel := func(key string) core.Node {
+						return core.Text{
+							ContentFunc: func() string { return localized(key) },
+							Style: core.Style{
+								Color:      core.RGBA(0xf2e8cf, 0.78),
+								FontSize:   sz(10.0),
+								FontWeight: core.FontWeightMedium,
+							},
+						}
+					}
+					selectedItemGroup := func() string {
+						if a.previewAsset != nil {
+							_ = a.previewAsset.Get()
+						}
+						return preview.ItemAssetKind(a.previewAssetValue())
+					}
+					selectedItemMount := func() string {
+						if a.previewAsset != nil {
+							_ = a.previewAsset.Get()
+						}
+						if a.previewMount != nil {
+							_ = a.previewMount.Get()
+						}
+						return a.previewItemMountValue()
+					}
+					currentItemAssetText := func() string {
+						if a.previewAsset != nil {
+							_ = a.previewAsset.Get()
+						}
+						id := a.previewAssetValue()
+						key := "preview.asset." + id
+						if asset, ok := a.previewItemAssetValue(); ok && asset.NameKey != "" {
+							key = asset.NameKey
+						}
+						return localized(key)
+					}
+					currentItemActionText := func() string {
+						if a.previewAsset != nil {
+							_ = a.previewAsset.Get()
+						}
+						if a.previewMount != nil {
+							_ = a.previewMount.Get()
+						}
+						return localized(a.previewItemActionLabelKey())
+					}
+					groupRow := core.View{
+						TestID: "preview-item-group-row",
+						Style:  itemRowStyle,
+						Children: []core.Node{
+							itemRowLabel("preview.item.group"),
+							stateButton(previewStateDef{id: "preview-item-group-tools", labelKey: "preview.item.group.tools"},
+								func() bool { return selectedItemGroup() == preview.ItemKindTools },
+								func() { a.jumpPreviewItemGroup(preview.ItemKindTools) }),
+							stateButton(previewStateDef{id: "preview-item-group-items", labelKey: "preview.item.group.items"},
+								func() bool { return selectedItemGroup() == preview.ItemKindItems },
+								func() { a.jumpPreviewItemGroup(preview.ItemKindItems) }),
+						},
+					}
+					assetRow := core.View{
+						TestID: "preview-item-asset-row",
+						Style:  itemRowStyle,
+						Children: []core.Node{
+							itemRowLabel("preview.item.asset"),
+							stateButton(previewStateDef{id: "preview-asset-prev", labelKey: "preview.prev"}, nil, func() {
+								a.stepPreviewAsset(-1)
+							}),
+							core.Text{
+								TestID:      "preview-current-asset",
+								ContentFunc: currentItemAssetText,
+								Style: core.Style{
+									Color:      core.RGB(0xfad99b),
+									FontSize:   sz(10.5),
+									FontWeight: core.FontWeightMedium,
+								},
+							},
+							stateButton(previewStateDef{id: "preview-asset-next", labelKey: "preview.next"}, nil, func() {
+								a.stepPreviewAsset(1)
+							}),
+						},
+					}
+					mountRow := core.Show{
+						When: func() bool {
+							if a.previewAsset != nil {
+								_ = a.previewAsset.Get()
+							}
+							return a.previewItemHasMountChoice()
+						},
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "preview-item-mount-row",
+								Style:  itemRowStyle,
+								Children: []core.Node{
+									itemRowLabel("preview.item.mount"),
+									stateButton(previewStateDef{id: "preview-mount-hand", labelKey: "preview.mount.hand"},
+										func() bool { return selectedItemMount() == preview.ItemMountHand },
+										func() { a.setPreviewItemMount(preview.ItemMountHand) }),
+									stateButton(previewStateDef{id: "preview-mount-back", labelKey: "preview.mount.back"},
+										func() bool { return selectedItemMount() == preview.ItemMountBack },
+										func() { a.setPreviewItemMount(preview.ItemMountBack) }),
+								},
+							}
+						},
+					}
+					actionRow := core.View{
+						TestID: "preview-item-action-row",
+						Style:  itemRowStyle,
+						Children: []core.Node{
+							itemRowLabel("preview.item.action"),
+							stateButton(previewStateDef{id: "preview-state-auto", labelKey: "preview.action.auto"}, func() bool { return true }, func() {
+								a.resetPreviewClock()
+							}),
+							base.Button{
+								TestID: "preview-state-pause",
+								LabelFunc: func() string {
+									if selectedResidentPaused() {
+										return localized("preview.resume")
+									}
+									return localized("preview.pause")
+								},
+								Selected:  selectedResidentPaused,
+								OnPress:   func(core.PressEvent) { a.togglePreviewPause() },
+								StyleFunc: func() core.Style { return stateStyle(selectedResidentPaused()) },
+								Children: []core.Node{core.Text{
+									ContentFunc: func() string {
+										if selectedResidentPaused() {
+											return localized("preview.resume")
+										}
+										return localized("preview.pause")
+									},
+									StyleFunc: func() core.Style { return stateTextStyle(selectedResidentPaused()) },
+								}},
+							},
+							core.Text{
+								TestID:      "preview-item-current-action",
+								ContentFunc: currentItemActionText,
+								Style: core.Style{
+									Color:      core.RGB(0xfad99b),
+									FontSize:   sz(10.5),
+									FontWeight: core.FontWeightMedium,
+								},
+							},
+						},
+					}
+					return core.View{
+						TestID:   "preview-item-controls",
+						Style:    core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
+						Children: []core.Node{groupRow, assetRow, mountRow, actionRow},
+					}
+				},
+			}
+
 			hudStyle := core.Style{
 				Position:        core.Absolute,
 				Left:            core.Pt(pt(20)),
@@ -1126,7 +1469,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				},
 				Children: []core.Node{back, subtitle},
 			}
-			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, sampleControls, residentControls, hint)
+			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, sampleControls, residentControls, itemControls, hint)
 
 			seasonPanel := core.Show{
 				When: func() bool {

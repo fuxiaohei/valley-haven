@@ -564,11 +564,284 @@ func TestItemMountsAlignWithResidentActionMetadata(t *testing.T) {
 				t.Fatalf("item %q tool tag %q != action %q tag %q", id, asset.ToolTag, asset.UseClip, info.ToolTag)
 			}
 			if info.PrimaryMount != "" {
-				if _, ok := asset.Mount(info.PrimaryMount); !ok {
-					t.Fatalf("item %q lacks action %q primary mount %q", id, asset.UseClip, info.PrimaryMount)
+				_, hasPrimary := asset.Mount(info.PrimaryMount)
+				hasSecondary := false
+				if info.SecondaryMount != "" {
+					_, hasSecondary = asset.Mount(info.SecondaryMount)
+				}
+				if !hasPrimary && !hasSecondary {
+					t.Fatalf("item %q lacks action %q primary %q and secondary %q mounts", id, asset.UseClip, info.PrimaryMount, info.SecondaryMount)
 				}
 			}
 		}
+	}
+}
+
+func TestValleyToolsMatchFrozenContract(t *testing.T) {
+	b := ValleyBundle()
+	type useMeta struct {
+		clip  animation.ClipID
+		tag   string
+		mount character.MountID
+		icon  string
+	}
+	byClass := map[items.ToolClass]useMeta{
+		items.ToolClassAxe:              {character.ClipChop, string(character.ToolAxe), character.MountHandRTool, "icon-item-axe"},
+		items.ToolClassPickaxe:          {character.ClipMine, string(character.ToolPickaxe), character.MountHandRTool, "icon-item-pickaxe"},
+		items.ToolClassFishingRod:       {character.ClipFish, string(character.ToolFishingRod), character.MountHandRTool, "icon-item-fishing-rod"},
+		items.ToolClassHoe:              {character.ClipFarmHoe, string(character.ToolHoe), character.MountHandRTool, "icon-item-hoe"},
+		items.ToolClassScythe:           {character.ClipFarmHarvest, string(character.ToolScythe), character.MountHandRTool, "icon-item-scythe"},
+		items.ToolClassHammer:           {character.ClipBuildHammer, string(character.ToolHammer), character.MountHandRTool, "icon-item-hammer"},
+		items.ToolClassBlacksmithHammer: {character.ClipBlacksmith, string(character.ToolForgeTools), character.MountHandRTool, "icon-item-blacksmith-hammer"},
+		items.ToolClassTongs:            {character.ClipBlacksmith, string(character.ToolForgeTools), character.MountHandLTool, "icon-item-tongs"},
+		items.ToolClassShepherdStaff:    {character.ClipPasture, string(character.ToolShepherdStaff), character.MountHandRTool, "icon-item-shepherd-staff"},
+		items.ToolClassHuntingBow:       {character.ClipHuntBow, string(character.ToolHuntingBow), character.MountHandLTool, "icon-item-hunting-bow"},
+		items.ToolClassMilkingBucket:    {character.ClipMilk, string(character.ToolMilkingBucket), character.MountHandLTool, "icon-item-milking-bucket"},
+		items.ToolClassShears:           {character.ClipShear, string(character.ToolShears), character.MountHandRTool, "icon-item-shears"},
+	}
+	specs := items.Tools()
+	if len(specs) != 24 {
+		t.Fatalf("items.Tools() = %d, want 24", len(specs))
+	}
+	wantGrip := animation.V(math.Pi/2, 0, -math.Pi/2)
+	for _, spec := range specs {
+		meta, ok := byClass[spec.Class]
+		if !ok {
+			t.Fatalf("tool %q has unexpected class %q", spec.ID, spec.Class)
+		}
+		asset, ok := b.Items.Asset(spec.ID)
+		if !ok {
+			t.Fatalf("ValleyBundle.Items missing tool %q", spec.ID)
+		}
+		if asset.ID != spec.ID || asset.NameKey != "preview.asset."+spec.ID ||
+			asset.PreviewGroup != "items" || asset.IconKey != meta.icon {
+			t.Fatalf("tool %q metadata = %+v", spec.ID, asset)
+		}
+		if asset.UseClip != meta.clip || asset.ToolTag != meta.tag {
+			t.Fatalf("tool %q clip/tag = %q/%q, want %q/%q", spec.ID, asset.UseClip, asset.ToolTag, meta.clip, meta.tag)
+		}
+		if len(asset.Mounts) != 1 {
+			t.Fatalf("tool %q mounts = %+v, want one preset grip", spec.ID, asset.Mounts)
+		}
+		m := asset.Mounts[0]
+		if m.Mount != meta.mount {
+			t.Fatalf("tool %q mount = %q, want %q", spec.ID, m.Mount, meta.mount)
+		}
+		if !m.Local.IsFinite() || m.Local.Pos != (animation.V(0, 0, 0)) ||
+			math.Abs(float64(m.Local.Rot.X-wantGrip.X)) > 1e-5 ||
+			math.Abs(float64(m.Local.Rot.Y-wantGrip.Y)) > 1e-5 ||
+			math.Abs(float64(m.Local.Rot.Z-wantGrip.Z)) > 1e-5 {
+			t.Fatalf("tool %q grip local = %+v, want origin + shared rotation %+v", spec.ID, m.Local, wantGrip)
+		}
+		info, ok := character.ActionInfoFor(asset.UseClip)
+		if !ok || string(info.ToolTag) != asset.ToolTag {
+			t.Fatalf("tool %q use clip %q does not declare tag %q", spec.ID, asset.UseClip, asset.ToolTag)
+		}
+		if m.Mount != info.PrimaryMount && m.Mount != info.SecondaryMount {
+			t.Fatalf("tool %q mount %q is neither %q primary nor %q secondary", spec.ID, m.Mount, info.PrimaryMount, info.SecondaryMount)
+		}
+		if asset.Mesh == nil || len(asset.Mesh.Vertices) == 0 || len(asset.Mesh.Indices) == 0 {
+			t.Fatalf("tool %q metadata has an empty mesh", spec.ID)
+		}
+		if tris := len(asset.Mesh.Indices) / 3; tris <= 0 || tris > spec.Budget {
+			t.Fatalf("tool %q triangles = %d, want 1..%d", spec.ID, tris, spec.Budget)
+		}
+		// The 0.3.0 legacy mesh lookup must keep finding each tool.
+		if m, ok := b.Items.Find(spec.ID); !ok || m == nil || len(m.Vertices) == 0 {
+			t.Fatalf("legacy Find(%q) failed", spec.ID)
+		}
+	}
+	// The provider IDs start with the 24 canonical tools, then the 29 frozen
+	// items (including item-log) in item-catalog order.
+	goods := items.Items()
+	if len(b.Items.IDs) != len(specs)+len(goods) || len(goods) != 29 {
+		t.Fatalf("item provider IDs = %d, want %d tools + %d items", len(b.Items.IDs), len(specs), len(goods))
+	}
+	for i, spec := range specs {
+		if b.Items.IDs[i] != spec.ID {
+			t.Fatalf("item provider ID[%d] = %q, want tool %q", i, b.Items.IDs[i], spec.ID)
+		}
+	}
+	for i, spec := range goods {
+		if got := b.Items.IDs[len(specs)+i]; got != spec.ID {
+			t.Fatalf("item provider ID[%d] = %q, want item %q", len(specs)+i, got, spec.ID)
+		}
+	}
+	// For every tool action, the matching assets together cover the action's
+	// required primary mount and any secondary (off-hand) mount.
+	for _, info := range character.ActionInfos() {
+		if info.ToolTag == "" {
+			continue
+		}
+		primary, secondary := 0, 0
+		for _, spec := range specs {
+			asset, _ := b.Items.Asset(spec.ID)
+			if asset.ToolTag != string(info.ToolTag) {
+				continue
+			}
+			if _, ok := asset.Mount(info.PrimaryMount); ok {
+				primary++
+			}
+			if info.SecondaryMount != "" {
+				if _, ok := asset.Mount(info.SecondaryMount); ok {
+					secondary++
+				}
+			}
+		}
+		if primary == 0 {
+			t.Fatalf("tool tag %q has no asset for action %q primary mount %q", info.ToolTag, info.Clip, info.PrimaryMount)
+		}
+		if info.SecondaryMount != "" && secondary == 0 {
+			t.Fatalf("tool tag %q has no asset for action %q secondary mount %q", info.ToolTag, info.Clip, info.SecondaryMount)
+		}
+		if info.ToolTag == character.ToolForgeTools && (primary != 2 || secondary != 2) {
+			t.Fatalf("forge-tools mount coverage = primary:%d secondary:%d, want 2/2 (crude+upgraded hammer/tongs)", primary, secondary)
+		}
+	}
+}
+
+func TestValleyItemAssetsMatchFrozenContract(t *testing.T) {
+	b := ValleyBundle()
+	type wantItem struct {
+		group items.ItemGroup
+		clip  animation.ClipID
+		def   character.MountID
+	}
+	want := []struct {
+		id string
+		wantItem
+	}{
+		{"item-stick", wantItem{items.ItemGroupRaw, "", character.MountHandRTool}},
+		{"item-log", wantItem{items.ItemGroupRaw, "", character.MountBackCarry}},
+		{"item-plank", wantItem{items.ItemGroupRaw, "", character.MountHandRTool}},
+		{"item-stone", wantItem{items.ItemGroupRaw, "", character.MountHandRTool}},
+		{"item-brick", wantItem{items.ItemGroupRaw, "", character.MountHandRTool}},
+		{"item-lime", wantItem{items.ItemGroupRaw, "", character.MountBackCarry}},
+		{"item-charcoal", wantItem{items.ItemGroupRaw, "", character.MountBackCarry}},
+		{"item-berries", wantItem{items.ItemGroupFarm, character.ClipEat, character.MountHandRTool}},
+		{"item-mushroom", wantItem{items.ItemGroupFarm, character.ClipEat, character.MountHandRTool}},
+		{"item-herb", wantItem{items.ItemGroupFarm, character.ClipHeal, character.MountHandRTool}},
+		{"item-fish", wantItem{items.ItemGroupFarm, character.ClipEat, character.MountHandRTool}},
+		{"item-game", wantItem{items.ItemGroupFarm, "", character.MountBackCarry}},
+		{"item-wheat", wantItem{items.ItemGroupFarm, "", character.MountHandRTool}},
+		{"item-vegetable", wantItem{items.ItemGroupFarm, character.ClipEat, character.MountHandRTool}},
+		{"item-fruit", wantItem{items.ItemGroupFarm, character.ClipEat, character.MountHandRTool}},
+		{"item-grapes", wantItem{items.ItemGroupFarm, character.ClipEat, character.MountHandRTool}},
+		{"item-flour", wantItem{items.ItemGroupFood, character.ClipBake, character.MountHandRTool}},
+		{"item-bread", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-meal", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-honey", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-egg", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-milk", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-meat", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-ale", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-wine", wantItem{items.ItemGroupFood, character.ClipEat, character.MountHandRTool}},
+		{"item-wool", wantItem{items.ItemGroupTextile, "", character.MountHandRTool}},
+		{"item-leather", wantItem{items.ItemGroupTextile, "", character.MountHandRTool}},
+		{"item-cloth", wantItem{items.ItemGroupTextile, "", character.MountHandRTool}},
+		{"item-clothes", wantItem{items.ItemGroupTextile, "", character.MountHandRTool}},
+	}
+	specs := items.Items()
+	if len(specs) != 29 || len(want) != 29 {
+		t.Fatalf("item catalog = %d (want list %d), want 29", len(specs), len(want))
+	}
+	seenName := map[string]bool{}
+	for i, w := range want {
+		spec := specs[i]
+		if spec.ID != w.id {
+			t.Fatalf("item[%d] = %q, want %q", i, spec.ID, w.id)
+		}
+		if spec.Group != w.group {
+			t.Fatalf("item %q group = %q, want %q", w.id, spec.Group, w.group)
+		}
+		asset, ok := b.Items.Asset(w.id)
+		if !ok {
+			t.Fatalf("ValleyBundle.Items missing item %q", w.id)
+		}
+		if asset.ID != w.id || asset.NameKey != "preview.asset."+w.id ||
+			asset.PreviewGroup != "items" || asset.IconKey != spec.IconKey ||
+			asset.UseClip != w.clip || asset.ToolTag != "" {
+			t.Fatalf("item %q metadata = %+v, want clip %q", w.id, asset, w.clip)
+		}
+		if seenName[asset.NameKey] {
+			t.Fatalf("duplicate item name key %q", asset.NameKey)
+		}
+		seenName[asset.NameKey] = true
+		if asset.Mesh == nil || len(asset.Mesh.Vertices) == 0 || len(asset.Mesh.Indices) == 0 {
+			t.Fatalf("item %q metadata has an empty mesh", w.id)
+		}
+		if tris := len(asset.Mesh.Indices) / 3; tris <= 0 || tris > spec.Budget {
+			t.Fatalf("item %q triangles = %d, want 1..%d", w.id, tris, spec.Budget)
+		}
+		// Every item has a hand mount and, except the hand-only meal, a back
+		// mount. The default must come first and match the frozen table.
+		backAllowed := w.id != "item-meal"
+		wantMounts := 1
+		if backAllowed {
+			wantMounts = 2
+		}
+		if len(asset.Mounts) != wantMounts {
+			t.Fatalf("item %q mounts = %d, want %d", w.id, len(asset.Mounts), wantMounts)
+		}
+		if asset.Mounts[0].Mount != w.def {
+			t.Fatalf("item %q default mount = %q, want %q", w.id, asset.Mounts[0].Mount, w.def)
+		}
+		hand, hasHand := asset.Mount(character.MountHandRTool)
+		back, hasBack := asset.Mount(character.MountBackCarry)
+		if !hasHand {
+			t.Fatalf("item %q lacks hand_r_tool mount", w.id)
+		}
+		if backAllowed != hasBack {
+			t.Fatalf("item %q back mount present = %v, want %v", w.id, hasBack, backAllowed)
+		}
+		for _, m := range asset.Mounts {
+			if !m.Local.IsFinite() {
+				t.Fatalf("item %q mount %q has non-finite local transform", w.id, m.Mount)
+			}
+			// Items hang upright on their mounts; only tools use the hand
+			// rotation, and no item introduces arbitrary spin.
+			if m.Local.Rot != (animation.V(0, 0, 0)) {
+				t.Fatalf("item %q mount %q local rotation = %+v, want zero", w.id, m.Mount, m.Local.Rot)
+			}
+			if m.Mount == character.MountBackCarry && !back.Local.IsFinite() {
+				t.Fatalf("item %q back transform invalid", w.id)
+			}
+		}
+		if !hand.Local.IsFinite() {
+			t.Fatalf("item %q hand transform invalid", w.id)
+		}
+		// Every registered use clip exists in the character action table and
+		// the item exposes the mount that the eat action optionally names.
+		if asset.UseClip != "" {
+			info, ok := character.ActionInfoFor(asset.UseClip)
+			if !ok {
+				t.Fatalf("item %q use clip %q missing from ActionInfos", w.id, asset.UseClip)
+			}
+			if info.PrimaryMount != "" {
+				if _, ok := asset.Mount(info.PrimaryMount); !ok {
+					t.Fatalf("item %q lacks action %q primary mount %q", w.id, asset.UseClip, info.PrimaryMount)
+				}
+			}
+		}
+		if m, ok := b.Items.Find(w.id); !ok || m == nil || len(m.Vertices) == 0 {
+			t.Fatalf("legacy Find(%q) failed", w.id)
+		}
+	}
+	// Sanity-check the named use-clip clusters from ASSETS §4.6.
+	for _, id := range []string{"item-berries", "item-bread", "item-meal", "item-ale", "item-wine"} {
+		asset, _ := b.Items.Asset(id)
+		if asset.UseClip != character.ClipEat {
+			t.Fatalf("%q use clip = %q, want eat", id, asset.UseClip)
+		}
+	}
+	if asset, _ := b.Items.Asset("item-herb"); asset.UseClip != character.ClipHeal {
+		t.Fatalf("item-herb use clip = %q, want heal", asset.UseClip)
+	}
+	if asset, _ := b.Items.Asset("item-flour"); asset.UseClip != character.ClipBake {
+		t.Fatalf("item-flour use clip = %q, want bake", asset.UseClip)
+	}
+	if asset, _ := b.Items.Asset("item-meal"); len(asset.Mounts) != 1 || asset.Mounts[0].Mount != character.MountHandRTool {
+		t.Fatalf("item-meal mounts = %+v, want hand_r_tool only", asset.Mounts)
 	}
 }
 
@@ -882,5 +1155,69 @@ func TestAssetSetsZeroValueSafe(t *testing.T) {
 	var b Bundle
 	if err := b.Validate(); err == nil {
 		t.Fatalf("zero Bundle passed validation")
+	}
+}
+
+// A valid local grip can still tip a bucket or drive a long blade through
+// the ground. Sample the composed attachment on every resident rig.
+func TestResidentToolClearance(t *testing.T) {
+	b := ValleyBundle()
+	for _, id := range b.Characters.IDs {
+		m, ok := b.Characters.Find(id)
+		if !ok || m.PreviewGroup != "residents" {
+			continue
+		}
+		for _, spec := range items.Tools() {
+			if spec.Class != items.ToolClassMilkingBucket && spec.Class != items.ToolClassScythe {
+				continue
+			}
+			asset, ok := b.Items.Asset(spec.ID)
+			if !ok {
+				t.Fatalf("missing %s", spec.ID)
+			}
+			h, ok := asset.DefaultMount()
+			if !ok {
+				t.Fatalf("missing grip for %s", spec.ID)
+			}
+			clip := m.Clips[asset.UseClip]
+			for i := 0; i <= 64; i++ {
+				at := clip.Duration * float32(i) / 64
+				hand, ok := m.Pose(asset.UseClip, at).MountTransform(h.Mount)
+				if !ok {
+					t.Fatalf("%s missing %s", id, h.Mount)
+				}
+				grip := animation.ComposeTransform(hand, h.Local)
+				height := func(x, y, z float32) float32 {
+					offset := animation.NewTransform(animation.V(x, y, z), animation.V(0, 0, 0), animation.V(1, 1, 1))
+					return animation.ComposeTransform(grip, offset).Pos.Y
+				}
+				if spec.Class == items.ToolClassMilkingBucket {
+					if height(0, 1, 0)-grip.Pos.Y < .99 {
+						t.Fatalf("%s tips %s at %.3fs", id, spec.ID, at)
+					}
+					continue
+				}
+				for _, v := range asset.Mesh.Vertices {
+					if y := height(v.Pos.X, v.Pos.Y, v.Pos.Z); y < 0 {
+						t.Fatalf("%s sinks %s to %.3fm at %.3fs", id, spec.ID, y, at)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestCarryProportions(t *testing.T) {
+	set := ValleyItems()
+	for id, want := range map[string]float32{"item-mushroom": 1.65, "item-egg": 1.8, "item-berries": 1.55, "item-log": 1, "item-plank": 1, "item-flour": .9} {
+		asset, ok := set.Asset(id)
+		if !ok {
+			t.Fatalf("missing %s", id)
+		}
+		for _, mount := range asset.Mounts {
+			if got := mount.Local.EffectiveScale(); got != animation.V(want, want, want) {
+				t.Errorf("%s %s scale = %v, want %g uniformly", id, mount.Mount, got, want)
+			}
+		}
 	}
 }

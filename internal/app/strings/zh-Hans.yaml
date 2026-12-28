@@ -79,13 +79,15 @@ strings:
   preview.subtitle: 山谷树木 · 灌木 · 草丛（游戏内当前素材）
   preview.subtitle.cottage: 茅屋 · 木栅栏 · 院落（游戏内当前素材）
   preview.subtitle.sample: 居民 · 动作 · 大屋建造 · 伐木场 · 堆放院落（0.3.0 样板）
-  preview.subtitle.residents: 居民变体 · 动作（0.3.1 预览，工具待第 7 步）
+  preview.subtitle.residents: 居民变体 · 28 个动作（0.3.1 预览）
+  preview.subtitle.items: 工具 · 物品 · 手持/背负（0.3.1 预览）
   preview.hint: 左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · Esc 返回
   preview.back: 返回
   preview.cat.mixed: 混生
   preview.cat.cottage: 茅屋
   preview.cat.sample: 角色样板
   preview.cat.residents: 居民
+  preview.cat.items: 工具与物品
   preview.random: 换一批
   preview.sample.action: 动作
   preview.sample.building: 建筑动画
@@ -122,6 +124,14 @@ strings:
   preview.action.leave: 离开
   preview.resident.asset: 变体
   preview.resident.action: 动作
+  preview.item.asset: 素材
+  preview.item.group: 类型
+  preview.item.group.tools: 工具
+  preview.item.group.items: 物品
+  preview.item.mount: 挂载
+  preview.item.action: 动作
+  preview.mount.hand: 手持
+  preview.mount.back: 背负
   preview.prev: 上一个
   preview.next: 下一个
   preview.pause: 暂停
@@ -146,6 +156,59 @@ strings:
   preview.asset.resident-job-priest: 祭司
   preview.asset.resident-elder: 年长居民
   preview.asset.resident-youth: 年轻居民
+  preview.asset.item-axe-crude: 简陋斧
+  preview.asset.item-axe-upgraded: 锻钢斧
+  preview.asset.item-pickaxe-crude: 简陋镐
+  preview.asset.item-pickaxe-upgraded: 锻钢镐
+  preview.asset.item-fishing-rod-crude: 简陋钓鱼竿
+  preview.asset.item-fishing-rod-upgraded: 升级钓鱼竿
+  preview.asset.item-hoe-crude: 简陋锄头
+  preview.asset.item-hoe-upgraded: 铁锄
+  preview.asset.item-scythe-crude: 简陋镰刀
+  preview.asset.item-scythe-upgraded: 长柄镰
+  preview.asset.item-hammer-crude: 简陋锤
+  preview.asset.item-hammer-upgraded: 铁锤
+  preview.asset.item-blacksmith-hammer-crude: 简陋铁匠锤
+  preview.asset.item-blacksmith-hammer-upgraded: 精钢铁匠锤
+  preview.asset.item-tongs-crude: 简陋钳子
+  preview.asset.item-tongs-upgraded: 铁钳
+  preview.asset.item-shepherd-staff-crude: 简陋牧杖
+  preview.asset.item-shepherd-staff-upgraded: 铜箍牧杖
+  preview.asset.item-hunting-bow-crude: 简陋猎弓
+  preview.asset.item-hunting-bow-upgraded: 复合猎弓
+  preview.asset.item-milking-bucket-crude: 简陋挤奶桶
+  preview.asset.item-milking-bucket-upgraded: 铜箍挤奶桶
+  preview.asset.item-shears-crude: 简陋剪毛剪
+  preview.asset.item-shears-upgraded: 弹簧剪毛剪
+  preview.asset.item-stick: 树枝
+  preview.asset.item-log: 原木
+  preview.asset.item-plank: 木板
+  preview.asset.item-stone: 石头
+  preview.asset.item-brick: 砖
+  preview.asset.item-lime: 石灰
+  preview.asset.item-charcoal: 木炭
+  preview.asset.item-berries: 浆果
+  preview.asset.item-mushroom: 蘑菇
+  preview.asset.item-herb: 草药
+  preview.asset.item-fish: 鱼
+  preview.asset.item-game: 野味
+  preview.asset.item-wheat: 小麦
+  preview.asset.item-vegetable: 蔬菜
+  preview.asset.item-fruit: 水果
+  preview.asset.item-grapes: 葡萄
+  preview.asset.item-flour: 面粉
+  preview.asset.item-bread: 面包
+  preview.asset.item-meal: 餐食
+  preview.asset.item-honey: 蜂蜜
+  preview.asset.item-egg: 蛋
+  preview.asset.item-milk: 奶
+  preview.asset.item-meat: 肉
+  preview.asset.item-ale: 麦酒
+  preview.asset.item-wine: 葡萄酒
+  preview.asset.item-wool: 羊毛
+  preview.asset.item-leather: 皮革
+  preview.asset.item-cloth: 布料
+  preview.asset.item-clothes: 衣服
   preview.building.build: 建造演示
   preview.building.done: 完工展示
   title.saveMissing: 未找到存档「{slot}」。

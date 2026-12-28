@@ -79,13 +79,15 @@ strings:
   preview.subtitle: "Valley trees · shrubs · grass (current in-game assets)"
   preview.subtitle.cottage: "Cottages · timber fences · yards (current in-game assets)"
   preview.subtitle.sample: "Resident · actions · main hall build · lumber camp · stockpile yard (0.3.0 sample)"
-  preview.subtitle.residents: "Resident variants · actions (0.3.1 preview; tools in step 7)"
+  preview.subtitle.residents: "Resident variants · 28 actions (0.3.1 preview)"
+  preview.subtitle.items: "Tools · items · hand/back carry (0.3.1 preview)"
   preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
   preview.back: Back
   preview.cat.mixed: Mixed
   preview.cat.cottage: Cottage
   preview.cat.sample: Character Sample
   preview.cat.residents: Residents
+  preview.cat.items: Tools & Items
   preview.random: Shuffle
   preview.sample.action: Action
   preview.sample.building: Building
@@ -122,6 +124,14 @@ strings:
   preview.action.leave: Leave
   preview.resident.asset: Variant
   preview.resident.action: Action
+  preview.item.asset: Asset
+  preview.item.group: Type
+  preview.item.group.tools: Tools
+  preview.item.group.items: Items
+  preview.item.mount: Mount
+  preview.item.action: Action
+  preview.mount.hand: Hand
+  preview.mount.back: Back
   preview.prev: Prev
   preview.next: Next
   preview.pause: Pause
@@ -146,6 +156,59 @@ strings:
   preview.asset.resident-job-priest: Priest
   preview.asset.resident-elder: Elder Resident
   preview.asset.resident-youth: Youth Resident
+  preview.asset.item-axe-crude: Crude Axe
+  preview.asset.item-axe-upgraded: Upgraded Axe
+  preview.asset.item-pickaxe-crude: Crude Pickaxe
+  preview.asset.item-pickaxe-upgraded: Upgraded Pickaxe
+  preview.asset.item-fishing-rod-crude: Crude Fishing Rod
+  preview.asset.item-fishing-rod-upgraded: Upgraded Fishing Rod
+  preview.asset.item-hoe-crude: Crude Hoe
+  preview.asset.item-hoe-upgraded: Upgraded Hoe
+  preview.asset.item-scythe-crude: Crude Scythe
+  preview.asset.item-scythe-upgraded: Upgraded Scythe
+  preview.asset.item-hammer-crude: Crude Hammer
+  preview.asset.item-hammer-upgraded: Upgraded Hammer
+  preview.asset.item-blacksmith-hammer-crude: Crude Smith Hammer
+  preview.asset.item-blacksmith-hammer-upgraded: Upgraded Smith Hammer
+  preview.asset.item-tongs-crude: Crude Tongs
+  preview.asset.item-tongs-upgraded: Upgraded Tongs
+  preview.asset.item-shepherd-staff-crude: Crude Shepherd's Staff
+  preview.asset.item-shepherd-staff-upgraded: Upgraded Shepherd's Staff
+  preview.asset.item-hunting-bow-crude: Crude Hunting Bow
+  preview.asset.item-hunting-bow-upgraded: Upgraded Hunting Bow
+  preview.asset.item-milking-bucket-crude: Crude Milking Bucket
+  preview.asset.item-milking-bucket-upgraded: Upgraded Milking Bucket
+  preview.asset.item-shears-crude: Crude Shears
+  preview.asset.item-shears-upgraded: Upgraded Shears
+  preview.asset.item-stick: Stick
+  preview.asset.item-log: Log
+  preview.asset.item-plank: Plank
+  preview.asset.item-stone: Stone
+  preview.asset.item-brick: Brick
+  preview.asset.item-lime: Lime
+  preview.asset.item-charcoal: Charcoal
+  preview.asset.item-berries: Berries
+  preview.asset.item-mushroom: Mushroom
+  preview.asset.item-herb: Herb
+  preview.asset.item-fish: Fish
+  preview.asset.item-game: Wild Game
+  preview.asset.item-wheat: Wheat
+  preview.asset.item-vegetable: Vegetable
+  preview.asset.item-fruit: Fruit
+  preview.asset.item-grapes: Grapes
+  preview.asset.item-flour: Flour
+  preview.asset.item-bread: Bread
+  preview.asset.item-meal: Meal
+  preview.asset.item-honey: Honey
+  preview.asset.item-egg: Egg
+  preview.asset.item-milk: Milk
+  preview.asset.item-meat: Meat
+  preview.asset.item-ale: Ale
+  preview.asset.item-wine: Wine
+  preview.asset.item-wool: Wool
+  preview.asset.item-leather: Leather
+  preview.asset.item-cloth: Cloth
+  preview.asset.item-clothes: Clothes
   preview.building.build: Build Demo
   preview.building.done: Finished
   title.saveMissing: Save "{slot}" not found.

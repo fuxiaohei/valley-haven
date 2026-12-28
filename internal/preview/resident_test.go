@@ -41,7 +41,17 @@ func TestResidentSceneHasOneVariantAndCanonicalClips(t *testing.T) {
 		}
 	}
 	foundAxe := false
+	forgeItems := map[string]bool{}
+	seenGrip := map[string]bool{}
 	for _, att := range actor.Attachments {
+		key := string(att.ToolTag) + ":" + string(att.Mount)
+		if seenGrip[key] {
+			t.Fatalf("resident preview attaches two tools to the same grip %q", key)
+		}
+		seenGrip[key] = true
+		if att.ToolTag == character.ToolForgeTools {
+			forgeItems[att.ItemID] = true
+		}
 		if att.ItemID != "item-axe-crude" {
 			continue
 		}
@@ -55,6 +65,19 @@ func TestResidentSceneHasOneVariantAndCanonicalClips(t *testing.T) {
 	}
 	if !foundAxe {
 		t.Fatalf("resident scene missing axe attachment metadata")
+	}
+	// Step 7 closes the tool loop: one default (crude) tool per tag and grip,
+	// with both blacksmith tools present on opposite hands.
+	if len(actor.Attachments) != 12 {
+		t.Fatalf("resident attachments = %d, want 12 (11 tags, forge-tools uses both hands)", len(actor.Attachments))
+	}
+	for _, id := range []string{"item-blacksmith-hammer-crude", "item-tongs-crude"} {
+		if !forgeItems[id] {
+			t.Fatalf("resident forge-tools preview missing %q; attachments = %+v", id, actor.Attachments)
+		}
+	}
+	if !forgeItems["item-blacksmith-hammer-crude"] || !forgeItems["item-tongs-crude"] || len(forgeItems) != 2 {
+		t.Fatalf("resident forge-tools items = %v, want the crude hammer and tongs only", forgeItems)
 	}
 	// Selected variant is resolved from the asset ID; unknown IDs fall back
 	// to the first valid resident.

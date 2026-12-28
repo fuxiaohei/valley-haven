@@ -36,7 +36,9 @@ type ActorSpec struct {
 	DefaultClip animation.ClipID
 	Clips       []animation.ClipID
 	Attachments []ActorAttachment
-	Transform   math3d.Mat4
+	// LevelMount follows the palm position without inheriting forearm roll.
+	LevelMount character.MountID
+	Transform  math3d.Mat4
 }
 
 // BuildingSpec describes one animated building in a preview diorama: its
@@ -70,12 +72,23 @@ func AnimatedSceneWithTheme(seed uint64, season int, category string, bundle kit
 // uses it to choose the resident variant and falls back to the first valid
 // variant for empty/unknown IDs.
 func AnimatedSceneWithAsset(seed uint64, season int, category, assetID string, bundle kit.Bundle) AnimatedScene {
+	return AnimatedSceneWithSelection(seed, season, category, assetID, "", bundle)
+}
+
+// AnimatedSceneWithSelection builds the preview scene for a selected asset
+// and, for the items category, an optional hand/back mount mode. Residents
+// and older categories ignore mountMode. Empty/unknown assets and mounts fall
+// back deterministically as documented in ASSETS §4.9.
+func AnimatedSceneWithSelection(seed uint64, season int, category, assetID, mountMode string, bundle kit.Bundle) AnimatedScene {
 	seed, season, bundle, pal := normalizePreviewInputs(seed, season, bundle)
 	if category == CategorySample {
 		return sampleScene(seed, season, bundle, pal)
 	}
 	if category == CategoryResidents {
 		return residentScene(seed, season, bundle, pal, assetID)
+	}
+	if category == CategoryItems {
+		return itemScene(seed, season, bundle, pal, assetID, mountMode)
 	}
 	return AnimatedScene{
 		Static: staticSceneWithPalette(seed, season, category, bundle, pal),

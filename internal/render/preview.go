@@ -46,9 +46,9 @@ func (r *Renderer) closePreview() {
 	r.previewKey = ""
 }
 
-func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, category, asset string) error {
+func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, category, asset, mount string) error {
 	themeKey := r.activeTheme()
-	key := strconv.FormatUint(seed, 10) + ":" + strconv.Itoa(season) + ":" + category + ":" + asset + ":" + string(themeKey.ID) + ":" + strconv.FormatUint(uint64(themeKey.Materials.Version), 10)
+	key := strconv.FormatUint(seed, 10) + ":" + strconv.Itoa(season) + ":" + category + ":" + asset + ":" + mount + ":" + string(themeKey.ID) + ":" + strconv.FormatUint(uint64(themeKey.Materials.Version), 10)
 	if r.previewReady && r.previewKey == key {
 		return nil
 	}
@@ -56,7 +56,7 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, categ
 		return errors.New("valley preview: renderer not ready")
 	}
 	r.closePreview()
-	scene := preview.AnimatedSceneWithAsset(seed, season, category, asset, themeKey)
+	scene := preview.AnimatedSceneWithSelection(seed, season, category, asset, mount, themeKey)
 	for _, b := range scene.Static {
 		cp, err := r.uploadCustomProp(dev, "valley.preview."+b.Label, b.Mesh, b.Transforms, b.Colors, b.Materials)
 		if err != nil {
@@ -147,7 +147,7 @@ func (r *Renderer) DrawAssetPreviewState(frame *gpu.Frame, cam *scene3d.Camera, 
 	state = NormalizePreviewAnimState(state)
 	r.width, r.height = w, h
 	r.beginFrameWork()
-	if err := r.ensurePreview(dev, seed, season, category, state.Asset); err != nil {
+	if err := r.ensurePreview(dev, seed, season, category, state.Asset, state.Mount); err != nil {
 		return err
 	}
 	// Advance the preview animation clock (paused holds the sampled frame) and

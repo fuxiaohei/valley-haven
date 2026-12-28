@@ -20,6 +20,7 @@ const (
 	CategoryCottage   = "cottage"
 	CategorySample    = "sample"
 	CategoryResidents = "residents"
+	CategoryItems     = "items"
 )
 
 // Batch is one instanced preview mesh draw. It mirrors the prop pipeline's

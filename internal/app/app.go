@@ -140,6 +140,7 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.previewBuildingMode = core.NewSignal(cx, previewAnimBuild)
 	a.previewAsset = core.NewSignal(cx, "")
 	a.previewResidentAction = core.NewSignal(cx, previewClipAuto)
+	a.previewMount = core.NewSignal(cx, "")
 	a.previewPaused = core.NewSignal(cx, false)
 	a.NewGame = newgame.NewController(cx, &newGameHost{a: a})
 	a.Place = placement.NewController(cx, &placementHost{a: a})
@@ -328,6 +329,7 @@ type valleyApp struct {
 	previewBuildingMode   *core.Signal[string]
 	previewAsset          *core.Signal[string]
 	previewResidentAction *core.Signal[string]
+	previewMount          *core.Signal[string]
 	previewPaused         *core.Signal[bool]
 	previewClockStart     time.Duration
 	previewPauseStarted   time.Duration

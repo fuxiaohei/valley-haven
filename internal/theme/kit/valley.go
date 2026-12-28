@@ -16,7 +16,6 @@ import (
 
 // Stable 0.3.0 sample asset IDs exposed by the default theme.
 const (
-	valleyAxeItemID      = "item-axe-crude"
 	valleyLogItemID      = "item-log"
 	valleyResidentBaseID = "resident-base"
 )
@@ -117,19 +116,33 @@ func ValleyBuildings() BuildingSet {
 }
 
 // ValleyItems exposes the 0.3.0 tool/item meshes through both the legacy mesh
-// lookup (Find) and the 0.3.1 asset metadata lookup (Asset). The crude axe and
-// raw log are the first assets adapted to ItemAsset metadata.
+// lookup (Find) and the 0.3.1 asset metadata lookup (Asset). The provider
+// lists the 24 frozen tools first, then the 29 frozen items (including the
+// preserved item-log), both in ASSETS order.
 func ValleyItems() ItemSet {
-	ids := []string{valleyAxeItemID, valleyLogItemID}
-	lookupAsset := func(id string) (ItemAsset, bool) {
-		switch id {
-		case valleyAxeItemID:
-			return valleyAxeItemAsset(), true
-		case valleyLogItemID:
-			return valleyLogItemAsset(), true
-		default:
-			return ItemAsset{}, false
+	tools := items.Tools()
+	goods := items.Items()
+	ids := make([]string, 0, len(tools)+len(goods))
+	assets := make(map[string]ItemAsset, len(tools)+len(goods))
+	for _, spec := range tools {
+		asset, ok := valleyToolItemAsset(spec)
+		if !ok {
+			continue
 		}
+		ids = append(ids, spec.ID)
+		assets[spec.ID] = asset
+	}
+	for _, spec := range goods {
+		asset, ok := valleyItemAsset(spec)
+		if !ok {
+			continue
+		}
+		ids = append(ids, spec.ID)
+		assets[spec.ID] = asset
+	}
+	lookupAsset := func(id string) (ItemAsset, bool) {
+		asset, ok := assets[id]
+		return asset, ok
 	}
 	lookupMesh := func(id string) (*mesh.PropMesh, bool) {
 		a, ok := lookupAsset(id)
@@ -141,27 +154,76 @@ func ValleyItems() ItemSet {
 	return ItemSet{IDs: ids, Lookup: lookupMesh, LookupAsset: lookupAsset}
 }
 
-// valleyAxeItemAsset is the metadata for the 0.3.0 crude axe. The grip
-// transform keeps the 0.3.0 sample's right-hand rotation (handle +Y to hand
-// +Z, blade +X to hand -Y) and use clip chop, now owned by the asset.
-func valleyAxeItemAsset() ItemAsset {
-	return ItemAsset{
-		ID:      valleyAxeItemID,
-		NameKey: "preview.asset.item-axe-crude",
-		Mesh:    items.Axe(),
-		Mounts: []ItemMount{{
-			Mount: character.MountHandRTool,
-			Local: animation.NewTransform(
-				animation.V(0, 0, 0),
-				animation.V(math.Pi/2, 0, -math.Pi/2),
-				animation.V(1, 1, 1),
-			),
-		}},
-		UseClip:      character.ClipChop,
-		ToolTag:      "axe",
-		IconKey:      "icon-item-axe",
-		PreviewGroup: "items",
+// valleyToolUseMeta maps each frozen tool class to its use clip, tool tag and
+// preset hand mount(s). The forge-tools class is split across two assets:
+// the hammer sits in the right hand and the tongs in the left. The remaining
+// classes use a single grip mount from ASSETS §4.3.
+func valleyToolUseMeta(class items.ToolClass) (animation.ClipID, string, []character.MountID, bool) {
+	switch class {
+	case items.ToolClassAxe:
+		return character.ClipChop, string(character.ToolAxe), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassPickaxe:
+		return character.ClipMine, string(character.ToolPickaxe), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassFishingRod:
+		return character.ClipFish, string(character.ToolFishingRod), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassHoe:
+		return character.ClipFarmHoe, string(character.ToolHoe), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassScythe:
+		return character.ClipFarmHarvest, string(character.ToolScythe), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassHammer:
+		return character.ClipBuildHammer, string(character.ToolHammer), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassBlacksmithHammer:
+		return character.ClipBlacksmith, string(character.ToolForgeTools), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassTongs:
+		return character.ClipBlacksmith, string(character.ToolForgeTools), []character.MountID{character.MountHandLTool}, true
+	case items.ToolClassShepherdStaff:
+		return character.ClipPasture, string(character.ToolShepherdStaff), []character.MountID{character.MountHandRTool}, true
+	case items.ToolClassHuntingBow:
+		return character.ClipHuntBow, string(character.ToolHuntingBow), []character.MountID{character.MountHandLTool}, true
+	case items.ToolClassMilkingBucket:
+		return character.ClipMilk, string(character.ToolMilkingBucket), []character.MountID{character.MountHandLTool}, true
+	case items.ToolClassShears:
+		return character.ClipShear, string(character.ToolShears), []character.MountID{character.MountHandRTool}, true
+	default:
+		return "", "", nil, false
 	}
+}
+
+// toolGripLocal is the shared hand-grip transform for every 0.3.1 tool and
+// both hand mounts: the tool origin sits on the mount, handle +Y maps to
+// mount +Z and working-face +X maps to mount -Y. The left hand uses the same
+// rotation because the 0.3.1 clip poses mirror the arm, not the tool mesh
+// (for example hunt-bow raises the left hand so the bow's +X back points at
+// the target and the bucket's -Y hangs down).
+func toolGripLocal() animation.Transform {
+	return animation.NewTransform(
+		animation.V(0, 0, 0),
+		animation.V(math.Pi/2, 0, -math.Pi/2),
+		animation.V(1, 1, 1),
+	)
+}
+
+// valleyToolItemAsset adapts one items.ToolSpec into the theme's ItemAsset
+// metadata. Name keys follow the frozen preview.asset.<asset-id> pattern.
+func valleyToolItemAsset(spec items.ToolSpec) (ItemAsset, bool) {
+	clip, tag, mountIDs, ok := valleyToolUseMeta(spec.Class)
+	if !ok || len(mountIDs) == 0 {
+		return ItemAsset{}, false
+	}
+	mounts := make([]ItemMount, len(mountIDs))
+	for i, id := range mountIDs {
+		mounts[i] = ItemMount{Mount: id, Local: toolGripLocal()}
+	}
+	return ItemAsset{
+		ID:           spec.ID,
+		NameKey:      "preview.asset." + spec.ID,
+		Mesh:         spec.Build(),
+		Mounts:       mounts,
+		UseClip:      clip,
+		ToolTag:      tag,
+		IconKey:      spec.IconKey,
+		PreviewGroup: "items",
+	}, true
 }
 
 // valleyLogItemAsset is the metadata for the 0.3.0 raw log. Its default
@@ -193,6 +255,146 @@ func valleyLogItemAsset() ItemAsset {
 		IconKey:      "icon-item-log",
 		PreviewGroup: "items",
 	}
+}
+
+// valleyItemUseClip maps the frozen item IDs to their use clip. Berries,
+// mushrooms, fish, vegetables, fruit, grapes, bread, meals, honey, eggs,
+// milk, meat, ale and wine use the shared eat action; herbs heal and flour
+// feeds the bake action. All other items have no dedicated use clip and are
+// displayed with idle/carry-walk by the future items preview.
+func valleyItemUseClip(id string) animation.ClipID {
+	switch id {
+	case "item-berries", "item-mushroom", "item-fish", "item-vegetable",
+		"item-fruit", "item-grapes", "item-bread", "item-meal", "item-honey",
+		"item-egg", "item-milk", "item-meat", "item-ale", "item-wine":
+		return character.ClipEat
+	case "item-herb":
+		return character.ClipHeal
+	case "item-flour":
+		return character.ClipBake
+	default:
+		return ""
+	}
+}
+
+// valleyItemBackDefault reports whether the frozen item table makes the back
+// carry mount the default choice. item-meal is the only hand-only item.
+func valleyItemBackDefault(id string) bool {
+	switch id {
+	case "item-log", "item-lime", "item-charcoal", "item-game":
+		return true
+	default:
+		return false
+	}
+}
+
+// Carry sizes are visual proportions, independent of the ground meshes.
+// Bundles stay close to their physical size. Small food needs enough area
+// above the palm for its silhouette to survive the gameplay camera.
+func valleyCarryScale(id string) float32 {
+	switch id {
+	case "item-egg":
+		return 1.8
+	case "item-mushroom":
+		return 1.65
+	case "item-fruit", "item-berries":
+		return 1.55
+	case "item-grapes", "item-brick", "item-stone":
+		return 1.35
+	case "item-honey", "item-herb":
+		return 1.25
+	case "item-bread", "item-vegetable", "item-wheat", "item-stick":
+		return 1.16
+	case "item-milk", "item-ale", "item-fish", "item-meat":
+		return 1.1
+	case "item-lime", "item-flour", "item-game":
+		return .9
+	default:
+		return 1
+	}
+}
+
+func valleyItemHandLocal(spec items.ItemSpec) animation.Transform {
+	scale := valleyCarryScale(spec.ID)
+	// Rest food on the palm. Keep taller vessels gripped at the middle
+	// and suspended loads at the neck, with clearance from the thigh.
+	x, y, z := float32(.039), float32(.1), float32(.054)
+	switch spec.ID {
+	case "item-lime", "item-charcoal", "item-flour":
+		x, y, z = .078, -.79*spec.Height*scale, .13
+	case "item-milk", "item-wine", "item-ale", "item-honey":
+		y, z = -.46*spec.Height*scale, .121
+	case "item-meal":
+		y, z = .162, .11
+	case "item-game":
+		x, y, z = .07, -.164, .132
+	case "item-wheat":
+		x, y, z = .051, .095, .055
+	case "item-herb":
+		x, y, z = .035, .044, .043
+	case "item-stick":
+		x, y, z = .04, -.033, .075
+	case "item-brick", "item-stone", "item-leather":
+		x, y, z = .06, -.028, .104
+	case "item-plank", "item-clothes", "item-cloth", "item-wool":
+		x, y, z = .06, -.028, .116
+	case "item-grapes", "item-vegetable":
+		y, z = .058, .075
+	}
+	return animation.NewTransform(animation.V(x, y, z), animation.V(0, 0, 0), animation.V(scale, scale, scale))
+}
+
+// Centre the load on the torso. The contact depth follows the thickness
+// of the bundle, so thin sprigs stay close and a sack clears the tunic.
+func valleyItemBackLocal(spec items.ItemSpec) animation.Transform {
+	scale := valleyCarryScale(spec.ID)
+	y, depth := float32(-.035), float32(.08)
+	switch spec.ID {
+	case "item-wool", "item-lime", "item-flour", "item-charcoal":
+		depth = .15
+	case "item-game", "item-fish", "item-clothes", "item-cloth":
+		depth = .112
+	case "item-vegetable", "item-ale", "item-milk", "item-plank":
+		depth = .095
+	case "item-herb", "item-stick":
+		depth = .028
+	case "item-egg", "item-grapes", "item-brick":
+		depth = .046
+	}
+	if spec.Origin == items.ItemOriginBottom {
+		y -= spec.Height * scale * .5
+	}
+	return animation.NewTransform(animation.V(0, y, -depth*scale), animation.V(0, 0, 0), animation.V(scale, scale, scale))
+}
+
+// valleyItemAsset adapts a frozen item spec into theme metadata: name key,
+// mesh, hand/back mounts with local carry transforms, use clip, empty tool
+// tag, icon key and the items preview group. The legacy log keeps its 0.3.0
+// mesh and mount transforms.
+func valleyItemAsset(spec items.ItemSpec) (ItemAsset, bool) {
+	if spec.ID == valleyLogItemID {
+		return valleyLogItemAsset(), true
+	}
+	hand := ItemMount{Mount: character.MountHandRTool, Local: valleyItemHandLocal(spec)}
+	back := ItemMount{Mount: character.MountBackCarry, Local: valleyItemBackLocal(spec)}
+	mounts := make([]ItemMount, 0, 2)
+	if valleyItemBackDefault(spec.ID) {
+		mounts = append(mounts, back, hand)
+	} else {
+		mounts = append(mounts, hand)
+		if spec.ID != "item-meal" {
+			mounts = append(mounts, back)
+		}
+	}
+	return ItemAsset{
+		ID:           spec.ID,
+		NameKey:      "preview.asset." + spec.ID,
+		Mesh:         spec.Build(),
+		Mounts:       mounts,
+		UseClip:      valleyItemUseClip(spec.ID),
+		IconKey:      spec.IconKey,
+		PreviewGroup: "items",
+	}, true
 }
 
 // ValleyCharacters exposes the 0.3.0 resident-base model plus the 20 frozen

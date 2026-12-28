@@ -6,7 +6,23 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"valleyhaven/internal/theme/kit"
 )
+
+func TestValleyItemAssetNameKeysAreLocalized(t *testing.T) {
+	b := kit.ValleyBundle()
+	for _, id := range b.Items.IDs {
+		asset, ok := b.Items.Asset(id)
+		if !ok || asset.NameKey == "" {
+			t.Fatalf("item asset %q missing metadata/name key", id)
+		}
+		for _, locale := range []string{"en", "zh-Hans"} {
+			if got := valleyCatalog.T(locale, asset.NameKey); got == "" || got == asset.NameKey {
+				t.Fatalf("missing localization string %q for %s", asset.NameKey, locale)
+			}
+		}
+	}
+}
 
 func TestResidentPreviewControlsSwitchAssetActionAndPause(t *testing.T) {
 	disableRender(t)

@@ -35,7 +35,10 @@ type PreviewAnimState struct {
 	Clip string
 	// Asset selects the 0.3.1 preview asset (resident variant ID, etc.).
 	// Existing categories ignore it.
-	Asset        string
+	Asset string
+	// Mount selects a preview hand/back mount mode for the items category
+	// ("hand" or "back"). Empty/unknown values use the asset's default mount.
+	Mount        string
 	BuildingMode string
 	Paused       bool
 	// UseSampleTime locks the GPU pose and the action label to the same
@@ -215,6 +218,9 @@ func samplePreviewActor(actor preview.ActorSpec, animTime float32, state Preview
 		frame.Parts[part.ID] = actor.Transform.Mul(animationTransformMat4(tr))
 	}
 	for id, tr := range pose.Mounts {
+		if id == actor.LevelMount {
+			tr.Rot = animation.V(0, 0, 0)
+		}
 		frame.Mounts[id] = actor.Transform.Mul(animationTransformMat4(tr))
 	}
 	return frame
