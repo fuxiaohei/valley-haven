@@ -193,6 +193,17 @@ func TestMaxZoomCullsGroundCoverTriangles(t *testing.T) {
 	if len(m.Trees) == 0 || hiddenTrees > len(m.Trees)/10 {
 		t.Fatalf("max zoom hides %d/%d trees unexpectedly", hiddenTrees, len(m.Trees))
 	}
+	// Overview trees use the compact LOD2 crown instead of thousands of
+	// full-detail LOD1 trees.
+	coarseTrees := 0
+	for _, coarse := range lod.treeCoarse {
+		if coarse {
+			coarseTrees++
+		}
+	}
+	if len(m.Trees) == 0 || coarseTrees*100 < len(m.Trees)*80 {
+		t.Fatalf("max zoom selects only %d/%d coarse trees, want at least 80%%", coarseTrees, len(m.Trees))
+	}
 	// Opening close-up keeps ground cover visible near the frame.
 	c.Reset()
 	cam = c.Frame(1440.0/900.0, 1440, 900)

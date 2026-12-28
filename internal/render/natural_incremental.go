@@ -300,6 +300,7 @@ func (c *naturalPropCache) remapNaturalLOD(prev naturalLODState, m *mapgen.Map) 
 	next := naturalLODState{
 		ready:      prev.ready,
 		trees:      make([]bool, len(m.Trees)),
+		treeCoarse: make([]bool, len(m.Trees)),
 		bushes:     make([]bool, len(m.Bushes)),
 		rocks:      make([]bool, len(m.Rocks)),
 		tufts:      make([]bool, len(m.Tufts)),
@@ -311,7 +312,7 @@ func (c *naturalPropCache) remapNaturalLOD(prev naturalLODState, m *mapgen.Map) 
 	if c == nil || len(c.alive) != len(c.props) {
 		return next
 	}
-	copyKind := func(kind int, oldNear, oldHide, newNear, newHide []bool) {
+	copyKind := func(kind int, oldNear, oldCoarse, oldHide, newNear, newCoarse, newHide []bool) {
 		if kind < 0 || kind >= len(c.kindStart) {
 			return
 		}
@@ -329,14 +330,17 @@ func (c *naturalPropCache) remapNaturalLOD(prev naturalLODState, m *mapgen.Map) 
 			if oldIdx >= 0 && oldIdx < len(oldNear) && newIdx >= 0 && newIdx < len(newNear) {
 				newNear[newIdx] = oldNear[oldIdx]
 			}
+			if oldIdx >= 0 && oldIdx < len(oldCoarse) && newIdx >= 0 && newIdx < len(newCoarse) {
+				newCoarse[newIdx] = oldCoarse[oldIdx]
+			}
 			if oldIdx >= 0 && oldIdx < len(oldHide) && newIdx >= 0 && newIdx < len(newHide) {
 				newHide[newIdx] = oldHide[oldIdx]
 			}
 		}
 	}
-	copyKind(0, prev.trees, prev.hideTrees, next.trees, next.hideTrees)
-	copyKind(1, prev.bushes, prev.hideBushes, next.bushes, next.hideBushes)
-	copyKind(2, prev.rocks, prev.hideRocks, next.rocks, next.hideRocks)
-	copyKind(3, prev.tufts, prev.hideTufts, next.tufts, next.hideTufts)
+	copyKind(0, prev.trees, prev.treeCoarse, prev.hideTrees, next.trees, next.treeCoarse, next.hideTrees)
+	copyKind(1, prev.bushes, nil, prev.hideBushes, next.bushes, nil, next.hideBushes)
+	copyKind(2, prev.rocks, nil, prev.hideRocks, next.rocks, nil, next.hideRocks)
+	copyKind(3, prev.tufts, nil, prev.hideTufts, next.tufts, nil, next.hideTufts)
 	return next
 }

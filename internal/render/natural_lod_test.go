@@ -102,8 +102,8 @@ func TestNaturalPropCacheChunkCullingAndLOD(t *testing.T) {
 	}
 	tfVisible := math3d.TRS(math3d.Vec3{X: 5, Y: 0, Z: 5}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
 	tfHidden := math3d.TRS(math3d.Vec3{X: 100, Y: 0, Z: 100}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
-	c.addNaturalProp(layouts, 0, 1, naturalLodTree, 0, tfVisible, core.RGBA(0xff0000ff, 1), [3]float32{1, 0, 0}, 101, local)
-	c.addNaturalProp(layouts, 0, 1, naturalLodTree, 1, tfHidden, core.RGBA(0x00ff00ff, 1), [3]float32{0, 1, 0}, 102, local)
+	c.addNaturalProp(layouts, 0, 1, -1, naturalLodTree, 0, tfVisible, core.RGBA(0xff0000ff, 1), [3]float32{1, 0, 0}, 101, local)
+	c.addNaturalProp(layouts, 0, 1, -1, naturalLodTree, 1, tfHidden, core.RGBA(0x00ff00ff, 1), [3]float32{0, 1, 0}, 102, local)
 	if len(c.props) != 2 || len(c.records) != 2*propInstanceStride {
 		t.Fatalf("cache props=%d records=%d", len(c.props), len(c.records))
 	}
@@ -168,5 +168,58 @@ func TestNaturalPropCacheChunkCullingAndLOD(t *testing.T) {
 	want := append(append([]byte(nil), rec0...), rec1...)
 	if !bytes.Equal(c.visibleData[1], want) {
 		t.Fatal("visible near records are not the two cached records in chunk order")
+	}
+}
+
+// TestNaturalGatherRoutesCoarseTreeSlot verifies that a far tree in coarse
+// state packs its instance record into the LOD2 slot while near state still
+// wins for close trees.
+func TestNaturalGatherRoutesCoarseTreeSlot(t *testing.T) {
+	layouts := propLayouts{
+		broadleafStart: 0, broadleafCount: 1,
+		lodBroadleafStart: 1, lodBroadleafCount: 1,
+		coarseBroadleafStart: 2, coarseBroadleafCount: 1,
+		total: 3,
+	}
+	nchunks := naturalChunkGrid * naturalChunkGrid
+	c := naturalPropCache{
+		ready:        true,
+		maxSlotCount: make([]int, layouts.total),
+		chunkBounds:  make([]math3d.AABB, nchunks),
+		chunkProps:   make([][]int32, nchunks),
+		chunkVisible: make([]bool, nchunks),
+	}
+	for i := range c.chunkBounds {
+		c.chunkBounds[i] = math3d.AABBEmpty()
+	}
+	local := math3d.AABB{Min: math3d.Vec3{X: -1, Y: -1, Z: -1}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}}
+	tf := math3d.TRS(math3d.Vec3{X: 5, Y: 0, Z: 5}, math3d.QuatIdentity(), math3d.Vec3{X: 1, Y: 1, Z: 1})
+	id := c.addNaturalProp(layouts, 0, 1, 2, naturalLodTree, 0, tf, core.RGBA(0x112233ff, 1), [3]float32{1, 0, 0}, 7, local)
+	if id != 0 {
+		t.Fatalf("prop id = %d", id)
+	}
+	if c.maxSlotCount[0] != 1 || c.maxSlotCount[1] != 1 || c.maxSlotCount[2] != 1 {
+		t.Fatalf("maxSlotCount=%v, want [1 1 1]", c.maxSlotCount)
+	}
+	wide := math3d.Frustum{Planes: [6]math3d.Plane{
+		math3d.PlaneFromPointNormal(math3d.Vec3{X: -200}, math3d.Vec3{X: 1}),
+		math3d.PlaneFromPointNormal(math3d.Vec3{X: 200}, math3d.Vec3{X: -1}),
+		math3d.PlaneFromPointNormal(math3d.Vec3{Y: -200}, math3d.Vec3{Y: 1}),
+		math3d.PlaneFromPointNormal(math3d.Vec3{Y: 200}, math3d.Vec3{Y: -1}),
+		math3d.PlaneFromPointNormal(math3d.Vec3{Z: -200}, math3d.Vec3{Z: 1}),
+		math3d.PlaneFromPointNormal(math3d.Vec3{Z: 200}, math3d.Vec3{Z: -1}),
+	}}
+	coarse := &naturalLODState{ready: true, trees: []bool{false}, treeCoarse: []bool{true}}
+	c.gatherNaturalVisible(wide, coarse, layouts)
+	if len(c.visibleData[2]) != propInstanceStride {
+		t.Fatalf("coarse slot bytes=%d, want %d", len(c.visibleData[2]), propInstanceStride)
+	}
+	if len(c.visibleData[0]) != 0 || len(c.visibleData[1]) != 0 {
+		t.Fatalf("unexpected base/near records while coarse: %d/%d", len(c.visibleData[0]), len(c.visibleData[1]))
+	}
+	near := &naturalLODState{ready: true, trees: []bool{true}, treeCoarse: []bool{false}}
+	c.gatherNaturalVisible(wide, near, layouts)
+	if len(c.visibleData[1]) != propInstanceStride || len(c.visibleData[2]) != 0 {
+		t.Fatalf("near routing failed: near=%d coarse=%d", len(c.visibleData[1]), len(c.visibleData[2]))
 	}
 }

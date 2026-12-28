@@ -15,8 +15,10 @@ func ValleyNatural() NaturalSet {
 	out := NaturalSet{
 		Broadleaf:       assets.BroadleafVariants(),
 		BroadleafDetail: assets.BroadleafDetailedVariants(),
+		BroadleafFar:    assets.BroadleafFarVariants(),
 		Conifer:         assets.ConiferVariants(),
 		ConiferDetail:   assets.ConiferDetailedVariants(),
+		ConiferFar:      assets.ConiferFarVariants(),
 		Bush:            assets.BushVariants(),
 		BushDetail:      assets.BushDetailedVariants(),
 		Rock:            assets.RockVariants(),

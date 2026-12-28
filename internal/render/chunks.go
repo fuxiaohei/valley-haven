@@ -34,10 +34,11 @@ const (
 // naturalPropRecord is the immutable per-prop instance metadata kept from map
 // upload. Slot/material data is pre-packed into naturalPropCache.records.
 type naturalPropRecord struct {
-	farSlot  int32
-	nearSlot int32 // -1 when the prop has no detailed LOD variant
-	lodKind  uint8
-	lodIndex int32
+	farSlot    int32
+	nearSlot   int32 // -1 when the prop has no detailed LOD variant
+	coarseSlot int32 // overview LOD2 slot for trees, -1 when none
+	lodKind    uint8
+	lodIndex   int32
 	// prevLodIndex is the pre-placement map index carried across an
 	// incremental removal so LOD/cull hysteresis can be remapped to lodIndex.
 	prevLodIndex int32
@@ -95,13 +96,14 @@ func chunkIndexForHalf(x, z, half float32) int {
 }
 
 // addNaturalProp registers one natural prop into the cache and its spatial
-// chunk. localBounds is the union of the far/near mesh local bounds.
-func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot int, lodKind uint8, lodIndex int32, tf math3d.Mat4, color core.Color, baseColor [3]float32, sourceKey uint64, localBounds math3d.AABB) int32 {
+// chunk. localBounds is the union of the far/near/coarse mesh local bounds.
+func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot, coarseSlot int, lodKind uint8, lodIndex int32, tf math3d.Mat4, color core.Color, baseColor [3]float32, sourceKey uint64, localBounds math3d.AABB) int32 {
 	material := layouts.naturalMaterial(farSlot)
 	id := int32(len(c.props))
 	c.props = append(c.props, naturalPropRecord{
 		farSlot:      int32(farSlot),
 		nearSlot:     int32(nearSlot),
+		coarseSlot:   int32(coarseSlot),
 		lodKind:      lodKind,
 		lodIndex:     lodIndex,
 		prevLodIndex: lodIndex,
@@ -115,6 +117,9 @@ func (c *naturalPropCache) addNaturalProp(layouts propLayouts, farSlot, nearSlot
 	c.maxSlotCount[farSlot]++
 	if nearSlot >= 0 {
 		c.maxSlotCount[nearSlot]++
+	}
+	if coarseSlot >= 0 {
+		c.maxSlotCount[coarseSlot]++
 	}
 	half := c.worldHalf
 	if half <= 0 {
@@ -167,6 +172,11 @@ func naturalPropNear(lod *naturalLODState, kind uint8, idx int32) bool {
 	}
 }
 
+// naturalPropCoarse reports whether a tree should use its overview LOD2 mesh.
+func naturalPropCoarse(lod *naturalLODState, idx int32) bool {
+	return lod != nil && int(idx) >= 0 && int(idx) < len(lod.treeCoarse) && lod.treeCoarse[idx]
+}
+
 // gatherNaturalVisible packs the visible props into per-slot byte slices using
 // the current LOD selection. It is pure CPU work over already-cached records.
 func (c *naturalPropCache) gatherNaturalVisible(frustum math3d.Frustum, lod *naturalLODState, layouts propLayouts) {
@@ -201,6 +211,8 @@ func (c *naturalPropCache) gatherNaturalVisible(frustum math3d.Frustum, lod *nat
 			slot := int(p.farSlot)
 			if p.nearSlot >= 0 && p.lodKind != naturalLodNone && naturalPropNear(lod, p.lodKind, p.lodIndex) {
 				slot = int(p.nearSlot)
+			} else if p.coarseSlot >= 0 && p.lodKind == naturalLodTree && naturalPropCoarse(lod, p.lodIndex) {
+				slot = int(p.coarseSlot)
 			}
 			start := int(id) * propInstanceStride
 			c.visibleData[slot] = append(c.visibleData[slot], c.records[start:start+propInstanceStride]...)

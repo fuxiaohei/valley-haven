@@ -25,10 +25,15 @@ type CrownExtent struct {
 // NaturalSet holds the complete natural-prop mesh surface for one theme.
 // Detail meshes are the near LOD; an asset may reuse the far mesh there.
 type NaturalSet struct {
-	Broadleaf       []*mesh.PropMesh
+	Broadleaf []*mesh.PropMesh
+	// BroadleafDetail / ConiferDetail are the near-camera LOD0 trees;
+	// BroadleafFar / ConiferFar are the compact overview LOD2 trees. Both
+	// must keep the variant count and crown envelope of their base set.
 	BroadleafDetail []*mesh.PropMesh
+	BroadleafFar    []*mesh.PropMesh
 	Conifer         []*mesh.PropMesh
 	ConiferDetail   []*mesh.PropMesh
+	ConiferFar      []*mesh.PropMesh
 	Bush            []*mesh.PropMesh
 	BushDetail      []*mesh.PropMesh
 	Rock            []*mesh.PropMesh
@@ -134,8 +139,10 @@ func (b Bundle) Validate() error {
 	}{
 		{"broadleaf", b.Natural.Broadleaf},
 		{"broadleaf detail", b.Natural.BroadleafDetail},
+		{"broadleaf far", b.Natural.BroadleafFar},
 		{"conifer", b.Natural.Conifer},
 		{"conifer detail", b.Natural.ConiferDetail},
+		{"conifer far", b.Natural.ConiferFar},
 		{"bush", b.Natural.Bush},
 		{"bush detail", b.Natural.BushDetail},
 		{"rock", b.Natural.Rock},
@@ -151,7 +158,16 @@ func (b Bundle) Validate() error {
 		}
 	}
 	if len(b.Natural.BroadleafDetail) != len(b.Natural.Broadleaf) {
-		return fmt.Errorf("theme %q: broadleaf detail variants %d != far variants %d", b.ID, len(b.Natural.BroadleafDetail), len(b.Natural.Broadleaf))
+		return fmt.Errorf("theme %q: broadleaf detail variants %d != base variants %d", b.ID, len(b.Natural.BroadleafDetail), len(b.Natural.Broadleaf))
+	}
+	if len(b.Natural.BroadleafFar) != len(b.Natural.Broadleaf) {
+		return fmt.Errorf("theme %q: broadleaf far variants %d != base variants %d", b.ID, len(b.Natural.BroadleafFar), len(b.Natural.Broadleaf))
+	}
+	if len(b.Natural.ConiferDetail) != len(b.Natural.Conifer) {
+		return fmt.Errorf("theme %q: conifer detail variants %d != base variants %d", b.ID, len(b.Natural.ConiferDetail), len(b.Natural.Conifer))
+	}
+	if len(b.Natural.ConiferFar) != len(b.Natural.Conifer) {
+		return fmt.Errorf("theme %q: conifer far variants %d != base variants %d", b.ID, len(b.Natural.ConiferFar), len(b.Natural.Conifer))
 	}
 	if len(b.Natural.Crowns) != len(b.Natural.Broadleaf) {
 		return fmt.Errorf("theme %q: crown extents %d != broadleaf variants %d", b.ID, len(b.Natural.Crowns), len(b.Natural.Broadleaf))

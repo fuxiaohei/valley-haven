@@ -107,3 +107,56 @@ func TestLODCanopyVariantsShareSkeletonAndEnvelope(t *testing.T) {
 		}
 	}
 }
+
+// TestFarTreeVariantsStayCompactAndMatchEnvelope guards the LOD2 overview
+// trees: each far variant keeps its LOD1 species envelope/height but cuts the
+// triangle count to roughly a fifth, so wide views stay GPU-bound on terrain,
+// not thousands of full-detail crowns.
+func TestFarTreeVariantsStayCompactAndMatchEnvelope(t *testing.T) {
+	groups := []struct {
+		name      string
+		base, far []*mesh.PropMesh
+		maxRatio  float64
+	}{
+		{"broadleaf", BroadleafVariants(), BroadleafFarVariants(), 0.28},
+		{"conifer", ConiferVariants(), ConiferFarVariants(), 0.22},
+	}
+	for _, g := range groups {
+		if len(g.base) != len(g.far) || len(g.base) == 0 {
+			t.Fatalf("%s: far variants %d vs base %d", g.name, len(g.far), len(g.base))
+		}
+		for i := range g.base {
+			b, f := g.base[i], g.far[i]
+			bt, ft := len(b.Indices)/3, len(f.Indices)/3
+			if ratio := float64(ft) / float64(bt); ratio > g.maxRatio {
+				t.Fatalf("%s[%d]: far/base triangles = %d/%d (%.2fx), want <= %.2fx", g.name, i, ft, bt, ratio, g.maxRatio)
+			}
+			for _, idx := range f.Indices {
+				if int(idx) >= len(f.Vertices) {
+					t.Fatalf("%s[%d]: far index %d out of range", g.name, i, idx)
+				}
+			}
+			bmin, bmax := variantBounds(b)
+			fmin, fmax := variantBounds(f)
+			// The closed far crown must keep the readable tree silhouette:
+			// matching height and close width/depth envelope.
+			if math.Abs(float64(fmax[1]-fmin[1])-float64(bmax[1]-bmin[1])) > 0.35 {
+				t.Fatalf("%s[%d]: far height %.2f vs base %.2f", g.name, i, fmax[1]-fmin[1], bmax[1]-bmin[1])
+			}
+			if math.Abs(float64(fmax[1]-bmax[1])) > 0.05 {
+				t.Fatalf("%s[%d]: far crown top %.3f vs base %.3f", g.name, i, fmax[1], bmax[1])
+			}
+			bw, fw := bmax[0]-bmin[0], fmax[0]-fmin[0]
+			bd, fd := bmax[2]-bmin[2], fmax[2]-fmin[2]
+			for _, dim := range []struct {
+				name      string
+				base, far float32
+			}{{"width", bw, fw}, {"depth", bd, fd}} {
+				ratio := dim.far / dim.base
+				if ratio < 0.72 || ratio > 1.28 {
+					t.Fatalf("%s[%d]: far/base %s ratio %.2f outside envelope (%.2f vs %.2f)", g.name, i, dim.name, ratio, dim.far, dim.base)
+				}
+			}
+		}
+	}
+}

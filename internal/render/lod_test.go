@@ -46,6 +46,38 @@ func TestNaturalLODUsesScreenHeightAndHysteresis(t *testing.T) {
 	}
 }
 
+func TestNaturalTreeCoarseOverviewLODAndHysteresis(t *testing.T) {
+	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
+	treeAt := func(z float32) *mapgen.Map {
+		return &mapgen.Map{Trees: []mapgen.Tree{{Pos: mapgen.Vec3{Y: -4.25, Z: z}, Scale: 1}}}
+	}
+	// 300 m: ~35 px tall on a 720p view -> compact LOD2 overview crown.
+	far, changed := selectNaturalLOD(treeAt(-300), cam, 720, naturalLODState{})
+	if !far.treeCoarse[0] || far.trees[0] || !changed {
+		t.Fatalf("distant tree: coarse=%v near=%v changed=%v, want coarse LOD2", far.treeCoarse[0], far.trees[0], changed)
+	}
+	// 140 m: ~76 px, inside the coarse enter/exit band. It keeps whichever
+	// state it had instead of flickering across the threshold.
+	stayCoarse, changed := selectNaturalLOD(treeAt(-140), cam, 720, far)
+	if !stayCoarse.treeCoarse[0] || changed {
+		t.Fatalf("coarse hysteresis dropped LOD2 inside band: coarse=%v changed=%v", stayCoarse.treeCoarse[0], changed)
+	}
+	stayMid, _ := selectNaturalLOD(treeAt(-140), cam, 720, naturalLODState{})
+	if stayMid.treeCoarse[0] {
+		t.Fatal("hysteresis promoted coarse LOD2 before the enter threshold")
+	}
+	// 100 m: ~107 px -> back to the base LOD1 tree.
+	mid, changed := selectNaturalLOD(treeAt(-100), cam, 720, far)
+	if mid.treeCoarse[0] || mid.trees[0] || !changed {
+		t.Fatalf("100m tree: coarse=%v near=%v changed=%v, want base LOD1", mid.treeCoarse[0], mid.trees[0], changed)
+	}
+	// Very close trees stay on LOD0 near; coarse must stay off.
+	closeTree, _ := selectNaturalLOD(treeAt(-28), cam, 720, naturalLODState{})
+	if !closeTree.trees[0] || closeTree.treeCoarse[0] {
+		t.Fatalf("close tree: near=%v coarse=%v, want LOD0 only", closeTree.trees[0], closeTree.treeCoarse[0])
+	}
+}
+
 func TestNaturalLODThresholdsForBushAndRock(t *testing.T) {
 	cam := &scene3d.Camera{Pos: math3d.Vec3{}}
 	m := &mapgen.Map{

@@ -118,6 +118,66 @@ func spray(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height,
 	}
 }
 
+// sprayFar builds the low-poly overview crown used by LOD2 trees. It keeps the
+// same centre, radius, height, palette and light direction as spray() so the
+// distant silhouette matches the LOD1 tree, but closes the crown with two
+// sparse rings (top fan + shoulder/edge strip + bottom fan) and skips the
+// leaf-cluster fans and scalloped teeth. Sectors are 5 for broadleaf and
+// conifer trees, keeping one crown around 20 triangles.
+func sprayFar(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height, light float32, sectors int, pine bool) {
+	up := math3d.Vec3Up()
+	phase := rng.Range(0, 2*math.Pi)
+	lean := radial(phase).Scale(radius * rng.Range(0.04, 0.20))
+	vertex := func(p, n math3d.Vec3, brightness float32) uint32 {
+		shade := brightness * light
+		col := math3d.Vec4{X: shade * (0.79 + 0.23*brightness), Y: shade, Z: shade * (1.18 - 0.22*brightness), W: 1}
+		m.Vertices = append(m.Vertices, mesh.PropVertex{Pos: center.Add(p), Normal: n.Norm(), Color: col})
+		return uint32(len(m.Vertices) - 1)
+	}
+	top := vertex(up.Scale(height).Add(lean), up, 1.13)
+	bottomLight := float32(0.28)
+	shoulder := float32(0.80)
+	drop := float32(0.17)
+	if pine {
+		bottomLight = 0.32
+		shoulder = 0.51
+		drop = 0.32
+	}
+	bottom := vertex(up.Scale(-radius*0.37), up.Neg(), bottomLight)
+	firstShoulder := uint32(len(m.Vertices))
+	for i := 0; i < sectors; i++ {
+		a := phase + 2*math.Pi*float32(i)/float32(sectors)
+		dir := radial(a)
+		size := rng.Range(0.80, 1.18)
+		rise := rng.Range(-0.15, 0.15)
+		shade := rng.Range(0.84, 1.09)
+		p := dir.Scale(shoulder * size * radius).Add(lean.Scale(0.55))
+		p.Y = height * (0.61 + rise*0.52)
+		vertex(p, dir.Scale(0.86).Add(up), shade*0.96)
+	}
+	firstEdge := uint32(len(m.Vertices))
+	for i := 0; i < sectors; i++ {
+		a := phase + 2*math.Pi*float32(i+1)/float32(sectors)
+		dir := radial(a)
+		size := rng.Range(0.92, 1.10)
+		rise := rng.Range(-0.12, 0.12)
+		shade := rng.Range(0.84, 1.09) * 1.03
+		q := dir.Scale(radius * size).Add(lean.Scale(0.72))
+		q.Y = radius * (rise - drop)
+		if pine {
+			q.Y -= radius * 0.14
+		}
+		vertex(q, dir.Add(up.Scale(0.36)), shade)
+	}
+	for i := 0; i < sectors; i++ {
+		s := firstShoulder + uint32(i)
+		nextS := firstShoulder + uint32((i+1)%sectors)
+		e := firstEdge + uint32(i)
+		nextE := firstEdge + uint32((i+1)%sectors)
+		m.Indices = append(m.Indices, top, nextS, s, s, nextS, nextE, s, nextE, e, e, nextE, bottom)
+	}
+}
+
 // sprayCloud retains the exact base crown across LODs and adds three
 // overlapping side lobes for near views.
 func sprayCloud(m *mesh.PropMesh, rng *mesh.Rand, center math3d.Vec3, radius, height, light float32, sectors int, pine bool) {
@@ -147,6 +207,10 @@ func BroadleafVariants() []*mesh.PropMesh { return broadleafVariants(1) }
 // species and palette, with roughly four times the rim triangles.
 func BroadleafDetailedVariants() []*mesh.PropMesh { return broadleafVariants(2) }
 
+// BroadleafFarVariants is the overview LOD2 canopy: same six species,
+// skeleton envelope and palette, with sparse closed crowns for wide shots.
+func BroadleafFarVariants() []*mesh.PropMesh { return broadleafVariants(0) }
+
 func broadleafVariants(detail int) []*mesh.PropMesh {
 	wood := mesh.HexLinear(0x87694c)
 	var out []*mesh.PropMesh
@@ -160,25 +224,32 @@ func broadleafVariants(detail int) []*mesh.PropMesh {
 		m := &mesh.PropMesh{}
 		rng := mesh.Rand{State: uint64(117 + i*319)}
 		h, w := spec.height, spec.width
+		trunkSides, peakSides, branchSides := 8, 7, 5
+		if detail == 0 {
+			trunkSides, peakSides, branchSides = 5, 4, 4
+		}
 		fork := math3d.Vec3{Y: h * 0.34}
-		appendTrunk(m, 0.265, 0.16, -0.19, fork.Y+0.1, 8, wood)
+		appendTrunk(m, 0.265, 0.16, -0.19, fork.Y+0.1, trunkSides, wood)
 		peak := radial(float32(i) * 1.8).Scale(0.21 * w)
 		peak.Y = h * 0.69
-		mesh.AppendLimb(m, fork, peak, 0.18, 0.085, 7, wood)
+		mesh.AppendLimb(m, fork, peak, 0.18, 0.085, peakSides, wood)
 		for j := 0; j < spec.forks; j++ {
 			d := radial(2*math.Pi*float32(j)/float32(spec.forks) + rng.Range(-0.32, 0.32))
 			branch := d.Scale(w * rng.Range(0.54, 0.76))
 			branch.Y = h * rng.Range(0.46, 0.65)
-			mesh.AppendLimb(m, fork, branch, 0.13, 0.058, 5, wood)
+			mesh.AppendLimb(m, fork, branch, 0.13, 0.058, branchSides, wood)
 			br, bh, bl := w*rng.Range(0.54, 0.71), h*0.16, float32(0.82)
 			// Canopy detail uses a copy of the stream. The shared skeleton
 			// stream (next branch angle/height/radius, tier centre) therefore
 			// stays identical between LOD1 spray and LOD0 sprayCloud, even
 			// though the two canopy builders consume different draw counts.
 			canopyRng := rng
-			if detail > 1 {
+			switch {
+			case detail > 1:
 				sprayCloud(m, &canopyRng, branch, br, bh, bl, 7, false)
-			} else {
+			case detail == 0:
+				sprayFar(m, &canopyRng, branch, br, bh, bl, 5, false)
+			default:
 				spray(m, &canopyRng, branch, br, bh, bl, 7, false)
 			}
 		}
@@ -198,11 +269,17 @@ func broadleafVariants(detail int) []*mesh.PropMesh {
 				height += h * 0.065
 			}
 			sectors := 12 - j*2
+			if detail == 0 {
+				sectors = 5
+			}
 			light := 0.82 + 0.24*t
 			canopyRng := rng
-			if detail > 1 {
+			switch {
+			case detail > 1:
 				sprayCloud(m, &canopyRng, center, radius, height, light, sectors, false)
-			} else {
+			case detail == 0:
+				sprayFar(m, &canopyRng, center, radius, height, light, sectors, false)
+			default:
 				spray(m, &canopyRng, center, radius, height, light, sectors, false)
 			}
 		}
@@ -217,6 +294,10 @@ func ConiferVariants() []*mesh.PropMesh { return coniferVariants(1) }
 // finer tier rim scallops.
 func ConiferDetailedVariants() []*mesh.PropMesh { return coniferVariants(2) }
 
+// ConiferFarVariants is the overview LOD2 pine/spruce silhouette: the same
+// tier stack and height, with sparse closed tiers for wide shots.
+func ConiferFarVariants() []*mesh.PropMesh { return coniferVariants(0) }
+
 func coniferVariants(detail int) []*mesh.PropMesh {
 	var out []*mesh.PropMesh
 	for i, spec := range []struct {
@@ -229,7 +310,11 @@ func coniferVariants(detail int) []*mesh.PropMesh {
 	} {
 		h := spec.height
 		m := &mesh.PropMesh{}
-		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, 7, mesh.HexLinear(0x7d6950))
+		trunkSides := 7
+		if detail == 0 {
+			trunkSides = 4
+		}
+		appendTrunk(m, 0.235, 0.085, -0.20, h*0.85, trunkSides, mesh.HexLinear(0x7d6950))
 		for j := 0; j < spec.tiers; j++ {
 			t := float32(j) / float32(spec.tiers-1)
 			tierHash := mesh.Hash(uint64(i*53+j*17+7) ^ 0x9e3779b9)
@@ -240,13 +325,19 @@ func coniferVariants(detail int) []*mesh.PropMesh {
 			w := spec.width * (1 - 0.68*t) * (0.92 + 0.16*mesh.Hash(uint64(i*31+j*11+3)))
 			lean := radial(float32(j)*2.15 + float32(i)*1.37).Scale(w * 0.10 * (0.35 + 0.65*t))
 			sectors := 11 - j/2
+			if detail == 0 {
+				sectors = 5
+			}
 			light := 0.64 + 0.46*t + 0.06*(tierHash-0.5)
 			height := h * (0.165 - 0.035*t) * (0.88 + 0.24*mesh.Hash(uint64(i*19+j*7+1)))
 			center := math3d.Vec3{X: lean.X, Y: y, Z: lean.Z}
 			canopyRng := mesh.Rand{State: uint64(9101+i*131) + uint64(j)*997}
-			if detail > 1 {
+			switch {
+			case detail > 1:
 				sprayCloud(m, &canopyRng, center, w, height, light, sectors, true)
-			} else {
+			case detail == 0:
+				sprayFar(m, &canopyRng, center, w, height, light, sectors, true)
+			default:
 				spray(m, &canopyRng, center, w, height, light, sectors, true)
 			}
 		}

@@ -67,7 +67,8 @@ func Bundle() kit.Bundle {
 	// and reporting the matching measured extent to the rest of render.
 	broadleaf := clonePropMesh(b.Natural.Broadleaf[0])
 	broadleafDetail := clonePropMesh(b.Natural.BroadleafDetail[0])
-	for _, m := range []*mesh.PropMesh{broadleaf, broadleafDetail} {
+	broadleafFar := clonePropMesh(b.Natural.BroadleafFar[0])
+	for _, m := range []*mesh.PropMesh{broadleaf, broadleafDetail, broadleafFar} {
 		for i := range m.Vertices {
 			m.Vertices[i].Pos.X *= 1.34
 			m.Vertices[i].Pos.Z *= 1.26
@@ -75,6 +76,7 @@ func Bundle() kit.Bundle {
 	}
 	b.Natural.Broadleaf[0] = broadleaf
 	b.Natural.BroadleafDetail[0] = broadleafDetail
+	b.Natural.BroadleafFar[0] = broadleafFar
 	b.Natural.Crowns[0] = crownExtent(broadleaf)
 
 	// The title preview diorama gets the same cool proof palette so a theme

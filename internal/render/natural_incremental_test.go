@@ -51,7 +51,7 @@ func TestIncrementalNaturalRemovalsRetireAndRemap(t *testing.T) {
 	for i := range trees {
 		t := &trees[i]
 		tf := makePropTransform(t.Pos, t.RotY, math3d.Vec3{X: 1, Y: 1, Z: 1})
-		c.addNaturalProp(layouts, 0, 1, naturalLodTree, int32(i), tf, core.RGBA(0x112233ff, 1), baseColor(t.Color), treeSourceKey(t), local)
+		c.addNaturalProp(layouts, 0, 1, -1, naturalLodTree, int32(i), tf, core.RGBA(0x112233ff, 1), baseColor(t.Color), treeSourceKey(t), local)
 	}
 	c.kindLen[0] = len(c.props) - c.kindStart[0]
 	c.kindStart[1], c.kindLen[1] = len(c.props), 0
@@ -64,7 +64,7 @@ func TestIncrementalNaturalRemovalsRetireAndRemap(t *testing.T) {
 		if tf.Kind == 1 {
 			farSlot, nearSlot = layouts.flower, layouts.lodFlower
 		}
-		c.addNaturalProp(layouts, farSlot, nearSlot, naturalLodTuft, int32(i), tform, core.RGBA(0x445566ff, 1), baseColor(tf.Color), tuftSourceKey(tf), local)
+		c.addNaturalProp(layouts, farSlot, nearSlot, -1, naturalLodTuft, int32(i), tform, core.RGBA(0x445566ff, 1), baseColor(tf.Color), tuftSourceKey(tf), local)
 	}
 	c.kindLen[3] = len(c.props) - c.kindStart[3]
 	original := append([]byte(nil), c.records...)
@@ -153,7 +153,7 @@ func TestIncrementalTuftRecolorMatchesFullUpload(t *testing.T) {
 	pos := mapgen.Vec3{X: 10, Y: 0.5, Z: -4}
 	tf := makePropTransform(pos, 0.3, math3d.Vec3{X: 1, Y: 1, Z: 1})
 	c.kindStart[3] = 0
-	c.addNaturalProp(layouts, 0, 1, naturalLodTuft, 0, tf, core.RGBA(0, 0), base, 1, local)
+	c.addNaturalProp(layouts, 0, 1, -1, naturalLodTuft, 0, tf, core.RGBA(0, 0), base, 1, local)
 	c.kindLen[3] = 1
 
 	shade := make([]float32, shadeRes*shadeRes)
@@ -193,7 +193,7 @@ func TestIncrementalRemovalPreservesLODAndCullHysteresis(t *testing.T) {
 	for i := range trees {
 		tr := &trees[i]
 		tf := makePropTransform(tr.Pos, tr.RotY, math3d.Vec3{X: 1, Y: 1, Z: 1})
-		c.addNaturalProp(layouts, 0, 1, naturalLodTree, int32(i), tf, core.RGBA(0x112233ff, 1), tr.Color, treeSourceKey(tr), local)
+		c.addNaturalProp(layouts, 0, 1, -1, naturalLodTree, int32(i), tf, core.RGBA(0x112233ff, 1), tr.Color, treeSourceKey(tr), local)
 	}
 	c.kindLen[0] = len(c.props) - c.kindStart[0]
 	c.kindStart[1], c.kindLen[1] = len(c.props), 0
@@ -202,7 +202,7 @@ func TestIncrementalRemovalPreservesLODAndCullHysteresis(t *testing.T) {
 	for i := range tufts {
 		tu := &tufts[i]
 		tf := makePropTransform(tu.Pos, tu.RotY, math3d.Vec3{X: 1, Y: 1, Z: 1})
-		c.addNaturalProp(layouts, layouts.grass, layouts.lodGrass, naturalLodTuft, int32(i), tf, core.RGBA(0x445566ff, 1), tu.Color, tuftSourceKey(tu), local)
+		c.addNaturalProp(layouts, layouts.grass, layouts.lodGrass, -1, naturalLodTuft, int32(i), tf, core.RGBA(0x445566ff, 1), tu.Color, tuftSourceKey(tu), local)
 	}
 	c.kindLen[3] = len(c.props) - c.kindStart[3]
 

@@ -54,7 +54,14 @@ type propLayouts struct {
 	lodRockCount      int
 	lodGrass          int
 	lodFlower         int
-	total             int
+	// Overview LOD2 tree meshes. Trees are the bulk of the triangle budget in
+	// wide, elevated views; these compact crowns sit at the end of the layout
+	// so the existing base/LOD0 slot indices stay stable.
+	coarseBroadleafStart int
+	coarseBroadleafCount int
+	coarseConiferStart   int
+	coarseConiferCount   int
+	total                int
 }
 
 // customProp is a map-dependent procedural structure mesh (a thatched cottage
@@ -1087,7 +1094,9 @@ func (r *Renderer) propsPipelineForSlot(slot int) *gpu.Pipeline {
 		return r.propsPipelineForMode(propModeStone)
 	case (slot >= l.grass && slot <= l.stalk) || slot == l.lodGrass || slot == l.lodFlower:
 		return r.propsPipelineForMode(propModeSimple)
-	case (slot >= l.broadleafStart && slot < l.rockStart) || (slot >= l.lodBroadleafStart && slot < l.lodRockStart):
+	case (slot >= l.broadleafStart && slot < l.rockStart) ||
+		(slot >= l.lodBroadleafStart && slot < l.lodRockStart) ||
+		(slot >= l.coarseBroadleafStart && slot < l.total):
 		return r.propsPipelineForMode(propModeLeaf)
 	default:
 		return r.propsPipe
@@ -1152,13 +1161,16 @@ func (r *Renderer) uploadPropMeshes() error {
 	stalk := n.Stalk
 	broadleafHD := n.BroadleafDetail
 	coniferHD := n.ConiferDetail
+	broadleafFar := n.BroadleafFar
+	coniferFar := n.ConiferFar
 	bushHD := n.BushDetail
 	rockHD := n.RockDetail
 	grassHD := n.GrassDetail
 	flowerHD := n.FlowerDetail
 
 	all := make([]*mesh.PropMesh, 0, len(broadleaf)+len(conifer)+len(bushed)+len(rocks)+3+
-		len(broadleafHD)+len(coniferHD)+len(bushHD)+len(rockHD)+2)
+		len(broadleafHD)+len(coniferHD)+len(bushHD)+len(rockHD)+2+
+		len(broadleafFar)+len(coniferFar))
 	l := propLayouts{}
 	l.broadleafStart = len(all)
 	all = append(all, broadleaf...)
@@ -1194,6 +1206,12 @@ func (r *Renderer) uploadPropMeshes() error {
 	all = append(all, grassHD)
 	l.lodFlower = len(all)
 	all = append(all, flowerHD)
+	l.coarseBroadleafStart = len(all)
+	all = append(all, broadleafFar...)
+	l.coarseBroadleafCount = len(broadleafFar)
+	l.coarseConiferStart = len(all)
+	all = append(all, coniferFar...)
+	l.coarseConiferCount = len(coniferFar)
 	l.total = len(all)
 	r.layouts = l
 

@@ -17,13 +17,18 @@ import (
 // at the current viewport height. Each pair is enter/exit so the switch has
 // hysteresis and cannot flicker while the camera drifts around the boundary.
 var naturalLODThresholds = struct {
-	treeEnter, treeExit     float32
-	bushEnter, bushExit     float32
-	rockEnter, rockExit     float32
-	grassEnter, grassExit   float32
-	flowerEnter, flowerExit float32
+	treeEnter, treeExit             float32
+	treeCoarseEnter, treeCoarseExit float32
+	bushEnter, bushExit             float32
+	rockEnter, rockExit             float32
+	grassEnter, grassExit           float32
+	flowerEnter, flowerExit         float32
 }{
 	treeEnter: 260, treeExit: 195,
+	// Overview trees below this projected height switch from the base LOD1
+	// mesh to the compact LOD2 crown (~5-7x fewer triangles). Wide views of the
+	// 480 m map otherwise draw thousands of 1k-triangle trees at 20-60 px.
+	treeCoarseEnter: 68, treeCoarseExit: 90,
 	bushEnter: 36, bushExit: 25,
 	rockEnter: 32, rockExit: 22,
 	grassEnter: 15, grassExit: 10,
@@ -37,11 +42,15 @@ var buildingLODThresholds = struct{ enter, exit float32 }{enter: 95, exit: 72}
 // naturalLODState records which natural props currently use the detailed
 // near-camera meshes. Slices are indexed like mapgen.Map.Trees/Bushes/Rocks.
 type naturalLODState struct {
-	ready  bool
-	trees  []bool
-	bushes []bool
-	rocks  []bool
-	tufts  []bool
+	ready bool
+	trees []bool
+	// treeCoarse selects the overview LOD2 tree mesh for trees whose LOD0
+	// near flag is false and whose projected height fell below the coarse
+	// threshold.
+	treeCoarse []bool
+	bushes     []bool
+	rocks      []bool
+	tufts      []bool
 	// Far-cull flags: props whose projected screen size is too small to read
 	// are skipped entirely at wide overview distances (the 480 m sandbox
 	// panorama); nil slices behave as visible for hand-built test states.
@@ -147,6 +156,16 @@ func lodNear(pixels, enter, exit float32, was bool) bool {
 	return pixels >= enter
 }
 
+// lodCoarse selects the overview LOD2 mesh below a projected pixel height.
+// Its hysteresis runs opposite to lodNear: zooming in grows pixels, so a
+// coarse tree stays coarse until it crosses exitAbove.
+func lodCoarse(pixels, enterBelow, exitAbove float32, was bool) bool {
+	if was {
+		return pixels <= exitAbove
+	}
+	return pixels < enterBelow
+}
+
 // cullFar hides sub-pixel props below hideBelow and keeps them visible until
 // they grow past a 35% wider re-entry threshold, so zooming across the cull
 // border has hysteresis instead of flickering.
@@ -174,6 +193,7 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 	next := *dst
 	next.ready = true
 	next.trees = resizeBoolSlice(next.trees, len(m.Trees))
+	next.treeCoarse = resizeBoolSlice(next.treeCoarse, len(m.Trees))
 	next.bushes = resizeBoolSlice(next.bushes, len(m.Bushes))
 	next.rocks = resizeBoolSlice(next.rocks, len(m.Rocks))
 	next.tufts = resizeBoolSlice(next.tufts, len(m.Tufts))
@@ -196,8 +216,13 @@ func selectNaturalLODInto(m *mapgen.Map, cam *scene3d.Camera, viewH int, prev na
 		}
 		px := projectedPixels(cam.Pos, t.Pos.X, t.Pos.Y+span*0.5, t.Pos.Z, span, pxPerMeter)
 		was := hadPrev(prev.trees, len(m.Trees)) && prev.trees[i]
-		next.trees[i] = lodNear(px, naturalLODThresholds.treeEnter, naturalLODThresholds.treeExit, was)
-		changed = changed || (was != next.trees[i])
+		near := lodNear(px, naturalLODThresholds.treeEnter, naturalLODThresholds.treeExit, was)
+		next.trees[i] = near
+		changed = changed || (was != near)
+		wasCoarse := len(prev.treeCoarse) == len(m.Trees) && prev.treeCoarse[i]
+		coarse := !near && lodCoarse(px, naturalLODThresholds.treeCoarseEnter, naturalLODThresholds.treeCoarseExit, wasCoarse)
+		next.treeCoarse[i] = coarse
+		changed = changed || (wasCoarse != coarse)
 		wasHidden := len(prev.hideTrees) == len(m.Trees) && prev.hideTrees[i]
 		hide := cullFar(px, naturalCullPx.tree, wasHidden)
 		changed = changed || hide != wasHidden

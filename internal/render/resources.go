@@ -238,7 +238,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	for i := range nc.chunkBounds {
 		nc.chunkBounds[i] = math3d.AABBEmpty()
 	}
-	layoutBounds := func(farSlot, nearSlot int) math3d.AABB {
+	layoutBounds := func(farSlot, nearSlot, coarseSlot int) math3d.AABB {
 		if farSlot < 0 || farSlot >= len(r.propBounds) {
 			return math3d.AABBEmpty()
 		}
@@ -246,10 +246,13 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		if nearSlot >= 0 && nearSlot < len(r.propBounds) {
 			b = b.Union(r.propBounds[nearSlot])
 		}
+		if coarseSlot >= 0 && coarseSlot < len(r.propBounds) {
+			b = b.Union(r.propBounds[coarseSlot])
+		}
 		return b
 	}
-	addNatural := func(farSlot, nearSlot int, kind uint8, lodIndex int32, tf math3d.Mat4, color core.Color, baseColor [3]float32, sourceKey uint64) {
-		nc.addNaturalProp(r.layouts, farSlot, nearSlot, kind, lodIndex, tf, color, baseColor, sourceKey, layoutBounds(farSlot, nearSlot))
+	addNatural := func(farSlot, nearSlot, coarseSlot int, kind uint8, lodIndex int32, tf math3d.Mat4, color core.Color, baseColor [3]float32, sourceKey uint64) {
+		nc.addNaturalProp(r.layouts, farSlot, nearSlot, coarseSlot, kind, lodIndex, tf, color, baseColor, sourceKey, layoutBounds(farSlot, nearSlot, coarseSlot))
 	}
 	pick := func(x, z float32, n int) int {
 		if n <= 1 {
@@ -270,12 +273,20 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.coniferCount)
 			farSlot := r.layouts.coniferStart + v
 			nearSlot := r.layouts.lodConiferStart + v%r.layouts.lodConiferCount
-			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), treeInstanceColor(t), t.Color, treeSourceKey(t))
+			coarseSlot := -1
+			if r.layouts.coarseConiferCount > 0 {
+				coarseSlot = r.layouts.coarseConiferStart + v%r.layouts.coarseConiferCount
+			}
+			addNatural(farSlot, nearSlot, coarseSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), treeInstanceColor(t), t.Color, treeSourceKey(t))
 		} else {
 			v := pick(t.Pos.X, t.Pos.Z, r.layouts.broadleafCount)
 			farSlot := r.layouts.broadleafStart + v
 			nearSlot := r.layouts.lodBroadleafStart + v%r.layouts.lodBroadleafCount
-			addNatural(farSlot, nearSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), treeInstanceColor(t), t.Color, treeSourceKey(t))
+			coarseSlot := -1
+			if r.layouts.coarseBroadleafCount > 0 {
+				coarseSlot = r.layouts.coarseBroadleafStart + v%r.layouts.coarseBroadleafCount
+			}
+			addNatural(farSlot, nearSlot, coarseSlot, naturalLodTree, int32(i), makePropTransform(t.Pos, t.RotY, scale), treeInstanceColor(t), t.Color, treeSourceKey(t))
 		}
 	}
 	nc.kindLen[0] = len(nc.props) - nc.kindStart[0]
@@ -285,7 +296,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		v := pick(b.Pos.X, b.Pos.Z, r.layouts.bushCount)
 		farSlot := r.layouts.bushStart + v
 		nearSlot := r.layouts.lodBushStart + v%r.layouts.lodBushCount
-		addNatural(farSlot, nearSlot, naturalLodBush, int32(i), makePropTransform(b.Pos, b.RotY, math3d.Vec3{X: b.Scale, Y: b.Scale, Z: b.Scale}), mesh.LinearInstanceColor(b.Color), b.Color, bushSourceKey(b))
+		addNatural(farSlot, nearSlot, -1, naturalLodBush, int32(i), makePropTransform(b.Pos, b.RotY, math3d.Vec3{X: b.Scale, Y: b.Scale, Z: b.Scale}), mesh.LinearInstanceColor(b.Color), b.Color, bushSourceKey(b))
 	}
 	nc.kindLen[1] = len(nc.props) - nc.kindStart[1]
 	nc.kindStart[2] = len(nc.props)
@@ -298,7 +309,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		farSlot := r.layouts.rockStart + v
 		nearSlot := r.layouts.lodRockStart + v%r.layouts.lodRockCount
 		pos := geom.Vec3{X: rk.Pos.X, Y: rk.Pos.Y - 0.10*rk.Scale, Z: rk.Pos.Z}
-		addNatural(farSlot, nearSlot, naturalLodRock, int32(i), makePropTransform(pos, rk.RotY, math3d.Vec3{X: rk.Scale, Y: rk.Scale, Z: rk.Scale}), mesh.LinearInstanceColor(rk.Color), rk.Color, rockSourceKey(rk))
+		addNatural(farSlot, nearSlot, -1, naturalLodRock, int32(i), makePropTransform(pos, rk.RotY, math3d.Vec3{X: rk.Scale, Y: rk.Scale, Z: rk.Scale}), mesh.LinearInstanceColor(rk.Color), rk.Color, rockSourceKey(rk))
 	}
 	nc.kindLen[2] = len(nc.props) - nc.kindStart[2]
 	nc.kindStart[3] = len(nc.props)
@@ -310,11 +321,11 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 		scale := math3d.Vec3{X: tf.Scale, Y: tf.Scale, Z: tf.Scale}
 		switch tf.Kind {
 		case 0:
-			addNatural(r.layouts.grass, r.layouts.lodGrass, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
+			addNatural(r.layouts.grass, r.layouts.lodGrass, -1, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
 		case 1:
-			addNatural(r.layouts.flower, r.layouts.lodFlower, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
+			addNatural(r.layouts.flower, r.layouts.lodFlower, -1, naturalLodTuft, int32(i), makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
 		default:
-			addNatural(r.layouts.stalk, -1, naturalLodNone, -1, makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
+			addNatural(r.layouts.stalk, -1, -1, naturalLodNone, -1, makePropTransform(tf.Pos, tf.RotY, scale), col, tf.Color, tuftSourceKey(tf))
 		}
 	}
 	nc.kindLen[3] = len(nc.props) - nc.kindStart[3]
@@ -338,6 +349,7 @@ func (r *Renderer) uploadInstances(dev *gpu.Device, m *mapgen.Map, res *mapResou
 	res.lod = naturalLODState{
 		ready:      true,
 		trees:      make([]bool, len(m.Trees)),
+		treeCoarse: make([]bool, len(m.Trees)),
 		bushes:     make([]bool, len(m.Bushes)),
 		rocks:      make([]bool, len(m.Rocks)),
 		tufts:      make([]bool, len(m.Tufts)),
