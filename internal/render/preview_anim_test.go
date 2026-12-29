@@ -497,7 +497,7 @@ func TestItemPreviewAutoLoopsTheResolvedClip(t *testing.T) {
 
 func TestLivestockPreviewAutoPlaysAllFiveClips(t *testing.T) {
 	bundle := kit.ValleyBundle()
-	for _, species := range []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"} {
+	for _, species := range []string{"animal-cow", "animal-beef", "animal-sheep", "animal-pig", "animal-chicken", "animal-rooster"} {
 		scene := preview.AnimatedSceneWithSelection(2, preview.SeasonSpring, preview.CategoryLivestock, species, "", bundle)
 		if len(scene.Actors) != 1 {
 			t.Fatalf("%s livestock scene actors = %d, want 1", species, len(scene.Actors))

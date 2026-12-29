@@ -32,7 +32,7 @@ func TestProofBundleInheritsSampleAssetsAndValidates(t *testing.T) {
 	if len(model.Clips) < 4 {
 		t.Fatalf("proof resident clips = %d, want >= 4", len(model.Clips))
 	}
-	for _, id := range []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"} {
+	for _, id := range []string{"animal-cow", "animal-beef", "animal-sheep", "animal-pig", "animal-chicken", "animal-rooster"} {
 		animal, ok := b.Characters.Find(id)
 		if !ok || animal == nil {
 			t.Fatalf("proof bundle missing livestock %q", id)

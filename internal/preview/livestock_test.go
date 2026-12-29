@@ -11,9 +11,9 @@ import (
 func TestLivestockSceneHasCanonicalSpeciesAndClips(t *testing.T) {
 	bundle := kit.ValleyBundle()
 	ids := LivestockAssetIDs(bundle)
-	if len(ids) != 4 || ids[0] != "animal-cow" || ids[1] != "animal-sheep" ||
-		ids[2] != "animal-pig" || ids[3] != "animal-chicken" {
-		t.Fatalf("LivestockAssetIDs = %v, want the 4 frozen species in order", ids)
+	if len(ids) != 6 || ids[0] != "animal-cow" || ids[1] != "animal-beef" || ids[2] != "animal-sheep" ||
+		ids[3] != "animal-pig" || ids[4] != "animal-chicken" || ids[5] != "animal-rooster" {
+		t.Fatalf("LivestockAssetIDs = %v, want the 6 livestock models in order", ids)
 	}
 	scene := AnimatedSceneWithSelection(1, SeasonSpring, CategoryLivestock, "", "", bundle)
 	if len(scene.Static) != 1 || scene.Static[0].Label != "ground" || scene.Static[0].Mesh == nil {
@@ -37,9 +37,11 @@ func TestLivestockSceneHasCanonicalSpeciesAndClips(t *testing.T) {
 		clips []animation.ClipID
 	}{
 		{"animal-cow", character.GrazerClipIDs()},
+		{"animal-beef", character.GrazerClipIDs()},
 		{"animal-sheep", character.GrazerClipIDs()},
 		{"animal-pig", character.GrazerClipIDs()},
 		{"animal-chicken", character.PoultryClipIDs()},
+		{"animal-rooster", character.PoultryClipIDs()},
 	} {
 		selected := AnimatedSceneWithSelection(3, SeasonDeepWinter, CategoryLivestock, species.id, "", bundle)
 		if len(selected.Actors) != 1 {

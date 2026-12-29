@@ -81,7 +81,7 @@ strings:
   preview.subtitle.sample: "Resident · actions · main hall build · lumber camp · stockpile yard (0.3.0 sample)"
   preview.subtitle.residents: "Resident variants · 28 actions (0.3.1 preview)"
   preview.subtitle.items: "Tools · items · hand/back carry (0.3.1 preview)"
-  preview.subtitle.livestock: "Livestock · cow / sheep / pig / chicken · 5 actions (0.3.1 preview)"
+  preview.subtitle.livestock: "Livestock · dairy / beef / sheep / pig / hen / rooster · 5 actions"
   preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
   preview.back: Back
   preview.cat.mixed: Mixed
@@ -164,10 +164,12 @@ strings:
   preview.asset.resident-job-priest: Priest
   preview.asset.resident-elder: Elder Resident
   preview.asset.resident-youth: Youth Resident
-  preview.asset.animal-cow: Cow
+  preview.asset.animal-cow: Dairy Cow
+  preview.asset.animal-beef: Beef Cattle
   preview.asset.animal-sheep: Sheep
   preview.asset.animal-pig: Pig
-  preview.asset.animal-chicken: Chicken
+  preview.asset.animal-chicken: Hen
+  preview.asset.animal-rooster: Rooster
   preview.asset.item-axe-crude: Crude Axe
   preview.asset.item-axe-upgraded: Upgraded Axe
   preview.asset.item-pickaxe-crude: Crude Pickaxe

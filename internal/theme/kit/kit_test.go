@@ -491,7 +491,7 @@ func TestValleyCharactersIncludeResidentVariants(t *testing.T) {
 func TestValleyCharactersIncludeLivestock(t *testing.T) {
 	b := ValleyBundle()
 	livestock := character.Livestock()
-	wantOrder := []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"}
+	wantOrder := []string{"animal-cow", "animal-beef", "animal-sheep", "animal-pig", "animal-chicken", "animal-rooster"}
 	if len(livestock) != len(wantOrder) {
 		t.Fatalf("character.Livestock count = %d, want %d", len(livestock), len(wantOrder))
 	}

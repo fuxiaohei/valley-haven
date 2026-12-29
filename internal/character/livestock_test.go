@@ -33,6 +33,12 @@ var livestockExpectations = map[string]livestockExpectation{
 		walkSpeed: cowWalkRootSpeed, clipOrder: GrazerClipIDs(), headPart: PartMuzzle, excludeTail: true,
 		legLeft: PartLegFLUpper, legRight: PartLegFRUpper,
 	},
+	"animal-beef": {
+		parts: 17, minParts: 16, maxParts: 20, budget: 1400,
+		heightLo: 1.55, heightHi: 1.75, lengthLo: 2.0, lengthHi: 2.35,
+		walkSpeed: cowWalkRootSpeed, clipOrder: GrazerClipIDs(), headPart: PartMuzzle, excludeTail: true,
+		legLeft: PartLegFLUpper, legRight: PartLegFRUpper,
+	},
 	"animal-sheep": {
 		parts: 16, minParts: 14, maxParts: 18, budget: 1000,
 		heightLo: .90, heightHi: 1.10, lengthLo: 1.0, lengthHi: 1.2,
@@ -51,9 +57,15 @@ var livestockExpectations = map[string]livestockExpectation{
 		walkSpeed: chickenWalkRootSpeed, clipOrder: PoultryClipIDs(), headPart: PartBeak,
 		legLeft: PartLegL, legRight: PartLegR,
 	},
+	"animal-rooster": {
+		parts: 11, minParts: 10, maxParts: 14, budget: 450,
+		heightLo: .46, heightHi: .56, lengthLo: .53, lengthHi: .68,
+		walkSpeed: chickenWalkRootSpeed, clipOrder: PoultryClipIDs(), headPart: PartBeak,
+		legLeft: PartLegL, legRight: PartLegR,
+	},
 }
 
-var livestockOrder = []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"}
+var livestockOrder = []string{"animal-cow", "animal-beef", "animal-sheep", "animal-pig", "animal-chicken", "animal-rooster"}
 
 func TestLivestockCatalogOrderAndMetadata(t *testing.T) {
 	models := Livestock()
@@ -108,7 +120,7 @@ func TestLivestockClipTablesDurationsAndRootSpeeds(t *testing.T) {
 			ClipStartle: clipLivestockStartleDuration,
 			ClipRest:    clipLivestockRestDuration,
 		}
-		if m.ID == "animal-chicken" {
+		if m.ID == "animal-chicken" || m.ID == "animal-rooster" {
 			wantDur = map[animation.ClipID]float32{
 				ClipIdle:    clipChickenIdleDuration,
 				ClipWalk:    clipChickenWalkDuration,
@@ -296,7 +308,7 @@ func TestLivestockClipsFiniteLoopSeamsAndStartle(t *testing.T) {
 			requireTransformApprox(t, m.ID+"-startle-hold", late.Actor[part.ID], end.Actor[part.ID], 1e-5)
 		}
 		peak := float32(.22)
-		if m.ID == "animal-chicken" {
+		if m.ID == "animal-chicken" || m.ID == "animal-rooster" {
 			peak = .18
 		}
 		if livestockPosesEqual(m, ClipStartle, peak, ClipIdle, 0, 1e-3) {
@@ -349,14 +361,14 @@ func TestLivestockActionsDifferAndReadable(t *testing.T) {
 		idleHead := partY(ClipIdle, 0, exp.headPart)
 		grazeClip, grazeAt, idleHeadDrop := ClipGraze, float32(.6), float32(.1)
 		switch m.ID {
-		case "animal-cow":
+		case "animal-cow", "animal-beef":
 			idleHeadDrop = .40
 		case "animal-sheep":
 			grazeClip = ClipGraze
 			idleHeadDrop = .14
 		case "animal-pig":
 			idleHeadDrop = .08
-		case "animal-chicken":
+		case "animal-chicken", "animal-rooster":
 			grazeClip, grazeAt, idleHeadDrop = ClipPeck, .32, .08
 		}
 		lowHead := partY(grazeClip, grazeAt, exp.headPart)
@@ -366,7 +378,7 @@ func TestLivestockActionsDifferAndReadable(t *testing.T) {
 		idleBody := partY(ClipIdle, 0, PartBody)
 		restBody := partY(ClipRest, m.Clips[ClipRest].Duration*.5, PartBody)
 		drop := idleBody - restBody
-		wantDrop := map[string]float32{"animal-cow": .25, "animal-sheep": .12, "animal-pig": .08, "animal-chicken": .04}[m.ID]
+		wantDrop := map[string]float32{"animal-cow": .25, "animal-beef": .25, "animal-sheep": .12, "animal-pig": .08, "animal-chicken": .04, "animal-rooster": .04}[m.ID]
 		if wantDrop == 0 {
 			wantDrop = .08
 		}
@@ -374,12 +386,12 @@ func TestLivestockActionsDifferAndReadable(t *testing.T) {
 			t.Fatalf("%s rest lowers body by %v, want >= %v", m.ID, drop, wantDrop)
 		}
 		peak := float32(.22)
-		if m.ID == "animal-chicken" {
+		if m.ID == "animal-chicken" || m.ID == "animal-rooster" {
 			peak = .18
 		}
 		startleHead := partY(ClipStartle, peak, exp.headPart)
 		raise := startleHead - idleHead
-		wantRaise := map[string]float32{"animal-cow": .20, "animal-sheep": .06, "animal-pig": .06, "animal-chicken": .03}[m.ID]
+		wantRaise := map[string]float32{"animal-cow": .20, "animal-beef": .20, "animal-sheep": .06, "animal-pig": .06, "animal-chicken": .03, "animal-rooster": .03}[m.ID]
 		if raise < wantRaise {
 			t.Fatalf("%s startle raises head by %v, want >= %v", m.ID, raise, wantRaise)
 		}
@@ -448,5 +460,46 @@ func TestLivestockDeterministicAndDistinct(t *testing.T) {
 			}
 		}
 		signatures[m.ID] = sig
+	}
+}
+
+func TestPoultryPeckContact(t *testing.T) {
+	for _, m := range Livestock() {
+		if _, ok := m.Clips[ClipPeck]; !ok {
+			continue
+		}
+		for _, at := range []float32{.32, .58, .84} {
+			beak := m.Pose(ClipPeck, at).Actor[PartBeak]
+			tip := animation.ComposeTransform(beak, restTransform(0, -.012, .07)).Pos
+			if tip.Y < -.01 || tip.Y > .015 {
+				t.Errorf("%s peck %.2f tip %v", m.ID, at, tip)
+			}
+		}
+	}
+}
+
+func TestLivestockCattleSilhouettes(t *testing.T) {
+	widths := map[string]float32{}
+	for _, m := range Livestock() {
+		if m.ID != "animal-cow" && m.ID != "animal-beef" {
+			continue
+		}
+		udder := false
+		for _, p := range m.Parts {
+			if p.ID == PartUdder {
+				udder = true
+			}
+			if p.ID == PartBody {
+				for _, v := range p.Mesh.Vertices {
+					widths[m.ID] = max(widths[m.ID], v.Pos.X)
+				}
+			}
+		}
+		if udder != (m.ID == "animal-cow") {
+			t.Errorf("%s udder=%v", m.ID, udder)
+		}
+	}
+	if widths["animal-beef"] < 1.15*widths["animal-cow"] {
+		t.Errorf("cattle silhouettes too similar: %v", widths)
 	}
 }

@@ -13,7 +13,7 @@ import (
 
 func TestValleyLivestockNameKeysAreLocalized(t *testing.T) {
 	b := kit.ValleyBundle()
-	for _, id := range []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"} {
+	for _, id := range []string{"animal-cow", "animal-beef", "animal-sheep", "animal-pig", "animal-chicken", "animal-rooster"} {
 		model, ok := b.Characters.Find(id)
 		if !ok || model == nil {
 			t.Fatalf("ValleyBundle missing livestock %q", id)
@@ -79,8 +79,8 @@ func TestLivestockPreviewControlsSwitchSpeciesActionAndPause(t *testing.T) {
 		t.Fatalf("default livestock render state = %+v", state)
 	}
 
-	// Asset stepper: cow -> sheep -> pig -> chicken -> cow.
-	wantAssets := []string{"animal-sheep", "animal-pig", "animal-chicken", "animal-cow"}
+	// Asset stepper: dairy -> beef -> sheep -> pig -> hen -> rooster -> cow.
+	wantAssets := []string{"animal-beef", "animal-sheep", "animal-pig", "animal-chicken", "animal-rooster", "animal-cow"}
 	for _, want := range wantAssets {
 		app.Press("id:preview-asset-next")
 		app.Advance(16 * time.Millisecond)
@@ -96,11 +96,11 @@ func TestLivestockPreviewControlsSwitchSpeciesActionAndPause(t *testing.T) {
 	}
 	app.Press("id:preview-asset-prev")
 	app.Advance(16 * time.Millisecond)
-	if got := a.previewAssetValue(); got != "animal-chicken" {
-		t.Fatalf("prev livestock asset = %q, want chicken", got)
+	if got := a.previewAssetValue(); got != "animal-rooster" {
+		t.Fatalf("prev livestock asset = %q, want rooster", got)
 	}
 	if c := a.previewCam; c.Dist < 1.2 || c.Dist >= 2.5 {
-		t.Fatalf("chicken preview camera dist = %v, want the closer species framing", c.Dist)
+		t.Fatalf("rooster preview camera dist = %v, want the closer species framing", c.Dist)
 	}
 
 	// Chicken action set: idle, walk, peck, startle, rest.
@@ -108,7 +108,7 @@ func TestLivestockPreviewControlsSwitchSpeciesActionAndPause(t *testing.T) {
 		app.Press("id:preview-state-next")
 		app.Advance(16 * time.Millisecond)
 		if got := a.previewAnimState().Clip; got != want {
-			t.Fatalf("stepped chicken action = %q, want %q", got, want)
+			t.Fatalf("stepped rooster action = %q, want %q", got, want)
 		}
 		if got := app.Find("id:preview-livestock-current-action").Text; got != valleyCatalog.T("en", "preview.action."+want) {
 			t.Fatalf("livestock action text = %q, want %q", got, want)
@@ -126,23 +126,23 @@ func TestLivestockPreviewControlsSwitchSpeciesActionAndPause(t *testing.T) {
 	app.Press("id:preview-state-next") // peck
 	app.Advance(16 * time.Millisecond)
 	if got := a.previewAnimState().Clip; got != "peck" {
-		t.Fatalf("chicken peck selection = %q", got)
+		t.Fatalf("rooster peck selection = %q", got)
 	}
-	app.Press("id:preview-asset-next") // chicken -> cow
+	app.Press("id:preview-asset-next") // rooster -> cow
 	app.Advance(16 * time.Millisecond)
 	if got := a.previewAssetValue(); got != "animal-cow" {
-		t.Fatalf("chicken -> cow asset = %q", got)
+		t.Fatalf("rooster -> cow asset = %q", got)
 	}
 	if state := a.previewAnimState(); state.Clip != previewClipAuto || state.Asset != "animal-cow" {
 		t.Fatalf("peck leaked across species switch: %+v", state)
 	}
-	app.Press("id:preview-asset-prev") // cow -> chicken
+	app.Press("id:preview-asset-prev") // cow -> rooster
 	app.Advance(16 * time.Millisecond)
-	if got := a.previewAssetValue(); got != "animal-chicken" {
-		t.Fatalf("cow -> chicken asset = %q", got)
+	if got := a.previewAssetValue(); got != "animal-rooster" {
+		t.Fatalf("cow -> rooster asset = %q", got)
 	}
-	if state := a.previewAnimState(); state.Clip != previewClipAuto || state.Asset != "animal-chicken" {
-		t.Fatalf("auto state after returning to chicken = %+v", state)
+	if state := a.previewAnimState(); state.Clip != previewClipAuto || state.Asset != "animal-rooster" {
+		t.Fatalf("auto state after returning to rooster = %+v", state)
 	}
 
 	// Pause freezes the shared preview clock for livestock too.

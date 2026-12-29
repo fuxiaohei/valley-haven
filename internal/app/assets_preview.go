@@ -99,6 +99,8 @@ func livestockCameraPreset(assetID string) previewCameraPreset {
 		p.focusY, p.targetZ, p.dist, p.pitch, p.yaw = .43, .02, 3.4, .30, .72
 	case "animal-pig":
 		p.focusY, p.targetZ, p.dist, p.pitch, p.yaw = .32, .02, 3.0, .30, .72
+	case "animal-rooster":
+		p.focusY, p.targetZ, p.dist, p.pitch, p.yaw = .255, -.025, 1.97, .26, .83
 	case "animal-chicken":
 		p.focusY, p.targetZ, p.dist, p.pitch, p.yaw = .20, .01, 1.75, .27, .68
 	}

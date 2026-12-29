@@ -7,10 +7,10 @@ import (
 )
 
 // LivestockAssetIDs lists the 0.3.1 livestock rigs exposed by a theme bundle
-// in canonical provider order. It falls back to the built-in four species
+// in canonical provider order. It falls back to the built-in six models
 // when a custom bundle registers none.
 func LivestockAssetIDs(bundle kit.Bundle) []string {
-	ids := make([]string, 0, 4)
+	ids := make([]string, 0, 6)
 	for _, id := range bundle.Characters.IDs {
 		if m, ok := bundle.Characters.Find(id); ok && m != nil && m.PreviewGroup == "livestock" {
 			ids = append(ids, id)
@@ -54,11 +54,13 @@ func livestockShadow(id string) shadowSpec {
 	switch id {
 	case "animal-cow":
 		rx, rz, contactR = .98, .70, .82
+	case "animal-beef":
+		rx, rz, contactR = 1.04, .82, .91
 	case "animal-sheep":
 		rx, rz, contactR = .62, .52, .48
 	case "animal-pig":
 		rx, rz, contactR = .56, .50, .44
-	case "animal-chicken":
+	case "animal-chicken", "animal-rooster":
 		rx, rz, contactR = .28, .24, .22
 	}
 	return shadowSpec{
