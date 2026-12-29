@@ -71,7 +71,7 @@ func TestValleyStockpilesMatchContract(t *testing.T) {
 		{"stock-fodder-pile", 3, 330, 600, false, nil},
 		{"stock-wool-cloth", 2, 384, 700, false, []string{"item-wool", "item-cloth"}},
 		{"stock-tool-rack", 3, 600, 1000, true, []string{"item-axe-crude", "item-hammer-crude", "item-hoe-crude", "item-shears-crude", "item-tongs-crude"}},
-		{"stock-barrel", 2, 400, 480, true, []string{"item-ale", "item-wine"}},
+		{"stock-barrel", 2, 408, 480, true, []string{"item-ale", "item-wine"}},
 	}
 	if len(b.Stockpiles.IDs) != len(want) {
 		t.Fatalf("stockpile IDs = %v, want %d stockpiles", b.Stockpiles.IDs, len(want))

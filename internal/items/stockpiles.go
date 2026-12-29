@@ -315,9 +315,12 @@ func aleBarrelStructure() *mesh.PropMesh {
 	mesh.AppendCylinder(m, v(0, .10, 0), v(0, .14, 0), .315, 6, colToolIronDark)
 	mesh.AppendCylinder(m, v(0, .46, 0), v(0, .50, 0), .35, 6, colToolIronDark)
 	appendFlatDisc(m, v(0, .605, 0), .27, 8, colToolWoodDark, true)
-	mesh.AppendRoofPanel(m,
-		v(.46, .02, -.04), v(.68, .02, -.04), v(.68, .52, -.04), v(.46, .52, -.04),
-		.025, colToolWoodDark)
+	// The removed lid lies flat on the ground beside the barrel (5-sided,
+	// 16 triangles), tucked close enough to stay in the right-shifted preview
+	// frame. An upright narrow panel read as a detached slab; the flat round
+	// lid reads as part of the open barrel and keeps the structure at 180
+	// triangles, inside the 180-tri target.
+	mesh.AppendTaperedPrism(m, v(.50, .012, -.12), v(.50, .046, -.12), .205, .190, 5, colToolWoodLight)
 	mesh.AppendTaperedPrism(m, v(0, .16, .30), v(0, .16, .40), .032, .026, 4, colToolWoodDark)
 	return m
 }

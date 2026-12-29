@@ -43,6 +43,15 @@ type RenderPerfStats struct {
 	LifeButterflyPeak int64
 	LifeBirdPeak      int64
 	LifeDrawFrames    int64
+
+	// 0.3.1 asset preview: full preview scene rebuilds (category, asset,
+	// mount, seed, season or theme changes), the number of preview GPU props
+	// currently uploaded (one per static batch, actor/state stage part or
+	// attachment), and the peak number of single-instance dynamic part
+	// updates submitted in one preview frame since ResetPerfCounters.
+	PreviewBuilds      int64
+	PreviewSlots       int64
+	PreviewDynamicPeak int64
 }
 
 type renderPerfCounters struct {
@@ -72,6 +81,10 @@ type renderPerfCounters struct {
 	lifeButterflyPeak atomic.Int64
 	lifeBirdPeak      atomic.Int64
 	lifeDrawFrames    atomic.Int64
+
+	previewBuilds      atomic.Int64
+	previewSlots       atomic.Int64
+	previewDynamicPeak atomic.Int64
 }
 
 // beginFrameWork resets the per-frame submitted work counters at the start of
@@ -132,6 +145,9 @@ func (r *Renderer) PerfStats() RenderPerfStats {
 		LifeButterflyPeak:       r.perf.lifeButterflyPeak.Load(),
 		LifeBirdPeak:            r.perf.lifeBirdPeak.Load(),
 		LifeDrawFrames:          r.perf.lifeDrawFrames.Load(),
+		PreviewBuilds:           r.perf.previewBuilds.Load(),
+		PreviewSlots:            r.perf.previewSlots.Load(),
+		PreviewDynamicPeak:      r.perf.previewDynamicPeak.Load(),
 	}
 }
 
@@ -190,4 +206,6 @@ func (r *Renderer) ResetPerfCounters() {
 	r.perf.lifeButterflyPeak.Store(0)
 	r.perf.lifeBirdPeak.Store(0)
 	r.perf.lifeDrawFrames.Store(0)
+	r.perf.previewBuilds.Store(0)
+	r.perf.previewDynamicPeak.Store(0)
 }

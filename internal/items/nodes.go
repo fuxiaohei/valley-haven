@@ -112,7 +112,7 @@ func BerryClusters() *mesh.PropMesh {
 	}
 	berry := [2]math3d.Vec3{colItemBerry, colItemBerryDark}
 	for ci, c := range clusters {
-		for bi, off := range []math3d.Vec3{{-.040, .004, 0}, {.038, -.008, .020}, {.004, -.052, -.022}} {
+		for bi, off := range []math3d.Vec3{{X: -.040, Y: .004, Z: 0}, {X: .038, Y: -.008, Z: .020}, {X: .004, Y: -.052, Z: -.022}} {
 			appendGem(m, v(c.x+off.X, c.y+off.Y, c.z+off.Z), .046, .050, .046, 4, berry[(ci+bi)%2])
 		}
 		// One solid leaf bridges the cluster into the bush foliage.

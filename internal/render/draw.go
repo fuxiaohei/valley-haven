@@ -875,6 +875,12 @@ func (r *Renderer) Draw(frame *gpu.Frame, cam *scene3d.Camera, m *mapgen.Map, re
 	if w <= 0 || h <= 0 {
 		return nil
 	}
+	// Leaving the asset preview releases its preview-only GPU resources on
+	// the next map frame rather than keeping them until the next preview
+	// rebuild or renderer teardown. Reopening the preview rebuilds it once.
+	if r.previewReady {
+		r.closePreview()
+	}
 	r.width, r.height = w, h
 	r.beginFrameWork()
 	// Offscreen transition targets are size-specific; release stale ones as

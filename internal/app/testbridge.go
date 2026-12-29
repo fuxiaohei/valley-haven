@@ -115,6 +115,91 @@ func (t *TestApp) SetWeather(kind environment.WeatherKind, auto bool) bool {
 	return t.app.setWeather(kind, auto)
 }
 
+// PreviewCategory returns the selected asset-preview category key.
+func (t *TestApp) PreviewCategory() string { return t.app.previewCategoryValue() }
+
+// PreviewAsset returns the resolved preview asset ID (the first asset when
+// no explicit selection has been made yet).
+func (t *TestApp) PreviewAsset() string { return t.app.previewAssetValue() }
+
+// PreviewAssetIDs returns the selectable assets of the active preview category
+// in their frozen display order.
+func (t *TestApp) PreviewAssetIDs() []string { return t.app.previewAssetIDs() }
+
+// PreviewAction returns the explicitly selected preview action ("auto" when
+// the automatic cycle is active).
+func (t *TestApp) PreviewAction() string { return t.app.previewResidentActionValue() }
+
+// PreviewState returns the resolved node/stockpile preview state.
+func (t *TestApp) PreviewState() string { return t.app.previewStateValue() }
+
+// PreviewGroup returns the selected nodes-category group (resources or
+// stockpiles).
+func (t *TestApp) PreviewGroup() string { return t.app.previewNodeGroupValue() }
+
+// PreviewMount returns the resolved item preview hand/back mount mode.
+func (t *TestApp) PreviewMount() string { return t.app.previewItemMountValue() }
+
+// PreviewMotion returns the in-place/move preview selection.
+func (t *TestApp) PreviewMotion() string { return t.app.previewMotionValue() }
+
+// PreviewPaused reports whether the preview clock is paused.
+func (t *TestApp) PreviewPaused() bool { return t.app.previewPausedValue() }
+
+// PreviewSelectCategory switches category through the same reset path as the
+// preview tab buttons.
+func (t *TestApp) PreviewSelectCategory(category string) {
+	t.app.setPreviewCategory(category)
+}
+
+// PreviewSelectAsset selects id by stepping the same Next control the UI
+// uses, so asset-switch resets (mounts, node state, framing) stay identical.
+// It returns false when id is not in the current category/group.
+func (t *TestApp) PreviewSelectAsset(id string) bool {
+	ids := t.app.previewAssetIDs()
+	for i := 0; i < len(ids); i++ {
+		if t.app.previewAssetValue() == id {
+			return true
+		}
+		t.app.stepPreviewAsset(1)
+	}
+	return t.app.previewAssetValue() == id
+}
+
+// PreviewSelectAction selects an explicit action or "auto" for the current
+// actor asset. Unknown actions fall back to auto.
+func (t *TestApp) PreviewSelectAction(action string) {
+	t.app.setPreviewResidentAction(action)
+}
+
+// PreviewSelectState selects an explicit node/stockpile state or "auto" for
+// the current asset. Unknown states fall back to full.
+func (t *TestApp) PreviewSelectState(state string) {
+	t.app.setPreviewState(state)
+}
+
+// PreviewSelectGroup switches between the resources and stockpiles groups.
+func (t *TestApp) PreviewSelectGroup(group string) {
+	t.app.setPreviewNodeGroup(group)
+}
+
+// PreviewSelectMount selects hand or back for items that support both.
+func (t *TestApp) PreviewSelectMount(mode string) {
+	t.app.setPreviewItemMount(mode)
+}
+
+// PreviewSelectMotion selects in-place or closed-path movement.
+func (t *TestApp) PreviewSelectMotion(mode string) {
+	t.app.setPreviewMotion(mode)
+}
+
+// PreviewSetPaused freezes or resumes the preview clock.
+func (t *TestApp) PreviewSetPaused(paused bool) {
+	if t.app.previewPausedValue() != paused {
+		t.app.togglePreviewPause()
+	}
+}
+
 // TestPresetIDs returns the ordered new-game terrain preset element IDs
 // (for example "new-game-preset-default").
 func TestPresetIDs() []string { return newgame.PresetIDs() }

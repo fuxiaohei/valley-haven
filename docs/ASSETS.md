@@ -54,7 +54,7 @@
   - 小型建筑/棚/井/摊位：LOD0 ≤ 1,800 tris，LOD1 ≤ 700 tris。
   - 中型建筑（住宅、畜棚、工坊、仓库）：LOD0 ≤ 3,500 tris，LOD1 ≤ 1,400 tris。
   - 大型公共/地标（大屋 Lv3+、教堂、市政厅、大桥等）：LOD0 ≤ 6,000 tris，LOD1 ≤ 2,500 tris，具体条目可单独记录批准值。
-- 居民/牲畜：0.3.0 仅预览；居民 LOD0 目标 600–1,000 tris、10–13 部件；牲畜预算在 0.3.1 条目补。
+- 居民/牲畜：0.3.0 仅预览；居民 LOD0 目标 600–1,000 tris、10–13 部件；0.3.1 的实测预算与部件数见 §4.2/§4.4。
 - 0.3.1 冻结预算：居民 LOD0 600–1,000 tris（配件型变体超出的逐条写目标上限，见 §4.2）；牲畜按体型 鸡 ≤450、猪 ≤900、羊 ≤1,000、牛 ≤1,400 tris（§4.4）；工具 ≤160 tris；物品按小件/常规/组合件分档（§4.6）；满态库存堆 ≤1,200 tris（§4.8）；资源节点复用件与新增件分别记（§4.7）。0.3.1 只做 LOD0，LOD1 留给正式玩法阶段。
 - 工具/物品/库存堆：单品 LOD0 目标 40–500 tris；库存堆满态目标 ≤ 1,200 tris。
 - 预算为「先写目标，实测回填」：0.3.0/0.3.1/0.3.2/0.3.3 完成时把实测三角面/批次数写回对应条目；超预算需在条目备注原因。
@@ -128,7 +128,7 @@
 | `bld-stockpile-yard` | 堆放院落（样板草模） | 建筑 | `Buildings["bld-stockpile-yard"]` | 实测 1,740 tris（预算 ≤2,000）；约 4.52×3.52 m，高 1.56 m，4 阶段件 | 必备 | `sample` | 低矮围栏（前侧留口）/原木堆/石块堆/告示牌/木箱；2 个可动挂点；0.3.2 正式化 |
 | `item-axe-crude` | 简陋斧 | 工具 | `Items["item-axe-crude"]` | 实测 108 tris（预算 ≤120） | 必备 | `sample` | 原点在握柄中心；+Y 沿柄向上，斧刃朝 +X；右手挂点展示与砍树动作 |
 | `item-log` | 原木 | 物品 | `Items["item-log"]` | 实测 116 tris（预算 ≤160） | 必备 | `sample` | 原点在地面中心；沿 X 轴长约 0.9 m，底部落在 Y=0；0.3.1 扩展堆叠/背负 |
-| `resource-tree-broadleaf` | 阔叶树资源节点 | 资源节点 | `Natural.Broadleaf[0]` | 既有变体预算 | 既有复用 | `sample` | 树干/树冠复用现有自然树网格；采空/再生与树桩在 0.3.1 补 |
+| `resource-tree-broadleaf` | 阔叶树资源节点 | 资源节点 | `Natural.Broadleaf[0]` | 既有变体预算 | 既有复用 | `sample` | 树干/树冠复用现有自然树网格；0.3.1 已实现采空/再生与树桩（见 §4.7） |
 
 ### 3.2 居民 `resident-base` 动画数据
 
@@ -202,15 +202,15 @@
 | `stock_tools` | `done` | 0.68–1.00 | 入口告示牌、木箱/箱盖、布袋堆；从 Y=-0.06 落位 |
 
 - 可动挂点：`tarp_pivot`（父部件 `log_stack`，约 (-1.05, 0.78, -0.92)）、`sign_pivot`（父部件 `stock_tools`，约 (0.97, 1.36, 1.44)）。
-- 库存堆空/半满/满与增减过渡在 0.3.1/0.3.4 接入；0.3.0 先以阶段件验证「范围性建筑 + 院内堆料」。
+- 库存堆空/半满/满与增减过渡已在 0.3.1 预览实现（见 §4.8），正式库存/施工运行时留给 0.3.4；0.3.0 先以阶段件验证「范围性建筑 + 院内堆料」。
 
 ### 3.4 物品/资源节点动画与挂点
 
 | 资产 ID | 动画/状态 | 挂点/挂接 | 说明 |
 | --- | --- | --- | --- |
 | `item-axe-crude` | 由 `chop` clip 驱动挥动；静态网格无独立动画 | `resident-base.hand_r_tool` | 原点在握柄中心，+Y 沿柄、斧刃朝 +X；握心对齐挂点，局部旋转 `Rz(-π/2) × Rx(π/2)`，柄轴映到手部 +Z，刃向映到手部 −Y，沿下劈切线 |
-| `item-log` | 0.3.0 由 `carry-walk` 占位挂点驱动；0.3.1 补堆叠/数量过渡 | `resident-base.back_carry`（占位） | 原点在地面中心，沿 X 轴约 0.9 m；与居民身高比例协调 |
-| `resource-tree-broadleaf` | `idle_anim`：复用既有风场树冠摆动（着色器风场）；`depleted/grow/regrow` 0.3.1 补 | — | 0.3.0 只做既有树节点展示 |
+| `item-log` | 0.3.0 由 `carry-walk` 占位挂点驱动；0.3.1 以 `item-log` 作为库存堆内容物原型（见 §4.8），正式数量过渡运行时留给 0.3.4 | `resident-base.back_carry`（占位） | 原点在地面中心，沿 X 轴约 0.9 m；与居民身高比例协调 |
+| `resource-tree-broadleaf` | `idle_anim`：复用既有风场树冠摆动（着色器风场）；`grow/depleted/regrow` 已在 0.3.1 实现（见 §4.7） | — | 0.3.0 只做既有树节点展示 |
 
 ### 3.5 预览分类与切换
 
@@ -221,7 +221,7 @@
 
 ## 4. 0.3.1 居民、牲畜、动作、工具与资源素材
 
-状态：资产目录已冻结（2026-12-28 第 1 步）。本版只准备素材与可预览表现，不接入采集/库存/搬运/生产逻辑，不改地图生成、存档格式、正式玩法规则和世界时钟。**0.3.1 所有资产只做 LOD0**；本节预算为目标值，完工时在对应条目回填实测 tris、时长、挂点与实际状态时间线。0.3.0 的 `mixed`/`cottage`/`sample`、`resident-base` 四动作、`item-axe-crude`、`item-log`、`Buildings` 接口全部保持可回归；0.3.1 的 20 个居民变体都不挤进 `sample`。
+状态：**已完成**（2026-12-29，第 1–15 步；资产目录于 2026-12-28 第 1 步冻结）。本版只准备素材与可预览表现，不接入采集/库存/搬运/生产逻辑，不改地图生成、存档格式、正式玩法规则和世界时钟。**0.3.1 所有资产只做 LOD0**；各表已回填实测 tris、部件数、时长、挂点与实际状态时间线。0.3.0 的 `mixed`/`cottage`/`sample`、`resident-base` 四动作、`item-axe-crude`、`item-log`、`Buildings` 接口全部保持可回归；0.3.1 的 20 个居民变体都不挤进 `sample`。马/驴/牧羊犬按契约延后至 0.3.6 前；工具/物品 2D 图标只在 0.3.1 登记 `IconKey`，图标制作延后至 0.3.5。
 
 ### 4.1 主题槽位、目录与全局约定
 
@@ -266,11 +266,11 @@
 | `resident-elder` | 年长居民 | Elder Resident | `preview.asset.resident-elder` | `Characters["resident-elder"]` | `residents` | 13 部件 / 实测 836（≤920） | 必备 | 同骨架 0.96 缩放、灰发/胡须、微驼与稳重步态 |
 | `resident-youth` | 年轻居民 | Youth Resident | `preview.asset.resident-youth` | `Characters["resident-youth"]` | `residents` | 12 部件 / 实测 788（≤820） | 必备 | 同骨架 0.88 缩放、偏瘦、短衣、无胡须 |
 
-[开局居民甲近景](screenshots/valley-resident.png)沿用分段骨架。眉眼和腮红贴合脸部切面，肩袖收边，皮靴分出靴口与鞋底。草帽与领巾的配色取自居民自身色板。
+![标题页居民预览：20 个变体与 28 个动作](screenshots/valley-preview-residents.webp)
 
-[20 个居民正面](screenshots/valley-residents.png)、[侧后方](screenshots/valley-residents-back.png)与[行走侧面](screenshots/valley-residents-walk.png)按上表顺序从左到右排列，每行 5 人。兜帽随头转动，披肩和胸徽随躯干，长袍门襟在腰扣上下分段，围裙两侧折向髋部。部件 ID、挂点和动作表不变。
+居民沿用分段骨架：眉眼和腮红贴合脸部切面，肩袖收边，皮靴分出靴口与鞋底；兜帽随头转动，披肩和胸徽随躯干，长袍门襟在腰扣上下分段，围裙两侧折向髋部。标题页 `residents` 预览按上表顺序逐项展示 20 个变体，并在每个变体上播放 28 个动作；工具按当前动作的 tool tag/挂点自动显示。部件 ID、挂点和动作表不变。
 
-> 实施进度（2026-12-28，第 4–6 步）：20 个变体模型已落地（实测 12–15 部件、788–992 tris，均 ≤ 冻结预算并 ≥600 基线），`valley.Characters` 已注册；每个变体现在带完整 28 clip（基础 4 + 生产/工具 13 + 生活/社交 11，`ResidentClipIDs()` 规范顺序，`ActionInfos()` 提供实测时长/循环/根速度/tool tag/主副挂点），标为**动作就绪（待预览）**；交付状态仍待第 13/14 步标题页预览验收闭环后再改为完成。
+> 实施进度（已完成；2026-12-28 第 4–6 步，2026-12-29 第 15 步随预览验收）：20 个变体模型已落地（实测 12–15 部件、788–992 tris，均 ≤ 冻结预算并 ≥600 基线），`valley.Characters` 已注册；每个变体现在带完整 28 clip（基础 4 + 生产/工具 13 + 生活/社交 11，`ResidentClipIDs()` 规范顺序，`ActionInfos()` 提供实测时长/循环/根速度/tool tag/主副挂点），交付状态为**完成**（第 13/14 步接入标题页预览，第 15 步随实机截图验收）。
 
 ### 4.3 居民动作（28 clip）与工具/挂点映射
 
@@ -332,18 +332,20 @@
 
 居民与牲畜使用一致的低多边形切面、深棕矩形眼、袖口米色高光和短腮红。羊毛局部法线向躯干外侧偏转，减弱毛团之间的阴影。每行左侧为居民比例与风格参照，各预览独立取景，不表示真实大小。
 
-![居民与牲畜预览实机拼图，各模型独立取景](screenshots/valley-preview-livestock.webp)
+![标题页牲畜预览](screenshots/valley-preview-livestock.webp)
+
+![居民与牲畜造型对照（实机截图逐项裁剪拼接，各模型独立取景）](screenshots/valley-livestock-style.webp)
 
 类别均为牲畜/动物；预览分类均为 `livestock`，主题槽位见下表。四足与禽类统一沿用居民的 `character.Model`/`Pose`/挂点求值路径（同一套分段刚性部件、Rest + 关键帧），不另起渲染骨架，不新增牲畜专用渲染分支。全部正面朝 +Z、原点地面中心、脚底 Y≈0；挂点无必填项。部件数目标：牛 16–20、羊 14–18、猪 12–16、鸡 10–14；马/驴 16–22、牧羊犬 12–16。名称 key 统一 `preview.asset.<asset-id>`。
 
 | 资产 ID | 中文名 | English | 名称 key | 主题槽位 | 预览 | 比例 / 尺寸 | 部件 / 预算（LOD0） | clip 集 | 状态 | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `animal-cow` | 奶牛 | Dairy Cow | `preview.asset.animal-cow` | `Characters["animal-cow"]` | `livestock` | 肩高约 1.35 m，体长约 2.1 m | 16–20 部件 / ≤1,400 tris | 牛/羊/猪 5 clip | 必备 | 黑白花斑、窄肩宽胯、浅色袜腿、乳房 |
-| `animal-beef` | 肉牛 | Beef Cattle | `preview.asset.animal-beef` | `Characters["animal-beef"]` | `livestock` | 肩高约 1.52 m，体长约 2.1 m | 16–20 部件 / ≤1,400 tris | 牛/羊/猪 5 clip | 必备 | 赤褐毛色、厚颈深胸、宽肩、结实后腿，无乳房部件 |
-| `animal-sheep` | 羊 | Sheep | `preview.asset.animal-sheep` | `Characters["animal-sheep"]` | `livestock` | 肩高约 0.75 m，体长约 1.15 m | 14–18 部件 / ≤1,000 tris | 牛/羊/猪 5 clip | 必备 | 蓬松羊毛体块、卷角、短尾 |
-| `animal-pig` | 猪 | Pig | `preview.asset.animal-pig` | `Characters["animal-pig"]` | `livestock` | 肩高约 0.60 m，体长约 1.10 m | 12–16 部件 / ≤900 tris | 牛/羊/猪 5 clip | 必备 | 圆桶身、大耳、扁鼻、卷尾 |
-| `animal-chicken` | 母鸡 | Hen | `preview.asset.animal-chicken` | `Characters["animal-chicken"]` | `livestock` | 高约 0.42 m，体长约 0.48 m | 10–14 部件 / ≤450 tris | 鸡 5 clip | 必备 | 奶油色圆身、小冠、褐色短扇尾 |
-| `animal-rooster` | 公鸡 | Rooster | `preview.asset.animal-rooster` | `Characters["animal-rooster"]` | `livestock` | 高约 0.52 m，体长约 0.61 m | 10–14 部件 / ≤450 tris | 鸡 5 clip | 必备 | 高红冠、金颈、栗红翼、深青镰羽 |
+| `animal-cow` | 奶牛 | Dairy Cow | `preview.asset.animal-cow` | `Characters["animal-cow"]` | `livestock` | 肩高约 1.35 m，体长约 2.1 m | 18 部件 / 实测 984（≤1,400 tris） | 牛/羊/猪 5 clip | 必备 | 黑白花斑、窄肩宽胯、浅色袜腿、乳房 |
+| `animal-beef` | 肉牛 | Beef Cattle | `preview.asset.animal-beef` | `Characters["animal-beef"]` | `livestock` | 肩高约 1.52 m，体长约 2.1 m | 17 部件 / 实测 1,018（≤1,400 tris） | 牛/羊/猪 5 clip | 必备 | 赤褐毛色、厚颈深胸、宽肩、结实后腿，无乳房部件 |
+| `animal-sheep` | 羊 | Sheep | `preview.asset.animal-sheep` | `Characters["animal-sheep"]` | `livestock` | 肩高约 0.75 m，体长约 1.15 m | 16 部件 / 实测 954（≤1,000 tris） | 牛/羊/猪 5 clip | 必备 | 蓬松羊毛体块、卷角、短尾 |
+| `animal-pig` | 猪 | Pig | `preview.asset.animal-pig` | `Characters["animal-pig"]` | `livestock` | 肩高约 0.60 m，体长约 1.10 m | 14 部件 / 实测 626（≤900 tris） | 牛/羊/猪 5 clip | 必备 | 圆桶身、大耳、扁鼻、卷尾 |
+| `animal-chicken` | 母鸡 | Hen | `preview.asset.animal-chicken` | `Characters["animal-chicken"]` | `livestock` | 高约 0.42 m，体长约 0.48 m | 11 部件 / 实测 438（≤450 tris） | 鸡 5 clip | 必备 | 奶油色圆身、小冠、褐色短扇尾 |
+| `animal-rooster` | 公鸡 | Rooster | `preview.asset.animal-rooster` | `Characters["animal-rooster"]` | `livestock` | 高约 0.52 m，体长约 0.61 m | 11 部件 / 实测 450（≤450 tris） | 鸡 5 clip | 必备 | 高红冠、金颈、栗红翼、深青镰羽 |
 | `animal-horse` | 马 | Horse | `preview.asset.animal-horse` | `Characters["animal-horse"]` | `livestock` | 肩高约 1.55 m，体长约 2.3 m | 16–22 部件 / ≤1,600 tris | 牛/羊/猪 5 clip | 预留 | 延后至 0.3.6 前；非 0.3.1 完成门槛 |
 | `animal-donkey` | 驴 | Donkey | `preview.asset.animal-donkey` | `Characters["animal-donkey"]` | `livestock` | 肩高约 1.10 m，体长约 1.65 m | 16–22 部件 / ≤1,200 tris | 牛/羊/猪 5 clip | 预留 | 长耳、短鬃；延后至 0.3.6 前，非本版完成门槛 |
 | `animal-sheepdog` | 牧羊犬 | Sheepdog | `preview.asset.animal-sheepdog` | `Characters["animal-sheepdog"]` | `livestock` | 肩高约 0.55 m，体长约 1.00 m | 12–16 部件 / ≤800 tris | 犬 5 clip（含 `run`） | 可选 | 延后至 0.3.6 前；非本版完成门槛 |
@@ -359,7 +361,7 @@
 
 预览动作名 key 统一 `preview.action.<clip>`（`idle`/`walk`/`graze`/`peck`/`startle`/`rest`/`run`）；`walk`（及犬的 `run`）登记根速度，可在 `livestock` 预览切原地/位移。`horse`/`donkey` 沿用牛/羊/猪 5 clip（walk 根速度目标 1.60 / 1.10 m/s）；`animal-sheepdog` 用 `idle`/`walk`/`run`/`startle`/`rest`（walk 1.00 m/s、run 3.20 m/s）。
 
-> 实施进度（2026-12-28，第 9 步完成）：`internal/character/livestock.go` 与 `livestock_clips.go` 已落地牛、羊、猪、鸡四个必备物种（`Livestock()`，`NewLivestock` 复用同一 `Model`/`Pose`/挂点路径，无牲畜专用渲染分支）：**奶牛** 18 部件 / 984 tris、**肉牛** 17 部件 / 1,018 tris（各预算 1,400）、最高 1.65 m（肩部体顶分别约 1.39、1.52 m）、去尾体长 2.17 m（含尾 2.44 m）；**羊** 16 部件 / 954 tris（预算 1,000）、最高 1.01 m（含角/羊毛，肩部约 0.79 m）、去尾体长 1.10 m；**猪** 14 部件 / 626 tris（预算 900）、最高 0.72 m（含耳）、去尾体长 1.08 m（含尾 1.21 m）；**母鸡/公鸡** 各 11 部件 / 438、450 tris（各预算 450），高 0.43、0.52 m，体长 0.49、0.61 m。保留原鸡 ID 给母鸡。两者共用啄食节奏，0.32、0.58、0.84 s 伸颈，喙尖离地误差 ≤1.5 cm。全部正面朝 +Z、原点在地面中心、static 姿态脚底最低 Y 在 −0.01..0 m、无挂点。每物种记录 5 clip（`GrazerClipIDs()`/`PoultryClipIDs()` 规范顺序）：牛/羊/猪 `idle` 2.8 s、`walk` 1.0 s（根速度 0.75/0.65/0.60 m/s）、`graze` 2.4 s、`startle` 0.8 s 单次回归稳定、`rest` 3.2 s；鸡 `idle` 2.0 s、`walk` 0.7 s（根速度 0.35 m/s）、`peck` 1.6 s、`startle` 0.6 s 单次回归稳定、`rest` 2.6 s。`startle` 首尾为非循环，末帧与 `idle` 稳定姿态一致；其余循环首尾关键帧一致。马/驴/牧羊犬仍未注册，按本表延后至 0.3.6 前。`valley.Characters` 现为 `resident-base` + 20 居民 + `animal-cow`/`animal-beef`/`animal-sheep`/`animal-pig`/`animal-chicken`/`animal-rooster`，`proof` 继承；定向测试覆盖部件/预算/比例/脚底/朝向、clip 时长/循环/根速度、最终姿态、动作可读性与确定性。
+> 实施进度（已完成；2026-12-28 第 9 步，2026-12-29 第 15 步随预览验收）：`internal/character/livestock.go` 与 `livestock_clips.go` 已落地牛、羊、猪、鸡四个必备物种（`Livestock()`，`NewLivestock` 复用同一 `Model`/`Pose`/挂点路径，无牲畜专用渲染分支）：**奶牛** 18 部件 / 984 tris、**肉牛** 17 部件 / 1,018 tris（各预算 1,400）、最高 1.65 m（肩部体顶分别约 1.39、1.52 m）、去尾体长 2.17 m（含尾 2.44 m）；**羊** 16 部件 / 954 tris（预算 1,000）、最高 1.01 m（含角/羊毛，肩部约 0.79 m）、去尾体长 1.10 m；**猪** 14 部件 / 626 tris（预算 900）、最高 0.72 m（含耳）、去尾体长 1.08 m（含尾 1.21 m）；**母鸡/公鸡** 各 11 部件 / 438、450 tris（各预算 450），高 0.43、0.52 m，体长 0.49、0.61 m。保留原鸡 ID 给母鸡。两者共用啄食节奏，0.32、0.58、0.84 s 伸颈，喙尖离地误差 ≤1.5 cm。全部正面朝 +Z、原点在地面中心、static 姿态脚底最低 Y 在 −0.01..0 m、无挂点。每物种记录 5 clip（`GrazerClipIDs()`/`PoultryClipIDs()` 规范顺序）：牛/羊/猪 `idle` 2.8 s、`walk` 1.0 s（根速度 0.75/0.65/0.60 m/s）、`graze` 2.4 s、`startle` 0.8 s 单次回归稳定、`rest` 3.2 s；鸡 `idle` 2.0 s、`walk` 0.7 s（根速度 0.35 m/s）、`peck` 1.6 s、`startle` 0.6 s 单次回归稳定、`rest` 2.6 s。`startle` 首尾为非循环，末帧与 `idle` 稳定姿态一致；其余循环首尾关键帧一致。马/驴/牧羊犬仍未注册，按本表延后至 0.3.6 前。`valley.Characters` 现为 `resident-base` + 20 居民 + `animal-cow`/`animal-beef`/`animal-sheep`/`animal-pig`/`animal-chicken`/`animal-rooster`，`proof` 继承；定向测试覆盖部件/预算/比例/脚底/朝向、clip 时长/循环/根速度、最终姿态、动作可读性与确定性。
 
 ### 4.5 工具（12 类 × 2 档 = 24）
 
@@ -392,9 +394,11 @@
 | `item-shears-crude` | 简陋剪毛剪 | Crude Shears | `preview.asset.item-shears-crude` | 简陋 | `shears` / `shear` | `hand_r_tool` | 握点中心；+Y 向刀尖，剪切面 +X | 实测 80 / ≤100 | `icon-item-shears` | 单铰粗剪 |
 | `item-shears-upgraded` | 弹簧剪毛剪 | Upgraded Shears | `preview.asset.item-shears-upgraded` | 升级 | `shears` / `shear` | `hand_r_tool` | 同上 | 实测 120 / ≤120 | `icon-item-shears` | 弹簧钢剪 + 皮套 |
 
-[24 件工具持握对照](screenshots/valley-tools.png)按表格顺序排列，每对左侧简陋、右侧升级。[物品默认机位](screenshots/valley-tool-fishing.png)从斜侧面展示工作面，给竿尖和鱼线留出空间。两档奶桶均有内沿、桶嘴和可见奶面，`milk` 左臂抵消躯干前倾，`farm-harvest` 调整挥镰最低点，沿用共享握持旋转。镐尖向握柄回弯，镰刃收尖，复合弓弦固定在反曲段根部，升级剪具保留镂空指环。
+![标题页工具与物品预览](screenshots/valley-preview-items.webp)
 
-> 实施进度（2026-12-28，第 7 步）：24 件工具全部落地（12 类 × 简陋/升级；实测 80–148 tris，均 ≤ 各自目标上限与 160 封顶，列表见上表）。`internal/items` 的 `Tools()`/`LookupTool` 按上表规范顺序提供 ID、Class/Tier、共用 `IconKey`、逐件 Budget 与确定性网格构建器（`tools.go`，0.3.0 `Axe()`/`ItemMeshes` 保留原网格）；`valley.Items` 现为 24 工具 + `item-log`（`Find` 旧入口与 `Asset` 元数据均由同一批网格解析，`proof` 继承），每件工具登记名称 key、唯一挂点与共享握持旋转（原点+`Rz(-π/2)×Rx(π/2)`）、`UseClip`/`ToolTag`、`PreviewGroup=items` 与 `IconKey`；`forge-tools` 拆为右手铁匠锤 + 左手钳两件资产。标题页 `residents` 预览按 (tool tag, 挂点) 只挂第一件（当前为简陋档），`blacksmith` 同时显示锤与钳；尚无 `items` 预览分类（按计划留第 13 步）。
+24 件工具按表格顺序可在标题页「工具与物品」分类逐项查看（每类简陋→升级），自动播放各自的使用 clip；`hunt-bow` 的单次动作、钓鱼竿的竿尖和鱼线、奶桶的内沿/桶嘴/可见奶面都可直接观察。`milk` 左臂抵消躯干前倾，`farm-harvest` 调整挥镰最低点，沿用共享握持旋转。镐尖向握柄回弯，镰刃收尖，复合弓弦固定在反曲段根部，升级剪具保留镂空指环。
+
+> 实施进度（已完成；2026-12-28 第 7 步，2026-12-29 第 15 步随预览验收）：24 件工具全部落地（12 类 × 简陋/升级；实测 80–148 tris，均 ≤ 各自目标上限与 160 封顶，列表见上表）。`internal/items` 的 `Tools()`/`LookupTool` 按上表规范顺序提供 ID、Class/Tier、共用 `IconKey`、逐件 Budget 与确定性网格构建器（`tools.go`，0.3.0 `Axe()`/`ItemMeshes` 保留原网格）；`valley.Items` 现为 24 工具 + `item-log`（`Find` 旧入口与 `Asset` 元数据均由同一批网格解析，`proof` 继承），每件工具登记名称 key、唯一挂点与共享握持旋转（原点+`Rz(-π/2)×Rx(π/2)`）、`UseClip`/`ToolTag`、`PreviewGroup=items` 与 `IconKey`；`forge-tools` 拆为右手铁匠锤 + 左手钳两件资产。标题页 `residents` 预览按 (tool tag, 挂点) 只挂第一件（当前为简陋档），`blacksmith` 同时显示锤与钳；`items` 预览分类在第 7/8 步后的人工检查点接入（见 §4.9）。
 
 ### 4.6 物品与食材（29 件）
 
@@ -432,7 +436,7 @@
 | `item-cloth` | 布料 | Cloth | `preview.asset.item-cloth` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；卷长约 0.42 m | 实测 100 / ≤110 | `icon-item-cloth` | 布卷 + 色边 |
 | `item-clothes` | 衣服 | Clothes | `preview.asset.item-clothes` | 纺织/衣着 | 手持 / 背负 | —；idle / carry-walk | 中心；叠衣约 0.34 m | 实测 120 / ≤140 | `icon-item-clothes` | 折叠衣+腰带 |
 
-**携带比例**　上表记录基础网格尺寸。手持和背负使用主题挂点的等比缩放，原木和木板保持原尺寸。[手持全览](screenshots/valley-goods.png)按上表顺序每行 6 件，[蘑菇近景](screenshots/valley-mushroom.png)展示菌盖和手掌的比例。
+**携带比例**　上表记录基础网格尺寸。手持和背负使用主题挂点的等比缩放，原木和木板保持原尺寸。29 件物品可在标题页「工具与物品」分类逐项查看，支持手持/背负切换；有使用动作的物品（进食、治疗、烘焙）在手持时播放对应 clip，背负时回退 `idle`。
 
 | 携带倍率 | 物品 |
 | --- | --- |
@@ -448,7 +452,7 @@
 
 普通物品手持展示沿用手掌位置，采用角色自身的朝上方向，以免碗、罐随前臂翻倒。`eat` 抬手高度给菌盖和果叶留出空间。切换背负时角色侧转展示背部，工具仍按原握点旋转。
 
-> 实施进度（2026-12-28，第 8 步）：29 件物品全部落地（实测 42–156 tris，均 ≤ 各自预算与分档上限；列表见上表）。`internal/items` 新增 `goods.go` 目录（`Items()`/`LookupItem`/`ItemSpec{ID,Group,IconKey,Budget,Origin,Height,Build}`，按上表四组顺序：原料/建材 7、采集/农产 9、加工/食物 9、纺织/衣着 4，含保留的 `item-log`）与分组构造 `goods_raw.go`/`goods_farm.go`/`goods_food.go`/`goods_textile.go`，共享 `appendGem`/`appendTri`/`appendSack` 等低面数构造器；`item-log` 仍复用原 `Log()` 网格（116 tris）。`valley.Items` 现为 24 工具 + 29 物品，逐件生成 `ItemAsset`：名称 key=`preview.asset.<id>`、`PreviewGroup=items`、共用 `IconKey=icon-<id>`、留空 `ToolTag`、使用 clip（`eat` 14 件 / `heal` 草药 / `bake` 面粉 / 其余空）、手持+背负两挂点（`item-meal` 仅手持；默认背负：`item-log`/`item-lime`/`item-charcoal`/`item-game`，其余默认手持），物品挂点旋转保持零（竖直携带），袋口、瓶身和餐盘分别对齐提握、环握和掌托位置，背负时按厚度贴近躯干；`item-log` 的旧握持变换不变。新物品不进入居民自动工具附件（`ToolTag` 为空）。中英文补齐 29 个物品名。已接入标题页「工具与物品」分类。未新增材质 alpha 编码。
+> 实施进度（已完成；2026-12-28 第 8 步，2026-12-29 第 15 步随预览验收）：29 件物品全部落地（实测 42–156 tris，均 ≤ 各自预算与分档上限；列表见上表）。`internal/items` 新增 `goods.go` 目录（`Items()`/`LookupItem`/`ItemSpec{ID,Group,IconKey,Budget,Origin,Height,Build}`，按上表四组顺序：原料/建材 7、采集/农产 9、加工/食物 9、纺织/衣着 4，含保留的 `item-log`）与分组构造 `goods_raw.go`/`goods_farm.go`/`goods_food.go`/`goods_textile.go`，共享 `appendGem`/`appendTri`/`appendSack` 等低面数构造器；`item-log` 仍复用原 `Log()` 网格（116 tris）。`valley.Items` 现为 24 工具 + 29 物品，逐件生成 `ItemAsset`：名称 key=`preview.asset.<id>`、`PreviewGroup=items`、共用 `IconKey=icon-<id>`、留空 `ToolTag`、使用 clip（`eat` 14 件 / `heal` 草药 / `bake` 面粉 / 其余空）、手持+背负两挂点（`item-meal` 仅手持；默认背负：`item-log`/`item-lime`/`item-charcoal`/`item-game`，其余默认手持），物品挂点旋转保持零（竖直携带），袋口、瓶身和餐盘分别对齐提握、环握和掌托位置，背负时按厚度贴近躯干；`item-log` 的旧握持变换不变。新物品不进入居民自动工具附件（`ToolTag` 为空）。中英文补齐 29 个物品名。已接入标题页「工具与物品」分类。未新增材质 alpha 编码。
 
 ### 4.7 资源节点（8 个）与猎物点（3 个）
 
@@ -473,9 +477,9 @@
 | `resource-game-deer` | 鹿栖息点 | Deer Habitat | `preview.asset.resource-game-deer` | `Nodes["resource-game-deer"]` | `full/depleted/regrow`（无 `grow`；回退 `full`） | 鹿 actor 12 部件 / 672 tris（≤750）；肩高约 1.02 m、含角高约 1.60 m、去尾体长 1.66 m；栖息草地/芦苇 33（≤40） | `idle` 2.4 s 循环 / `startle` 0.7 s 单次 / `run` 0.65 s 循环，root 2.80 m/s | 锚点/可见窗/时长同兔；有角、长腿、短尾、臀部与侧腹奶油斑 |
 | `resource-game-boar` | 野猪栖息点 | Boar Habitat | `preview.asset.resource-game-boar` | `Nodes["resource-game-boar"]` | `full/depleted/regrow`（无 `grow`；回退 `full`） | 野猪 actor 12 部件 / 558 tris（≤650）；肩高约 0.73 m（鬃背高 0.79 m）、去尾体长 1.31 m；泥浴/芦苇 27（≤40） | `idle` 2.3 s 循环 / `startle` 0.6 s 单次 / `run` 0.6 s 循环，root 2.40 m/s | 锚点/可见窗/时长同兔；矮壮桶身、深色鬃脊、上翘獠牙 |
 
-> 实施进度（2026-12-29，第 10 步完成）：`internal/items/nodes.go` 新增节点新增件网格（`TreeStump`/`TreeStumpGround`/`BerryClusters`/`Mushrooms`/`Herbs`/`FishingBank`/`FishingLine`/`FishingBobber`/`FallenBranches`/`RubbleGravel`/`Beehive`/`BeeSwarm`），全部经面数预算与确定性测试；`internal/theme/kit/nodes.go` 的 `ValleyNodes(n NaturalSet)` 组装 8 个 `StateAsset`：成树/树苗/灌木/岩石/草丛直接复用 `Natural` 网格指针（不复制），新增阶段件来自 `items`，`valley.Nodes` 注册、`proof` 继承。每个节点 `Anchors` 固定 `grow .20`/`full .42`/`depleted .58`/`regrow .86`，`Timeline` 为 grow 0→0.42、harvest 0.42→0.58、regrow 0.58→1，阶段件以 `Stage` 标出 `grow`/`full`/`depleted`/`regrow` 层；`Durations` 记录上表 grow/depleted/regrow 秒数；`Idle` 为共享 `idle` 循环（蘑菇 1.6 s 呼吸、草药 1.8 s 摇曳、浮漂 2.4 s 起伏、蜂群 2.0 s 绕飞）；树/灌木不建 idle clip，风摆走现有着色器风场。`StateAsset` 增 `Durations []StateDuration`、`Anchor`/`AnchorForState`/`Duration`（未知状态回退 `full`）；`Bundle.Validate` 对 `node` 槽位必填，并检查阶段件↔时间线、idle 引用、`full`/`depleted` 锚点与 grow/depleted/regrow 时长。实测唯一网格 tris：树 1099（850+152+77+20）、浆果丛 648、蘑菇 187、草药 196、钓鱼 126、枯枝 80、碎石 136、蜂巢 216；其中浆果丛原「合计 ≤340」与完整复用 `Natural.Bush`（468 tris）冲突，按完整复用修正为 ≤650 并保留 0.3.0 灌木轮廓。`nodes` 预览分类、状态控件与自动过渡运行时仍按第 13/14 步接入；本步只完成纯数据、主题槽位与测试。
+> 实施进度（已完成；2026-12-29 第 10 步，第 15 步随预览验收）：`internal/items/nodes.go` 新增节点新增件网格（`TreeStump`/`TreeStumpGround`/`BerryClusters`/`Mushrooms`/`Herbs`/`FishingBank`/`FishingLine`/`FishingBobber`/`FallenBranches`/`RubbleGravel`/`Beehive`/`BeeSwarm`），全部经面数预算与确定性测试；`internal/theme/kit/nodes.go` 的 `ValleyNodes(n NaturalSet)` 组装 8 个 `StateAsset`：成树/树苗/灌木/岩石/草丛直接复用 `Natural` 网格指针（不复制），新增阶段件来自 `items`，`valley.Nodes` 注册、`proof` 继承。每个节点 `Anchors` 固定 `grow .20`/`full .42`/`depleted .58`/`regrow .86`，`Timeline` 为 grow 0→0.42、harvest 0.42→0.58、regrow 0.58→1，阶段件以 `Stage` 标出 `grow`/`full`/`depleted`/`regrow` 层；`Durations` 记录上表 grow/depleted/regrow 秒数；`Idle` 为共享 `idle` 循环（蘑菇 1.6 s 呼吸、草药 1.8 s 摇曳、浮漂 2.4 s 起伏、蜂群 2.0 s 绕飞）；树/灌木不建 idle clip，风摆走现有着色器风场。`StateAsset` 增 `Durations []StateDuration`、`Anchor`/`AnchorForState`/`Duration`（未知状态回退 `full`）；`Bundle.Validate` 对 `node` 槽位必填，并检查阶段件↔时间线、idle 引用、`full`/`depleted` 锚点与 grow/depleted/regrow 时长。实测唯一网格 tris：树 1099（850+152+77+20）、浆果丛 648、蘑菇 187、草药 196、钓鱼 126、枯枝 80、碎石 136、蜂巢 216；其中浆果丛原「合计 ≤340」与完整复用 `Natural.Bush`（468 tris）冲突，按完整复用修正为 ≤650 并保留 0.3.0 灌木轮廓。复用 Natural 网格的阶段件带 `StateStageMesh.Surface`（`leaf`/`bush`/`grass`/`rock`），预览按主题季节色与 X/Y/Z 标记着色（第 15 步修复）；`nodes` 预览分类、状态控件与自动过渡运行时已在第 13/14 步接入，第 15 步随实机预览验收；本步只完成纯数据、主题槽位与测试。
 
-> 实施进度（2026-12-29，第 11 步完成）：`internal/character/prey.go` 新增 `Prey()`（顺序 rabbit/deer/boar）与 `PreyClipIDs()`（`idle → startle → run`），`prey_clips.go` 为共享 `preyClips`（idle 呼吸与耳/尾摆动；startle 单次末帧回中性；run 循环带 `RootSpeed`，兔为 0.6 s 双跳竖向蹦跃，鹿/野猪为单步 canter）；`clips.go` 新增 `ClipRun`。三个 rig 复用居民/牲畜的 `Model`/`Pose`/`animalEyes`/`animalBlob`/`animalLeaf`/`turnedZ`，无挂点；实测 9/12/12 部件、266/672/558 tris，肩高约 0.26/1.02/0.73 m，去尾体长 0.49/1.66/1.31 m，脚底 Y≈0。`internal/items/habitats.go` 新增 `RabbitHabitat`（30）/`DeerHabitat`（33）/`BoarHabitat`（27）小地面件（≤40 tris），与复用的 `Natural.Grass` 组成节点阶段件。`internal/theme/kit/asset.go` 的 `StateAsset` 增 `Actor *StateActor`（`Model`、`ClipOrder`、`Mounts`、`Visible []ActorWindow`，`AlphaAt(progress)` 组合可见窗）；`ValleyNodes` 在 8 个资源节点后追加 3 个 `resource-game-*`（`Nodes` 共 11 项），`PreviewGroup=resources`，`Anchors` 为 full .42 / depleted .58 / regrow .86，`Durations` 为 depleted 0.4 s / regrow 1.6 s，无 `grow` 锚点/时长，无节点级 `Idle`（由嵌入 actor 的 clip 表提供 idle）；`Actor.Visible` 两窗控制 full/regrow 透明度，节点 timeline 与 actor clip 时间源分离；`valley.Nodes`/`proof` 继承。`Bundle.Validate` 对资源节点要求 grow 时长，对 prey 节点要求 `Actor`、`regrow` 锚点与 `idle`/`startle`/`run` clip；`validateStateActor` 校验空/无效模型、未知/重复 clip、未知挂点、空/非法可见窗与 fade。测试：`character`（预算/比例/朝向、clip 时长/循环/根速、seam/startle 归位/run 差异、确定性）、`items`（栖息件预算/确定性）、`kit`（prey 节点合约、actor 可见性、未知状态回退 full、坏 actor 定位）、`proof` 全部通过；`nodes` 预览分类、状态控件与自动过渡仍按第 13/14 步接入，本步不改玩法生成/存档/时钟。
+> 实施进度（已完成；2026-12-29 第 11 步，第 15 步随预览验收）：`internal/character/prey.go` 新增 `Prey()`（顺序 rabbit/deer/boar）与 `PreyClipIDs()`（`idle → startle → run`），`prey_clips.go` 为共享 `preyClips`（idle 呼吸与耳/尾摆动；startle 单次末帧回中性；run 循环带 `RootSpeed`，兔为 0.6 s 双跳竖向蹦跃，鹿/野猪为单步 canter）；`clips.go` 新增 `ClipRun`。三个 rig 复用居民/牲畜的 `Model`/`Pose`/`animalEyes`/`animalBlob`/`animalLeaf`/`turnedZ`，无挂点；实测 9/12/12 部件、266/672/558 tris，肩高约 0.26/1.02/0.73 m，去尾体长 0.49/1.66/1.31 m，脚底 Y≈0。`internal/items/habitats.go` 新增 `RabbitHabitat`（30）/`DeerHabitat`（33）/`BoarHabitat`（27）小地面件（≤40 tris），与复用的 `Natural.Grass` 组成节点阶段件。`internal/theme/kit/asset.go` 的 `StateAsset` 增 `Actor *StateActor`（`Model`、`ClipOrder`、`Mounts`、`Visible []ActorWindow`，`AlphaAt(progress)` 组合可见窗）；`ValleyNodes` 在 8 个资源节点后追加 3 个 `resource-game-*`（`Nodes` 共 11 项），`PreviewGroup=resources`，`Anchors` 为 full .42 / depleted .58 / regrow .86，`Durations` 为 depleted 0.4 s / regrow 1.6 s，无 `grow` 锚点/时长，无节点级 `Idle`（由嵌入 actor 的 clip 表提供 idle）；`Actor.Visible` 两窗控制 full/regrow 透明度，节点 timeline 与 actor clip 时间源分离；`valley.Nodes`/`proof` 继承。`Bundle.Validate` 对资源节点要求 grow 时长，对 prey 节点要求 `Actor`、`regrow` 锚点与 `idle`/`startle`/`run` clip；`validateStateActor` 校验空/无效模型、未知/重复 clip、未知挂点、空/非法可见窗与 fade。测试：`character`（预算/比例/朝向、clip 时长/循环/根速、seam/startle 归位/run 差异、确定性）、`items`（栖息件预算/确定性）、`kit`（prey 节点合约、actor 可见性、未知状态回退 full、坏 actor 定位）、`proof` 全部通过；`nodes` 预览分类、状态控件与自动过渡已在第 13/14 步接入并在第 15 步验收，本步不改玩法生成/存档/时钟。
 
 ### 4.8 库存堆（8 类）
 
@@ -490,9 +494,9 @@
 | `stock-fodder-pile` | 草料堆 | Fodder Pile | `preview.asset.stock-fodder-pile` | `Stockpiles["stock-fodder-pile"]` | 简化草捆（每捆 48 tris）+ 底层散草 42 tris | 3 层（每层 2 捆，满态 6 捆 + 散草）；330 tris（≤600） | add 1.8 s / remove 1.5 s（逐层 0.6/0.5 s）；empty 无草料残留 |
 | `stock-wool-cloth` | 羊毛布匹堆 | Wool & Cloth Pile | `preview.asset.stock-wool-cloth` | `Stockpiles["stock-wool-cloth"]` | 简化羊毛包 42 tris / 布卷 36 tris（`item-wool`/`item-cloth` 原型） | 2 层（每层 2 羊毛包 + 3 布卷；满态 4 包 + 6 卷）；384 tris（≤700） | add 1.2 s / remove 1.0 s（逐层 0.6/0.5 s）；empty 无残留 |
 | `stock-tool-rack` | 工具架 | Tool Rack | `preview.asset.stock-tool-rack` | `Stockpiles["stock-tool-rack"]` | 结构件货架 144（≤250，empty 保留）；内容复用 5 件简陋工具：`item-axe-crude` 108、`item-hammer-crude` 88、`item-hoe-crude` 100、`item-shears-crude` 80、`item-tongs-crude` 80 | 3 层挂位（剪+钳 / 斧+锤 / 锄）；满态 600 tris（≤1,000） | add 1.8 s / remove 1.5 s（逐层 0.6/0.5 s）；empty 仅保留空货架 |
-| `stock-barrel` | 酒桶 | Ale Barrel | `preview.asset.stock-barrel` | `Stockpiles["stock-barrel"]` | 结构件开盖桶/桶箍/盖/底座 172（≤180，empty 保留）；内容为简化小瓶（引用 `item-ale`/`item-wine` 原型，各 2 件） | 2 层（每层 1 麦酒 + 1 葡萄酒）；满态 400 tris（≤480） | add 1.2 s / remove 1.0 s（逐层 0.6/0.5 s）；empty 仅保留空桶 |
+| `stock-barrel` | 酒桶 | Ale Barrel | `preview.asset.stock-barrel` | `Stockpiles["stock-barrel"]` | 结构件开盖桶/桶箍/平放桶盖/底座 180（≤180，empty 保留；5 边平放桶盖 16 tris，替换第 15 步前 8 tris 的直立窄板）；内容为简化小瓶（引用 `item-ale`/`item-wine` 原型，各 2 件） | 2 层（每层 1 麦酒 + 1 葡萄酒）；满态 408 tris（≤480） | add 1.2 s / remove 1.0 s（逐层 0.6/0.5 s）；empty 仅保留空桶 |
 
-> 实施进度（2026-12-29，第 12 步完成）：`internal/items/stockpiles.go` 新增 `StockpileSpec{ID,Budget,Structure,Layers,Layer,Contents}`、`Stockpiles()`/`LookupStockpile` 与 8 类分层构造（原木 64 tris/根，木板 24/块，石块 16/块，麻袋 44/袋，草捆 48/捆，羊毛包 42/包、布卷 36/卷，工具架结构 144 + 复用 5 件简陋工具，酒桶结构 172 + 简化酒瓶）；`internal/theme/kit/stockpiles.go` 的 `ValleyStockpiles()` 组装 8 个 `StateAsset` 并接入 `valley.Stockpiles`，`proof` 继承：`PreviewGroup=stockpiles`、`Anchors` 为 `empty`(0)/`half`(.5)/`full`(1)、`Durations` 为 `add = 层数×0.6 s` / `remove = 层数×0.5 s`，`Idle` 为 nil（`static_with_state`），`Contents` 为表内物品原型引用。结构件用 `structure` 部件常显（0→1）；内容层用 `layer-1..N` 自下而上，第 i 层窗口 `[i/N, 1]`、`FadeIn .08`，从 `Pos.Y +.04 / Scale .96` 收敛到单位变换，因此 empty 无内容、half 显示下半天层（2 层→1、3 层→2、4 层→2），full 显示全部且 alpha=1、变换归位；`add` 为进度正向、`remove` 为反向。`Bundle.Validate` 对 `stockpile` 槽位转为必填，校验 empty/half/full 锚点进度与 add/remove 时长；`validateStateAsset` 继续校验阶段件↔时间线、idle、挂点，`Contents` 必须命中主题 Items。测试：`items`（8 类目录/层数/预算/确定性/拷贝隔离）、`kit`（8 个库存堆合约、锚点采样与层数/透明度、add/remove 单调、未知状态回退 full、空态无内容、结构与内容分离、坏锚点/时长/内容定位、`Buildings` 阶段时间线不受影响）、`theme/proof` 通过。本步不接正式库存/经济逻辑；`nodes` 预览分类、状态控件与自动过渡仍按第 13/14 步接入。
+> 实施进度（已完成；2026-12-29 第 12 步，第 15 步随预览验收）：`internal/items/stockpiles.go` 新增 `StockpileSpec{ID,Budget,Structure,Layers,Layer,Contents}`、`Stockpiles()`/`LookupStockpile` 与 8 类分层构造（原木 64 tris/根，木板 24/块，石块 16/块，麻袋 44/袋，草捆 48/捆，羊毛包 42/包、布卷 36/卷，工具架结构 144 + 复用 5 件简陋工具，酒桶结构 180（第 15 步改为平放 5 边桶盖）+ 简化酒瓶）；`internal/theme/kit/stockpiles.go` 的 `ValleyStockpiles()` 组装 8 个 `StateAsset` 并接入 `valley.Stockpiles`，`proof` 继承：`PreviewGroup=stockpiles`、`Anchors` 为 `empty`(0)/`half`(.5)/`full`(1)、`Durations` 为 `add = 层数×0.6 s` / `remove = 层数×0.5 s`，`Idle` 为 nil（`static_with_state`），`Contents` 为表内物品原型引用。结构件用 `structure` 部件常显（0→1）；内容层用 `layer-1..N` 自下而上，第 i 层窗口 `[i/N, 1]`、`FadeIn .08`，从 `Pos.Y +.04 / Scale .96` 收敛到单位变换，因此 empty 无内容、half 显示下半天层（2 层→1、3 层→2、4 层→2），full 显示全部且 alpha=1、变换归位；`add` 为进度正向、`remove` 为反向。`Bundle.Validate` 对 `stockpile` 槽位转为必填，校验 empty/half/full 锚点进度与 add/remove 时长；`validateStateAsset` 继续校验阶段件↔时间线、idle、挂点，`Contents` 必须命中主题 Items。测试：`items`（8 类目录/层数/预算/确定性/拷贝隔离）、`kit`（8 个库存堆合约、锚点采样与层数/透明度、add/remove 单调、未知状态回退 full、空态无内容、结构与内容分离、坏锚点/时长/内容定位、`Buildings` 阶段时间线不受影响）、`theme/proof` 通过。本步不接正式库存/经济逻辑；`nodes` 预览分类、状态控件与自动过渡已在第 13/14 步接入，第 15 步随实机预览验收。
 
 ### 4.9 预览分类、默认值与回退（冻结）
 
@@ -505,11 +509,11 @@
 | `items` | 工具与物品 | 1 件工具/物品 + 1 名居民（固定 `resident-start-a`）持握/背负；工具按元数据自动使用对应动作 | `item-axe-crude` | §4.5 24 件工具（按表序，每类简陋→升级）→ §4.6 29 件物品（按表序，共 53） | 工具：其 tool tag 使用 clip（斧=`chop`）；物品：有使用动作播该 clip，否则 `idle` 手持 | 自动/循环播放当前使用或展示 clip | 资产上一个/下一个 + 当前名称；可用挂点多于一个时显示手持/背负切换（默认按“默认挂载”列）；自动/暂停 + 当前动作名（无专用动作时显示持握/背负） |
 | `nodes` | 资源节点与库存堆 | 1 个资源节点/猎物点/库存堆 + 中性地面 | 资源节点组：`resource-tree-broadleaf`；库存堆组：`stock-log-pile` | 资源节点组：§4.7 8 个资源节点 → 3 个猎物点；库存堆组：§4.8 表序 8 项 | 状态 `full`；节点播 `idle`，库存堆 `static_with_state` | 自动：节点 `grow→full→depleted→regrow` 循环并在 `full` 停留播 idle；库存堆 `empty→half→full→empty` 经 `add`/`remove` 逐层过渡；game 点 `full` 时 actor 自动 `idle→startle→run` | 分组切换（资源节点/库存堆）；资产上一个/下一个 + 当前名称；状态上一个/下一个 + 自动/暂停（`grow/full/depleted/regrow` 或 `empty/half/full`，过渡状态可单步查看 `add`/`remove`）；game 点在 `full` 时另显示其 `idle/startle/run` 动作切换 |
 
-> 实施进度（2026-12-28，第 7/8 步后人工预览检查点）：`items` 分类已提前接入标题页，`CategoryItems`/`AnimatedSceneWithSelection`/`ItemAssetIDs`/`ItemMountFor`/`ItemClipFor`/`ItemHasMountChoice` 与 `itemScene` 读取 `Items` 元数据（`internal/preview/items.go`），顺序为 24 工具 + 29 物品（53 项），默认 `item-axe-crude`，固定 `resident-start-a`。工具播其使用 clip；手持物品播使用 clip，无专用动作或切到背负时播 `idle`；单 clip 自动循环（含 `hunt-bow` 单次 clip 的循环重播）、自动重播、暂停/继续；可手持+背负的物品显示 `preview-mount-hand/back`，工具和 `item-meal` 不显示切换；未知资产/挂载回退首项/默认挂载。控件已用 `preview-cat-items`、`preview-item-controls`、`preview-asset-prev/next`、`preview-current-asset`、`preview-state-auto/pause`、`preview-item-current-action`；另有 `preview-item-group-tools/items` 快捷跳转（`preview.item.group*` 文案），直接选到第一件工具/第一件物品，不改变冻结的 53 项顺序与默认值，中英文包含 `preview.cat.items`、`preview.subtitle.items`、`preview.item.asset/mount/action`、`preview.mount.hand/back`。`render.PreviewAnimState` 增 `Mount` 并纳入 `ensurePreview` 缓存键，挂载切换按该键重建一次预览；本次检查点时 `nodes` 分类、自动包围盒取景、位移模式与其他状态控件仍待第 13/14 步（`livestock` 随后在第 9 步后接入，见下）。
+> 实施进度（已完成；2026-12-28 第 7/8 步后人工预览检查点，2026-12-29 第 15 步验收）：`items` 分类已提前接入标题页，`CategoryItems`/`AnimatedSceneWithSelection`/`ItemAssetIDs`/`ItemMountFor`/`ItemClipFor`/`ItemHasMountChoice` 与 `itemScene` 读取 `Items` 元数据（`internal/preview/items.go`），顺序为 24 工具 + 29 物品（53 项），默认 `item-axe-crude`，固定 `resident-start-a`。工具播其使用 clip；手持物品播使用 clip，无专用动作或切到背负时播 `idle`；单 clip 自动循环（含 `hunt-bow` 单次 clip 的循环重播）、自动重播、暂停/继续；可手持+背负的物品显示 `preview-mount-hand/back`，工具和 `item-meal` 不显示切换；未知资产/挂载回退首项/默认挂载。控件已用 `preview-cat-items`、`preview-item-controls`、`preview-asset-prev/next`、`preview-current-asset`、`preview-state-auto/pause`、`preview-item-current-action`；另有 `preview-item-group-tools/items` 快捷跳转（`preview.item.group*` 文案），直接选到第一件工具/第一件物品，不改变冻结的 53 项顺序与默认值，中英文包含 `preview.cat.items`、`preview.subtitle.items`、`preview.item.asset/mount/action`、`preview.mount.hand/back`。`render.PreviewAnimState` 增 `Mount` 并纳入 `ensurePreview` 缓存键，挂载切换按该键重建一次预览；`nodes` 分类、自动包围盒取景、位移模式与其他状态控件随后在第 13/14 步接入，`livestock` 在第 9 步后接入（见下）。
 
-> 实施进度（2026-12-28，第 9 步后人工预览检查点）：`livestock` 分类已提前接入标题页，`CategoryLivestock`/`LivestockAssetIDs`/`livestockScene`（`internal/preview/livestock.go`）读取 `Characters` 的 `PreviewGroup="livestock"`，按 `animal-cow` → `animal-beef` → `animal-sheep` → `animal-pig` → `animal-chicken` → `animal-rooster` 排序，默认 `animal-cow`、`idle`，固定中性地面与地面接触影、无附件；未知资产回退首项。app 新增 `preview-cat-livestock`、`preview-livestock-controls`、`preview-livestock-asset-row`、`preview-livestock-action-row`、`preview-livestock-current-action`（素材/动作步进与 auto/pause 复用 `preview-asset-prev/next`、`preview-state-prev/next/auto/pause`）；`previewAnimState` 对 livestock 传动作/资产/暂停，暂停冻结覆盖该分类。牲畜相机按物种取景（牛 dist 5.4、羊 3.4、猪 3.0、母鸡 1.75、公鸡 1.97；`minDist` 1.2，pan 1.8/1.5），切换物种时重置相机；切换物种时若当前动作不在新物种的 clip 表中则回到 `auto`。中英文补充 `preview.cat.livestock`、`preview.subtitle.livestock`、`preview.action.graze/peck/startle/rest`、`preview.asset.animal-*`、`preview.livestock.asset/action`。新增 preview `TestLivestockSceneHasCanonicalSpeciesAndClips`/`TestAllLivestockPreviewAssetsSelectable`、render `TestLivestockPreviewAutoPlaysAllFiveClips`、app `TestLivestockPreviewControlsSwitchSpeciesActionAndPause`/`TestValleyLivestockNameKeysAreLocalized`，并复用居民/工具物品检查点回归；ASSETS §4.4 已回填实测部件/面数/尺寸。`nodes` 分类、自动包围盒取景、walk 原地/位移切换及完整状态控件仍待第 13/14 步。
+> 实施进度（已完成；2026-12-28 第 9 步后人工预览检查点，2026-12-29 第 15 步验收）：`livestock` 分类已提前接入标题页，`CategoryLivestock`/`LivestockAssetIDs`/`livestockScene`（`internal/preview/livestock.go`）读取 `Characters` 的 `PreviewGroup="livestock"`，按 `animal-cow` → `animal-beef` → `animal-sheep` → `animal-pig` → `animal-chicken` → `animal-rooster` 排序，默认 `animal-cow`、`idle`，固定中性地面与地面接触影、无附件；未知资产回退首项。app 新增 `preview-cat-livestock`、`preview-livestock-controls`、`preview-livestock-asset-row`、`preview-livestock-action-row`、`preview-livestock-current-action`（素材/动作步进与 auto/pause 复用 `preview-asset-prev/next`、`preview-state-prev/next/auto/pause`）；`previewAnimState` 对 livestock 传动作/资产/暂停，暂停冻结覆盖该分类。牲畜相机按物种取景（牛 dist 5.4、羊 3.4、猪 3.0、母鸡 1.75、公鸡 1.97；`minDist` 1.2，pan 1.8/1.5），切换物种时重置相机；切换物种时若当前动作不在新物种的 clip 表中则回到 `auto`。中英文补充 `preview.cat.livestock`、`preview.subtitle.livestock`、`preview.action.graze/peck/startle/rest`、`preview.asset.animal-*`、`preview.livestock.asset/action`。新增 preview `TestLivestockSceneHasCanonicalSpeciesAndClips`/`TestAllLivestockPreviewAssetsSelectable`、render `TestLivestockPreviewAutoPlaysAllFiveClips`、app `TestLivestockPreviewControlsSwitchSpeciesActionAndPause`/`TestValleyLivestockNameKeysAreLocalized`，并复用居民/工具物品检查点回归；ASSETS §4.4 已回填实测部件/面数/尺寸。`nodes` 分类、自动包围盒取景、walk 原地/位移切换及完整状态控件随后在第 13/14 步接入。
 
-> 预览运行时与标题页进度（2026-12-29，第 13–14 步完成）：`internal/preview` 新增 `CategoryNodes`、`NodeGroups`/`NodeAssetIDs`/`NodeGroupDefault`/`NodeAssetGroup`（资源组 8 节点 + 3 猎物、库存堆组 8 项；空/未知分组回退资源组、未知资产回退 `resource-tree-broadleaf`）、`StateSpec` 与 `AnimatedScene.States`（`nodeScene` 每场景只聚焦 1 个 `StateAsset`，猎物 actor 嵌入 `States[].Actor`，`Actors` 仍只用于居民/牲畜/物品）。`preview.StateProgress` 解析显式锚点、`add`/`remove` 步进与 `auto`（库存堆 0→1→0 经 add/remove；资源节点 grow→full hold→harvest→depleted hold→regrow→full hold；猎物无 grow），未知/空状态回退 `full`；`SampleStateParts` 用 `animation.ComposeTransform` 将节点 `idle` 叠加到阶段变换；`StateActorAlpha` 读取 `StateActor.AlphaAt`。`PreviewRootMotion` 只为 `Loop` 且 `RootSpeed>0` 的 clip 在 `move` 模式生成闭合圆环与切线 yaw（半径 = RootSpeed×Duration×2/(2π)，全局 animTime 连续，非移动/未知/速度 0 回退原地，非有限时间安全）。`internal/render` 的 `PreviewAnimState` 增 `State`/`Motion`（保留旧 `Clip`/`BuildingMode` 字段兼容）；建筑与状态件共用 `uploadPreviewStageParts`，`previewStates`（阶段件 + 可选嵌入 actor）/`previewActors` 均只在 `updatePreviewAnimation` 更新动态实例缓冲；`ensurePreview` 缓存键仍为分类+当前资产+mount+seed+season+theme（clip/state/motion/pause 不入键）。当前无独立 headless GPU 入口，以纯函数/采样测试覆盖，GPU 实际绘制与截图验收留到第 15 步。第 14 步已接入标题页 `nodes` 分类：资源组（8 节点 + 3 猎物）/库存堆组切换、资产步进、状态步进与自动/暂停（库存堆另可单步查看 `add`/`remove`）、猎物 `full` 状态的动作行（`idle`/`startle`/`run` + 自动）、按需显示的原地/位移、暂停冻结，以及全部节点/库存堆资产名、状态名、动作名、分组与位移文案；`nodes` 相机按 `NodeAssetExtent` 静止包围盒自动取景并受既有距离/平移限制，`residents`/`livestock`/`items` 保留其已校准的逐资产 preset。
+> 预览运行时与标题页进度（已完成；2026-12-29 第 13–14 步，第 15 步验收）：`internal/preview` 新增 `CategoryNodes`、`NodeGroups`/`NodeAssetIDs`/`NodeGroupDefault`/`NodeAssetGroup`（资源组 8 节点 + 3 猎物、库存堆组 8 项；空/未知分组回退资源组、未知资产回退 `resource-tree-broadleaf`）、`StateSpec` 与 `AnimatedScene.States`（`nodeScene` 每场景只聚焦 1 个 `StateAsset`，猎物 actor 嵌入 `States[].Actor`，`Actors` 仍只用于居民/牲畜/物品）。`preview.StateProgress` 解析显式锚点、`add`/`remove` 步进与 `auto`（库存堆 0→1→0 经 add/remove；资源节点 grow→full hold→harvest→depleted hold→regrow→full hold；猎物无 grow），未知/空状态回退 `full`；`SampleStateParts` 用 `animation.ComposeTransform` 将节点 `idle` 叠加到阶段变换；`StateActorAlpha` 读取 `StateActor.AlphaAt`。`PreviewRootMotion` 只为 `Loop` 且 `RootSpeed>0` 的 clip 在 `move` 模式生成闭合圆环与切线 yaw（半径 = RootSpeed×Duration×2/(2π)，全局 animTime 连续，非移动/未知/速度 0 回退原地，非有限时间安全）。`internal/render` 的 `PreviewAnimState` 增 `State`/`Motion`（保留旧 `Clip`/`BuildingMode` 字段兼容）；建筑与状态件共用 `uploadPreviewStageParts`，`previewStates`（阶段件 + 可选嵌入 actor）/`previewActors` 均只在 `updatePreviewAnimation` 更新动态实例缓冲；`ensurePreview` 缓存键仍为分类+当前资产+mount+seed+season+theme（clip/state/motion/pause 不入键）。GPU 实际绘制与截图验收已在第 15 步完成（见 §4.10）；真实 GPU 生命周期测试验证重建、释放与地图缓存。第 14 步已接入标题页 `nodes` 分类：资源组（8 节点 + 3 猎物）/库存堆组切换、资产步进、状态步进与自动/暂停（库存堆另可单步查看 `add`/`remove`）、猎物 `full` 状态的动作行（`idle`/`startle`/`run` + 自动）、按需显示的原地/位移、暂停冻结，以及全部节点/库存堆资产名、状态名、动作名、分组与位移文案；`nodes` 相机按 `NodeAssetExtent` 静止包围盒自动取景并受既有距离/平移限制，`residents`/`livestock`/`items` 保留其已校准的逐资产 preset。
 
 未知对象回退（不 panic、不换主题/分类）：未知预览分类 → `mixed`；未知资产 → 当前分类/分组顺序的首个有效资产（`items` 先工具后物品）；未知 clip/动作 → `idle`；未知节点/库存堆状态 → `full`；未知分组 → 资源节点；未知挂载方式 → 该资产默认挂载；未知位移模式 → 原地。缺少 clip 的模型/资产仍按 `idle` 稳定兜底；主题缺失/资产未注册由 `kit.Bundle.Validate` 报出主题/槽位/资产 ID。
 
@@ -518,6 +522,27 @@
 文案 key 冻结：`preview.cat.residents`/`livestock`/`items`/`nodes`，`preview.subtitle.<category>`；24 个新动作名用 `preview.action.<clip>`（见 §4.3/§4.4）；牲畜/猎物动作 `preview.action.idle/walk/graze/peck/startle/rest/run`；状态名 `preview.state.grow/full/depleted/regrow/empty/half/add/remove`；“自动”沿用 `preview.action.auto`（动作行）/`preview.state.auto`（状态行），“暂停”在新分类统一 `preview.pause`；挂载/分组/位移 `preview.mount.hand`/`preview.mount.back`、`preview.group.resources`/`preview.group.stockpiles`、`preview.motion.inplace`/`preview.motion.move`；全部 99 个 0.3.1 资产名 `preview.asset.<asset-id>`（7 牲畜 + 92 居民/工具/物品/节点/库存堆，包括既有的 `item-axe-crude`/`item-log`/`resource-tree-broadleaf`）。中英文均不得缺 key。
 
 预览 UI 交互约束（Step 14 实现）：固定按钮/选择器一次构建，选中态与标签只用 `Selected`/`StyleFunc`/`ContentFunc` 更新；逐帧值只进入叶子文本或 `Canvas.Draw`，不得进入包含交互控件的 `Dynamic`/`Show`；资产/动作/状态列表用带 key 的 `Each`；回归覆盖帧推进后控件 `NodeID` 稳定与跨帧鼠标按下/松开（参照 `internal/app/preview_click_test.go`）。
+
+### 4.10 0.3.1 预览性能、预算与验收记录（2026-12-29，第 15 步）
+
+标题页四个新分类每个场景只聚焦当前选中的 1 个资产 + 1 块中性地面；静态地面/阶段件/角色部件/附件各上传 1 个预览 GPU prop，动作、状态、位移与暂停只改写动态单实例缓冲。下表的「场景 tris 上限」是上传场景的全部网格三角形（含地面、全部阶段件与工具附件；不是单件模型预算），由 `internal/preview.budget_test.go` 枚举全部资产并守住记录上限；「动态件」是每帧写入动态缓冲的部件/附件数（包含按 tool tag 隐藏但仍上传的附件），「上传槽」是同时存在的预览 GPU prop 数。
+
+| 分类 | 资产数 | 场景 tris 上限（资产） | 动态件上限（资产） | 上传槽上限（资产） |
+| --- | --- | --- | --- | --- |
+| `residents` | 20 | 3,354（`resident-job-priest`） | 27（`resident-era-workshop`） | 28（`resident-era-workshop`） |
+| `livestock` | 6 | 2,170（`animal-beef`） | 18（`animal-cow`） | 19（`animal-cow`） |
+| `items` | 53 | 2,176（`item-meal`） | 14（`item-axe-crude`） | 15（`item-axe-crude`） |
+| `nodes` 资源组 | 11 | 3,405（`resource-tree-broadleaf`） | 14（`resource-game-deer`） | 15（`resource-game-deer`） |
+| `nodes` 库存堆组 | 8 | 1,752（`stock-tool-rack`） | 4（`stock-plank-pile`） | 5（`stock-plank-pile`） |
+
+- 资源组含 8 个资源节点与 3 个猎物栖息点；场景 tris 上限已含树/灌木/草/岩石复用的完整 Natural 网格、树皮/树冠等全部阶段件和猎物 actor；库存堆上限含工具架结构+工具与酒桶瓶组等全部层件。
+- 切换行为（`TestPreviewAssetLifecycleKeepsMapCacheAndFreesGPU`，真实 GPU）：只有分类/资产/分组/挂载/seed/季节/主题变化使 `ensurePreview` 重建一次；动作、节点状态、位移、暂停与恢复不重建，`PreviewSlots` 不变；切资产时旧资源先释放再上传，槽数不累加；关闭预览后下一帧回到地图渲染时立刻释放全部预览 GPU prop（`PreviewSlots=0`），重复开关 2 次槽数一致；`MapUploads`/`MapUpdates` 与实时 `Map`/`MapRev` 在预览期间及关闭后均不变。
+- 诊断计数：`RenderPerfStats.PreviewBuilds`、`PreviewSlots`、`PreviewDynamicPeak`（单位分别为完整重建次数、当前预览 prop 数、自 `ResetPerfCounters` 以来单帧动态件峰值），只读诊断，不参与渲染决策。
+- 超 ASSETS 预算项：**无**。居民 788–992 tris（≤ 各自 820–1,080 预算）、牲畜 984/1,018/954/626/438/450 tris（≤ 1,400/1,400/1,000/900/450/450）、24 件工具 80–148 tris（≤ 各自预算与 160 封顶）、29 件物品 42–156 tris（≤ 各自预算）、资源节点/猎物点/8 类库存堆均 ≤ 表内各自复用/新增与满态预算。
+- `nodes` 自动取景：按 `NodeAssetExtent`（asset 静止包围盒）计算，`dist = 2.6 × max(height, radius × 1.45)`（夹在 2–34），`focusY = height × 0.5`，并把相机目标沿屏幕右向量左移 16% 可见宽度，让节点资产位于约 66% 画面宽度处、避开左上方 HUD 卡片；该偏移按 16:9 设计并夹在既有 pan 限位内，切资产/分组/分类重新取景。`residents`/`livestock`/`items` 保留各自已校准的 preset。
+- 材质：未新增主题材质档、未改 `propsWGSL`/材质补丁或 alpha 区间；复用既有叶/灌木（`X`）、草（`Y`）、石（`Z`）材质标记与季节色调。为让复用 Natural 网格的节点阶段件获得正确颜色，`kit.StateStageMesh` 增 `Surface`（`leaf`/`bush`/`grass`/`rock`，零值=自着色网格）；`preview.StateSpec.PartTints` 从主题季节预览色解析实例色与标记，`render` 在阶段件上传/每帧写入时携带它们，淡入淡出仍走预览 alpha 管线。`valley` 与 `proof` 均通过 `Bundle.Validate`（`proof` 继承 provider）。
+- 验收截图（真实 GPU `TestValleyRenders`，从标题页「预览素材」进入后抓取的整窗画面，非素材拼图）：`docs/screenshots/valley-preview-residents.webp`、`valley-preview-livestock.webp`、`valley-preview-items.webp`、`valley-preview-nodes.webp`；复现命令与全部环境变量见 `DEVELOP.md`。原「居民/牲畜造型对照」拼图保留为 `docs/screenshots/valley-livestock-style.webp`，仅供风格对照，不代替预览截图。
+- 延后项（均已在本版边界内交代，不算缺失）：`animal-horse`/`animal-donkey`/`animal-sheepdog` 延后至 0.3.6 前；工具/物品 2D 图标（`icon-*`）只登记 key，制作延后至 0.3.5；马/驴/牧羊犬未出现在 `livestock` 预览与主题注册里。
 
 ## 5. 0.3.2 建筑全量目录（建筑 I：茅屋与瓦屋）
 

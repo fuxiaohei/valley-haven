@@ -44,6 +44,7 @@ func (r *Renderer) closePreview() {
 	r.previewHasTime = false
 	r.previewReady = false
 	r.previewKey = ""
+	r.perf.previewSlots.Store(0)
 }
 
 // previewStagePart is the upload-facing shape shared by building stages and
@@ -52,6 +53,23 @@ func (r *Renderer) closePreview() {
 type previewStagePart struct {
 	part animation.PartID
 	mesh *mesh.PropMesh
+	// color/material tint stage meshes that reuse Natural foliage, grass or
+	// rock surfaces (leaf/bush = X, grass = Y, rock = Z). Zero values keep the
+	// white general-shader path used by built parts and buildings.
+	color    core.Color
+	material math3d.Vec4
+}
+
+// previewStageDefaults fills the legacy white general-shader values for a
+// stage part that did not request a natural-surface tint.
+func (p previewStagePart) defaults() previewStagePart {
+	if p.color == 0 {
+		p.color = core.Color(0xffffffff)
+	}
+	if p.material == (math3d.Vec4{}) {
+		p.material = math3d.Vec4{W: 1}
+	}
+	return p
 }
 
 // uploadPreviewStageParts uploads a reusable stage-part set and returns the
@@ -59,20 +77,19 @@ type previewStagePart struct {
 // closed before returning; the caller still owns cleanup of the rest of the
 // preview.
 func (r *Renderer) uploadPreviewStageParts(dev *gpu.Device, labelPrefix string, parts []previewStagePart) ([]previewPartGPU, error) {
-	white := core.Color(0xffffffff)
-	dynamicMat := math3d.Vec4{W: 1}
 	identity := math3d.Mat4Identity()
 	out := make([]previewPartGPU, 0, len(parts))
-	for _, part := range parts {
+	for _, raw := range parts {
+		part := raw.defaults()
 		cp, err := r.uploadCustomProp(dev, labelPrefix+string(part.part), part.mesh,
-			[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
+			[]math3d.Mat4{identity}, []core.Color{part.color}, []math3d.Vec4{part.material})
 		if err != nil {
 			for i := range out {
 				out[i].close()
 			}
 			return nil, fmt.Errorf("preview stage %s%s: %w", labelPrefix, part.part, err)
 		}
-		out = append(out, previewPartGPU{part: part.part, prop: cp})
+		out = append(out, previewPartGPU{part: part.part, prop: cp, color: part.color, material: part.material})
 	}
 	return out, nil
 }
@@ -161,7 +178,11 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, categ
 	for _, stateSpec := range scene.States {
 		stageParts := make([]previewStagePart, 0, len(stateSpec.Asset.Parts))
 		for _, sm := range stateSpec.Asset.Parts {
-			stageParts = append(stageParts, previewStagePart{part: sm.Part, mesh: sm.Mesh})
+			part := previewStagePart{part: sm.Part, mesh: sm.Mesh}
+			if tint, ok := stateSpec.PartTints[sm.Part]; ok {
+				part.color, part.material = tint.Color, tint.Material
+			}
+			stageParts = append(stageParts, part)
 		}
 		parts, err := r.uploadPreviewStageParts(dev, "valley.preview.state."+stateSpec.Label+".", stageParts)
 		if err != nil {
@@ -182,7 +203,29 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, categ
 	}
 	r.previewReady = true
 	r.previewKey = key
+	r.perf.previewSlots.Store(previewUploadSlots(r))
+	r.perf.previewBuilds.Add(1)
 	return nil
+}
+
+// previewUploadSlots counts the uploaded preview GPU props: static batches,
+// actor/state part meshes and item attachments. It mirrors the resources
+// closePreview releases and is diagnostic only.
+func previewUploadSlots(r *Renderer) int64 {
+	slots := int64(len(r.previewBatches))
+	for i := range r.previewActors {
+		slots += int64(len(r.previewActors[i].parts) + len(r.previewActors[i].attachments))
+	}
+	for i := range r.previewBuildings {
+		slots += int64(len(r.previewBuildings[i].parts))
+	}
+	for i := range r.previewStates {
+		slots += int64(len(r.previewStates[i].parts))
+		if r.previewStates[i].actor != nil {
+			slots += int64(len(r.previewStates[i].actor.parts) + len(r.previewStates[i].actor.attachments))
+		}
+	}
+	return slots
 }
 
 // DrawAssetPreview renders the isolated asset preview diorama used by the

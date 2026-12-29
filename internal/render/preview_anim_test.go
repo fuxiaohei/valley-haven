@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/animation"
 	"valleyhaven/internal/character"
 	"valleyhaven/internal/preview"
@@ -413,7 +414,7 @@ func TestPreviewPartOpacityAndAlphaShader(t *testing.T) {
 		{1.5, 255, true},
 		{float32(math.NaN()), 0, false},
 	} {
-		data, ok := appendPreviewPartInstance(nil, tf, tc.opacity)
+		data, ok := appendPreviewPartInstance(nil, tf, tc.opacity, core.Color(0xffffffff), math3d.Vec4{W: 1})
 		if ok != tc.visible {
 			t.Fatalf("opacity %v visible=%v, want %v", tc.opacity, ok, tc.visible)
 		}

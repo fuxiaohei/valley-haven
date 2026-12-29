@@ -29,6 +29,33 @@ func TestValleyRenders(t *testing.T) {
 				app.Advance(180 * time.Millisecond)
 				app.Find("id:preview-screen")
 			}
+			// Direct selection for reproducible 0.3.1 acceptance shots. The
+			// bridge setters touch reactive signals, so they are posted to the
+			// app goroutine and flushed by the short advances below; unknown
+			// values fall back and are reported as failures. The older *_STEPS
+			// variables still walk the visible Next buttons.
+			var selectionErr string
+			if group := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PREVIEW_GROUP")); group != "" {
+				app.Press("id:preview-group-" + group)
+				app.Advance(16 * time.Millisecond)
+			}
+			if asset := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PREVIEW_ASSET")); asset != "" {
+				app.Post(func() {
+					if !a.PreviewSelectAsset(asset) {
+						selectionErr = "VALLEYHAVEN_PREVIEW_ASSET: asset " + asset + " is not selectable in category " + a.PreviewCategory()
+					}
+				})
+				app.Advance(16 * time.Millisecond)
+			}
+			if action := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PREVIEW_ACTION")); action != "" {
+				app.Post(func() {
+					a.PreviewSelectAction(action)
+					if got := a.PreviewAction(); got != action {
+						selectionErr = "VALLEYHAVEN_PREVIEW_ACTION: action " + got + ", want " + action
+					}
+				})
+				app.Advance(16 * time.Millisecond)
+			}
 			// Optional asset/action stepping for the 0.3.1 residents,
 			// livestock and items preview categories.
 			if v := os.Getenv("VALLEYHAVEN_PREVIEW_ASSET_STEPS"); v != "" {
@@ -50,6 +77,46 @@ func TestValleyRenders(t *testing.T) {
 					app.Press("id:preview-state-next")
 					app.Advance(16 * time.Millisecond)
 				}
+			}
+			if state := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PREVIEW_STATE")); state != "" {
+				app.Post(func() {
+					a.PreviewSelectState(state)
+					if got := a.PreviewState(); got != state {
+						selectionErr = "VALLEYHAVEN_PREVIEW_STATE: state " + got + ", want " + state
+					}
+				})
+				app.Advance(16 * time.Millisecond)
+			}
+			if v := os.Getenv("VALLEYHAVEN_PREVIEW_STATE_STEPS"); v != "" {
+				n, err := strconv.Atoi(strings.TrimSpace(v))
+				if err != nil || n < 0 {
+					t.Fatalf("VALLEYHAVEN_PREVIEW_STATE_STEPS: %q", v)
+				}
+				for i := 0; i < n; i++ {
+					app.Press("id:preview-state-next")
+					app.Advance(16 * time.Millisecond)
+				}
+			}
+			if mount := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PREVIEW_MOUNT")); mount != "" {
+				app.Post(func() {
+					a.PreviewSelectMount(mount)
+					if got := a.PreviewMount(); got != mount {
+						selectionErr = "VALLEYHAVEN_PREVIEW_MOUNT: mount " + got + ", want " + mount
+					}
+				})
+				app.Advance(16 * time.Millisecond)
+			}
+			if motion := strings.TrimSpace(os.Getenv("VALLEYHAVEN_PREVIEW_MOTION")); motion != "" {
+				app.Post(func() {
+					a.PreviewSelectMotion(motion)
+					if got := a.PreviewMotion(); got != motion {
+						selectionErr = "VALLEYHAVEN_PREVIEW_MOTION: motion " + got + ", want " + motion
+					}
+				})
+				app.Advance(16 * time.Millisecond)
+			}
+			if selectionErr != "" {
+				t.Fatal(selectionErr)
 			}
 			// Optional sample-preview state controls for reproducible captures.
 			if clip := os.Getenv("VALLEYHAVEN_PREVIEW_CLIP"); clip != "" {
@@ -74,6 +141,19 @@ func TestValleyRenders(t *testing.T) {
 					step := min(ms, 32)
 					app.Advance(time.Duration(step) * time.Millisecond)
 					ms -= step
+				}
+			}
+			// Freeze at the selected time (after ADVANCE_MS) so transitions
+			// and root motion can be captured in a repeatable pose.
+			if os.Getenv("VALLEYHAVEN_PREVIEW_PAUSE") == "1" {
+				var paused bool
+				app.Post(func() {
+					a.PreviewSetPaused(true)
+					paused = a.PreviewPaused()
+				})
+				app.Advance(32 * time.Millisecond)
+				if !paused {
+					t.Fatal("VALLEYHAVEN_PREVIEW_PAUSE: preview did not pause")
 				}
 			}
 		}

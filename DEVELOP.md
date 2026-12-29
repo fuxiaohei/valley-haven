@@ -15,7 +15,20 @@ Valleyhaven 是一个基于 **NSGo 0.7.0** 的谷地地形生成器：默认启�
 
 **牲畜预览检查点（0.3.1 第 9 步）**：跑 `go tool nsgo dev`，标题页点「预览素材」→「牲畜」即可逐项查看 6 个模型（奶牛/肉牛/羊/猪/母鸡/公鸡，默认奶牛）和各自 5 个动作：牛/羊/猪 `idle`/`walk`/`graze`/`startle`/`rest`，鸡 `idle`/`walk`/`peck`/`startle`/`rest`。用「上一个/下一个」切换物种或动作；切换物种时相机会按体型重新取景（牛 5.4、羊 3.4、猪 3.0、母鸡 1.75、公鸡 1.97，最小距离 1.2），若当前动作在新物种不存在则回到「自动」（例如鸡的 `peck` 不会带到牛上）。「自动」按当前物种的 `ClipOrder` 顺序循环全部 5 个动作；`startle` 为单次，手动选择时会停在末帧稳定姿态，自动序列播完它的时长后继续到 `rest`；「暂停/继续」冻结或恢复 app 时钟与渲染采样。物种与动作名显示在左侧卡片；`walk` 已登记根速度（0.75/0.65/0.60/0.35 m/s），当所选动作含移动循环（或 Auto 动作列表含移动循环）时显示「原地/位移」切换，位移模式下角色沿闭合圆环按 clip 根速度移动并朝切线转向。马/驴/牧羊犬尚未接入（按冻结契约延后到 0.3.6 前）。
 
-**资源节点、猎物与库存堆预览检查点（0.3.1 第 13/14 步）**：跑 `go tool nsgo dev`，标题页点「预览素材」→「资源节点」即可查看 8 个资源节点、3 个猎物栖息点与 8 类库存堆。左侧「分组」可在「资源节点」与「库存堆」间切换；「素材」用「上一个/下一个」逐项切换（每个资产名显示在卡片中），切换资产/分组会重置到默认满状态、自动动作与原地并重新自动取景。资源节点组的资产顺序为阔叶树节点、浆果丛、蘑菇点、草药点、钓鱼点、地表枯枝、碎石堆、蜂巢、兔/鹿/野猪栖息点；「状态」用「上一个/下一个」在 `grow`/`full`/`depleted`/`regrow`（猎物为 `full`/`depleted`/`regrow`）间切换，按「自动」循环节点生命周期（grow→full→depleted→regrow，猎物无 grow），「暂停/继续」冻结或恢复状态与动画。猎物栖息点在状态为 `full` 时额外显示「动作」行，可逐项选择 `idle`/`startle`/`run` 或「自动」循环；选择 `run` 或包含移动循环的「自动」时显示「原地/位移」，位移模式下猎物沿闭合圆环奔跑并朝切线转向。库存堆组按原木堆、木板堆、石块堆、粮袋堆、草料堆、羊毛布匹堆、工具架、酒桶排序；「状态」为 `empty`/`half`/`full` 并可单步查看 `add`/`remove` 过渡，按「自动」按 `add`/`remove` 时长循环空→半满→满→空，暂停冻结。所有节点/库存堆相机按当前资产静止包围盒自动取景并受既有缩放/平移边界约束；节点 idle 循环（蘑菇呼吸、草药摇曳、浮漂起伏、蜂群绕飞）与库存堆分层过渡均由共享状态采样驱动。`nodes` 预览同样支持随机 seed（只更新 seed 演示键，不换当前资产与状态）与季节切换。当前节点/库存堆的 `VALLEYHAVEN_PREVIEW_CAT=nodes` 可用于截图 harness，`VALLEYHAVEN_PREVIEW_ASSET_STEPS`/`VALLEYHAVEN_PREVIEW_ACTION_STEPS` 仍会点击通用的「上一个/下一个」控件。
+**资源节点、猎物与库存堆预览检查点（0.3.1 第 13/14 步）**：跑 `go tool nsgo dev`，标题页点「预览素材」→「资源节点」即可查看 8 个资源节点、3 个猎物栖息点与 8 类库存堆。左侧「分组」可在「资源节点」与「库存堆」间切换；「素材」用「上一个/下一个」逐项切换（每个资产名显示在卡片中），切换资产/分组会重置到默认满状态、自动动作与原地并重新自动取景。资源节点组的资产顺序为阔叶树节点、浆果丛、蘑菇点、草药点、钓鱼点、地表枯枝、碎石堆、蜂巢、兔/鹿/野猪栖息点；「状态」用「上一个/下一个」在 `grow`/`full`/`depleted`/`regrow`（猎物为 `full`/`depleted`/`regrow`）间切换，按「自动」循环节点生命周期（grow→full→depleted→regrow，猎物无 grow），「暂停/继续」冻结或恢复状态与动画。猎物栖息点在状态为 `full` 时额外显示「动作」行，可逐项选择 `idle`/`startle`/`run` 或「自动」循环；选择 `run` 或包含移动循环的「自动」时显示「原地/位移」，位移模式下猎物沿闭合圆环奔跑并朝切线转向。库存堆组按原木堆、木板堆、石块堆、粮袋堆、草料堆、羊毛布匹堆、工具架、酒桶排序；「状态」为 `empty`/`half`/`full` 并可单步查看 `add`/`remove` 过渡，按「自动」按 `add`/`remove` 时长循环空→半满→满→空，暂停冻结。所有节点/库存堆相机按当前资产静止包围盒自动取景（2.6×extent、焦点高度 0.5×height，并向画面右侧留出 HUD 卡片的宽度）并受既有缩放/平移边界约束；节点 idle 循环（蘑菇呼吸、草药摇曳、浮漂起伏、蜂群绕飞）与库存堆分层过渡均由共享状态采样驱动。`nodes` 预览同样支持随机 seed（只更新 seed 演示键，不换当前资产与状态）与季节切换。节点/库存堆的 `VALLEYHAVEN_PREVIEW_CAT=nodes` 可用于截图 harness：第 15 步新增的 `VALLEYHAVEN_PREVIEW_GROUP`/`VALLEYHAVEN_PREVIEW_ASSET`/`VALLEYHAVEN_PREVIEW_STATE`/`VALLEYHAVEN_PREVIEW_MOTION`/`VALLEYHAVEN_PREVIEW_PAUSE` 可直接指定分组、资产、状态与位移/暂停；`VALLEYHAVEN_PREVIEW_ASSET_STEPS`/`VALLEYHAVEN_PREVIEW_ACTION_STEPS` 仍会点击通用的「上一个/下一个」控件。
+
+**0.3.1 预览验收与真实 GPU 检查（第 15 步）**：四张验收图 `docs/screenshots/valley-preview-residents.webp`、`valley-preview-livestock.webp`、`valley-preview-items.webp`、`valley-preview-nodes.webp` 都由上面的 `TestValleyRenders` 从标题页「预览素材」直接抓取 1280×720 整窗画面（不是素材拼图，命令见下）。`internal/preview/budget_test.go` 枚举 5 组共 98 个预览资产并守住 §4.10 记录的 tris/动态件/上传槽上限；`internal/artreview/preview_lifecycle_test.go` 的 `TestPreviewAssetLifecycleKeepsMapCacheAndFreesGPU` 在真实 GPU 上检查动作/状态/暂停不重建、资产/分类/分组切换只重建一次、关闭后下一地图帧释放预览 GPU prop（`PreviewSlots=0`）且不改地图缓存。运行方式：`go tool nsgo test -target macos -run TestPreviewAssetLifecycleKeepsMapCacheAndFreesGPU ./internal/artreview`。当前没有 Go 层的 GPU 资源句柄泄漏计数器；释放结论来自 `closePreview` 对每个预览 prop 调用 `close()` 的路径 + `RenderPerfStats.PreviewSlots=0` + 重复开关槽数不增长，未做 GPU 驱动级分配统计。四张验收图的最终选择：`residents` = `resident-start-a` / `hunt-bow`（480 ms）；`livestock` = `animal-rooster` / `peck`（420 ms）；`items` = `item-axe-upgraded` / 手持（420 ms）；`nodes` = `resource-tree-broadleaf` / `full`（360 ms）；均为 seed 427、春季、`VALLEYHAVEN_PREVIEW_PAUSE=1`。居民一张的抓取示例：
+
+```bash
+# 居民：默认居民拉弓狩猎
+go tool nsgo test -target macos -run TestValleyRenders \
+  -env VALLEYHAVEN_SEED=427 -env VALLEYHAVEN_SEASON=4 -env VALLEYHAVEN_TITLE=1 \
+  -env VALLEYHAVEN_PREVIEW=1 -env VALLEYHAVEN_PREVIEW_CAT=residents \
+  -env VALLEYHAVEN_PREVIEW_ASSET=resident-start-a -env VALLEYHAVEN_PREVIEW_ACTION=hunt-bow \
+  -env VALLEYHAVEN_PREVIEW_ADVANCE_MS=480 -env VALLEYHAVEN_PREVIEW_PAUSE=1 \
+  -env VALLEYHAVEN_SHOT=/tmp/preview-residents.png ./internal/artreview
+```
+其余三张使用同一入口（注意 `-env` 等 nsgo 标志放在包路径之前），分别改 `VALLEYHAVEN_PREVIEW_CAT` 与资产/动作或 `VALLEYHAVEN_PREVIEW_GROUP`/`VALLEYHAVEN_PREVIEW_STATE`；最终选用的资产/动作见 `docs/plans/0.3.1.md` 第 15 步完成记录。
 
 ![Valleyhaven 初秋](docs/screenshots/valley.webp)
 
@@ -159,7 +172,18 @@ go tool nsgo test -target macos -run TestValleyRenders \
 - `VALLEYHAVEN_LOADING_PREVIEW=5s`：开发预览用，把新游戏加载层拉长到指定时长并均匀走完五个步骤，便于观察动画效果；不设置时保持真实进度与 1 秒最短展示。
 - `VALLEYHAVEN_SETTINGS=1`：测试截图时打开设置面板；配合 `VALLEYHAVEN_SETTINGS_TAB=0..5` 切换到对应标签页（0 音频、1 画面、2 操作、3 语言、4 辅助功能、5 其他）。
 - `VALLEYHAVEN_BUILD_MENU=1`：测试截图时打开建造弹层；可配合 `VALLEYHAVEN_BUILD_TOOL=farm|building|road` 先选中对应工具再重新打开弹层以预览激活卡片。
-- `VALLEYHAVEN_PREVIEW=1`：配合 `VALLEYHAVEN_TITLE=1` 打开标题页「预览素材」；`VALLEYHAVEN_PREVIEW_CAT=sample` 选择「角色样板」分类，`VALLEYHAVEN_PREVIEW_CLIP=auto|idle|walk|carry|chop` 与 `VALLEYHAVEN_PREVIEW_BUILDING=build|done` 切换动作/建筑动画，`VALLEYHAVEN_PREVIEW_ADVANCE_MS=<毫秒>` 按短帧推进预览（例如 3210 ms 检查屋架和脚手架），`VALLEYHAVEN_PREVIEW_CLOSEUP=1` 选择居民近景；`VALLEYHAVEN_PREVIEW_ASSET_STEPS=<n>` 与 `VALLEYHAVEN_PREVIEW_ACTION_STEPS=<n>` 在 residents/items/livestock 分类中按次数点「下一个」选择素材/动作（例如 livestock 的母鸡可设 `VALLEYHAVEN_PREVIEW_CAT=livestock VALLEYHAVEN_PREVIEW_ASSET_STEPS=4`，公鸡用 `5`，肉牛用 `1`，牛吃草再设 `VALLEYHAVEN_PREVIEW_ACTION_STEPS=3`）。
+- `VALLEYHAVEN_PREVIEW=1`：配合 `VALLEYHAVEN_TITLE=1` 打开标题页「预览素材」；`VALLEYHAVEN_PREVIEW_CAT=sample` 选择「角色样板」分类，`VALLEYHAVEN_PREVIEW_CLIP=auto|idle|walk|carry|chop` 与 `VALLEYHAVEN_PREVIEW_BUILDING=build|done` 切换动作/建筑动画，`VALLEYHAVEN_PREVIEW_ADVANCE_MS=<毫秒>` 按短帧推进预览（例如 3210 ms 检查屋架和脚手架），`VALLEYHAVEN_PREVIEW_CLOSEUP=1` 选择居民近景；`VALLEYHAVEN_PREVIEW_ASSET_STEPS=<n>` 与 `VALLEYHAVEN_PREVIEW_ACTION_STEPS=<n>` 在 residents/items/livestock 分类中按次数点「下一个」选择素材/动作（例如 livestock 的母鸡可设 `VALLEYHAVEN_PREVIEW_CAT=livestock VALLEYHAVEN_PREVIEW_ASSET_STEPS=4`，公鸡用 `5`，肉牛用 `1`，牛吃草再设 `VALLEYHAVEN_PREVIEW_ACTION_STEPS=3`）。0.3.1 第 15 步起还能直接指定：`VALLEYHAVEN_PREVIEW_GROUP=resources|stockpiles`（nodes 分组）、`VALLEYHAVEN_PREVIEW_ASSET=<资产 ID>`（如 `resource-tree-broadleaf`、`item-axe-crude`、`resident-job-farmer`）、`VALLEYHAVEN_PREVIEW_ACTION=auto|idle|walk|...|run`、`VALLEYHAVEN_PREVIEW_STATE=auto|grow|full|depleted|regrow|empty|half|add|remove`、`VALLEYHAVEN_PREVIEW_MOUNT=hand|back`、`VALLEYHAVEN_PREVIEW_MOTION=inplace|move`、`VALLEYHAVEN_PREVIEW_STATE_STEPS=<n>`（节点状态步进）；`VALLEYHAVEN_PREVIEW_PAUSE=1` 在 `VALLEYHAVEN_PREVIEW_ADVANCE_MS` 推进到指定时间后暂停。直接选择走与按钮相同的状态接口，未知/不可用值会让测试失败而不是静默回退。每次命令只抓一张实机图（真实 GPU 的窗口截图），例如：
+
+```bash
+go tool nsgo test -target macos -run TestValleyRenders ./internal/artreview \
+  -env VALLEYHAVEN_SEED=427 -env VALLEYHAVEN_SEASON=4 \
+  -env VALLEYHAVEN_TITLE=1 -env VALLEYHAVEN_PREVIEW=1 -env VALLEYHAVEN_PREVIEW_CAT=nodes \
+  -env VALLEYHAVEN_PREVIEW_GROUP=resources -env VALLEYHAVEN_PREVIEW_ASSET=resource-tree-broadleaf \
+  -env VALLEYHAVEN_PREVIEW_STATE=full -env VALLEYHAVEN_PREVIEW_ADVANCE_MS=500 \
+  -env VALLEYHAVEN_PREVIEW_PAUSE=1 -env VALLEYHAVEN_SHOT=/tmp/tree.png
+```
+
+（`-env` 每次只设一个变量；`VALLEYHAVEN_SHOT` 指向输出 PNG。上面的命令需要先有可用的 macOS 目标测试环境。）
 - `VALLEYHAVEN_SHOT`：把测试截图写到指定路径（同时启用 1280×720 测试尺寸）。
 - `VALLEYHAVEN_CAM`：测试截图相机机位，格式 `targetX,targetZ,dist,yaw,pitch`（仅测试辅助，用于复现近景与全景截图）。
 - `VALLEYHAVEN_PANEL=terrain`：测试截图时打开「塑造山谷」面板；`VALLEYHAVEN_DEMO_SITES=1`、`VALLEYHAVEN_DEMO_HOVER=1|farm` 与 `VALLEYHAVEN_DEMO_CAM=building|farm` 用于复现建筑/农田铺设与覆盖层预览截图。

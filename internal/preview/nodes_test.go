@@ -133,9 +133,23 @@ func TestNodeSceneFallbackAndSeedDecoration(t *testing.T) {
 		t.Fatalf("explicit stockpile selection = %+v", scene.States)
 	}
 	first := AnimatedSceneWithSelection(1, SeasonSpring, CategoryNodes, "resource-game-deer", "", b)
-	second := AnimatedSceneWithSelection(999, SeasonSummer, CategoryNodes, "resource-game-deer", "", b)
-	if !reflect.DeepEqual(first.States, second.States) {
-		t.Fatalf("seed/season changed the selected node/actor description")
+	sameSeason := AnimatedSceneWithSelection(999, SeasonSpring, CategoryNodes, "resource-game-deer", "", b)
+	if !reflect.DeepEqual(first.States, sameSeason.States) {
+		t.Fatalf("seed changed the selected node/actor description")
+	}
+	// A season switch must keep the selected asset and embedded actor while
+	// refreshing the Natural-surface tints from the seasonal preview palette.
+	summer := AnimatedSceneWithSelection(999, SeasonSummer, CategoryNodes, "resource-game-deer", "", b)
+	fs, ss := first.States[0], summer.States[0]
+	if fs.AssetID != ss.AssetID || fs.Asset.ID != ss.Asset.ID || fs.Actor == nil || ss.Actor == nil ||
+		fs.Actor.AssetID != ss.Actor.AssetID || fs.Actor.Model != ss.Actor.Model {
+		t.Fatalf("season changed the selected node/actor: %+v vs %+v", fs, ss)
+	}
+	if !reflect.DeepEqual(fs.Transform, ss.Transform) || !reflect.DeepEqual(fs.Asset.Parts, ss.Asset.Parts) {
+		t.Fatal("season changed the node stage parts or placement")
+	}
+	if len(fs.PartTints) == 0 || len(ss.PartTints) == 0 {
+		t.Fatal("node natural-surface part tints missing")
 	}
 	// Empty/unknown clip in the embedded actor still resolves to idle through
 	// the shared actor sampling helpers (checked in render tests).

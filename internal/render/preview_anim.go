@@ -292,8 +292,10 @@ func previewStateStageState(spec preview.StateSpec, progress, animTime float32) 
 // previewPartGPU is one uploaded stage/character part mesh with its own
 // one-instance dynamic buffer updated per frame.
 type previewPartGPU struct {
-	part animation.PartID
-	prop *customProp
+	part     animation.PartID
+	prop     *customProp
+	color    core.Color
+	material math3d.Vec4
 }
 
 func (p *previewPartGPU) close() {
@@ -432,10 +434,12 @@ func (r *Renderer) setupPreviewAlphaPipe(cx *core.Scope, dev *gpu.Device) error 
 }
 
 // appendPreviewPartInstance packs one preview dynamic part instance. opacity
-// maps to the instance color alpha byte consumed by previewAlphaPipe; the
-// custom material W=1 selects the general shader without tree wind/instance
-// tint, matching the dynamic part upload material.
-func appendPreviewPartInstance(dst []byte, tf math3d.Mat4, opacity float32) ([]byte, bool) {
+// maps to the instance color alpha byte consumed by previewAlphaPipe. The
+// material flags identify the shader path: W=1 (the default for characters,
+// buildings and built parts) selects the general shader without tree wind or
+// instance tint; natural stage meshes pass their leaf/grass/rock flags and a
+// seasonal tint colour instead.
+func appendPreviewPartInstance(dst []byte, tf math3d.Mat4, opacity float32, color core.Color, material math3d.Vec4) ([]byte, bool) {
 	if !previewFinite(opacity) || opacity <= 0.004 {
 		return dst, false
 	}
@@ -443,11 +447,20 @@ func appendPreviewPartInstance(dst []byte, tf math3d.Mat4, opacity float32) ([]b
 		opacity = 1
 	}
 	a := uint32(math.Round(float64(opacity) * 255))
-	col := core.Color(0xffffff00 | a)
-	return appendPropInstanceRecord(dst, tf, col, math3d.Vec4{W: 1}), true
+	col := core.Color(uint32(color)&0xffffff00 | a)
+	return appendPropInstanceRecord(dst, tf, col, material), true
 }
 
+// setPreviewPartInstance writes the default white/general instance for actor,
+// building and built stage parts.
 func (r *Renderer) setPreviewPartInstance(p *customProp, tf math3d.Mat4, visible bool, opacity float32) {
+	r.setPreviewPartInstanceColored(p, tf, visible, opacity, core.Color(0xffffffff), math3d.Vec4{W: 1})
+}
+
+// setPreviewPartInstanceColored writes one dynamic part instance with an
+// explicit tint and shader material. Nodes/stockpiles keep the per-part tint
+// in previewPartGPU so state changes never need to reupload the mesh.
+func (r *Renderer) setPreviewPartInstanceColored(p *customProp, tf math3d.Mat4, visible bool, opacity float32, color core.Color, material math3d.Vec4) {
 	if p == nil {
 		return
 	}
@@ -457,7 +470,7 @@ func (r *Renderer) setPreviewPartInstance(p *customProp, tf math3d.Mat4, visible
 		return
 	}
 	var scratch [propInstanceStride]byte
-	data, ok := appendPreviewPartInstance(scratch[:0], tf, opacity)
+	data, ok := appendPreviewPartInstance(scratch[:0], tf, opacity, color, material)
 	if !ok {
 		p.count = 0
 		p.alphaBlend = false
@@ -509,12 +522,45 @@ func (r *Renderer) updatePreviewActor(actor *previewActorGPU, frame previewActor
 	}
 }
 
+// previewDynamicInstances counts the single-instance part updates one preview
+// frame performs: actor parts and attachments, state stage parts and their
+// embedded actors, and building stage parts. Static preview batches are not
+// dynamic and are not counted.
+func previewDynamicInstances(r *Renderer) int {
+	n := 0
+	for i := range r.previewActors {
+		n += len(r.previewActors[i].parts) + len(r.previewActors[i].attachments)
+	}
+	for i := range r.previewStates {
+		n += len(r.previewStates[i].parts)
+		if r.previewStates[i].actor != nil {
+			n += len(r.previewStates[i].actor.parts) + len(r.previewStates[i].actor.attachments)
+		}
+	}
+	for i := range r.previewBuildings {
+		n += len(r.previewBuildings[i].parts)
+	}
+	return n
+}
+
+// recordPreviewDynamic keeps the peak per-frame dynamic instance count for
+// diagnostics. It is the only work done on top of the normal preview update.
+func (r *Renderer) recordPreviewDynamic(count int) {
+	for {
+		cur := r.perf.previewDynamicPeak.Load()
+		if int64(count) <= cur || r.perf.previewDynamicPeak.CompareAndSwap(cur, int64(count)) {
+			return
+		}
+	}
+}
+
 // updatePreviewAnimation samples every actor/building/state part at the
 // current preview animation time and updates only dynamic instance buffers.
 // Meshes and static batches are not rebuilt or re-uploaded by action/state/
 // motion switches.
 func (r *Renderer) updatePreviewAnimation(state PreviewAnimState) {
 	state = NormalizePreviewAnimState(state)
+	r.recordPreviewDynamic(previewDynamicInstances(r))
 	for ai := range r.previewActors {
 		actor := &r.previewActors[ai]
 		frame := samplePreviewActor(actor.spec, r.previewAnimTime, state)
@@ -533,7 +579,7 @@ func (r *Renderer) updatePreviewAnimation(state PreviewAnimState) {
 				continue
 			}
 			mat := st.spec.Transform.Mul(animationTransformMat4(ps.Transform))
-			r.setPreviewPartInstance(part.prop, mat, true, ps.Alpha)
+			r.setPreviewPartInstanceColored(part.prop, mat, true, ps.Alpha, part.color, part.material)
 		}
 		if st.actor != nil {
 			alpha := preview.StateActorAlpha(st.spec.Asset, progress)

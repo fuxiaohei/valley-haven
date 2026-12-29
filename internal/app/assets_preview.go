@@ -2,6 +2,7 @@ package app
 
 import (
 	"log"
+	"math"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -132,17 +133,40 @@ func (a *valleyApp) nodesCameraPreset() previewCameraPreset {
 	}
 	radius := max(width, depth) * .5
 	extent := max(height, radius*1.45)
-	dist := extent * 2.1
+	// 2.6 puts the tallest/turn-most extent at about two-thirds of the
+	// vertical field: tall stockpiles (tool rack) and tree crowns keep clear
+	// of the title/preview bars while small ground patches still use the
+	// closer minimum distance.
+	dist := extent * 2.6
 	if dist < 2.0 {
 		dist = 2.0
 	}
 	if dist > 34 {
 		dist = 34
 	}
-	p.focusY = max(.18, height*.46)
+	p.focusY = max(.18, height*.5)
 	p.dist = dist
 	p.panX = min(12, max(1.2, radius*1.5))
 	p.panZ = p.panX
+	// The preview HUD card covers the left ~40% of a 16:9 viewport. Aim the
+	// orbit target left of the asset along the camera's screen-right vector so
+	// the asset sits around 66% of the width; tree crowns, wide bushes and the
+	// tool rack then stay clear of the card. Narrower windows see a smaller
+	// visible width, which only increases the rightward margin in screen
+	// terms. Clamp to the preset's own pan bounds.
+	const previewAspect = 16.0 / 9.0
+	visibleW := 2 * dist * float32(math.Tan(float64(camera.FOV)/2)) * previewAspect
+	shift := visibleW * .16
+	rightX := float32(math.Cos(float64(p.yaw)))
+	rightZ := -float32(math.Sin(float64(p.yaw)))
+	if rightX > 0.001 {
+		shift = min(shift, p.panX/rightX)
+	}
+	if rightZ < -0.001 {
+		shift = min(shift, p.panZ/(-rightZ))
+	}
+	p.targetX = -rightX * shift
+	p.targetZ = -rightZ * shift
 	return p
 }
 

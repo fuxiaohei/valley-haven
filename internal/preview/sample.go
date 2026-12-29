@@ -51,6 +51,17 @@ type BuildingSpec struct {
 	Transform math3d.Mat4
 }
 
+// StatePartTint is the instance colour and shader material flags for one
+// stage part of a state asset. It is set for reused Natural meshes (leaf,
+// bush, grass, rock) whose vertex colours are tinted by the theme's seasonal
+// palette; parts without an entry keep the opaque white general preview path.
+// The material flags match the natural-prop shader contract: X = leaf tint,
+// Y = meadow/grass bend, Z = stone shading.
+type StatePartTint struct {
+	Color    core.Color
+	Material math3d.Vec4
+}
+
 // StateSpec describes one state-asset diorama entry (a resource node, prey
 // habitat or stockpile) with its stage meshes/timeline, placement transform
 // and optional embedded actor (prey habitats). The renderer samples the stage
@@ -63,6 +74,7 @@ type StateSpec struct {
 	Asset     kit.StateAsset
 	Transform math3d.Mat4
 	Actor     *ActorSpec
+	PartTints map[animation.PartID]StatePartTint
 }
 
 // AnimatedScene is a preview diorama with both static batches and dynamic

@@ -4,8 +4,10 @@ import (
 	"sort"
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo/core"
 	"valleyhaven/internal/animation"
 	"valleyhaven/internal/character"
+	"valleyhaven/internal/mesh"
 	"valleyhaven/internal/theme/kit"
 )
 
@@ -267,6 +269,46 @@ func nodeShadow(assetID string) shadowSpec {
 	}
 }
 
+// nodePartTints resolves the seasonal instance colours and natural-shader
+// material flags for stage parts that reuse Natural foliage/grass/rock meshes.
+// Self-coloured built parts are omitted so the renderer keeps the opaque
+// white general preview path. Rocks mirror the map generator's neutral grey
+// source colour multiplied by the theme's RockGain.
+func nodePartTints(asset kit.StateAsset, pal seasonPalette, rockGain [3]float32) map[animation.PartID]StatePartTint {
+	rockColor := func() core.Color {
+		source := [3]float32{.58, .60, .62}
+		for i := range source {
+			gain := float32(1)
+			if rockGain[i] > 0 {
+				gain = rockGain[i]
+			}
+			source[i] = clampPreview01(source[i] * gain)
+		}
+		return mesh.LinearInstanceColor(source)
+	}
+	var tints map[animation.PartID]StatePartTint
+	for _, part := range asset.Parts {
+		var tint StatePartTint
+		switch part.Surface {
+		case kit.StateSurfaceLeaf:
+			tint = StatePartTint{Color: pal.broadleaf[0], Material: math3d.Vec4{X: 1}}
+		case kit.StateSurfaceBush:
+			tint = StatePartTint{Color: pal.bush, Material: math3d.Vec4{X: 1}}
+		case kit.StateSurfaceGrass:
+			tint = StatePartTint{Color: pal.grass, Material: math3d.Vec4{Y: 1}}
+		case kit.StateSurfaceRock:
+			tint = StatePartTint{Color: rockColor(), Material: math3d.Vec4{Z: 1}}
+		default:
+			continue
+		}
+		if tints == nil {
+			tints = make(map[animation.PartID]StatePartTint)
+		}
+		tints[part.Part] = tint
+	}
+	return tints
+}
+
 // nodeScene builds the isolated nodes preview: neutral ground plus exactly one
 // selected state asset from the theme Bundle. State selection is applied by
 // the renderer; the scene always uploads the asset's full stage/timeline data
@@ -286,6 +328,7 @@ func nodeScene(seed uint64, season int, bundle kit.Bundle, pal seasonPalette, as
 		AssetID:   asset.ID,
 		Asset:     asset,
 		Transform: samplePlacement(0, 0, 0, 0, 1),
+		PartTints: nodePartTints(asset, pal, bundle.Palette.RockGain),
 	}
 	if asset.Actor != nil && asset.Actor.Model != nil {
 		model := asset.Actor.Model

@@ -91,6 +91,13 @@ Valleyhaven 基于 **NSGo 0.7.0**，从程序化谷地生成器发展为可建�
 
 ## 进度记录
 
+- 2026-12-29：完成 [0.3.1 居民、牲畜、动作、工具与资源素材](plans/0.3.1.md)（已完成；版本 `0.3.1`）：
+  - 20 个居民变体 × 28 clip、6 个牲畜模型 × 5 clip、24 件两档工具、29 件物品、8 个资源节点 + 3 个猎物栖息点、8 类库存堆全部落地，并接入标题页「预览素材」的 `residents`/`livestock`/`items`/`nodes` 四类；节点/库存堆支持状态步进、自动循环、暂停与猎物原地/位移，节点按静止包围盒自动取景。
+  - 第 15 步真实 GPU 逐项评审（252 张 1280×720 实机图：items 81、livestock 30、nodes 93、residents 48）修复：节点复用的 Natural 树/灌木/草/岩石缺少叶色/材质标记（白树）→ `StateStageMesh.Surface` + `preview.StateSpec.PartTints` 走既有叶/草/石材质；`nodesCameraPreset` 改 2.6×extent、focusY=.5×height 并右移避开 HUD；关闭预览后预览 GPU 资源延迟释放 → `render.Draw` 下一帧释放；酒桶直立窄板桶盖 → 平放 5 边木盖（结构 180 tris、满态 408）；修复 `items/nodes.go` vet 未命名 Vec3 字面量。其余评审项通过（动作/挂点/脚底/状态过渡/库存堆分层）。
+  - 验收截图（`TestValleyRenders -target macos` 整窗）：`docs/screenshots/valley-preview-residents.webp`、`valley-preview-livestock.webp`、`valley-preview-items.webp`、`valley-preview-nodes.webp`；原造型对照拼图保留为 `valley-livestock-style.webp`。
+  - 预算/性能记录见 ASSETS §4.10：5 组 98 资产场景 tris 上限 3,354/2,170/2,176/3,405/1,752，动态件 27/18/14/14/4，上传槽 28/19/15/15/5；无超预算项；新增 `internal/preview/budget_test.go` 与真实 GPU 的 `internal/artreview/preview_lifecycle_test.go`。
+  - 校验：`go tool nsgo test ./...`、`go tool nsgo check`、`go tool game check`、`go tool game project check` 通过；`game.yaml`/`nsgo.yaml` 升至 0.3.1；马/驴/牧羊犬延后至 0.3.6 前，2D 图标延后至 0.3.5。
+
 - 2026-12-28：完成 [0.3.0 资产基准与角色动画原型](plans/0.3.0.md)（已完成；版本 `0.3.0`）：
   - 新建 `docs/ASSETS.md`：素材目录/命名/比例/LOD 预算与硬性动画契约；先落地 0.3.0 样板条目与 0.3.2/0.3.3 建筑全量目录骨架（含必备/预留/可选）。
   - 新建 `internal/animation`（确定性 clip/关键帧、阶段时间线、暂停/跳转/循环）；新建 `internal/character`（12 部件居民、982 tris、`idle`/`walk`/`carry-walk`/`chop` 四 clip 与 actor/mount 姿态合成）；新建 `internal/items`（简陋斧 108 tris、原木 116 tris）；`internal/mesh/shapes.go` 补盒体/收分棱柱/锥体/圆柱/屋面板等公共图元。

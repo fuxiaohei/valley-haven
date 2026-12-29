@@ -84,6 +84,7 @@ type nodeStage struct {
 	part       animation.PartID
 	stage      animation.StageID
 	mesh       *mesh.PropMesh
+	surface    StateSurface
 	start, end float32
 	fadeIn     float32
 	fadeOut    float32
@@ -113,7 +114,7 @@ func nodeStageAsset(id string, durations []StateDuration, stages ...nodeStage) S
 		Durations:    durations,
 	}
 	for _, s := range stages {
-		a.Parts = append(a.Parts, StateStageMesh{Part: s.part, Stage: s.stage, Mesh: s.mesh})
+		a.Parts = append(a.Parts, StateStageMesh{Part: s.part, Stage: s.stage, Mesh: s.mesh, Surface: s.surface})
 		a.Timeline.Parts = append(a.Timeline.Parts, animation.StagePart{
 			Part: s.part, Stage: s.stage, Start: s.start, End: s.end,
 			From: s.from, To: s.to, FadeIn: s.fadeIn, FadeOut: s.fadeOut,
@@ -201,7 +202,7 @@ func valleyPreyAsset(model *character.Model, grass *mesh.PropMesh, grassScale fl
 		{State: "depleted", Seconds: .4},
 		{State: "regrow", Seconds: 1.6},
 	},
-		nodeStage{part: nodePartGrass, stage: nodeFullStage, mesh: grass,
+		nodeStage{part: nodePartGrass, stage: nodeFullStage, mesh: grass, surface: StateSurfaceGrass,
 			start: 0, end: 1, from: nodeScale(grassScale), to: nodeScale(grassScale)},
 		nodeStage{part: nodePartHabitat, stage: nodeFullStage, mesh: habitat,
 			start: 0, end: 1, from: nodeIdentity(), to: nodeIdentity()},
@@ -247,23 +248,23 @@ func ValleyNodes(n NaturalSet) StateSet {
 	bees := items.BeeSwarm()
 
 	tree := nodeStageAsset("resource-tree-broadleaf", nodeDurations(4.0, .4, 8.0),
-		nodeStage{part: nodePartSapling, stage: nodeGrowStage, mesh: treeFar,
+		nodeStage{part: nodePartSapling, stage: nodeGrowStage, mesh: treeFar, surface: StateSurfaceLeaf,
 			start: .02, end: .28, fadeIn: .06, fadeOut: .10, from: nodeScale(.16), to: nodeScale(.22)},
-		nodeStage{part: nodePartYoung, stage: nodeGrowStage, mesh: treeFar,
+		nodeStage{part: nodePartYoung, stage: nodeGrowStage, mesh: treeFar, surface: StateSurfaceLeaf,
 			start: .12, end: .40, fadeIn: .10, fadeOut: .12, from: nodeScale(.34), to: nodeScale(.46)},
-		nodeStage{part: nodePartAdult, stage: nodeFullStage, mesh: treeAdult,
+		nodeStage{part: nodePartAdult, stage: nodeFullStage, mesh: treeAdult, surface: StateSurfaceLeaf,
 			start: .30, end: .54, fadeIn: .10, fadeOut: .10, from: nodeIdentity(), to: nodeIdentity()},
 		nodeStage{part: nodePartStump, stage: nodeDepletedStage, mesh: items.TreeStump(),
 			start: .48, end: .84, fadeIn: .08, fadeOut: .10, from: nodeIdentity(), to: nodeIdentity()},
 		nodeStage{part: nodePartStumpGround, stage: nodeDepletedStage, mesh: items.TreeStumpGround(),
 			start: .48, end: .88, fadeIn: .08, fadeOut: .08, from: nodeIdentity(), to: nodeIdentity()},
-		nodeStage{part: nodePartYoungRegrow, stage: nodeRegrowStage, mesh: treeFar,
+		nodeStage{part: nodePartYoungRegrow, stage: nodeRegrowStage, mesh: treeFar, surface: StateSurfaceLeaf,
 			start: .62, end: .92, fadeIn: .10, fadeOut: .10, from: nodeScale(.38), to: nodeScale(.52)},
-		nodeStage{part: nodePartAdultRegrow, stage: nodeRegrowStage, mesh: treeAdult,
+		nodeStage{part: nodePartAdultRegrow, stage: nodeRegrowStage, mesh: treeAdult, surface: StateSurfaceLeaf,
 			start: .80, end: 1, fadeIn: .14, from: nodeScale(.90), to: nodeScale(1)},
 	)
 	berryBush := nodeStageAsset("resource-berry-bush", nodeDurations(2.0, .3, 4.0),
-		nodeStage{part: nodePartBush, stage: nodeFullStage, mesh: bush,
+		nodeStage{part: nodePartBush, stage: nodeFullStage, mesh: bush, surface: StateSurfaceBush,
 			start: 0, end: 1, from: nodeIdentity(), to: nodeIdentity()},
 		nodeStage{part: nodePartBerriesGrow, stage: nodeGrowStage, mesh: berries,
 			start: .10, end: .54, fadeIn: .20, fadeOut: .10, from: nodeScale(.85), to: nodeScale(1)},
@@ -271,7 +272,7 @@ func ValleyNodes(n NaturalSet) StateSet {
 			start: .62, end: 1, fadeIn: .12, from: nodeScale(.55), to: nodeScale(1)},
 	)
 	mushroomPatch := nodeStageAsset("resource-mushroom-patch", nodeDurations(1.6, .3, 3.0),
-		nodeStage{part: nodePartGrass, stage: nodeFullStage, mesh: grass,
+		nodeStage{part: nodePartGrass, stage: nodeFullStage, mesh: grass, surface: StateSurfaceGrass,
 			start: 0, end: 1, from: nodeScale(.85), to: nodeScale(.85)},
 		nodeStage{part: nodePartCapsGrow, stage: nodeGrowStage, mesh: mushrooms,
 			start: .08, end: .54, fadeIn: .20, fadeOut: .10, from: nodeScale(.70), to: nodeScale(1)},
@@ -318,11 +319,11 @@ func ValleyNodes(n NaturalSet) StateSet {
 	rubblePile := nodeStageAsset("resource-rubble-pile", nodeDurations(1.0, .3, 2.0),
 		nodeStage{part: nodePartResidue, stage: nodeDepletedStage, mesh: gravel,
 			start: 0, end: 1, from: nodeScale(.55), to: nodeScale(.55)},
-		nodeStage{part: nodePartRockGrow, stage: nodeGrowStage, mesh: rock,
+		nodeStage{part: nodePartRockGrow, stage: nodeGrowStage, mesh: rock, surface: StateSurfaceRock,
 			start: .12, end: .54, fadeIn: .20, fadeOut: .10, from: rockTransform, to: rockTransform},
 		nodeStage{part: nodePartGravelGrow, stage: nodeGrowStage, mesh: gravel,
 			start: .12, end: .54, fadeIn: .20, fadeOut: .10, from: nodeIdentity(), to: nodeIdentity()},
-		nodeStage{part: nodePartRockRegrow, stage: nodeRegrowStage, mesh: rock,
+		nodeStage{part: nodePartRockRegrow, stage: nodeRegrowStage, mesh: rock, surface: StateSurfaceRock,
 			start: .62, end: 1, fadeIn: .12, from: rockTransform, to: rockTransform},
 		nodeStage{part: nodePartGravelRegrow, stage: nodeRegrowStage, mesh: gravel,
 			start: .62, end: 1, fadeIn: .12, from: nodeIdentity(), to: nodeIdentity()},

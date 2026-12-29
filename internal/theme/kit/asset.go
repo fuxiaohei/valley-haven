@@ -60,14 +60,40 @@ func (s ItemSet) Asset(id string) (ItemAsset, bool) {
 	return s.LookupAsset(id)
 }
 
+// StateSurface marks a state stage mesh that reuses one of the theme's
+// natural vegetation/rock surfaces. Those meshes carry tint-ready vertex
+// colours and rely on the seasonal instance colour plus shader material flags;
+// previews resolve both from the theme instead of treating the mesh as
+// self-coloured. The zero value is a self-coloured mesh (stumps, berries,
+// tools and other built parts).
+type StateSurface string
+
+const (
+	StateSurfaceLeaf  StateSurface = "leaf"
+	StateSurfaceBush  StateSurface = "bush"
+	StateSurfaceGrass StateSurface = "grass"
+	StateSurfaceRock  StateSurface = "rock"
+)
+
+func validStateSurface(s StateSurface) bool {
+	switch s {
+	case "", StateSurfaceLeaf, StateSurfaceBush, StateSurfaceGrass, StateSurfaceRock:
+		return true
+	}
+	return false
+}
+
 // StateStageMesh is one timed component of a state asset (a resource-node
 // growth/state part or a stockpile content layer). Part matches a
-// StageTimeline part; Ephemeral parts must end before progress 1.
+// StageTimeline part; Ephemeral parts must end before progress 1. Surface is
+// set when Mesh reuses a Natural foliage/grass/rock mesh so previews can tint
+// it with the theme's seasonal palette.
 type StateStageMesh struct {
 	Part      animation.PartID
 	Stage     animation.StageID
 	Mesh      *mesh.PropMesh
 	Ephemeral bool
+	Surface   StateSurface
 }
 
 // StateMount is a named attachment point on a state asset stage part.
@@ -354,6 +380,9 @@ func validateStateAsset(a StateAsset) error {
 		}
 		if sm.Ephemeral && !stageEndsBeforeDone(a.Timeline, sm.Part) {
 			return fmt.Errorf("ephemeral stage part %q must end before progress 1", sm.Part)
+		}
+		if !validStateSurface(sm.Surface) {
+			return fmt.Errorf("stage mesh %q has unknown surface %q", sm.Part, sm.Surface)
 		}
 		parts[sm.Part] = sm
 	}
