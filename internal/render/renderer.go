@@ -220,6 +220,7 @@ type Renderer struct {
 	previewBatches   []*customProp
 	previewActors    []previewActorGPU
 	previewBuildings []previewBuildingGPU
+	previewStates    []previewStateGPU
 	previewAnimTime  float32
 	previewLastTime  float32
 	previewHasTime   bool

@@ -51,13 +51,28 @@ type BuildingSpec struct {
 	Transform math3d.Mat4
 }
 
+// StateSpec describes one state-asset diorama entry (a resource node, prey
+// habitat or stockpile) with its stage meshes/timeline, placement transform
+// and optional embedded actor (prey habitats). The renderer samples the stage
+// timeline from the selected state progress and, when Actor is present, draws
+// the actor with the state asset's Actor.Visible opacity windows on a separate
+// clip time source.
+type StateSpec struct {
+	Label     string
+	AssetID   string
+	Asset     kit.StateAsset
+	Transform math3d.Mat4
+	Actor     *ActorSpec
+}
+
 // AnimatedScene is a preview diorama with both static batches and dynamic
-// actors/buildings. Existing mixed/cottage categories return no actors or
-// buildings and keep their static batches unchanged.
+// actors/buildings/states. Existing mixed/cottage categories return no
+// actors, buildings or states and keep their static batches unchanged.
 type AnimatedScene struct {
 	Static    []Batch
 	Actors    []ActorSpec
 	Buildings []BuildingSpec
+	States    []StateSpec
 }
 
 // AnimatedSceneWithTheme builds a preview diorama including dynamic
@@ -92,6 +107,9 @@ func AnimatedSceneWithSelection(seed uint64, season int, category, assetID, moun
 	}
 	if category == CategoryLivestock {
 		return livestockScene(seed, season, bundle, pal, assetID)
+	}
+	if category == CategoryNodes {
+		return nodeScene(seed, season, bundle, pal, assetID)
 	}
 	return AnimatedScene{
 		Static: staticSceneWithPalette(seed, season, category, bundle, pal),

@@ -22,6 +22,9 @@ const (
 	CategoryResidents = "residents"
 	CategoryItems     = "items"
 	CategoryLivestock = "livestock"
+	// CategoryNodes shows one resource node/prey habitat or one stockpile.
+	// NodeGroupResources and NodeGroupStockpiles are its two groups.
+	CategoryNodes = "nodes"
 )
 
 // Batch is one instanced preview mesh draw. It mirrors the prop pipeline's

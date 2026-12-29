@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"valleyhaven/internal/animation"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mesh"
 	"valleyhaven/internal/preview"
@@ -25,12 +26,7 @@ func (r *Renderer) closePreview() {
 	}
 	r.previewBatches = nil
 	for ai := range r.previewActors {
-		for pi := range r.previewActors[ai].parts {
-			r.previewActors[ai].parts[pi].close()
-		}
-		for pi := range r.previewActors[ai].attachments {
-			r.previewActors[ai].attachments[pi].close()
-		}
+		r.previewActors[ai].close()
 	}
 	r.previewActors = nil
 	for bi := range r.previewBuildings {
@@ -39,11 +35,81 @@ func (r *Renderer) closePreview() {
 		}
 	}
 	r.previewBuildings = nil
+	for si := range r.previewStates {
+		r.previewStates[si].close()
+	}
+	r.previewStates = nil
 	r.previewAnimTime = 0
 	r.previewLastTime = 0
 	r.previewHasTime = false
 	r.previewReady = false
 	r.previewKey = ""
+}
+
+// previewStagePart is the upload-facing shape shared by building stages and
+// StateAsset stage parts. Both run on the same one-instance dynamic buffer
+// path; only the sampling (building timeline vs. state progress) differs.
+type previewStagePart struct {
+	part animation.PartID
+	mesh *mesh.PropMesh
+}
+
+// uploadPreviewStageParts uploads a reusable stage-part set and returns the
+// corresponding dynamic buffers. On error the partially uploaded props are
+// closed before returning; the caller still owns cleanup of the rest of the
+// preview.
+func (r *Renderer) uploadPreviewStageParts(dev *gpu.Device, labelPrefix string, parts []previewStagePart) ([]previewPartGPU, error) {
+	white := core.Color(0xffffffff)
+	dynamicMat := math3d.Vec4{W: 1}
+	identity := math3d.Mat4Identity()
+	out := make([]previewPartGPU, 0, len(parts))
+	for _, part := range parts {
+		cp, err := r.uploadCustomProp(dev, labelPrefix+string(part.part), part.mesh,
+			[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
+		if err != nil {
+			for i := range out {
+				out[i].close()
+			}
+			return nil, fmt.Errorf("preview stage %s%s: %w", labelPrefix, part.part, err)
+		}
+		out = append(out, previewPartGPU{part: part.part, prop: cp})
+	}
+	return out, nil
+}
+
+// uploadPreviewActor uploads one actor's part meshes, attachment meshes and
+// single-instance dynamic buffers. The caller owns the returned GPU bundle
+// and must close it through closePreview (or previewActorGPU.close on error).
+func (r *Renderer) uploadPreviewActor(dev *gpu.Device, actorSpec preview.ActorSpec) (previewActorGPU, error) {
+	actor := previewActorGPU{spec: actorSpec}
+	white := core.Color(0xffffffff)
+	dynamicMat := math3d.Vec4{W: 1}
+	identity := math3d.Mat4Identity()
+	if actorSpec.Model != nil {
+		for _, part := range actorSpec.Model.Parts {
+			label := "valley.preview.actor." + actorSpec.Label + "." + string(part.ID)
+			cp, err := r.uploadCustomProp(dev, label, part.Mesh,
+				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
+			if err != nil {
+				actor.close()
+				return previewActorGPU{}, fmt.Errorf("preview actor %s part %s: %w", actorSpec.Label, part.ID, err)
+			}
+			actor.parts = append(actor.parts, previewPartGPU{part: part.ID, prop: cp})
+		}
+		for _, att := range actorSpec.Attachments {
+			label := "valley.preview.actor." + actorSpec.Label + ".attach." + att.ItemID
+			cp, err := r.uploadCustomProp(dev, label, att.Mesh,
+				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
+			if err != nil {
+				actor.close()
+				return previewActorGPU{}, fmt.Errorf("preview actor %s attachment %s: %w", actorSpec.Label, att.ItemID, err)
+			}
+			actor.attachments = append(actor.attachments, previewAttachmentGPU{
+				mount: att.Mount, local: att.Local, toolTag: att.ToolTag, prop: cp,
+			})
+		}
+	}
+	return actor, nil
 }
 
 func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, category, asset, mount string) error {
@@ -65,55 +131,54 @@ func (r *Renderer) ensurePreview(dev *gpu.Device, seed uint64, season int, categ
 		}
 		r.previewBatches = append(r.previewBatches, cp)
 	}
-	// Dynamic actor/building part meshes are uploaded once; only their
+	// Dynamic actor/building/state part meshes are uploaded once; only their
 	// one-instance buffers are rewritten per frame (see preview_anim.go).
 	// Material.W=1 selects the general shader without instance tint and keeps
 	// the vertex wind branch (is_tree) off for characters and buildings.
-	white := core.Color(0xffffffff)
-	dynamicMat := math3d.Vec4{W: 1}
-	identity := math3d.Mat4Identity()
 	for _, actorSpec := range scene.Actors {
-		r.previewActors = append(r.previewActors, previewActorGPU{spec: actorSpec})
-		ai := len(r.previewActors) - 1
-		if actorSpec.Model == nil {
-			continue
+		actor, err := r.uploadPreviewActor(dev, actorSpec)
+		if err != nil {
+			r.closePreview()
+			return err
 		}
-		for _, part := range actorSpec.Model.Parts {
-			label := "valley.preview.actor." + actorSpec.Label + "." + string(part.ID)
-			cp, err := r.uploadCustomProp(dev, label, part.Mesh,
-				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
-			if err != nil {
-				r.closePreview()
-				return fmt.Errorf("preview actor %s part %s: %w", actorSpec.Label, part.ID, err)
-			}
-			r.previewActors[ai].parts = append(r.previewActors[ai].parts, previewPartGPU{part: part.ID, prop: cp})
-		}
-		for _, att := range actorSpec.Attachments {
-			label := "valley.preview.actor." + actorSpec.Label + ".attach." + att.ItemID
-			cp, err := r.uploadCustomProp(dev, label, att.Mesh,
-				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
-			if err != nil {
-				r.closePreview()
-				return fmt.Errorf("preview actor %s attachment %s: %w", actorSpec.Label, att.ItemID, err)
-			}
-			r.previewActors[ai].attachments = append(r.previewActors[ai].attachments, previewAttachmentGPU{
-				mount: att.Mount, local: att.Local, toolTag: att.ToolTag, prop: cp,
-			})
-		}
+		r.previewActors = append(r.previewActors, actor)
 	}
 	for _, buildingSpec := range scene.Buildings {
-		r.previewBuildings = append(r.previewBuildings, previewBuildingGPU{spec: buildingSpec})
-		bi := len(r.previewBuildings) - 1
+		stageParts := make([]previewStagePart, 0, len(buildingSpec.Asset.Stages))
 		for _, sm := range buildingSpec.Asset.Stages {
-			label := "valley.preview.building." + buildingSpec.Label + "." + string(sm.Part)
-			cp, err := r.uploadCustomProp(dev, label, sm.Mesh,
-				[]math3d.Mat4{identity}, []core.Color{white}, []math3d.Vec4{dynamicMat})
-			if err != nil {
-				r.closePreview()
-				return fmt.Errorf("preview building %s part %s: %w", buildingSpec.Label, sm.Part, err)
-			}
-			r.previewBuildings[bi].parts = append(r.previewBuildings[bi].parts, previewPartGPU{part: sm.Part, prop: cp})
+			stageParts = append(stageParts, previewStagePart{part: sm.Part, mesh: sm.Mesh})
 		}
+		parts, err := r.uploadPreviewStageParts(dev, "valley.preview.building."+buildingSpec.Label+".", stageParts)
+		if err != nil {
+			r.closePreview()
+			return err
+		}
+		r.previewBuildings = append(r.previewBuildings, previewBuildingGPU{spec: buildingSpec, parts: parts})
+	}
+	// State assets (resource nodes, prey habitats and stockpiles) reuse the
+	// building stage-part path. Every stage mesh is uploaded once; switching
+	// state or clip only updates these one-instance dynamic buffers.
+	for _, stateSpec := range scene.States {
+		stageParts := make([]previewStagePart, 0, len(stateSpec.Asset.Parts))
+		for _, sm := range stateSpec.Asset.Parts {
+			stageParts = append(stageParts, previewStagePart{part: sm.Part, mesh: sm.Mesh})
+		}
+		parts, err := r.uploadPreviewStageParts(dev, "valley.preview.state."+stateSpec.Label+".", stageParts)
+		if err != nil {
+			r.closePreview()
+			return err
+		}
+		stateGPU := previewStateGPU{spec: stateSpec, parts: parts}
+		if stateSpec.Actor != nil {
+			actor, err := r.uploadPreviewActor(dev, *stateSpec.Actor)
+			if err != nil {
+				stateGPU.close()
+				r.closePreview()
+				return err
+			}
+			stateGPU.actor = &actor
+		}
+		r.previewStates = append(r.previewStates, stateGPU)
 	}
 	r.previewReady = true
 	r.previewKey = key
@@ -253,6 +318,32 @@ func (r *Renderer) drawPreviewScene(pass *gpu.RenderPass) {
 		}
 		for pi := range r.previewActors[ai].attachments {
 			draw(r.previewActors[ai].attachments[pi].prop)
+		}
+	}
+	// State layers and state actors use the preview alpha pipeline when they
+	// fade; draw solid parts before translucent ones so depth writes settle
+	// first while faded layers remain visible.
+	for _, blend := range []bool{false, true} {
+		for si := range r.previewStates {
+			st := &r.previewStates[si]
+			for _, part := range st.parts {
+				if part.prop != nil && part.prop.alphaBlend == blend {
+					draw(part.prop)
+				}
+			}
+			if st.actor == nil {
+				continue
+			}
+			for _, part := range st.actor.parts {
+				if part.prop != nil && part.prop.alphaBlend == blend {
+					draw(part.prop)
+				}
+			}
+			for _, att := range st.actor.attachments {
+				if att.prop != nil && att.prop.alphaBlend == blend {
+					draw(att.prop)
+				}
+			}
 		}
 	}
 	// Draw solid walls before fading scaffolds, which do not write depth.
