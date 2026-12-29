@@ -986,6 +986,10 @@ func testStockAsset(id string, m *mesh.PropMesh) StateAsset {
 		{State: "half", Progress: 0.5},
 		{State: "full", Progress: 1},
 	}
+	a.Durations = []StateDuration{
+		{State: "add", Seconds: 1.2},
+		{State: "remove", Seconds: 1},
+	}
 	a.Contents = []string{"item-log"}
 	return a
 }
@@ -995,15 +999,20 @@ func TestBundleStateSlotsOptionalAndValidated(t *testing.T) {
 	if b.Nodes.Lookup == nil {
 		t.Fatal("valley bundle missing the step 10 node provider")
 	}
-	if b.Stockpiles.Lookup != nil {
-		t.Fatal("stockpiles slot must stay optional before step 12")
+	if b.Stockpiles.Lookup == nil {
+		t.Fatal("valley bundle missing the step 12 stockpile provider")
 	}
-	// Nodes became required when valley gained its first provider; an empty
-	// slot is now a validation error with the slot name in the message.
+	// Both state slots became required when valley gained their providers; an
+	// empty slot is a validation error naming the missing provider.
 	missing := b
 	missing.Nodes = StateSet{}
 	if err := missing.Validate(); err == nil || !strings.Contains(err.Error(), "missing node provider") {
 		t.Fatalf("bundle without node provider = %v, want missing node provider", err)
+	}
+	missingStock := b
+	missingStock.Stockpiles = StateSet{}
+	if err := missingStock.Validate(); err == nil || !strings.Contains(err.Error(), "missing stockpile provider") {
+		t.Fatalf("bundle without stockpile provider = %v, want missing stockpile provider", err)
 	}
 	b.Nodes = StateSet{
 		IDs: []string{"resource-test"},

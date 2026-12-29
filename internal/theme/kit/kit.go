@@ -181,10 +181,10 @@ type Bundle struct {
 	Buildings  BuildingSet
 	Items      ItemSet
 	Characters CharacterSet
-	// Nodes/Stockpiles are 0.3.1 state-asset slots. Nodes is required from
-	// 0.3.1 step 10 (valley supplies the eight resource nodes); Stockpiles
-	// stays optional until step 12 adds its first provider. Configured slots
-	// must be complete and valid, and a zero-value set is always safe to query.
+	// Nodes/Stockpiles are 0.3.1 state-asset slots. Nodes is required since
+	// step 10 (8 resource nodes + 3 prey habitats); Stockpiles is required
+	// since step 12 (8 stockpiles). Both slots must be complete and valid;
+	// a zero-value StateSet is still always safe to query.
 	Nodes      StateSet
 	Stockpiles StateSet
 	Materials  MaterialProfile
@@ -478,7 +478,7 @@ func validateAssetProviders(b Bundle) error {
 	if err := validateStateSet(b, "node", b.Nodes, seenItems, true); err != nil {
 		return err
 	}
-	if err := validateStateSet(b, "stockpile", b.Stockpiles, seenItems, false); err != nil {
+	if err := validateStateSet(b, "stockpile", b.Stockpiles, seenItems, true); err != nil {
 		return err
 	}
 	return nil
@@ -492,7 +492,9 @@ func validateAssetProviders(b Bundle) error {
 // and "depleted" anchors (so unknown states have a deterministic fallback) and
 // depleted/regrow durations. Resource-only nodes additionally require the grow
 // duration; prey habitat nodes carry an Actor with idle/startle/run clips and
-// a regrow anchor instead.
+// a regrow anchor instead. Stockpiles must expose empty(0)/half(.5)/full(1)
+// anchors and add/remove durations; their content references are checked
+// against the item provider below.
 func validateStateSet(b Bundle, kind string, set StateSet, itemIDs map[string]bool, require bool) error {
 	if set.Lookup == nil {
 		if len(set.IDs) != 0 || require {
@@ -552,6 +554,26 @@ func validateStateSet(b Bundle, kind string, set StateSet, itemIDs map[string]bo
 					if !found {
 						return fmt.Errorf("theme %q: %s %q: actor missing %q clip", b.ID, kind, id, need)
 					}
+				}
+			}
+		}
+		if kind == "stockpile" {
+			for _, want := range []StateAnchor{
+				{State: "empty", Progress: 0},
+				{State: "half", Progress: .5},
+				{State: "full", Progress: 1},
+			} {
+				got, ok := asset.Anchor(want.State)
+				if !ok {
+					return fmt.Errorf("theme %q: %s %q: missing %q state anchor", b.ID, kind, id, want.State)
+				}
+				if got.Progress != want.Progress {
+					return fmt.Errorf("theme %q: %s %q: %s anchor progress = %v, want %v", b.ID, kind, id, want.State, got.Progress, want.Progress)
+				}
+			}
+			for _, state := range []string{"add", "remove"} {
+				if _, ok := asset.Duration(state); !ok {
+					return fmt.Errorf("theme %q: %s %q: missing %q state duration", b.ID, kind, id, state)
 				}
 			}
 		}

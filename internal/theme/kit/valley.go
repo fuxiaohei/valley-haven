@@ -440,6 +440,7 @@ func ValleyBundle() Bundle {
 		Items:      ValleyItems(),
 		Characters: ValleyCharacters(),
 		Nodes:      ValleyNodes(natural),
+		Stockpiles: ValleyStockpiles(),
 		Materials: MaterialProfile{
 			ID: "valley", Version: 1,
 			TerrainWGSL: TerrainWGSL,
