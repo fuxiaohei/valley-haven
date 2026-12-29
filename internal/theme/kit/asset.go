@@ -3,6 +3,7 @@ package kit
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"valleyhaven/internal/animation"
@@ -94,11 +95,71 @@ type StateDuration struct {
 	Seconds float32
 }
 
+// ActorWindow is one progress window in which an embedded state actor is
+// visible. FadeIn/FadeOut use the same progress-unit semantics as
+// animation.StagePart; overlapping windows combine by maximum alpha.
+type ActorWindow struct {
+	Start   float32
+	End     float32
+	FadeIn  float32
+	FadeOut float32
+}
+
+// StateActor embeds a character.Model in a state asset (the 0.3.1 prey
+// habitats). ClipOrder is the canonical preview action order (idle, startle,
+// run) and Mounts lists display mounts declared by the model. Clip sampling
+// uses its own time source; the node timeline only drives Visible opacity, so
+// pausing or switching states never advances or resets the actor clip time.
+type StateActor struct {
+	Model     *character.Model
+	ClipOrder []animation.ClipID
+	Mounts    []character.MountID
+	Visible   []ActorWindow
+}
+
+// AlphaAt returns the embedded actor opacity at timeline progress. Windows
+// outside the progress range contribute zero; NaN progress clamps to the
+// first window boundary behaviour at 0.
+func (a StateActor) AlphaAt(progress float32) float32 {
+	if math.IsNaN(float64(progress)) {
+		progress = 0
+	}
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 1 {
+		progress = 1
+	}
+	out := float32(0)
+	for _, w := range a.Visible {
+		if progress < w.Start || progress > w.End {
+			continue
+		}
+		alpha := float32(1)
+		if w.FadeIn > 0 && progress-w.Start < w.FadeIn {
+			alpha *= (progress - w.Start) / w.FadeIn
+		}
+		if w.FadeOut > 0 && w.End-progress < w.FadeOut {
+			alpha *= (w.End - progress) / w.FadeOut
+		}
+		if alpha > out {
+			out = alpha
+		}
+	}
+	if out < 0 {
+		return 0
+	}
+	if out > 1 {
+		return 1
+	}
+	return out
+}
+
 // StateAsset is the theme-facing description shared by resource nodes, prey
 // habitats and stockpiles: stage meshes + a StageTimeline, optional mounts,
 // an optional looping idle clip over the stage parts, stable state anchors,
-// optional state timing metadata and optional content item references
-// (stockpile contents). Pure data.
+// optional state timing metadata, an optional embedded actor and optional
+// content item references (stockpile contents). Pure data.
 type StateAsset struct {
 	ID           string
 	NameKey      string
@@ -109,6 +170,7 @@ type StateAsset struct {
 	Idle         *animation.Clip
 	Anchors      []StateAnchor
 	Durations    []StateDuration
+	Actor        *StateActor
 	Contents     []string
 }
 
@@ -200,6 +262,59 @@ func validateItemAsset(a ItemAsset, knownMounts map[character.MountID]bool, know
 	}
 	if a.UseClip != "" && !knownClips[a.UseClip] {
 		return fmt.Errorf("unknown use clip %q", a.UseClip)
+	}
+	return nil
+}
+
+func validateStateActor(actor *StateActor) error {
+	if actor == nil {
+		return nil
+	}
+	if actor.Model == nil {
+		return errors.New("actor: nil model")
+	}
+	if err := actor.Model.Validate(); err != nil {
+		return fmt.Errorf("actor model: %w", err)
+	}
+	if len(actor.ClipOrder) == 0 {
+		return errors.New("actor: no clips")
+	}
+	seenClips := make(map[animation.ClipID]bool, len(actor.ClipOrder))
+	for _, cid := range actor.ClipOrder {
+		if cid == "" {
+			return errors.New("actor: empty clip ID")
+		}
+		if seenClips[cid] {
+			return fmt.Errorf("actor: duplicate clip %q", cid)
+		}
+		seenClips[cid] = true
+		if _, ok := actor.Model.Clips[cid]; !ok {
+			return fmt.Errorf("actor: unknown clip %q", cid)
+		}
+	}
+	seenMounts := make(map[character.MountID]bool, len(actor.Mounts))
+	for _, mid := range actor.Mounts {
+		if mid == "" {
+			return errors.New("actor: empty mount ID")
+		}
+		if seenMounts[mid] {
+			return fmt.Errorf("actor: duplicate mount %q", mid)
+		}
+		seenMounts[mid] = true
+		if _, ok := actor.Model.Mount(mid); !ok {
+			return fmt.Errorf("actor: unknown mount %q", mid)
+		}
+	}
+	if len(actor.Visible) == 0 {
+		return errors.New("actor: no visible windows")
+	}
+	for i, w := range actor.Visible {
+		if !isFinite(w.Start) || !isFinite(w.End) || w.Start < 0 || w.Start >= w.End || w.End > 1 {
+			return fmt.Errorf("actor: window %d has invalid range [%v,%v]", i, w.Start, w.End)
+		}
+		if !isFinite(w.FadeIn) || !isFinite(w.FadeOut) || w.FadeIn < 0 || w.FadeOut < 0 {
+			return fmt.Errorf("actor: window %d has invalid fade (%v,%v)", i, w.FadeIn, w.FadeOut)
+		}
 	}
 	return nil
 }
@@ -306,6 +421,9 @@ func validateStateAsset(a StateAsset) error {
 		if strings.TrimSpace(ref) == "" {
 			return fmt.Errorf("content reference %d is empty", i)
 		}
+	}
+	if err := validateStateActor(a.Actor); err != nil {
+		return err
 	}
 	return nil
 }

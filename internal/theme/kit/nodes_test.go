@@ -22,6 +22,15 @@ var resourceNodeOrder = []string{
 	"resource-beehive",
 }
 
+var preyNodeOrder = []string{
+	"resource-game-rabbit",
+	"resource-game-deer",
+	"resource-game-boar",
+}
+
+// allNodeOrder is the ASSETS §4.7 order: 8 resource nodes then 3 prey habitats.
+var allNodeOrder = append(append([]string{}, resourceNodeOrder...), preyNodeOrder...)
+
 func nodePartTriangles(a StateAsset, parts ...animation.PartID) int {
 	want := make(map[animation.PartID]bool, len(parts))
 	for _, p := range parts {
@@ -74,8 +83,13 @@ func TestValleyNodesMatchResourceContract(t *testing.T) {
 	if err := b.Validate(); err != nil {
 		t.Fatalf("valley bundle with nodes invalid: %v", err)
 	}
-	if len(b.Nodes.IDs) != len(resourceNodeOrder) {
-		t.Fatalf("node IDs = %v, want %d resource nodes", b.Nodes.IDs, len(resourceNodeOrder))
+	if len(b.Nodes.IDs) != len(allNodeOrder) {
+		t.Fatalf("node IDs = %v, want %d nodes (8 resources + 3 prey)", b.Nodes.IDs, len(allNodeOrder))
+	}
+	for i, id := range allNodeOrder {
+		if b.Nodes.IDs[i] != id {
+			t.Fatalf("node[%d] = %q, want %q", i, b.Nodes.IDs[i], id)
+		}
 	}
 	idleDuration := map[string]float32{
 		"resource-mushroom-patch": 1.6,
@@ -99,10 +113,7 @@ func TestValleyNodesMatchResourceContract(t *testing.T) {
 		{State: "depleted", Progress: nodeAnchorDepleted},
 		{State: "regrow", Progress: nodeAnchorRegrow},
 	}
-	for i, id := range resourceNodeOrder {
-		if b.Nodes.IDs[i] != id {
-			t.Fatalf("node[%d] = %q, want %q", i, b.Nodes.IDs[i], id)
-		}
+	for _, id := range resourceNodeOrder {
 		a, ok := b.Nodes.Find(id)
 		if !ok {
 			t.Fatalf("missing node %q", id)
@@ -371,5 +382,140 @@ func TestStateAnchorFallback(t *testing.T) {
 	}
 	if _, ok := (StateAsset{}).AnchorForState("missing"); ok {
 		t.Fatal("asset without anchors reported a fallback anchor")
+	}
+}
+
+func TestValleyPreyNodesEmbedActors(t *testing.T) {
+	b := ValleyBundle()
+	if err := b.Validate(); err != nil {
+		t.Fatalf("valley bundle with prey nodes invalid: %v", err)
+	}
+	wants := []struct {
+		id                           string
+		idle, startle, run, runSpeed float32
+		budget                       int
+	}{
+		{"resource-game-rabbit", 2.2, .6, .6, 3.20, 280},
+		{"resource-game-deer", 2.4, .7, .65, 2.80, 750},
+		{"resource-game-boar", 2.3, .6, .6, 2.40, 650},
+	}
+	wantAnchors := []StateAnchor{
+		{State: "full", Progress: nodeAnchorFull},
+		{State: "depleted", Progress: nodeAnchorDepleted},
+		{State: "regrow", Progress: nodeAnchorRegrow},
+	}
+	for _, w := range wants {
+		a, ok := b.Nodes.Find(w.id)
+		if !ok {
+			t.Fatalf("missing prey node %q", w.id)
+		}
+		if a.Actor == nil || a.Actor.Model == nil {
+			t.Fatalf("%s missing embedded actor", w.id)
+		}
+		model := a.Actor.Model
+		if model.ID != w.id || model.NameKey != "preview.asset."+w.id {
+			t.Fatalf("%s actor ID/name = %q/%q", w.id, model.ID, model.NameKey)
+		}
+		if err := model.Validate(); err != nil {
+			t.Fatalf("%s actor model invalid: %v", w.id, err)
+		}
+		if len(a.Actor.Mounts) != 0 {
+			t.Fatalf("%s actor mounts = %v, want none", w.id, a.Actor.Mounts)
+		}
+		if len(a.Actor.ClipOrder) != 3 || a.Actor.ClipOrder[0] != animation.ClipID("idle") ||
+			a.Actor.ClipOrder[1] != animation.ClipID("startle") || a.Actor.ClipOrder[2] != animation.ClipID("run") {
+			t.Fatalf("%s actor clip order = %v, want idle/startle/run", w.id, a.Actor.ClipOrder)
+		}
+		if len(a.Anchors) != len(wantAnchors) {
+			t.Fatalf("%s anchors = %+v, want full/depleted/regrow", w.id, a.Anchors)
+		}
+		for _, want := range wantAnchors {
+			got, ok := a.Anchor(want.State)
+			if !ok || got != want {
+				t.Fatalf("%s anchor %q = %+v, want %+v", w.id, want.State, got, want)
+			}
+		}
+		if _, ok := a.Anchor("grow"); ok {
+			t.Fatalf("%s prey habitat unexpectedly has a grow anchor", w.id)
+		}
+		for _, d := range []StateDuration{{State: "depleted", Seconds: .4}, {State: "regrow", Seconds: 1.6}} {
+			got, ok := a.Duration(d.State)
+			if !ok || got != d.Seconds {
+				t.Fatalf("%s duration %q = %v (ok=%v), want %v", w.id, d.State, got, ok, d.Seconds)
+			}
+		}
+		if _, ok := a.Duration("grow"); ok {
+			t.Fatalf("%s prey habitat unexpectedly has a grow duration", w.id)
+		}
+		for cid, dur := range map[animation.ClipID]float32{"idle": w.idle, "startle": w.startle, "run": w.run} {
+			c, ok := model.Clips[cid]
+			if !ok {
+				t.Fatalf("%s actor missing clip %q", w.id, cid)
+			}
+			if c.Duration != dur || c.Loop != (cid != "startle") || c.RootSpeed != map[animation.ClipID]float32{"idle": 0, "startle": 0, "run": w.runSpeed}[cid] {
+				t.Fatalf("%s actor clip %q = %+v", w.id, cid, c)
+			}
+		}
+		tris := 0
+		for _, p := range model.Parts {
+			tris += len(p.Mesh.Indices) / 3
+		}
+		if tris > w.budget {
+			t.Fatalf("%s actor tris = %d, budget %d", w.id, tris, w.budget)
+		}
+		if a.Idle != nil {
+			t.Fatalf("%s node-level Idle should be nil; the embedded actor owns idle", w.id)
+		}
+		if len(a.Parts) != 2 {
+			t.Fatalf("%s parts = %d, want grass + habitat", w.id, len(a.Parts))
+		}
+		grass := false
+		for _, p := range a.Parts {
+			switch p.Part {
+			case nodePartGrass:
+				if p.Mesh != b.Natural.Grass {
+					t.Fatalf("%s grass part does not reuse Natural.Grass", w.id)
+				}
+				grass = true
+			case nodePartHabitat:
+				if p.Mesh == nil {
+					t.Fatalf("%s habitat mesh is nil", w.id)
+				}
+			default:
+				t.Fatalf("%s unexpected part %q", w.id, p.Part)
+			}
+		}
+		if !grass {
+			t.Fatalf("%s missing grass part", w.id)
+		}
+		// State sampling: habitat parts stay visible while the actor alpha is
+		// driven only by progress (full 1, depleted 0, regrow back to 1).
+		full, _ := a.Anchor("full")
+		depleted, _ := a.Anchor("depleted")
+		regrow, _ := a.Anchor("regrow")
+		if got := a.Actor.AlphaAt(full.Progress); got != 1 {
+			t.Fatalf("%s actor alpha at full = %v, want 1", w.id, got)
+		}
+		if got := a.Actor.AlphaAt(depleted.Progress); got != 0 {
+			t.Fatalf("%s actor alpha at depleted = %v, want 0", w.id, got)
+		}
+		if got := a.Actor.AlphaAt(regrow.Progress); got < .99 {
+			t.Fatalf("%s actor alpha at regrow = %v, want ~1", w.id, got)
+		}
+		if mid := a.Actor.AlphaAt((full.Progress + depleted.Progress) / 2); mid <= 0 || mid >= 1 {
+			t.Fatalf("%s actor fade midpoint alpha = %v, want between 0 and 1", w.id, mid)
+		}
+		for _, state := range []string{"full", "depleted", "regrow"} {
+			sampled := nodeSampleAt(t, a, state)
+			requireNodePartVisible(t, a, state, sampled, nodePartGrass, .99)
+			requireNodePartVisible(t, a, state, sampled, nodePartHabitat, .99)
+		}
+		got, ok := a.AnchorForState("unknown-state")
+		if !ok || got != full {
+			t.Fatalf("%s unknown state fallback = %+v, want full", w.id, got)
+		}
+		if a.Actor.AlphaAt(got.Progress) != 1 {
+			t.Fatalf("%s unknown state does not resolve to a visible actor", w.id)
+		}
 	}
 }

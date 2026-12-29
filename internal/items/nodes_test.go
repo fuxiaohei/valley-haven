@@ -79,3 +79,33 @@ func TestResourceNodePartsAreDistinct(t *testing.T) {
 		}
 	}
 }
+
+func TestPreyHabitatPartBudgets(t *testing.T) {
+	parts := []struct {
+		name  string
+		build func() *mesh.PropMesh
+	}{
+		{"RabbitHabitat", RabbitHabitat},
+		{"DeerHabitat", DeerHabitat},
+		{"BoarHabitat", BoarHabitat},
+	}
+	for _, tc := range parts {
+		t.Run(tc.name, func(t *testing.T) {
+			first, second := tc.build(), tc.build()
+			checkItemMesh(t, tc.name, first)
+			if !reflect.DeepEqual(first, second) {
+				t.Fatalf("%s is not deterministic", tc.name)
+			}
+			if tris := len(first.Indices) / 3; tris > 40 {
+				t.Fatalf("%s uses %d triangles, habitat budget 40", tc.name, tris)
+			}
+			lo, hi := bounds(first)
+			if lo[1] < -.05 || lo[1] > .05 {
+				t.Fatalf("%s ground support = %v, want Y≈0", tc.name, lo[1])
+			}
+			if hi[1] <= .05 {
+				t.Fatalf("%s has no readable height: %v", tc.name, hi[1])
+			}
+		})
+	}
+}

@@ -1138,6 +1138,78 @@ func TestBundleValidationLocatesBadStateAssets(t *testing.T) {
 	})
 }
 
+func TestBundleValidationLocatesBadNodeActors(t *testing.T) {
+	base := ValleyBundle()
+	original, ok := base.Nodes.Find("resource-game-rabbit")
+	if !ok || original.Actor == nil {
+		t.Fatal("valley bundle missing the rabbit prey actor fixture")
+	}
+	cases := []struct {
+		name string
+		want string
+		mut  func(*StateAsset)
+	}{
+		{"nil model", "nil model", func(a *StateAsset) { a.Actor.Model = nil }},
+		{"empty model", "empty ID", func(a *StateAsset) {
+			a.Actor.Model = &character.Model{}
+		}},
+		{"model without clips", "has no clips", func(a *StateAsset) {
+			m := *a.Actor.Model
+			m.Clips = nil
+			a.Actor.Model = &m
+		}},
+		{"missing run clip", "missing \"run\" clip", func(a *StateAsset) {
+			a.Actor.ClipOrder = []animation.ClipID{"idle", "startle"}
+		}},
+		{"unknown actor clip", "unknown clip", func(a *StateAsset) {
+			a.Actor.ClipOrder = append(a.Actor.ClipOrder, "walk")
+		}},
+		{"duplicate actor clip", "duplicate clip", func(a *StateAsset) {
+			a.Actor.ClipOrder = []animation.ClipID{"idle", "idle", "startle", "run"}
+		}},
+		{"no actor windows", "no visible windows", func(a *StateAsset) { a.Actor.Visible = nil }},
+		{"bad actor window", "invalid range", func(a *StateAsset) {
+			a.Actor.Visible[0].Start = .60
+			a.Actor.Visible[0].End = .50
+		}},
+		{"bad actor fade", "invalid fade", func(a *StateAsset) { a.Actor.Visible[0].FadeIn = -1 }},
+		{"unknown actor mount", "unknown mount", func(a *StateAsset) {
+			a.Actor.Mounts = []character.MountID{"hand_r_tool"}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := original
+			actor := *a.Actor
+			// Deep-copy the mutable slices so each subtest starts clean.
+			actor.ClipOrder = append([]animation.ClipID(nil), actor.ClipOrder...)
+			actor.Visible = append([]ActorWindow(nil), actor.Visible...)
+			a.Actor = &actor
+			tc.mut(&a)
+			b := ValleyBundle()
+			b.Nodes = StateSet{
+				IDs: []string{a.ID},
+				Lookup: func(id string) (StateAsset, bool) {
+					if id != a.ID {
+						return StateAsset{}, false
+					}
+					return a, true
+				},
+			}
+			err := b.Validate()
+			if err == nil {
+				t.Fatalf("Validate accepted invalid node actor (%s)", tc.name)
+			}
+			msg := err.Error()
+			for _, want := range []string{"valley", "node", a.ID, tc.want} {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error %q does not contain %q", msg, want)
+				}
+			}
+		})
+	}
+}
+
 func TestBundleStateProviderValidation(t *testing.T) {
 	validNode := func(id string) (StateAsset, bool) {
 		if id != "resource-test" {
@@ -1174,7 +1246,10 @@ func TestBundleStateProviderValidation(t *testing.T) {
 		{"node missing state duration", "missing \"grow\" state duration", func(b *Bundle) {
 			b.Nodes = StateSet{IDs: []string{"resource-test"}, Lookup: func(id string) (StateAsset, bool) {
 				a := testStateAsset(id, items.Axe())
-				a.Durations = nil
+				a.Durations = []StateDuration{
+					{State: "depleted", Seconds: .2},
+					{State: "regrow", Seconds: 1},
+				}
 				return a, true
 			}}
 		}},

@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"valleyhaven/internal/animation"
+	"valleyhaven/internal/character"
 	"valleyhaven/internal/items"
 	"valleyhaven/internal/mesh"
 )
@@ -45,6 +46,7 @@ const (
 	nodePartBerriesGrow    animation.PartID = "berries-grow"
 	nodePartBerriesRegrow  animation.PartID = "berries-regrow"
 	nodePartGrass          animation.PartID = "grass"
+	nodePartHabitat        animation.PartID = "habitat"
 	nodePartCapsGrow       animation.PartID = "caps-grow"
 	nodePartCapsRegrow     animation.PartID = "caps-regrow"
 	nodePartHerbsGrow      animation.PartID = "herbs-grow"
@@ -187,11 +189,47 @@ func nodeOrbitTrack(part animation.PartID, duration float32) animation.Track {
 	}}
 }
 
+// valleyPreyAsset embeds one prey actor in a habitat StateAsset. The actor's
+// idle/startle/run clips keep their own time source; the node timeline only
+// fades the actor over full (0→.54) and regrow (.64→1) while the grass and
+// habitat parts stay visible in the depleted state.
+func valleyPreyAsset(model *character.Model, grass *mesh.PropMesh, grassScale float32, habitat *mesh.PropMesh) StateAsset {
+	if model == nil {
+		return StateAsset{}
+	}
+	a := nodeStageAsset(model.ID, []StateDuration{
+		{State: "depleted", Seconds: .4},
+		{State: "regrow", Seconds: 1.6},
+	},
+		nodeStage{part: nodePartGrass, stage: nodeFullStage, mesh: grass,
+			start: 0, end: 1, from: nodeScale(grassScale), to: nodeScale(grassScale)},
+		nodeStage{part: nodePartHabitat, stage: nodeFullStage, mesh: habitat,
+			start: 0, end: 1, from: nodeIdentity(), to: nodeIdentity()},
+	)
+	a.Anchors = []StateAnchor{
+		{State: "full", Progress: nodeAnchorFull},
+		{State: "depleted", Progress: nodeAnchorDepleted},
+		{State: "regrow", Progress: nodeAnchorRegrow},
+	}
+	a.Actor = &StateActor{
+		Model:     model,
+		ClipOrder: append([]animation.ClipID(nil), model.ClipOrder...),
+		Visible: []ActorWindow{
+			{Start: 0, End: .54, FadeOut: .12},
+			{Start: .64, End: 1, FadeIn: .22},
+		},
+	}
+	return a
+}
+
 // ValleyNodes returns the eight resource-node StateAssets in ASSETS §4.7
-// order. Full trees, bushes, rocks and grass are the theme's existing Natural
-// meshes with timeline scale/offset transforms; only the new state pieces
-// come from internal/items. Tree and berry-bush wind sway stays in the shared
-// shader wind field, so those assets have no artificial idle clip.
+// order followed by the three prey habitat StateAssets (rabbit, deer, boar).
+// Full trees, bushes, rocks and grass are the theme's existing Natural meshes
+// with timeline scale/offset transforms; only the new state pieces come from
+// internal/items. Tree and berry-bush wind sway stays in the shared shader
+// wind field, so those assets have no artificial idle clip. Prey habitats
+// embed a character.Prey actor; their idle/startle/run clips are sampled from
+// the actor's own time source.
 func ValleyNodes(n NaturalSet) StateSet {
 	treeFar := nodeNaturalMesh(n.BroadleafFar, 3)
 	treeAdult := nodeNaturalMesh(n.Broadleaf, 3)
@@ -303,6 +341,18 @@ func ValleyNodes(n NaturalSet) StateSet {
 	)
 
 	assets := []StateAsset{tree, berryBush, mushroomPatch, herbPatch, fishingSpot, groundBranches, rubblePile, beehive}
+	if prey := character.Prey(); len(prey) >= 3 {
+		for i, spec := range []struct {
+			grassScale float32
+			habitat    *mesh.PropMesh
+		}{
+			{.45, items.RabbitHabitat()},
+			{.90, items.DeerHabitat()},
+			{.65, items.BoarHabitat()},
+		} {
+			assets = append(assets, valleyPreyAsset(prey[i], grass, spec.grassScale, spec.habitat))
+		}
+	}
 	ids := make([]string, len(assets))
 	lookup := make(map[string]StateAsset, len(assets))
 	for i, a := range assets {

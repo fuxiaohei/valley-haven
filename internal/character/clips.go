@@ -11,6 +11,9 @@ const (
 	ClipWalk      animation.ClipID = "walk"
 	ClipCarryWalk animation.ClipID = "carry-walk"
 	ClipChop      animation.ClipID = "chop"
+	// ClipRun is the fast movement loop for 0.3.1 prey actors (rabbit, deer,
+	// boar). It is not part of the resident action matrix.
+	ClipRun animation.ClipID = "run"
 )
 
 const (

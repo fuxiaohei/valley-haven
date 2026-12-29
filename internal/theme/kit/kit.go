@@ -490,7 +490,9 @@ func validateAssetProviders(b Bundle) error {
 // be complete. require makes the empty slot an error (Nodes from 0.3.1 step
 // 10; Stockpiles from step 12). Node assets must expose the stable "full"
 // and "depleted" anchors (so unknown states have a deterministic fallback) and
-// grow/depleted/regrow durations for the preview state runtime.
+// depleted/regrow durations. Resource-only nodes additionally require the grow
+// duration; prey habitat nodes carry an Actor with idle/startle/run clips and
+// a regrow anchor instead.
 func validateStateSet(b Bundle, kind string, set StateSet, itemIDs map[string]bool, require bool) error {
 	if set.Lookup == nil {
 		if len(set.IDs) != 0 || require {
@@ -526,9 +528,30 @@ func validateStateSet(b Bundle, kind string, set StateSet, itemIDs map[string]bo
 					return fmt.Errorf("theme %q: %s %q: missing %q state anchor", b.ID, kind, id, state)
 				}
 			}
-			for _, state := range []string{"grow", "depleted", "regrow"} {
+			for _, state := range []string{"depleted", "regrow"} {
 				if _, ok := asset.Duration(state); !ok {
 					return fmt.Errorf("theme %q: %s %q: missing %q state duration", b.ID, kind, id, state)
+				}
+			}
+			if asset.Actor == nil {
+				if _, ok := asset.Duration("grow"); !ok {
+					return fmt.Errorf("theme %q: %s %q: missing %q state duration", b.ID, kind, id, "grow")
+				}
+			} else {
+				if _, ok := asset.Anchor("regrow"); !ok {
+					return fmt.Errorf("theme %q: %s %q: missing %q state anchor", b.ID, kind, id, "regrow")
+				}
+				for _, need := range []animation.ClipID{"idle", "startle", "run"} {
+					found := false
+					for _, got := range asset.Actor.ClipOrder {
+						if got == need {
+							found = true
+							break
+						}
+					}
+					if !found {
+						return fmt.Errorf("theme %q: %s %q: actor missing %q clip", b.ID, kind, id, need)
+					}
 				}
 			}
 		}
