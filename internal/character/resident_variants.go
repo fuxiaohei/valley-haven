@@ -66,6 +66,7 @@ func buildResidentModel(spec residentBuildSpec) *Model {
 		Scale:        spec.Scale,
 		RestRot:      spec.RestRot,
 	})
+	m.groundBoots = true
 	attachResidentActions(m)
 	return m
 }

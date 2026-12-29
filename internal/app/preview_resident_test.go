@@ -67,8 +67,12 @@ func TestResidentPreviewControlsSwitchAssetActionAndPause(t *testing.T) {
 	}
 
 	// Asset stepper changes the selected variant and rebuilds the render key.
+	a.previewCam.Dist = a.previewCameraPreset().maxDist
 	app.Press("id:preview-asset-next")
 	app.Advance(32 * time.Millisecond)
+	if got, want := a.previewCam.Dist, a.previewCameraPreset().dist; got != want {
+		t.Fatalf("asset step camera distance %v, want %v", got, want)
+	}
 	if got := a.previewAssetValue(); got != "resident-start-b" {
 		t.Fatalf("next asset = %q, want resident-start-b", got)
 	}

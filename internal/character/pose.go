@@ -32,6 +32,12 @@ func (p Pose) MountTransform(id MountID) (animation.Transform, bool) {
 // back to idle (or a rest pose when the model has no clips). The returned maps
 // are freshly allocated and safe for the caller to mutate.
 func (m *Model) Pose(clip animation.ClipID, seconds float32) Pose {
+	return m.PoseOnArc(clip, seconds, 0)
+}
+
+// PoseOnArc compensates planted feet for the path turn in radians per
+// gait cycle. A zero turn samples a straight walk in the actor's frame.
+func (m *Model) PoseOnArc(clip animation.ClipID, seconds, turn float32) Pose {
 	out := Pose{
 		Clip:   clip,
 		Parts:  make(map[animation.PartID]animation.Transform),
@@ -59,6 +65,9 @@ func (m *Model) Pose(clip animation.ClipID, seconds float32) Pose {
 		if _, ok := out.Parts[part]; ok {
 			out.Parts[part] = tr
 		}
+	}
+	if m.groundBoots {
+		m.groundResident(&out, turn)
 	}
 	// Resolve the part hierarchy in actor space. Recursion memoizes parents;
 	// Validate() guards against cycles, but guard here too for safety.
@@ -90,12 +99,41 @@ func (m *Model) Pose(clip animation.ClipID, seconds float32) Pose {
 		w := resolve(p.ID, visiting)
 		out.Actor[p.ID] = w.toTransform()
 	}
+	// Reclining and seated poses use authored leg angles. Retain those
+	// angles and translate the full hierarchy (including mount parents)
+	// by the residual penetration, measured against the real boot meshes.
+	if m.groundBoots {
+		var lift float32
+		for _, id := range []animation.PartID{PartShinL, PartShinR} {
+			part, ok := m.Part(id)
+			if !ok || part.Mesh == nil {
+				continue
+			}
+			w := world[id]
+			for _, v := range part.Mesh.Vertices {
+				lift = max(lift, -w.pos.Y-w.rot[1][0]*v.Pos.X-w.rot[1][1]*v.Pos.Y-w.rot[1][2]*v.Pos.Z)
+			}
+		}
+		if lift > 0.00001 {
+			root := out.Parts[PartPelvis]
+			root.Pos.Y += lift
+			out.Parts[PartPelvis] = root
+			for id, w := range world {
+				w.pos.Y += lift
+				world[id] = w
+				out.Actor[id] = w.toTransform()
+			}
+		}
+	}
 	for _, mt := range m.Mounts {
 		parentW, ok := world[mt.Parent]
 		if !ok {
 			parentW = worldIdentity()
 		}
 		w := composeWorld(parentW, mt.Rest)
+		if out.Clip == ClipFarmHoe && mt.ID == MountHandRTool {
+			w.rot = hoeWrist(w, out.Time)
+		}
 		out.Mounts[mt.ID] = w.toTransform()
 	}
 	return out

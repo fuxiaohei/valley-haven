@@ -93,15 +93,49 @@ func appendStockTool(dst, src *mesh.PropMesh, targetX, topY, frontZ float32) {
 }
 
 // ---------------------------------------------------------------------------
-// Log pile: three hex-packed layers (3 / 2 / 1 logs).
-
-func appendStockLog(m *mesh.PropMesh, x, y, z float32) {
-	const half, radius = float32(.40), float32(.09)
-	mesh.AppendCylinder(m, v(x-half, y, z), v(x+half, y, z), radius, 6, colToolWoodDark)
-	mesh.AppendCylinder(m, v(x-half-.025, y, z), v(x-half-.005, y, z), radius*.9, 5, colNodeCut)
-	mesh.AppendCylinder(m, v(x+half+.005, y, z), v(x+half+.025, y, z), radius*.9, 5, colNodeCut)
+// A stockRing specifies the axial coordinate, two radii and the colour
+// leading to the next ring. Shared rims keep bindings flush with the load.
+type stockRing struct {
+	h, rx, rz float32
+	col       math3d.Vec3
 }
 
+func stockProfile(m *mesh.PropMesh, center math3d.Vec3, horizontal bool, n int, rings ...stockRing) {
+	point := func(r stockRing, j int) math3d.Vec3 {
+		a := (float64(j%n) + .5) * 2 * math.Pi / float64(n)
+		x, z := r.rx*float32(math.Sin(a)), r.rz*float32(math.Cos(a))
+		if horizontal {
+			return center.Add(v(r.h, -x, z))
+		}
+		return center.Add(v(x, r.h, z))
+	}
+	for i, r := range rings[:len(rings)-1] {
+		next := rings[i+1]
+		for j := 0; j < n; j++ {
+			a, b, c, d := point(r, j), point(r, j+1), point(next, j+1), point(next, j)
+			mesh.AppendQuad(m, a, b, c, d, b.Sub(a).Cross(d.Sub(a)).Norm(), r.col)
+		}
+	}
+	lo, hi := rings[0], rings[len(rings)-1]
+	for j := 1; j < n-1; j++ {
+		appendTri(m, point(lo, 0), point(lo, j+1), point(lo, j), lo.col)
+		appendTri(m, point(hi, 0), point(hi, j), point(hi, j+1), hi.col)
+	}
+}
+
+func appendStockLog(m *mesh.PropMesh, x, y, z float32) {
+	bark := mesh.HexLinear(0x885032)
+	if z < 0 {
+		bark = colToolWood
+	}
+	stockProfile(m, v(x, y, z), true, 8,
+		stockRing{-.425, .079, .079, colNodeCut}, stockRing{-.417, .098, .098, bark},
+		stockRing{.417, .098, .098, colToolWoodDark}, stockRing{.425, .079, .079, colNodeCut})
+	for _, side := range []float32{-1, 1} {
+		mesh.AppendCylinder(m, v(x+side*.424, y+.006, z), v(x+side*.427, y+.006, z), .047, 5, colItemBread)
+	}
+	mesh.AppendTaperedPrism(m, v(x-.30, y+.036, z+.085), v(x+.19, y+.036, z+.085), .007, .002, 3, colToolWoodDark)
+}
 func logPileLayer(layer int) *mesh.PropMesh {
 	m := &mesh.PropMesh{}
 	switch layer {
@@ -122,10 +156,11 @@ func logPileLayer(layer int) *mesh.PropMesh {
 // Plank pile: four staggered layers of three planks.
 
 func appendStockPlank(m *mesh.PropMesh, x, y, z float32, col math3d.Vec3) {
-	mesh.AppendBox(m, v(x-.40, y, z-.080), v(x+.40, y+.060, z+.080), col)
-	mesh.AppendBox(m, v(x-.32, y+.060, z-.040), v(x+.29, y+.067, z-.010), colToolWoodDark)
+	stockProfile(m, v(x, y, z), true, 8, stockRing{-.40, .04, .088, col}, stockRing{.40, .04, .088, colNodeCut})
+	for _, side := range []float32{1} {
+		mesh.AppendTaperedPrism(m, v(x-.31, y+.038, z+.019*side), v(x+.24+side*.07, y+.038, z+.015*side), .003, .001, 3, colToolWoodDark)
+	}
 }
-
 func plankPileLayer(layer int) *mesh.PropMesh {
 	m := &mesh.PropMesh{}
 	shift := float32(layer%2)*.01 - .005
@@ -134,7 +169,7 @@ func plankPileLayer(layer int) *mesh.PropMesh {
 		if (layer+j)%2 == 1 {
 			col = colToolWoodLight
 		}
-		appendStockPlank(m, shift, float32(layer)*.075, float32(j-1)*.17+shift*.5, col)
+		appendStockPlank(m, shift*3+.014*float32((j+layer)%3), .037+float32(layer)*.074, float32(j-1)*.17+shift*.5, col)
 	}
 	return m
 }
@@ -142,26 +177,17 @@ func plankPileLayer(layer int) *mesh.PropMesh {
 // ---------------------------------------------------------------------------
 // Stone pile: three layers (4 / 3 / 2).
 
-func appendStockStone(m *mesh.PropMesh, center math3d.Vec3, rx, ry, rz float32, sides int, col math3d.Vec3) {
-	appendGem(m, center, rx, ry, rz, sides, col)
-	appendGem(m, v(center.X+rx*.36, center.Y+ry*.50, center.Z+rz*.24), rx*.34, ry*.24, rz*.34, 3, colToolStoneDark)
-}
-
 func stonePileLayer(layer int) *mesh.PropMesh {
 	m := &mesh.PropMesh{}
-	switch layer {
-	case 0:
-		appendStockStone(m, v(-.24, .125, -.18), .170, .125, .150, 5, colToolStone)
-		appendStockStone(m, v(.25, .120, -.15), .160, .120, .140, 5, colToolStoneDark)
-		appendStockStone(m, v(-.23, .125, .21), .150, .120, .160, 5, colToolStoneDark)
-		appendStockStone(m, v(.24, .120, .22), .170, .120, .150, 5, colToolStone)
-	case 1:
-		appendStockStone(m, v(-.22, .335, -.01), .145, .110, .140, 5, colToolStone)
-		appendStockStone(m, v(.23, .330, .01), .150, .115, .135, 5, colToolStoneDark)
-		appendStockStone(m, v(.00, .335, .19), .140, .110, .135, 5, colToolStone)
-	case 2:
-		appendStockStone(m, v(-.10, .540, .03), .125, .100, .120, 5, colToolStoneDark)
-		appendStockStone(m, v(.11, .535, -.03), .120, .100, .120, 5, colToolStone)
+	// Broad, flat bearing faces with offset joints between courses.
+	courses := [][][2]float32{{{-.196, -.156}, {.194, -.151}, {-.198, .145}, {.185, .15}}, {{-.19, -.076}, {.186, -.071}, {0, .14}}, {{-.13, .01}, {.143, -.02}}}
+	colors := []math3d.Vec3{mesh.HexLinear(0x918a77), mesh.HexLinear(0xaaa18b), mesh.HexLinear(0x868578), mesh.HexLinear(0xb6af99)}
+	for j, pt := range courses[layer] {
+		r := float32(.212) - float32(layer)*.024
+		col := colors[(j+layer)%4]
+		stockProfile(m, v(pt[0], float32(layer)*.18, pt[1]), false, 7,
+			stockRing{0, r * .79, .12, col.Scale(.76)}, stockRing{.039, r, .157, col},
+			stockRing{.139, r * .94, .15, col.Scale(1.12)}, stockRing{.18, r * .76, .125, col.Scale(1.17)})
 	}
 	return m
 }
@@ -170,11 +196,12 @@ func stonePileLayer(layer int) *mesh.PropMesh {
 // Grain sacks: three layers (3 / 2 / 2), simplified tied sacks.
 
 func appendStockSack(m *mesh.PropMesh, x, y, z, sc float32, col, tie math3d.Vec3) {
-	mesh.AppendTaperedPrism(m, v(x, y, z), v(x, y+.16*sc, z), .12*sc, .15*sc, 4, col)
-	mesh.AppendTaperedPrism(m, v(x, y+.16*sc, z), v(x, y+.29*sc, z), .15*sc, .06*sc, 4, col)
-	mesh.AppendCylinder(m, v(x, y+.278*sc, z), v(x, y+.305*sc, z), .078*sc, 3, tie)
+	stockProfile(m, v(x, y, z), false, 7,
+		stockRing{0, .112 * sc, .123, col.Scale(.76)}, stockRing{.038, .137 * sc, .148, col},
+		stockRing{.145, .145 * sc, .162, col}, stockRing{.205, .108 * sc, .124, col},
+		stockRing{.238, .05, .052, tie}, stockRing{.261, .045, .05, col},
+		stockRing{.294, .072, .077, colItemBreadDark})
 }
-
 func grainSackLayer(layer int) *mesh.PropMesh {
 	m := &mesh.PropMesh{}
 	switch layer {
@@ -183,11 +210,11 @@ func grainSackLayer(layer int) *mesh.PropMesh {
 		appendStockSack(m, .00, 0, -.02, 1.0, colItemSack, colToolRope)
 		appendStockSack(m, .24, 0, .01, 1.0, colItemSackLight, colItemClothBlue)
 	case 1:
-		appendStockSack(m, -.12, .31, .00, .95, colItemSackLight, colToolRope)
-		appendStockSack(m, .13, .31, .00, .95, colItemSack, colItemClothBlue)
+		appendStockSack(m, -.12, .2, .00, .95, colItemSackLight, colToolRope)
+		appendStockSack(m, .13, .2, .00, .95, colItemSack, colItemClothBlue)
 	case 2:
-		appendStockSack(m, -.10, .60, .00, .88, colItemSackLight, colItemClothBlue)
-		appendStockSack(m, .11, .60, .01, .88, colItemSack, colToolRope)
+		appendStockSack(m, -.10, .4, .00, .88, colItemSackLight, colItemClothBlue)
+		appendStockSack(m, .11, .4, .01, .88, colItemSack, colToolRope)
 	}
 	return m
 }
@@ -195,10 +222,48 @@ func grainSackLayer(layer int) *mesh.PropMesh {
 // ---------------------------------------------------------------------------
 // Fodder pile: three layers of two tied hay bundles plus loose straw.
 
+// Each bundle narrows under a single binding and fans out into uneven
+// cut ends. Vary the rim and straw lengths without randomising layer rebuilds.
 func appendStockBale(m *mesh.PropMesh, x, y, z float32) {
-	mesh.AppendTaperedPrism(m, v(x-.30, y, z), v(x+.30, y, z), .105, .105, 4, colItemWheatDark)
-	mesh.AppendCylinder(m, v(x-.13, y, z), v(x-.10, y, z), .115, 4, colToolRope)
-	mesh.AppendCylinder(m, v(x+.09, y, z), v(x+.12, y, z), .115, 4, colToolRope)
+	seed := int(y*100) + int(z*50) + 10
+	shades := [...]math3d.Vec3{colItemWheat, mesh.HexLinear(0xe6bf60), mesh.HexLinear(0xbc913e), mesh.HexLinear(0xd9aa46)}
+	point := func(i int, axial, r float32) math3d.Vec3 {
+		a := (float64(i%8) + .5) * math.Pi / 4
+		return v(x+axial, y-r*float32(math.Sin(a)), z+1.14*r*float32(math.Cos(a)))
+	}
+	for i := 0; i < 8; i++ {
+		a, b := point(i, -.023, .107), point(i+1, -.023, .107)
+		c, d := point(i+1, .023, .107), point(i, .023, .107)
+		appendTri(m, a, b, c, colItemBreadDark)
+		appendTri(m, a, c, d, colItemBreadDark)
+		for _, side := range []int{-1, 1} {
+			sign := float32(side)
+			rim := func(j int) math3d.Vec3 {
+				k := (j%8*5 + seed + side) % 7
+				return point(j, sign*(.245+.011*float32(k)), .128+.003*float32(k%4))
+			}
+			u, w := point(i, sign*.023, .107), point(i+1, sign*.023, .107)
+			l, r := rim(i), rim(i+1)
+			tri := func(a, b, c, col math3d.Vec3) {
+				if side < 0 {
+					b, c = c, b
+				}
+				appendTri(m, a, b, c, col)
+			}
+			k := seed + i*3 + side
+			tri(u, w, r, shades[k%4])
+			tri(u, r, l, shades[(k+1)%4])
+			tri(v(x+sign*.257, y, z), l, r, shades[(k+2)%4])
+			// Long, tapered strands break the silhouette beyond the rim.
+			tip := point(i, sign*(.321+.011*float32(k%5)), .147+.007*float32(k%4))
+			root := point(i, sign*.027, .109)
+			tri(root, l.Add(r.Sub(l).Scale(.19)), tip, colItemCrumb)
+			if i%4 != 1 {
+				start := point(i, sign*.254, .045)
+				tri(start, start.Add(point(i+1, sign*.254, .047).Sub(start).Scale(.55)), point(i, sign*(.31+.012*float32(k%4)), .072), shades[k%4])
+			}
+		}
+	}
 }
 
 func appendStockLooseHay(m *mesh.PropMesh) {
@@ -215,15 +280,15 @@ func fodderPileLayer(layer int) *mesh.PropMesh {
 	m := &mesh.PropMesh{}
 	switch layer {
 	case 0:
-		appendStockBale(m, 0, .13, -.15)
-		appendStockBale(m, 0, .13, .15)
+		appendStockBale(m, 0, .125, -.13)
+		appendStockBale(m, 0, .125, .13)
 		appendStockLooseHay(m)
 	case 1:
-		appendStockBale(m, 0, .39, -.11)
-		appendStockBale(m, 0, .39, .11)
+		appendStockBale(m, -.02, .37, -.11)
+		appendStockBale(m, -.02, .37, .11)
 	case 2:
-		appendStockBale(m, 0, .64, -.06)
-		appendStockBale(m, 0, .64, .06)
+		appendStockBale(m, .012, .614, -.12)
+		appendStockBale(m, .012, .614, .12)
 	}
 	return m
 }
@@ -232,26 +297,25 @@ func fodderPileLayer(layer int) *mesh.PropMesh {
 // Wool & cloth: two layers, each with two wool bundles and three cloth rolls.
 
 func appendStockWool(m *mesh.PropMesh, x, y, z float32) {
-	appendGem(m, v(x, y, z), .155, .110, .140, 5, colItemWool)
-	appendGem(m, v(x+.10, y+.06, z+.03), .075, .070, .075, 4, colItemWoolDark)
-	appendGem(m, v(x-.10, y+.05, z-.04), .075, .070, .075, 4, colItemWool)
-	mesh.AppendCylinder(m, v(x, y-.055, z), v(x, y-.025, z), .158, 4, colToolRope)
+	stockProfile(m, v(x, y, z), false, 7,
+		stockRing{-.115, .146, .164, colItemWoolDark}, stockRing{-.046, .182, .201, colItemWool},
+		stockRing{.062, .182, .195, colItemWool}, stockRing{.115, .146, .161, colItemWool})
+	mesh.AppendBox(m, v(x-.014, y-.087, z-.197), v(x+.014, y+.119, z+.197), colToolRope)
 }
 
 func appendStockClothRoll(m *mesh.PropMesh, x, y, z float32, band math3d.Vec3) {
-	mesh.AppendCylinder(m, v(x-.19, y, z), v(x+.19, y, z), .062, 5, colItemCloth)
-	mesh.AppendCylinder(m, v(x-.06, y, z), v(x-.02, y, z), .068, 4, band)
+	stockProfile(m, v(x, y, z), true, 7, stockRing{-.38, .076, .077, band}, stockRing{-.06, .076, .077, colItemCloth}, stockRing{-.015, .076, .077, band}, stockRing{.38, .076, .077, colItemCloth})
+	mesh.AppendCylinder(m, v(x+.379, y, z), v(x+.383, y, z), .034, 5, band)
 }
-
 func woolClothLayer(layer int) *mesh.PropMesh {
 	m := &mesh.PropMesh{}
 	base := float32(layer) * .38
 	bands := []math3d.Vec3{colItemClothBlue, colItemClothRed, colItemClothBlue}
 	for j, z := range []float32{.18, .02, -.14} {
-		appendStockClothRoll(m, -.04, base+.075, z, bands[(j+layer)%len(bands)])
+		appendStockClothRoll(m, 0, base+.075, z, bands[(j+layer)%len(bands)])
 	}
-	appendStockWool(m, -.22, base+.26, -.02)
-	appendStockWool(m, .21, base+.26, -.01)
+	appendStockWool(m, -.18, base+.26, -.02)
+	appendStockWool(m, .18, base+.26, -.01)
 	return m
 }
 
@@ -267,6 +331,11 @@ func toolRackStructure() *mesh.PropMesh {
 	mesh.AppendBox(m, v(-.62, .01, -.14), v(.62, .10, .14), colToolWoodDark)
 	for _, y := range []float32{.55, 1.06, 1.59} {
 		mesh.AppendBox(m, v(-.54, y-.035, -.04), v(.54, y+.035, .02), colToolWoodLight)
+	}
+	for _, x := range []float32{-.58, .58} {
+		mesh.AppendBox(m, v(x-.077, 0, -.26), v(x+.077, .115, .26), colToolWood)
+		mesh.AppendBox(m, v(x-.05, 1.565, -.08), v(x+.05, 1.617, .08), colToolRope)
+		mesh.AppendTaperedPrism(m, v(x, 1.31, -.04), v(x*.46, 1.68, -.04), .052, .048, 4, colToolWood)
 	}
 	for _, peg := range []struct{ x, y float32 }{
 		{-.32, .55}, {.30, .55}, {-.26, 1.06}, {.27, 1.06}, {0, 1.59},
@@ -309,22 +378,17 @@ func toolRackLayer(layer int) *mesh.PropMesh {
 
 func aleBarrelStructure() *mesh.PropMesh {
 	m := &mesh.PropMesh{}
-	mesh.AppendTaperedPrism(m, v(0, 0, 0), v(0, .04, 0), .285, .285, 6, colToolWoodDark)
-	mesh.AppendTaperedPrism(m, v(0, .04, 0), v(0, .30, 0), .27, .34, 8, colToolWood)
-	mesh.AppendTaperedPrism(m, v(0, .30, 0), v(0, .60, 0), .34, .30, 8, colToolWoodLight)
-	mesh.AppendCylinder(m, v(0, .10, 0), v(0, .14, 0), .315, 6, colToolIronDark)
-	mesh.AppendCylinder(m, v(0, .46, 0), v(0, .50, 0), .35, 6, colToolIronDark)
-	appendFlatDisc(m, v(0, .605, 0), .27, 8, colToolWoodDark, true)
-	// The removed lid lies flat on the ground beside the barrel (5-sided,
-	// 16 triangles), tucked close enough to stay in the right-shifted preview
-	// frame. An upright narrow panel read as a detached slab; the flat round
-	// lid reads as part of the open barrel and keeps the structure at 180
-	// triangles, inside the 180-tri target.
-	mesh.AppendTaperedPrism(m, v(.50, .012, -.12), v(.50, .046, -.12), .205, .190, 5, colToolWoodLight)
-	mesh.AppendTaperedPrism(m, v(0, .16, .30), v(0, .16, .40), .032, .026, 4, colToolWoodDark)
+	stockProfile(m, v(0, 0, 0), false, 8,
+		stockRing{0, .264, .264, colToolWoodDark}, stockRing{.078, .298, .298, colToolIronDark},
+		stockRing{.115, .307, .307, colToolWood}, stockRing{.296, .343, .343, colToolWood},
+		stockRing{.466, .309, .309, colToolIronDark}, stockRing{.504, .302, .302, colToolWood},
+		stockRing{.59, .278, .278, colToolWoodLight}, stockRing{.59, .240, .240, colToolWoodDark},
+		stockRing{.55, .234, .234, colToolWoodDark})
+	mesh.AppendCylinder(m, v(.52, 0, -.12), v(.52, .032, -.12), .22, 6, colToolWoodLight)
+	mesh.AppendTaperedPrism(m, v(0, .173, .267), v(0, .173, .41), .038, .03, 4, colToolWoodDark)
+
 	return m
 }
-
 func appendStockAle(m *mesh.PropMesh, x, y, z, sc float32) {
 	mesh.AppendTaperedPrism(m, v(x, y, z), v(x, y+.15*sc, z), .070*sc, .085*sc, 5, colItemAle)
 	mesh.AppendCylinder(m, v(x, y+.14*sc, z), v(x, y+.165*sc, z), .092*sc, 4, colToolWoodDark)

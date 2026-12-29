@@ -109,6 +109,7 @@ func TestPreyCatalogBudgetsProportionsAndFacing(t *testing.T) {
 		if length < exp.lengthLo || length > exp.lengthHi {
 			t.Fatalf("%s length = %v, want %v..%v", m.ID, length, exp.lengthLo, exp.lengthHi)
 		}
+		t.Logf("%s %d tris, height %.2f, shoulder %.2f, length %.2f", m.ID, tris, hi.Y, shoulder, length)
 		overall[m.ID], lengths[m.ID] = hi.Y, length
 		// Facing: the head sits in front of the body pivot (+Z). Deer route
 		// the head through the neck, so compare composed rest positions.

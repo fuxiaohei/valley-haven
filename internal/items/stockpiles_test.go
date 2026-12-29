@@ -87,6 +87,7 @@ func TestStockpileLayersBudgetsAndDeterminism(t *testing.T) {
 				}
 				total += len(first.Indices) / 3
 			}
+			t.Log(spec.ID, total)
 			if total > spec.Budget {
 				t.Fatalf("%s full state = %d triangles, budget %d", spec.ID, total, spec.Budget)
 			}

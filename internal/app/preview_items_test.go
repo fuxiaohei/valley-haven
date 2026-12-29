@@ -146,8 +146,12 @@ func TestItemPreviewControlsSwitchAssetMountAndPause(t *testing.T) {
 
 	// Changing asset resets the mount to the new asset's default. Next from
 	// the last item wraps to the first tool (axe), which has no switch.
+	a.previewCam.Dist = a.previewCameraPreset().maxDist
 	app.Press("id:preview-asset-next")
 	app.Advance(32 * time.Millisecond)
+	if got, want := a.previewCam.Dist, a.previewCameraPreset().dist; got != want {
+		t.Fatalf("asset step camera distance %v, want %v", got, want)
+	}
 	if got := a.previewAssetValue(); got != "item-axe-crude" {
 		t.Fatalf("wrapped item asset after next = %q, want item-axe-crude", got)
 	}

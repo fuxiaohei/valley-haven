@@ -223,7 +223,7 @@ func samplePreviewActor(actor preview.ActorSpec, animTime float32, state Preview
 	clip, seconds := previewActorClipAt(actor, animTime, state)
 	frame.Clip = clip
 	frame.Time = seconds
-	pose := actor.Model.Pose(clip, seconds)
+	var turn float32
 	base := actor.Transform
 	if state.Motion == PreviewMotionMove {
 		if c, ok := actor.Model.Clips[clip]; ok {
@@ -231,10 +231,12 @@ func samplePreviewActor(actor preview.ActorSpec, animTime float32, state Preview
 				// Apply the closed-path motion in the actor's own placement
 				// frame so it orbits its base position (identity placements
 				// behave exactly like a world-space path).
+				turn = 2 * math.Pi / preview.PreviewRootMotionLaps
 				base = actor.Transform.Mul(math3d.Translate(pos).Mul(math3d.RotateY(yaw)))
 			}
 		}
 	}
+	pose := actor.Model.PoseOnArc(clip, seconds, turn)
 	for _, part := range actor.Model.Parts {
 		tr, ok := pose.Actor[part.ID]
 		if !ok {

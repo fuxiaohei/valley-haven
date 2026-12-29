@@ -108,12 +108,12 @@ func TreeStumpGround() *mesh.PropMesh {
 func BerryClusters() *mesh.PropMesh {
 	m := &mesh.PropMesh{}
 	clusters := []struct{ x, y, z float32 }{
-		{-.52, .60, .34}, {.40, .47, .50}, {.08, .90, .06}, {-.24, .42, -.56}, {.50, .68, -.26},
+		{-.65, .65, .45}, {.48, .54, .69}, {.04, .87, .43}, {-.26, .54, -.69}, {.66, .73, -.24},
 	}
 	berry := [2]math3d.Vec3{colItemBerry, colItemBerryDark}
 	for ci, c := range clusters {
 		for bi, off := range []math3d.Vec3{{X: -.040, Y: .004, Z: 0}, {X: .038, Y: -.008, Z: .020}, {X: .004, Y: -.052, Z: -.022}} {
-			appendGem(m, v(c.x+off.X, c.y+off.Y, c.z+off.Z), .046, .050, .046, 4, berry[(ci+bi)%2])
+			appendGem(m, v(c.x+off.X, c.y+off.Y, c.z+off.Z), .065, .068, .065, 4, berry[(ci+bi)%2])
 		}
 		// One solid leaf bridges the cluster into the bush foliage.
 		leaf := v(c.x+.010, c.y+.085, c.z-.010)
@@ -156,9 +156,9 @@ func Mushrooms() *mesh.PropMesh {
 }
 
 // Herbs builds the five leafy herb clumps of resource-herb-patch. Each clump
-// has a short stem, five outward blades and a golden flower head on every
+// has a short stem, six folded leaves and a golden flower head on every
 // other clump. Ground origin, about 0.36 m tall. Budget: <= 200 triangles
-// (measured 184).
+// (measured 200).
 func Herbs() *mesh.PropMesh {
 	m := &mesh.PropMesh{}
 	clusters := []struct {
@@ -168,17 +168,26 @@ func Herbs() *mesh.PropMesh {
 	}
 	leaf := [3]math3d.Vec3{colNodeHerb, colNodeHerbDark, colNodeHerbLight}
 	for ci, c := range clusters {
-		mesh.AppendTaperedPrism(m, v(c.x, 0, c.z), v(c.x, c.h*.80, c.z), .012, .006, 3, colNodeHerbDark)
-		for j := 0; j < 4; j++ {
-			a := float64(j)*2*math.Pi/4 + float64(ci)*.7
+		mesh.AppendTaperedPrism(m, v(c.x, 0, c.z), v(c.x, c.h, c.z), .012, .006, 3, colNodeHerbDark)
+		for j := 0; j < 6; j++ {
+			a := float64(j)*2*math.Pi/6 + float64(ci)*.7
 			dx, dz := float32(math.Cos(a)), float32(math.Sin(a))
 			base := v(c.x+dx*.014, .015, c.z+dz*.014)
 			reach := .15 + float32(j%2)*.035
 			tip := v(c.x+dx*reach, c.h*(.66+.08*float32((j+ci)%3)), c.z+dz*reach)
-			mesh.AppendTaperedPrism(m, base, tip, .020, 0, 3, leaf[(ci+j)%3])
+			mid := base.Add(tip).Scale(.5)
+			edge := v(-dz*.047, .028, dx*.047)
+			fold := v(0, .048, 0)
+			left, right := mid.Add(edge), mid.Sub(edge).Add(fold)
+			ridge := mid.Add(fold)
+			col := leaf[(ci+j)%3]
+			appendTri(m, base, left, ridge, col)
+			appendTri(m, left, tip, ridge, col)
+			appendTri(m, tip, right, ridge, col.Scale(1.24))
+			appendTri(m, right, base, ridge, col.Scale(1.24))
 		}
 		if ci == 0 || ci == 2 {
-			appendGem(m, v(c.x, c.h+.010, c.z), .022, .030, .022, 4, colNodeGold)
+			appendGem(m, v(c.x, c.h+.010, c.z), .044, .038, .044, 5, colNodeGold)
 		}
 	}
 	return m

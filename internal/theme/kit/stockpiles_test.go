@@ -64,13 +64,13 @@ func TestValleyStockpilesMatchContract(t *testing.T) {
 		structure bool
 		contents  []string
 	}{
-		{"stock-log-pile", 3, 384, 700, false, []string{"item-log"}},
-		{"stock-plank-pile", 4, 288, 600, false, []string{"item-plank"}},
-		{"stock-stone-pile", 3, 144, 560, false, []string{"item-stone"}},
-		{"stock-grain-sacks", 3, 308, 700, false, []string{"item-flour"}},
-		{"stock-fodder-pile", 3, 330, 600, false, nil},
-		{"stock-wool-cloth", 2, 384, 700, false, []string{"item-wool", "item-cloth"}},
-		{"stock-tool-rack", 3, 600, 1000, true, []string{"item-axe-crude", "item-hammer-crude", "item-hoe-crude", "item-shears-crude", "item-tongs-crude"}},
+		{"stock-log-pile", 3, 672, 700, false, []string{"item-log"}},
+		{"stock-plank-pile", 4, 480, 600, false, []string{"item-plank"}},
+		{"stock-stone-pile", 3, 468, 560, false, []string{"item-stone"}},
+		{"stock-grain-sacks", 3, 658, 700, false, []string{"item-flour"}},
+		{"stock-fodder-pile", 3, 594, 600, false, nil},
+		{"stock-wool-cloth", 2, 688, 700, false, []string{"item-wool", "item-cloth"}},
+		{"stock-tool-rack", 3, 680, 1000, true, []string{"item-axe-crude", "item-hammer-crude", "item-hoe-crude", "item-shears-crude", "item-tongs-crude"}},
 		{"stock-barrel", 2, 408, 480, true, []string{"item-ale", "item-wine"}},
 	}
 	if len(b.Stockpiles.IDs) != len(want) {

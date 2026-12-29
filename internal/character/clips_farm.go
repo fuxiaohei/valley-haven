@@ -1,6 +1,28 @@
 package character
 
-import "valleyhaven/internal/animation"
+import (
+	"math"
+	"valleyhaven/internal/animation"
+)
+
+// 锄柄局部 +Y 经握把变换指向手腕 +Z，刃口 +X 指向手腕 −Y。
+// 向下压腕 θ 后，刃尖离地 h = 握点高度 − 柄长 sinθ − 刃长 cosθ。
+// 以简陋锄刃外角为基准解 h=0，稍长的铁刃会多入土约 3 cm。
+// 只在触地和回拉段锁定工作角，抬手与收势沿用手臂关键帧。
+func hoeWrist(w worldXf, t float32) mat3 {
+	weight := min((t-.32)/.30, (1.38-t)/.43)
+	if weight <= 0 {
+		return w.rot
+	}
+	weight = min(weight, 1)
+	weight = weight * weight * (3 - 2*weight)
+	const shaft, edge = .638, .292
+	pitch := math.Asin(float64(clampUnit(w.pos.Y/float32(math.Hypot(shaft, edge))))) - math.Atan2(edge, shaft)
+	r := eulerFromMat3(w.rot)
+	r.X += (float32(pitch) - r.X) * weight
+	r.Z *= 1 - weight
+	return eulerMatrix(r)
+}
 
 // farm-hoe: 1.5 s looping two-handed hoe swing. Raise, drive the blade into
 // the soil, pull back and recover. The right hand mount carries the hoe.
@@ -34,15 +56,15 @@ func farmHoeClip(m *Model) animation.Clip {
 			makeTrack(m, PartUpperArmR,
 				rotKey(0, -0.65, 0, -0.12),
 				rotKey(0.3, -2.05, 0, -0.16),
-				rotKey(0.62, -0.80, 0, -0.12),
-				rotKey(0.95, -0.45, 0, -0.10),
+				rotKey(0.62, -0.82, 0, -0.32),
+				rotKey(0.95, -0.57, 0, -0.32),
 				rotKey(1.5, -0.65, 0, -0.12),
 			),
 			makeTrack(m, PartLowerArmR,
 				rotKey(0, -0.85, 0, -0.05),
 				rotKey(0.3, -0.55, 0, -0.04),
-				rotKey(0.62, -0.25, 0, -0.04),
-				rotKey(0.95, -0.80, 0, -0.05),
+				rotKey(0.62, 0.36, 0, -0.10),
+				rotKey(0.95, 0.25, 0, -0.10),
 				rotKey(1.5, -0.85, 0, -0.05),
 			),
 			makeTrack(m, PartUpperArmL,

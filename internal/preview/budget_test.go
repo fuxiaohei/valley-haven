@@ -91,8 +91,8 @@ func TestPreviewSceneBudgets(t *testing.T) {
 	for _, id := range stockIDs {
 		scene := AnimatedSceneWithSelection(427, 2, CategoryNodes, id, "", b)
 		tris, parts, slots := previewSceneStats(scene)
-		if tris > 1752 || parts > 4 || slots > 5 {
-			t.Fatalf("stockpile %q: tris=%d parts=%d slots=%d exceed recorded maxima 1752/4/5", id, tris, parts, slots)
+		if tris > 1840 || parts > 4 || slots > 5 {
+			t.Fatalf("stockpile %q: tris=%d parts=%d slots=%d exceed recorded maxima 1840/4/5", id, tris, parts, slots)
 		}
 	}
 }

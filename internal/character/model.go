@@ -96,6 +96,7 @@ type Mount struct {
 // mounts, the clip table and the pure metadata used by previews/gameplay.
 // DefaultModel builds the 0.3.0 resident-base asset.
 type Model struct {
+	groundBoots  bool // 0.3.1 resident rig with pentagonal boot soles
 	ID           string
 	NameKey      string
 	PreviewGroup string

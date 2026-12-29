@@ -91,11 +91,11 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 	if got := app.Find("id:preview-current-asset").Text; got != valleyCatalog.T("en", "preview.asset.resource-tree-broadleaf") {
 		t.Fatalf("default node asset text = %q", got)
 	}
-	if got := app.Find("id:preview-node-current-state").Text; got != valleyCatalog.T("en", "preview.state.full") {
-		t.Fatalf("default node state text = %q, want Full", got)
+	if got := app.Find("id:preview-node-current-state").Text; got != valleyCatalog.T("en", "preview.state.grow") {
+		t.Fatalf("default node state text = %q, want Grow", got)
 	}
 	state := a.previewAnimState()
-	if state.Asset != "resource-tree-broadleaf" || state.State != previewStateFull || state.Clip != previewClipAuto || state.Paused || !state.UseSampleTime {
+	if state.Asset != "resource-tree-broadleaf" || state.State != previewStateAuto || state.Clip != previewClipAuto || state.Paused || !state.UseSampleTime {
 		t.Fatalf("default node render state = %+v", state)
 	}
 	if state.Motion != previewMotionInPlace {
@@ -104,6 +104,7 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 
 	bundle := kit.ValleyBundle()
 	resourceIDs := preview.NodeAssetIDs(bundle, preview.NodeGroupResources)
+	var deerFrame previewCameraPreset
 	for _, want := range resourceIDs[1:] {
 		app.Press("id:preview-asset-next")
 		app.Advance(16 * time.Millisecond)
@@ -121,8 +122,19 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 		if c := a.previewCam; c.Dist < 2 || c.Dist > 36 {
 			t.Fatalf("%s preview camera = %+v", want, c)
 		}
-		// Asset switches return to the default full state and Auto action.
-		if st := a.previewAnimState(); st.Asset != want || st.State != previewStateFull || st.Clip != previewClipAuto {
+		switch want {
+		case "resource-game-deer":
+			deerFrame = a.previewCameraPreset()
+		case "resource-game-boar":
+			if frame := a.previewCameraPreset(); frame != deerFrame || a.previewCam.Dist != deerFrame.dist {
+				t.Fatalf("inconsistent prey framing: deer %+v, boar %+v", deerFrame, frame)
+			}
+		}
+		wantState := previewStateAuto
+		if hasActor {
+			wantState = previewStateFull
+		}
+		if st := a.previewAnimState(); st.Asset != want || st.State != wantState || st.Clip != previewClipAuto {
 			t.Fatalf("%s reset render state = %+v", want, st)
 		}
 	}
@@ -131,8 +143,8 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 	if got := a.previewAssetValue(); got != "resource-game-boar" {
 		t.Fatalf("last resource asset = %q, want boar", got)
 	}
-	if c := a.previewCam; c.Dist > 4 {
-		t.Fatalf("boar framing dist = %v, want a close bounds-based shot", c)
+	if c := a.previewCam; c.Dist >= treeDist || c.Dist > 4.2 {
+		t.Fatalf("large prey framing dist = %v, want a close bounds-based shot", c.Dist)
 	}
 	for _, id := range []string{"preview-node-action-row", "preview-state-idle", "preview-state-startle", "preview-state-run", "preview-node-action-auto", "preview-node-current-action"} {
 		app.Find("id:" + id)
@@ -230,7 +242,7 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 	if got := app.Find("id:preview-current-asset").Text; got != valleyCatalog.T("en", "preview.asset.stock-log-pile") {
 		t.Fatalf("stockpile asset text = %q", got)
 	}
-	if got := a.previewAnimState().State; got != previewStateFull {
+	if got := a.previewAnimState().State; got != previewStateAuto {
 		t.Fatalf("stockpile default state = %q", got)
 	}
 	if app.Exists("id:preview-node-action-row") || app.Exists("id:preview-motion-row") {
@@ -250,7 +262,7 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 			t.Fatalf("stockpile asset text = %q, want %q", got, want)
 		}
 	}
-	for _, want := range []string{"add", "remove", "empty", "half", "full"} {
+	for _, want := range []string{"empty", "half", "full", "add", "remove"} {
 		app.Press("id:preview-state-next")
 		app.Advance(16 * time.Millisecond)
 		if got := a.previewAnimState().State; got != want {
@@ -275,7 +287,7 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 	if got := a.previewAssetValue(); got != "resource-tree-broadleaf" {
 		t.Fatalf("resource group default after switch = %q", got)
 	}
-	if got := a.previewAnimState().State; got != previewStateFull {
+	if got := a.previewAnimState().State; got != previewStateAuto {
 		t.Fatalf("state after group switch = %q", got)
 	}
 
@@ -305,7 +317,7 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 	app.Find("id:preview-resident-controls")
 	app.Press("id:preview-cat-nodes")
 	app.Advance(32 * time.Millisecond)
-	if got := a.previewAssetValue(); got != "resource-tree-broadleaf" || a.previewNodeGroupValue() != preview.NodeGroupResources || a.previewStateValue() != previewStateFull {
+	if got := a.previewAssetValue(); got != "resource-tree-broadleaf" || a.previewNodeGroupValue() != preview.NodeGroupResources || a.previewStateValue() != previewStateAuto {
 		t.Fatalf("re-entered node preview state = asset %q group %q state %q", a.previewAssetValue(), a.previewNodeGroupValue(), a.previewStateValue())
 	}
 	app.Press("id:preview-back")
@@ -313,7 +325,7 @@ func TestNodePreviewControlsSwitchGroupAssetStateActionAndPause(t *testing.T) {
 	if a.previewActive() || a.previewPausedValue() || a.previewResidentActionValue() != previewClipAuto {
 		t.Fatal("leaving preview did not reset node preview state")
 	}
-	if a.previewNodeGroupValue() != preview.NodeGroupResources || a.previewStateValue() != previewStateFull || a.previewMotionValue() != previewMotionInPlace {
+	if a.previewNodeGroupValue() != preview.NodeGroupResources || a.previewStateValue() != previewStateAuto || a.previewMotionValue() != previewMotionInPlace {
 		t.Fatalf("node signals not reset after close: group=%q state=%q motion=%q", a.previewNodeGroupValue(), a.previewStateValue(), a.previewMotionValue())
 	}
 }

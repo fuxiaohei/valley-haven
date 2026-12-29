@@ -273,7 +273,7 @@ func ValleyNodes(n NaturalSet) StateSet {
 	)
 	mushroomPatch := nodeStageAsset("resource-mushroom-patch", nodeDurations(1.6, .3, 3.0),
 		nodeStage{part: nodePartGrass, stage: nodeFullStage, mesh: grass, surface: StateSurfaceGrass,
-			start: 0, end: 1, from: nodeScale(.85), to: nodeScale(.85)},
+			start: 0, end: 1, from: nodeScale(.49), to: nodeScale(.49)},
 		nodeStage{part: nodePartCapsGrow, stage: nodeGrowStage, mesh: mushrooms,
 			start: .08, end: .54, fadeIn: .20, fadeOut: .10, from: nodeScale(.70), to: nodeScale(1)},
 		nodeStage{part: nodePartCapsRegrow, stage: nodeRegrowStage, mesh: mushrooms,

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"valleyhaven/internal/animation"
+	"valleyhaven/internal/character"
 	"valleyhaven/internal/preview"
 	"valleyhaven/internal/theme/kit"
 )
@@ -171,5 +172,42 @@ func TestPreviewStatePauseFreezesProgress(t *testing.T) {
 	}
 	if got := previewStateProgress(spec, PreviewStateAuto, paused); got != before {
 		t.Fatalf("paused state progress changed: %v -> %v", before, got)
+	}
+}
+
+func TestMovingResidentPlantedToe(t *testing.T) {
+	a := preview.AnimatedSceneWithSelection(1, preview.SeasonSpring, preview.CategoryResidents, "", "", kit.ValleyBundle()).Actors[0]
+	for _, id := range []string{"walk", "carry-walk"} {
+		toe := func(phase float32) math3d.Vec3 {
+			f := samplePreviewActor(a, phase*a.Model.Clips[animation.ClipID(id)].Duration, PreviewAnimState{Clip: id, Motion: PreviewMotionMove})
+			return f.Parts[character.PartShinL].TransformPoint(math3d.Vec3{Y: -.37, Z: .215})
+		}
+		mid := toe(.25)
+		for _, phase := range []float32{.14, .19, .31, .36} {
+			if p := toe(phase); p.Sub(mid).Dot(p.Sub(mid)) > .000001 || math.Abs(float64(p.Y)) > .001 {
+				t.Fatalf("%s phase %.2f toe %v, midstance %v", id, phase, p, mid)
+			}
+		}
+	}
+}
+
+func TestHoeBladeGroundContact(t *testing.T) {
+	for _, id := range []string{"item-hoe-crude", "item-hoe-upgraded"} {
+		a := preview.AnimatedSceneWithSelection(1, preview.SeasonSpring, preview.CategoryItems, id, "", kit.ValleyBundle()).Actors[0]
+		att := a.Attachments[0]
+		if att.ItemID != id {
+			t.Fatalf("expected %s got %s", id, att.ItemID)
+		}
+		for _, sec := range []float32{.62, .8, .95} {
+			f := samplePreviewActor(a, sec, PreviewAnimState{Clip: "farm-hoe"})
+			tf := previewAttachmentMatrix(f.Mounts[att.Mount], att.Local)
+			y := float32(10)
+			for _, v := range att.Mesh.Vertices {
+				y = min(y, tf.TransformPoint(v.Pos).Y)
+			}
+			if y < -.045 || y > .003 {
+				t.Errorf("%s at %.2f blade height %.4f", id, sec, y)
+			}
+		}
 	}
 }

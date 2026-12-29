@@ -127,7 +127,19 @@ func livestockCameraPreset(assetID string) previewCameraPreset {
 // stays inside the shared camera min/max distance and pan limits.
 func (a *valleyApp) nodesCameraPreset() previewCameraPreset {
 	p := previewCameras[previewCategoryNodes]
-	width, height, depth := preview.NodeAssetExtent(a.themeKit(), a.previewAssetValue())
+	id := a.previewAssetValue()
+	bundle := a.themeKit()
+	width, height, depth := preview.NodeAssetExtent(bundle, id)
+	// 鹿角会拉高单独取景的包围盒，令矮壮的野猪看起来反而更大。
+	// 两者共享最大外廓，以相同视距、焦点高度和地面基线展示。兔子保留特写。
+	if id == "resource-game-deer" || id == "resource-game-boar" {
+		other := "resource-game-deer"
+		if id == other {
+			other = "resource-game-boar"
+		}
+		w, h, d := preview.NodeAssetExtent(bundle, other)
+		width, height, depth = max(width, w), max(height, h), max(depth, d)
+	}
 	if width <= 0 && height <= 0 && depth <= 0 {
 		return p
 	}
@@ -305,7 +317,7 @@ func (a *valleyApp) previewNodeStates(asset kit.StateAsset) []string {
 }
 
 // previewStateValue resolves the node/stockpile state selected in the panel.
-// Empty/unknown selections fall back to the stable full state; "auto" is
+// An empty selection starts playback. Unknown states fall back to full. Auto is
 // preserved as the auto-cycle request.
 func (a *valleyApp) previewStateValue() string {
 	asset, ok := a.previewNodeAssetValue()
@@ -314,7 +326,11 @@ func (a *valleyApp) previewStateValue() string {
 		allowed = a.previewNodeStates(asset)
 	}
 	if a.previewNodeState != nil {
-		if v := a.previewNodeState.GetUntracked(); v == previewStateAuto {
+		// Prey play their actor clips at full population. Other nodes and
+		// piles need the timeline running, even if they have no idle track.
+		if v := a.previewNodeState.GetUntracked(); v == "" && ok && asset.Actor == nil && a.previewCategoryValue() == previewCategoryNodes {
+			return previewStateAuto
+		} else if v == previewStateAuto {
 			return v
 		} else if v != "" {
 			for _, state := range allowed {
@@ -713,14 +729,6 @@ func (a *valleyApp) stepPreviewAsset(delta int) {
 	if a.previewCategoryValue() == previewCategoryItems && a.previewMount != nil && a.previewMount.GetUntracked() != "" {
 		a.previewMount.Set("")
 	}
-	// Livestock species use per-animal framing; switching species also resets
-	// any manual zoom/pan so the new animal is centered.
-	if a.previewCategoryValue() == previewCategoryLivestock {
-		a.resetPreviewCamera()
-	}
-	// Node/stockpile assets have different sizes and state sets. A new asset
-	// starts at its default full state with automatic action and in-place
-	// motion, and its bounds-based framing is recomputed.
 	if a.previewCategoryValue() == previewCategoryNodes {
 		if a.previewNodeState != nil && a.previewNodeState.GetUntracked() != "" {
 			a.previewNodeState.Set("")
@@ -731,8 +739,8 @@ func (a *valleyApp) stepPreviewAsset(delta int) {
 		if a.previewMotion != nil && a.previewMotion.GetUntracked() != preview.MotionInPlace {
 			a.previewMotion.Set(preview.MotionInPlace)
 		}
-		a.resetPreviewCamera()
 	}
+	a.resetPreviewCamera()
 	// A category may share action IDs across some assets only (livestock:
 	// graze for cow/sheep/pig, peck for chicken). If the selected action is
 	// not available on the new asset, return to auto instead of showing a
