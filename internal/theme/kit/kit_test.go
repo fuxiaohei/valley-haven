@@ -970,6 +970,11 @@ func testStateAsset(id string, m *mesh.PropMesh) StateAsset {
 			{State: "full", Progress: 0.25},
 			{State: "depleted", Progress: 0.8},
 		},
+		Durations: []StateDuration{
+			{State: "grow", Seconds: 1},
+			{State: "depleted", Seconds: .2},
+			{State: "regrow", Seconds: 1},
+		},
 	}
 }
 
@@ -987,8 +992,18 @@ func testStockAsset(id string, m *mesh.PropMesh) StateAsset {
 
 func TestBundleStateSlotsOptionalAndValidated(t *testing.T) {
 	b := ValleyBundle()
-	if b.Nodes.Lookup != nil || b.Stockpiles.Lookup != nil {
-		t.Fatalf("valley bundle unexpectedly registers state providers before steps 10/12")
+	if b.Nodes.Lookup == nil {
+		t.Fatal("valley bundle missing the step 10 node provider")
+	}
+	if b.Stockpiles.Lookup != nil {
+		t.Fatal("stockpiles slot must stay optional before step 12")
+	}
+	// Nodes became required when valley gained its first provider; an empty
+	// slot is now a validation error with the slot name in the message.
+	missing := b
+	missing.Nodes = StateSet{}
+	if err := missing.Validate(); err == nil || !strings.Contains(err.Error(), "missing node provider") {
+		t.Fatalf("bundle without node provider = %v, want missing node provider", err)
 	}
 	b.Nodes = StateSet{
 		IDs: []string{"resource-test"},
@@ -1063,6 +1078,14 @@ func TestBundleValidationLocatesBadStateAssets(t *testing.T) {
 			}}
 		}},
 		{"empty content reference", "content reference", func(a *StateAsset) { a.Contents = []string{" "} }},
+		{"duplicate duration state", "duplicate state duration", func(a *StateAsset) {
+			a.Durations = append(a.Durations, a.Durations[0])
+		}},
+		{"empty duration state", "empty state", func(a *StateAsset) { a.Durations[0].State = " " }},
+		{"bad duration seconds", "invalid seconds", func(a *StateAsset) { a.Durations[0].Seconds = 0 }},
+		{"non-finite duration seconds", "invalid seconds", func(a *StateAsset) {
+			a.Durations[1].Seconds = float32(math.NaN())
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1145,6 +1168,13 @@ func TestBundleStateProviderValidation(t *testing.T) {
 			b.Nodes = StateSet{IDs: []string{"resource-test"}, Lookup: func(id string) (StateAsset, bool) {
 				a := testStateAsset(id, items.Axe())
 				a.ID = "other"
+				return a, true
+			}}
+		}},
+		{"node missing state duration", "missing \"grow\" state duration", func(b *Bundle) {
+			b.Nodes = StateSet{IDs: []string{"resource-test"}, Lookup: func(id string) (StateAsset, bool) {
+				a := testStateAsset(id, items.Axe())
+				a.Durations = nil
 				return a, true
 			}}
 		}},

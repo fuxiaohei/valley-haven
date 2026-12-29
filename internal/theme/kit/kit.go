@@ -181,9 +181,10 @@ type Bundle struct {
 	Buildings  BuildingSet
 	Items      ItemSet
 	Characters CharacterSet
-	// Nodes/Stockpiles are 0.3.1 state-asset slots. They are zero-value safe;
-	// before the first provider is added (0.3.1 steps 10/12) an empty slot is
-	// valid, while a configured provider must be complete and valid.
+	// Nodes/Stockpiles are 0.3.1 state-asset slots. Nodes is required from
+	// 0.3.1 step 10 (valley supplies the eight resource nodes); Stockpiles
+	// stays optional until step 12 adds its first provider. Configured slots
+	// must be complete and valid, and a zero-value set is always safe to query.
 	Nodes      StateSet
 	Stockpiles StateSet
 	Materials  MaterialProfile
@@ -474,7 +475,7 @@ func validateAssetProviders(b Bundle) error {
 			return fmt.Errorf("theme %q: item %q: %w", b.ID, id, err)
 		}
 	}
-	if err := validateStateSet(b, "node", b.Nodes, seenItems, false); err != nil {
+	if err := validateStateSet(b, "node", b.Nodes, seenItems, true); err != nil {
 		return err
 	}
 	if err := validateStateSet(b, "stockpile", b.Stockpiles, seenItems, false); err != nil {
@@ -483,11 +484,13 @@ func validateAssetProviders(b Bundle) error {
 	return nil
 }
 
-// validateStateSet validates one optional state-asset slot. While no provider
-// is registered (both IDs and Lookup empty) the slot is allowed to stay empty;
+// validateStateSet validates one state-asset slot. While no provider is
+// registered (both IDs and Lookup empty) an optional slot may stay empty;
 // once a provider exists its IDs, assets, anchors and content references must
-// be complete. require flips the empty slot into an error in the step that
-// adds the first provider (0.3.1 steps 10/12).
+// be complete. require makes the empty slot an error (Nodes from 0.3.1 step
+// 10; Stockpiles from step 12). Node assets must expose the stable "full"
+// and "depleted" anchors (so unknown states have a deterministic fallback) and
+// grow/depleted/regrow durations for the preview state runtime.
 func validateStateSet(b Bundle, kind string, set StateSet, itemIDs map[string]bool, require bool) error {
 	if set.Lookup == nil {
 		if len(set.IDs) != 0 || require {
@@ -516,6 +519,18 @@ func validateStateSet(b Bundle, kind string, set StateSet, itemIDs map[string]bo
 		}
 		if err := validateStateAsset(asset); err != nil {
 			return fmt.Errorf("theme %q: %s %q: %w", b.ID, kind, id, err)
+		}
+		if kind == "node" {
+			for _, state := range []string{"full", "depleted"} {
+				if _, ok := asset.Anchor(state); !ok {
+					return fmt.Errorf("theme %q: %s %q: missing %q state anchor", b.ID, kind, id, state)
+				}
+			}
+			for _, state := range []string{"grow", "depleted", "regrow"} {
+				if _, ok := asset.Duration(state); !ok {
+					return fmt.Errorf("theme %q: %s %q: missing %q state duration", b.ID, kind, id, state)
+				}
+			}
 		}
 		for _, ref := range asset.Contents {
 			if !itemIDs[ref] {

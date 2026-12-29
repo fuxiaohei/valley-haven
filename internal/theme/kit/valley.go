@@ -429,15 +429,17 @@ func ValleyCharacters() CharacterSet {
 // ValleyBundle returns a fresh default-theme bundle. It is a function rather
 // than a shared package variable so callers own their snapshot.
 func ValleyBundle() Bundle {
+	natural := ValleyNatural()
 	b := Bundle{
 		ID:         theme.Valley,
 		NameKey:    "theme.valley",
 		Palette:    theme.ValleyPalette(),
-		Natural:    ValleyNatural(),
+		Natural:    natural,
 		Structures: ValleyStructures(),
 		Buildings:  ValleyBuildings(),
 		Items:      ValleyItems(),
 		Characters: ValleyCharacters(),
+		Nodes:      ValleyNodes(natural),
 		Materials: MaterialProfile{
 			ID: "valley", Version: 1,
 			TerrainWGSL: TerrainWGSL,

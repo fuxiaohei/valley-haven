@@ -84,10 +84,21 @@ type StateAnchor struct {
 	Progress float32
 }
 
+// StateDuration is the authored seconds of one state or transition phase.
+// Resource nodes provide grow, depleted (harvest fade) and regrow; stockpiles
+// provide add and remove. The timeline progress windows describe the poses;
+// these values let the preview runtime pace them without hard-coded asset
+// branches.
+type StateDuration struct {
+	State   string
+	Seconds float32
+}
+
 // StateAsset is the theme-facing description shared by resource nodes, prey
 // habitats and stockpiles: stage meshes + a StageTimeline, optional mounts,
-// an optional looping idle clip over the stage parts, stable state anchors and
-// optional content item references (stockpile contents). Pure data.
+// an optional looping idle clip over the stage parts, stable state anchors,
+// optional state timing metadata and optional content item references
+// (stockpile contents). Pure data.
 type StateAsset struct {
 	ID           string
 	NameKey      string
@@ -97,7 +108,44 @@ type StateAsset struct {
 	Mounts       []StateMount
 	Idle         *animation.Clip
 	Anchors      []StateAnchor
+	Durations    []StateDuration
 	Contents     []string
+}
+
+// Anchor returns the named state anchor, if present.
+func (a StateAsset) Anchor(state string) (StateAnchor, bool) {
+	for _, an := range a.Anchors {
+		if an.State == state {
+			return an, true
+		}
+	}
+	return StateAnchor{}, false
+}
+
+// Duration returns the authored seconds for the named state phase, if present.
+func (a StateAsset) Duration(state string) (float32, bool) {
+	for _, d := range a.Durations {
+		if d.State == state {
+			return d.Seconds, true
+		}
+	}
+	return 0, false
+}
+
+// AnchorForState returns the named state anchor, falling back to the stable
+// "full" anchor for an empty or unknown state, then to the first anchor. It
+// returns not found only for an asset with no anchors at all.
+func (a StateAsset) AnchorForState(state string) (StateAnchor, bool) {
+	if an, ok := a.Anchor(state); ok {
+		return an, true
+	}
+	if an, ok := a.Anchor("full"); ok {
+		return an, true
+	}
+	if len(a.Anchors) > 0 {
+		return a.Anchors[0], true
+	}
+	return StateAnchor{}, false
 }
 
 // StateSet provides state assets (resource nodes or stockpiles) by stable
@@ -239,6 +287,19 @@ func validateStateAsset(a StateAsset) error {
 		states[an.State] = true
 		if !isFinite(an.Progress) || an.Progress < 0 || an.Progress > 1 {
 			return fmt.Errorf("state anchor %q has invalid progress %v", an.State, an.Progress)
+		}
+	}
+	durations := make(map[string]bool, len(a.Durations))
+	for i, d := range a.Durations {
+		if strings.TrimSpace(d.State) == "" {
+			return fmt.Errorf("state duration %d has empty state", i)
+		}
+		if durations[d.State] {
+			return fmt.Errorf("duplicate state duration %q", d.State)
+		}
+		durations[d.State] = true
+		if !isFinite(d.Seconds) || d.Seconds <= 0 {
+			return fmt.Errorf("state duration %q has invalid seconds %v", d.State, d.Seconds)
 		}
 	}
 	for i, ref := range a.Contents {
