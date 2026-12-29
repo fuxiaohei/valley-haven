@@ -495,6 +495,53 @@ func TestItemPreviewAutoLoopsTheResolvedClip(t *testing.T) {
 	}
 }
 
+func TestLivestockPreviewAutoPlaysAllFiveClips(t *testing.T) {
+	bundle := kit.ValleyBundle()
+	for _, species := range []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"} {
+		scene := preview.AnimatedSceneWithSelection(2, preview.SeasonSpring, preview.CategoryLivestock, species, "", bundle)
+		if len(scene.Actors) != 1 {
+			t.Fatalf("%s livestock scene actors = %d, want 1", species, len(scene.Actors))
+		}
+		actor := scene.Actors[0]
+		if len(actor.Clips) != 5 {
+			t.Fatalf("%s livestock clips = %d, want 5", species, len(actor.Clips))
+		}
+		state := PreviewAnimState{Clip: PreviewClipAuto}
+		elapsed := float32(0)
+		for _, want := range actor.Clips {
+			clip, _ := previewActorClipAt(actor, elapsed+.02, state)
+			if clip != want {
+				t.Fatalf("%s auto at %v = %q, want %q", species, elapsed+.02, clip, want)
+			}
+			c := actor.Model.Clips[want]
+			mats := previewActorMatrices(actor, elapsed+c.Duration*.5, state)
+			if len(mats) == 0 {
+				t.Fatalf("%s %s produced no part matrices", species, want)
+			}
+			for part, m := range mats {
+				if !previewTestMatFinite(m) {
+					t.Fatalf("%s %s part %q matrix not finite", species, want, part)
+				}
+			}
+			elapsed += c.Duration
+		}
+		// The whole sequence wraps back to idle.
+		if clip, _ := previewActorClipAt(actor, elapsed+.02, state); clip != actor.Clips[0] {
+			t.Fatalf("%s livestock auto did not wrap to %q, got %q", species, actor.Clips[0], clip)
+		}
+		// Explicit selection plays a clip directly (including startle/rest).
+		for _, explicit := range []animation.ClipID{"graze", "peck", "startle", "rest"} {
+			if _, ok := actor.Model.Clips[explicit]; !ok {
+				continue
+			}
+			got, _ := previewActorClipAt(actor, .1, PreviewAnimState{Clip: string(explicit)})
+			if got != explicit {
+				t.Fatalf("%s explicit clip %q resolved to %q", species, explicit, got)
+			}
+		}
+	}
+}
+
 func TestPreviewGoodsStayLevelOnMovingPalm(t *testing.T) {
 	bundle := kit.ValleyBundle()
 	for _, id := range []string{"item-mushroom", "item-meal", "item-wine", "item-egg"} {

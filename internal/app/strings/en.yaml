@@ -81,6 +81,7 @@ strings:
   preview.subtitle.sample: "Resident · actions · main hall build · lumber camp · stockpile yard (0.3.0 sample)"
   preview.subtitle.residents: "Resident variants · 28 actions (0.3.1 preview)"
   preview.subtitle.items: "Tools · items · hand/back carry (0.3.1 preview)"
+  preview.subtitle.livestock: "Livestock · cow / sheep / pig / chicken · 5 actions (0.3.1 preview)"
   preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
   preview.back: Back
   preview.cat.mixed: Mixed
@@ -88,6 +89,7 @@ strings:
   preview.cat.sample: Character Sample
   preview.cat.residents: Residents
   preview.cat.items: Tools & Items
+  preview.cat.livestock: Livestock
   preview.random: Shuffle
   preview.sample.action: Action
   preview.sample.building: Building
@@ -122,8 +124,14 @@ strings:
   preview.action.heal: Heal
   preview.action.trade: Trade
   preview.action.leave: Leave
+  preview.action.graze: Graze
+  preview.action.peck: Peck
+  preview.action.startle: Startle
+  preview.action.rest: Rest
   preview.resident.asset: Variant
   preview.resident.action: Action
+  preview.livestock.asset: Species
+  preview.livestock.action: Action
   preview.item.asset: Asset
   preview.item.group: Type
   preview.item.group.tools: Tools
@@ -156,6 +164,10 @@ strings:
   preview.asset.resident-job-priest: Priest
   preview.asset.resident-elder: Elder Resident
   preview.asset.resident-youth: Youth Resident
+  preview.asset.animal-cow: Cow
+  preview.asset.animal-sheep: Sheep
+  preview.asset.animal-pig: Pig
+  preview.asset.animal-chicken: Chicken
   preview.asset.item-axe-crude: Crude Axe
   preview.asset.item-axe-upgraded: Upgraded Axe
   preview.asset.item-pickaxe-crude: Crude Pickaxe

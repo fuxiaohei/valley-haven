@@ -36,6 +36,7 @@ const (
 	previewCategorySample    = "sample"
 	previewCategoryResidents = "residents"
 	previewCategoryItems     = "items"
+	previewCategoryLivestock = "livestock"
 
 	previewClipAuto  = "auto"
 	previewClipIdle  = "idle"
@@ -73,6 +74,11 @@ var previewCameras = map[string]previewCameraPreset{
 		targetX: -0.18, targetZ: 0.87, dist: 5.2, pitch: 0.26, yaw: 1.24,
 		panX: 1.2, panZ: 1.2,
 	},
+	previewCategoryLivestock: {
+		minDist: 1.2, maxDist: 14, focusY: 0.72,
+		targetX: 0, targetZ: 0.05, dist: 5.4, pitch: 0.30, yaw: 0.78,
+		panX: 1.8, panZ: 1.5,
+	},
 }
 
 func previewCameraPresetFor(category string) previewCameraPreset {
@@ -80,6 +86,31 @@ func previewCameraPresetFor(category string) previewCameraPreset {
 		return p
 	}
 	return previewCameras[previewCategoryMixed]
+}
+
+// livestockCameraPreset frames the selected species instead of using one
+// fixed distance for a 1.65 m cow and a 0.44 m chicken. Camera limits and pan
+// bounds stay shared for the category; full automatic bounding-box framing
+// arrives with the preview runtime in 0.3.1 steps 13/14.
+func livestockCameraPreset(assetID string) previewCameraPreset {
+	p := previewCameras[previewCategoryLivestock]
+	switch assetID {
+	case "animal-sheep":
+		p.focusY, p.targetZ, p.dist, p.pitch, p.yaw = .43, .02, 3.4, .30, .72
+	case "animal-pig":
+		p.focusY, p.targetZ, p.dist, p.pitch, p.yaw = .32, .02, 3.0, .30, .72
+	case "animal-chicken":
+		p.focusY, p.targetZ, p.dist, p.pitch, p.yaw = .20, .01, 1.75, .27, .68
+	}
+	return p
+}
+
+// previewCameraPreset returns the active framing for the current category.
+func (a *valleyApp) previewCameraPreset() previewCameraPreset {
+	if a.previewCategoryValue() == previewCategoryLivestock {
+		return livestockCameraPreset(a.previewAssetValue())
+	}
+	return previewCameraPresetFor(a.previewCategoryValue())
 }
 
 func (a *valleyApp) previewActive() bool {
@@ -122,6 +153,24 @@ func (a *valleyApp) previewResidentIDs() []string {
 	return ids
 }
 
+// previewLivestockIDs lists the livestock rigs exposed by the active theme
+// bundle, falling back to the built-in 0.3.1 catalog.
+func (a *valleyApp) previewLivestockIDs() []string {
+	b := a.themeKit()
+	ids := make([]string, 0, 4)
+	for _, id := range b.Characters.IDs {
+		if m, ok := b.Characters.Find(id); ok && m != nil && m.PreviewGroup == "livestock" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		for _, m := range character.Livestock() {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
 func (a *valleyApp) previewResidentModel(id string) *character.Model {
 	b := a.themeKit()
 	if m, ok := b.Characters.Find(id); ok && m != nil {
@@ -149,6 +198,8 @@ func (a *valleyApp) previewAssetIDs() []string {
 		return a.previewResidentIDs()
 	case previewCategoryItems:
 		return a.previewItemAssetIDs()
+	case previewCategoryLivestock:
+		return a.previewLivestockIDs()
 	default:
 		return nil
 	}
@@ -312,10 +363,10 @@ func (a *valleyApp) jumpPreviewItemGroup(group string) {
 }
 
 // previewPauseApplies reports whether the current category exposes the
-// auto/pause controls (residents and items).
+// auto/pause controls (residents, items and livestock).
 func (a *valleyApp) previewPauseApplies() bool {
 	c := a.previewCategoryValue()
-	return c == previewCategoryResidents || c == previewCategoryItems
+	return c == previewCategoryResidents || c == previewCategoryItems || c == previewCategoryLivestock
 }
 
 func (a *valleyApp) previewResidentActions() []animation.ClipID {
@@ -407,6 +458,30 @@ func (a *valleyApp) stepPreviewAsset(delta int) {
 	if a.previewCategoryValue() == previewCategoryItems && a.previewMount != nil && a.previewMount.GetUntracked() != "" {
 		a.previewMount.Set("")
 	}
+	// Livestock species use per-animal framing; switching species also resets
+	// any manual zoom/pan so the new animal is centered.
+	if a.previewCategoryValue() == previewCategoryLivestock {
+		a.resetPreviewCamera()
+	}
+	// A category may share action IDs across some assets only (livestock:
+	// graze for cow/sheep/pig, peck for chicken). If the selected action is
+	// not available on the new asset, return to auto instead of showing a
+	// label the renderer will silently replace with idle.
+	if a.previewResidentAction != nil {
+		cur := a.previewResidentAction.GetUntracked()
+		if cur != "" && cur != previewClipAuto {
+			available := false
+			for _, id := range a.previewResidentActions() {
+				if string(id) == cur {
+					available = true
+					break
+				}
+			}
+			if !available {
+				a.previewResidentAction.Set(previewClipAuto)
+			}
+		}
+	}
 	a.resetPreviewClock()
 	log.Printf("preview asset: %s", ids[next])
 }
@@ -480,7 +555,7 @@ func (a *valleyApp) resetPreviewCamera() {
 	if a.previewCam == nil {
 		a.previewCam = camera.NewCamera()
 	}
-	p := previewCameraPresetFor(a.previewCategoryValue())
+	p := a.previewCameraPreset()
 	c := a.previewCam
 	c.SetOrbitLimits(p.minDist, p.maxDist, p.focusY)
 	c.TargetX, c.TargetZ = p.targetX, p.targetZ
@@ -495,7 +570,7 @@ func (a *valleyApp) clampPreviewCamera() {
 	if c == nil {
 		return
 	}
-	p := previewCameraPresetFor(a.previewCategoryValue())
+	p := a.previewCameraPreset()
 	c.TargetX = max(-p.panX, min(p.panX, c.TargetX))
 	c.TargetZ = max(-p.panZ, min(p.panZ, c.TargetZ))
 	c.Clamp()
@@ -503,7 +578,7 @@ func (a *valleyApp) clampPreviewCamera() {
 
 func (a *valleyApp) setPreviewCategory(category string) {
 	switch category {
-	case previewCategoryMixed, previewCategoryCottage, previewCategorySample, previewCategoryResidents, previewCategoryItems:
+	case previewCategoryMixed, previewCategoryCottage, previewCategorySample, previewCategoryResidents, previewCategoryItems, previewCategoryLivestock:
 	default:
 		category = previewCategoryMixed
 	}
@@ -596,6 +671,11 @@ func (a *valleyApp) previewAnimState() render.PreviewAnimState {
 		state.Mount = a.previewItemMountValue()
 		state.Paused = a.previewPausedValue()
 	}
+	if a.previewCategoryValue() == previewCategoryLivestock {
+		state.Clip = a.previewResidentActionValue()
+		state.Asset = a.previewAssetValue()
+		state.Paused = a.previewPausedValue()
+	}
 	return state
 }
 
@@ -643,6 +723,12 @@ func previewClipLabelKey(clip string) string {
 	}
 	if info, ok := character.ActionInfoFor(animation.ClipID(clip)); ok {
 		return info.NameKey
+	}
+	// 0.3.1 livestock clips (graze/peck/startle/rest) share the
+	// preview.action.<clip> name convention but are not resident actions.
+	switch animation.ClipID(clip) {
+	case character.ClipGraze, character.ClipPeck, character.ClipStartle, character.ClipRest:
+		return "preview.action." + clip
 	}
 	return "preview.action.auto"
 }
@@ -908,6 +994,8 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 							return localized("preview.subtitle.residents")
 						case previewCategoryItems:
 							return localized("preview.subtitle.items")
+						case previewCategoryLivestock:
+							return localized("preview.subtitle.livestock")
 						}
 					}
 					return localized("preview.subtitle")
@@ -937,6 +1025,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				{previewCategorySample, "preview.cat.sample"},
 				{previewCategoryResidents, "preview.cat.residents"},
 				{previewCategoryItems, "preview.cat.items"},
+				{previewCategoryLivestock, "preview.cat.livestock"},
 			}
 			tabRow := core.Dynamic(func(cx *core.Scope) core.Node {
 				current := previewCategoryMixed
@@ -1201,86 +1290,94 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 					},
 				}
 			}
-			residentControls := core.Show{
-				When: func() bool {
-					return a.previewCategory != nil && a.previewCategory.Get() == previewCategoryResidents
-				},
-				Then: func(*core.Scope) core.Node {
-					assetRow := core.View{
-						TestID: "preview-resident-asset-row",
-						Style:  residentRowStyle,
-						Children: []core.Node{
-							residentRowLabel("preview.resident.asset"),
-							stateButton(previewStateDef{id: "preview-asset-prev", labelKey: "preview.prev"}, nil, func() {
-								a.stepPreviewAsset(-1)
-							}),
-							core.Text{
-								TestID:      "preview-current-asset",
-								ContentFunc: currentResidentAssetText,
-								Style: core.Style{
-									Color:      core.RGB(0xfad99b),
-									FontSize:   sz(10.5),
-									FontWeight: core.FontWeightMedium,
+			characterControls := func(containerID, assetRowID, actionRowID, currentActionID, assetLabelKey, actionLabelKey, category string) core.Show {
+				return core.Show{
+					When: func() bool {
+						return a.previewCategory != nil && a.previewCategory.Get() == category
+					},
+					Then: func(*core.Scope) core.Node {
+						assetRow := core.View{
+							TestID: assetRowID,
+							Style:  residentRowStyle,
+							Children: []core.Node{
+								residentRowLabel(assetLabelKey),
+								stateButton(previewStateDef{id: "preview-asset-prev", labelKey: "preview.prev"}, nil, func() {
+									a.stepPreviewAsset(-1)
+								}),
+								core.Text{
+									TestID:      "preview-current-asset",
+									ContentFunc: currentResidentAssetText,
+									Style: core.Style{
+										Color:      core.RGB(0xfad99b),
+										FontSize:   sz(10.5),
+										FontWeight: core.FontWeightMedium,
+									},
 								},
+								stateButton(previewStateDef{id: "preview-asset-next", labelKey: "preview.next"}, nil, func() {
+									a.stepPreviewAsset(1)
+								}),
 							},
-							stateButton(previewStateDef{id: "preview-asset-next", labelKey: "preview.next"}, nil, func() {
-								a.stepPreviewAsset(1)
-							}),
-						},
-					}
-					actionRow := core.View{
-						TestID: "preview-resident-action-row",
-						Style:  residentRowStyle,
-						Children: []core.Node{
-							residentRowLabel("preview.resident.action"),
-							stateButton(previewStateDef{id: "preview-state-prev", labelKey: "preview.prev"}, nil, func() {
-								a.stepPreviewResidentAction(-1)
-							}),
-							core.Text{
-								TestID:      "preview-resident-current-action",
-								ContentFunc: currentResidentActionText,
-								Style: core.Style{
-									Color:      core.RGB(0xfad99b),
-									FontSize:   sz(10.5),
-									FontWeight: core.FontWeightMedium,
+						}
+						actionRow := core.View{
+							TestID: actionRowID,
+							Style:  residentRowStyle,
+							Children: []core.Node{
+								residentRowLabel(actionLabelKey),
+								stateButton(previewStateDef{id: "preview-state-prev", labelKey: "preview.prev"}, nil, func() {
+									a.stepPreviewResidentAction(-1)
+								}),
+								core.Text{
+									TestID:      currentActionID,
+									ContentFunc: currentResidentActionText,
+									Style: core.Style{
+										Color:      core.RGB(0xfad99b),
+										FontSize:   sz(10.5),
+										FontWeight: core.FontWeightMedium,
+									},
 								},
-							},
-							stateButton(previewStateDef{id: "preview-state-next", labelKey: "preview.next"}, nil, func() {
-								a.stepPreviewResidentAction(1)
-							}),
-							stateButton(previewStateDef{id: "preview-state-auto", labelKey: "preview.action.auto"},
-								func() bool { return selectedResidentAction() == previewClipAuto },
-								func() { a.setPreviewResidentAction(previewClipAuto) }),
-							base.Button{
-								TestID: "preview-state-pause",
-								LabelFunc: func() string {
-									if selectedResidentPaused() {
-										return localized("preview.resume")
-									}
-									return localized("preview.pause")
-								},
-								Selected:  selectedResidentPaused,
-								OnPress:   func(core.PressEvent) { a.togglePreviewPause() },
-								StyleFunc: func() core.Style { return stateStyle(selectedResidentPaused()) },
-								Children: []core.Node{core.Text{
-									ContentFunc: func() string {
+								stateButton(previewStateDef{id: "preview-state-next", labelKey: "preview.next"}, nil, func() {
+									a.stepPreviewResidentAction(1)
+								}),
+								stateButton(previewStateDef{id: "preview-state-auto", labelKey: "preview.action.auto"},
+									func() bool { return selectedResidentAction() == previewClipAuto },
+									func() { a.setPreviewResidentAction(previewClipAuto) }),
+								base.Button{
+									TestID: "preview-state-pause",
+									LabelFunc: func() string {
 										if selectedResidentPaused() {
 											return localized("preview.resume")
 										}
 										return localized("preview.pause")
 									},
-									StyleFunc: func() core.Style { return stateTextStyle(selectedResidentPaused()) },
-								}},
+									Selected:  selectedResidentPaused,
+									OnPress:   func(core.PressEvent) { a.togglePreviewPause() },
+									StyleFunc: func() core.Style { return stateStyle(selectedResidentPaused()) },
+									Children: []core.Node{core.Text{
+										ContentFunc: func() string {
+											if selectedResidentPaused() {
+												return localized("preview.resume")
+											}
+											return localized("preview.pause")
+										},
+										StyleFunc: func() core.Style { return stateTextStyle(selectedResidentPaused()) },
+									}},
+								},
 							},
-						},
-					}
-					return core.View{
-						TestID:   "preview-resident-controls",
-						Style:    core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
-						Children: []core.Node{assetRow, actionRow},
-					}
-				},
+						}
+						return core.View{
+							TestID:   containerID,
+							Style:    core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
+							Children: []core.Node{assetRow, actionRow},
+						}
+					},
+				}
 			}
+			residentControls := characterControls(
+				"preview-resident-controls", "preview-resident-asset-row", "preview-resident-action-row",
+				"preview-resident-current-action", "preview.resident.asset", "preview.resident.action", previewCategoryResidents)
+			livestockControls := characterControls(
+				"preview-livestock-controls", "preview-livestock-asset-row", "preview-livestock-action-row",
+				"preview-livestock-current-action", "preview.livestock.asset", "preview.livestock.action", previewCategoryLivestock)
 
 			// Item preview (0.3.1 steps 7/8 assets): one tool or item on the
 			// fixed resident-start-a. Tools play their registered use clip,
@@ -1469,7 +1566,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				},
 				Children: []core.Node{back, subtitle},
 			}
-			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, sampleControls, residentControls, itemControls, hint)
+			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, sampleControls, residentControls, itemControls, livestockControls, hint)
 
 			seasonPanel := core.Show{
 				When: func() bool {

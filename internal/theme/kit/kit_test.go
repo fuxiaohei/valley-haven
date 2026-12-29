@@ -464,8 +464,9 @@ func TestValleyBundleItemMetadata(t *testing.T) {
 func TestValleyCharactersIncludeResidentVariants(t *testing.T) {
 	b := ValleyBundle()
 	variants := character.ResidentVariants()
-	if len(b.Characters.IDs) != 1+len(variants) {
-		t.Fatalf("character provider IDs = %d, want resident-base + %d variants", len(b.Characters.IDs), len(variants))
+	livestock := character.Livestock()
+	if len(b.Characters.IDs) != 1+len(variants)+len(livestock) {
+		t.Fatalf("character provider IDs = %d, want resident-base + %d variants + %d livestock", len(b.Characters.IDs), len(variants), len(livestock))
 	}
 	if b.Characters.IDs[0] != "resident-base" {
 		t.Fatalf("character provider first ID = %q, want resident-base", b.Characters.IDs[0])
@@ -483,6 +484,50 @@ func TestValleyCharactersIncludeResidentVariants(t *testing.T) {
 		}
 		if len(got.Mounts) != 3 || len(got.Clips) != 28 || len(got.ClipOrder) != 28 {
 			t.Fatalf("resident variant %q mounts/clips/order = %d/%d/%d", want.ID, len(got.Mounts), len(got.Clips), len(got.ClipOrder))
+		}
+	}
+}
+
+func TestValleyCharactersIncludeLivestock(t *testing.T) {
+	b := ValleyBundle()
+	livestock := character.Livestock()
+	wantOrder := []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"}
+	if len(livestock) != len(wantOrder) {
+		t.Fatalf("character.Livestock count = %d, want %d", len(livestock), len(wantOrder))
+	}
+	offset := len(b.Characters.IDs) - len(livestock)
+	if offset != 1+len(character.ResidentVariants()) {
+		t.Fatalf("livestock start offset = %d, want resident-base + resident variants", offset)
+	}
+	for i, id := range wantOrder {
+		if got := b.Characters.IDs[offset+i]; got != id {
+			t.Fatalf("character provider livestock[%d] = %q, want %q", i, got, id)
+		}
+		model, ok := b.Characters.Find(id)
+		if !ok || model == nil {
+			t.Fatalf("livestock %q missing from ValleyBundle", id)
+		}
+		if model.NameKey != "preview.asset."+id || model.PreviewGroup != "livestock" {
+			t.Fatalf("livestock %q metadata = %q/%q", id, model.NameKey, model.PreviewGroup)
+		}
+		if len(model.Mounts) != 0 || len(model.Clips) != 5 || len(model.ClipOrder) != 5 {
+			t.Fatalf("livestock %q mounts/clips/order = %d/%d/%d, want 0/5/5", id, len(model.Mounts), len(model.Clips), len(model.ClipOrder))
+		}
+		if _, ok := model.Clips[character.ClipIdle]; !ok {
+			t.Fatalf("livestock %q missing idle", id)
+		}
+		if _, ok := model.Clips[character.ClipWalk]; !ok {
+			t.Fatalf("livestock %q missing walk", id)
+		}
+		if _, ok := model.Clips[character.ClipStartle]; !ok {
+			t.Fatalf("livestock %q missing startle", id)
+		}
+		if _, ok := model.Clips[character.ClipRest]; !ok {
+			t.Fatalf("livestock %q missing rest", id)
+		}
+		walk := model.Clips[character.ClipWalk]
+		if walk.RootSpeed <= 0 {
+			t.Fatalf("livestock %q walk root speed = %v", id, walk.RootSpeed)
 		}
 	}
 }

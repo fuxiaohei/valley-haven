@@ -90,6 +90,9 @@ func AnimatedSceneWithSelection(seed uint64, season int, category, assetID, moun
 	if category == CategoryItems {
 		return itemScene(seed, season, bundle, pal, assetID, mountMode)
 	}
+	if category == CategoryLivestock {
+		return livestockScene(seed, season, bundle, pal, assetID)
+	}
 	return AnimatedScene{
 		Static: staticSceneWithPalette(seed, season, category, bundle, pal),
 	}

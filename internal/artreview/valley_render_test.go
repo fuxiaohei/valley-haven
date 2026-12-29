@@ -29,6 +29,28 @@ func TestValleyRenders(t *testing.T) {
 				app.Advance(180 * time.Millisecond)
 				app.Find("id:preview-screen")
 			}
+			// Optional asset/action stepping for the 0.3.1 residents,
+			// livestock and items preview categories.
+			if v := os.Getenv("VALLEYHAVEN_PREVIEW_ASSET_STEPS"); v != "" {
+				n, err := strconv.Atoi(strings.TrimSpace(v))
+				if err != nil || n < 0 {
+					t.Fatalf("VALLEYHAVEN_PREVIEW_ASSET_STEPS: %q", v)
+				}
+				for i := 0; i < n; i++ {
+					app.Press("id:preview-asset-next")
+					app.Advance(16 * time.Millisecond)
+				}
+			}
+			if v := os.Getenv("VALLEYHAVEN_PREVIEW_ACTION_STEPS"); v != "" {
+				n, err := strconv.Atoi(strings.TrimSpace(v))
+				if err != nil || n < 0 {
+					t.Fatalf("VALLEYHAVEN_PREVIEW_ACTION_STEPS: %q", v)
+				}
+				for i := 0; i < n; i++ {
+					app.Press("id:preview-state-next")
+					app.Advance(16 * time.Millisecond)
+				}
+			}
 			// Optional sample-preview state controls for reproducible captures.
 			if clip := os.Getenv("VALLEYHAVEN_PREVIEW_CLIP"); clip != "" {
 				app.Press("id:preview-state-" + clip)

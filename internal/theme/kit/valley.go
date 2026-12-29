@@ -397,15 +397,22 @@ func valleyItemAsset(spec items.ItemSpec) (ItemAsset, bool) {
 	}, true
 }
 
-// ValleyCharacters exposes the 0.3.0 resident-base model plus the 20 frozen
-// 0.3.1 resident variants in ASSETS §4.2 order. The variants currently carry
-// the baseline four clips and three mounts; steps 5/6 attach the full actions.
+// ValleyCharacters exposes the 0.3.0 resident-base model, the 20 frozen 0.3.1
+// resident variants in ASSETS §4.2 order, then the four required 0.3.1
+// livestock rigs (cow, sheep, pig, chicken) in ASSETS §4.4 order. Residents
+// carry 28 clips and three mounts; livestock use their own five-clip tables
+// and no mounts. Horse, donkey and sheepdog remain reserved for later.
 func ValleyCharacters() CharacterSet {
 	variants := character.ResidentVariants()
-	ids := make([]string, 0, 1+len(variants))
+	livestock := character.Livestock()
+	ids := make([]string, 0, 1+len(variants)+len(livestock))
 	ids = append(ids, valleyResidentBaseID)
-	byID := make(map[string]*character.Model, len(variants))
+	byID := make(map[string]*character.Model, len(variants)+len(livestock))
 	for _, m := range variants {
+		ids = append(ids, m.ID)
+		byID[m.ID] = m
+	}
+	for _, m := range livestock {
 		ids = append(ids, m.ID)
 		byID[m.ID] = m
 	}

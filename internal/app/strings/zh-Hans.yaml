@@ -81,6 +81,7 @@ strings:
   preview.subtitle.sample: 居民 · 动作 · 大屋建造 · 伐木场 · 堆放院落（0.3.0 样板）
   preview.subtitle.residents: 居民变体 · 28 个动作（0.3.1 预览）
   preview.subtitle.items: 工具 · 物品 · 手持/背负（0.3.1 预览）
+  preview.subtitle.livestock: 牲畜 · 牛/羊/猪/鸡 · 5 个动作（0.3.1 预览）
   preview.hint: 左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · Esc 返回
   preview.back: 返回
   preview.cat.mixed: 混生
@@ -88,6 +89,7 @@ strings:
   preview.cat.sample: 角色样板
   preview.cat.residents: 居民
   preview.cat.items: 工具与物品
+  preview.cat.livestock: 牲畜
   preview.random: 换一批
   preview.sample.action: 动作
   preview.sample.building: 建筑动画
@@ -122,8 +124,14 @@ strings:
   preview.action.heal: 治疗
   preview.action.trade: 交易
   preview.action.leave: 离开
+  preview.action.graze: 吃草
+  preview.action.peck: 啄食
+  preview.action.startle: 受惊
+  preview.action.rest: 休息
   preview.resident.asset: 变体
   preview.resident.action: 动作
+  preview.livestock.asset: 物种
+  preview.livestock.action: 动作
   preview.item.asset: 素材
   preview.item.group: 类型
   preview.item.group.tools: 工具
@@ -156,6 +164,10 @@ strings:
   preview.asset.resident-job-priest: 祭司
   preview.asset.resident-elder: 年长居民
   preview.asset.resident-youth: 年轻居民
+  preview.asset.animal-cow: 牛
+  preview.asset.animal-sheep: 羊
+  preview.asset.animal-pig: 猪
+  preview.asset.animal-chicken: 鸡
   preview.asset.item-axe-crude: 简陋斧
   preview.asset.item-axe-upgraded: 锻钢斧
   preview.asset.item-pickaxe-crude: 简陋镐

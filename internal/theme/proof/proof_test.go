@@ -32,6 +32,15 @@ func TestProofBundleInheritsSampleAssetsAndValidates(t *testing.T) {
 	if len(model.Clips) < 4 {
 		t.Fatalf("proof resident clips = %d, want >= 4", len(model.Clips))
 	}
+	for _, id := range []string{"animal-cow", "animal-sheep", "animal-pig", "animal-chicken"} {
+		animal, ok := b.Characters.Find(id)
+		if !ok || animal == nil {
+			t.Fatalf("proof bundle missing livestock %q", id)
+		}
+		if animal.PreviewGroup != "livestock" || len(animal.Clips) != 5 {
+			t.Fatalf("proof livestock %q group/clips = %q/%d", id, animal.PreviewGroup, len(animal.Clips))
+		}
+	}
 	// Proof's own overrides still hold after inheriting the asset slots.
 	if b.Materials.ID != "proof" {
 		t.Fatalf("proof material ID = %q, want proof", b.Materials.ID)
