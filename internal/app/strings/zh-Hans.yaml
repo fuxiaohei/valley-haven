@@ -82,6 +82,7 @@ strings:
   preview.subtitle.residents: 居民变体 · 28 个动作（0.3.1 预览）
   preview.subtitle.items: 工具 · 物品 · 手持/背负（0.3.1 预览）
   preview.subtitle.livestock: 牲畜 · 奶牛/肉牛/羊/猪/母鸡/公鸡 · 5 个动作（0.3.1 预览）
+  preview.subtitle.nodes: 资源节点 · 猎物栖息点 · 库存堆 · 状态与待机（0.3.1 预览）
   preview.hint: 左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · Esc 返回
   preview.back: 返回
   preview.cat.mixed: 混生
@@ -90,6 +91,7 @@ strings:
   preview.cat.residents: 居民
   preview.cat.items: 工具与物品
   preview.cat.livestock: 牲畜
+  preview.cat.nodes: 资源节点
   preview.random: 换一批
   preview.sample.action: 动作
   preview.sample.building: 建筑动画
@@ -128,6 +130,7 @@ strings:
   preview.action.peck: 啄食
   preview.action.startle: 受惊
   preview.action.rest: 休息
+  preview.action.run: 奔跑
   preview.resident.asset: 变体
   preview.resident.action: 动作
   preview.livestock.asset: 物种
@@ -140,6 +143,24 @@ strings:
   preview.item.action: 动作
   preview.mount.hand: 手持
   preview.mount.back: 背负
+  preview.node.group: 分组
+  preview.node.asset: 素材
+  preview.node.state: 状态
+  preview.node.action: 动作
+  preview.group.resources: 资源节点
+  preview.group.stockpiles: 库存堆
+  preview.state.auto: 自动
+  preview.state.grow: 生长
+  preview.state.full: 满
+  preview.state.depleted: 采空
+  preview.state.regrow: 再生
+  preview.state.empty: 空
+  preview.state.half: 半满
+  preview.state.add: 增加
+  preview.state.remove: 移除
+  preview.motion: 移动
+  preview.motion.inplace: 原地
+  preview.motion.move: 位移
   preview.prev: 上一个
   preview.next: 下一个
   preview.pause: 暂停
@@ -170,6 +191,25 @@ strings:
   preview.asset.animal-pig: 猪
   preview.asset.animal-chicken: 母鸡
   preview.asset.animal-rooster: 公鸡
+  preview.asset.resource-tree-broadleaf: 阔叶树资源节点
+  preview.asset.resource-berry-bush: 浆果丛
+  preview.asset.resource-mushroom-patch: 蘑菇点
+  preview.asset.resource-herb-patch: 草药点
+  preview.asset.resource-fishing-spot: 钓鱼点
+  preview.asset.resource-ground-branches: 地表枯枝
+  preview.asset.resource-rubble-pile: 碎石堆
+  preview.asset.resource-beehive: 蜂巢
+  preview.asset.resource-game-rabbit: 兔栖息点
+  preview.asset.resource-game-deer: 鹿栖息点
+  preview.asset.resource-game-boar: 野猪栖息点
+  preview.asset.stock-log-pile: 原木堆
+  preview.asset.stock-plank-pile: 木板堆
+  preview.asset.stock-stone-pile: 石块堆
+  preview.asset.stock-grain-sacks: 粮袋堆
+  preview.asset.stock-fodder-pile: 草料堆
+  preview.asset.stock-wool-cloth: 羊毛布匹堆
+  preview.asset.stock-tool-rack: 工具架
+  preview.asset.stock-barrel: 酒桶
   preview.asset.item-axe-crude: 简陋斧
   preview.asset.item-axe-upgraded: 锻钢斧
   preview.asset.item-pickaxe-crude: 简陋镐

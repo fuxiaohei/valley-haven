@@ -37,15 +37,23 @@ const (
 	previewCategoryResidents = "residents"
 	previewCategoryItems     = "items"
 	previewCategoryLivestock = "livestock"
+	previewCategoryNodes     = "nodes"
 
-	previewClipAuto  = "auto"
-	previewClipIdle  = "idle"
-	previewClipWalk  = "walk"
-	previewClipCarry = "carry-walk"
-	previewClipChop  = "chop"
+	previewClipAuto    = "auto"
+	previewClipIdle    = "idle"
+	previewClipWalk    = "walk"
+	previewClipCarry   = "carry-walk"
+	previewClipChop    = "chop"
+	previewClipStartle = "startle"
+	previewClipRun     = "run"
 
 	previewAnimBuild = "build"
 	previewAnimDone  = "done"
+
+	previewStateAuto     = preview.StateAuto
+	previewStateFull     = "full"
+	previewMotionInPlace = preview.MotionInPlace
+	previewMotionMove    = preview.MotionMove
 )
 
 var previewCameras = map[string]previewCameraPreset{
@@ -79,6 +87,11 @@ var previewCameras = map[string]previewCameraPreset{
 		targetX: 0, targetZ: 0.05, dist: 5.4, pitch: 0.30, yaw: 0.78,
 		panX: 1.8, panZ: 1.5,
 	},
+	previewCategoryNodes: {
+		minDist: 1.2, maxDist: 36, focusY: 0.55,
+		targetX: 0, targetZ: 0, dist: 4.5, pitch: 0.34, yaw: 0.62,
+		panX: 1.8, panZ: 1.8,
+	},
 }
 
 func previewCameraPresetFor(category string) previewCameraPreset {
@@ -107,12 +120,42 @@ func livestockCameraPreset(assetID string) previewCameraPreset {
 	return p
 }
 
+// nodesCameraPreset frames the selected node/stockpile/prey asset from its
+// rest mesh extent. The bounds come from the state asset's parts plus an
+// embedded prey actor; state selection never changes the framing. The result
+// stays inside the shared camera min/max distance and pan limits.
+func (a *valleyApp) nodesCameraPreset() previewCameraPreset {
+	p := previewCameras[previewCategoryNodes]
+	width, height, depth := preview.NodeAssetExtent(a.themeKit(), a.previewAssetValue())
+	if width <= 0 && height <= 0 && depth <= 0 {
+		return p
+	}
+	radius := max(width, depth) * .5
+	extent := max(height, radius*1.45)
+	dist := extent * 2.1
+	if dist < 2.0 {
+		dist = 2.0
+	}
+	if dist > 34 {
+		dist = 34
+	}
+	p.focusY = max(.18, height*.46)
+	p.dist = dist
+	p.panX = min(12, max(1.2, radius*1.5))
+	p.panZ = p.panX
+	return p
+}
+
 // previewCameraPreset returns the active framing for the current category.
 func (a *valleyApp) previewCameraPreset() previewCameraPreset {
-	if a.previewCategoryValue() == previewCategoryLivestock {
+	switch a.previewCategoryValue() {
+	case previewCategoryLivestock:
 		return livestockCameraPreset(a.previewAssetValue())
+	case previewCategoryNodes:
+		return a.nodesCameraPreset()
+	default:
+		return previewCameraPresetFor(a.previewCategoryValue())
 	}
-	return previewCameraPresetFor(a.previewCategoryValue())
 }
 
 func (a *valleyApp) previewActive() bool {
@@ -192,6 +235,181 @@ func (a *valleyApp) previewItemAssetIDs() []string {
 	return preview.ItemAssetIDs(a.themeKit())
 }
 
+// previewNodeGroupValue returns the selected nodes-category group
+// (resources or stockpiles), defaulting to resources.
+func (a *valleyApp) previewNodeGroupValue() string {
+	if a.previewNodeGroup != nil {
+		switch v := a.previewNodeGroup.GetUntracked(); v {
+		case preview.NodeGroupResources, preview.NodeGroupStockpiles:
+			return v
+		}
+	}
+	return preview.NodeGroupResources
+}
+
+// previewNodeAssetValue resolves the selected resource node, prey habitat or
+// stockpile metadata from the active theme.
+func (a *valleyApp) previewNodeAssetValue() (kit.StateAsset, bool) {
+	id := a.previewAssetValue()
+	if id == "" {
+		return kit.StateAsset{}, false
+	}
+	return preview.NodeAsset(a.themeKit(), id)
+}
+
+// previewNodeStates returns the explicit state choices for the selected
+// node/stockpile in anchors order. Stockpiles append the add/remove transition
+// steps; "auto" is offered separately by the Auto button.
+func (a *valleyApp) previewNodeStates(asset kit.StateAsset) []string {
+	out := make([]string, 0, len(asset.Anchors)+2)
+	seen := make(map[string]bool, len(asset.Anchors)+2)
+	for _, an := range asset.Anchors {
+		if an.State != "" && !seen[an.State] {
+			out = append(out, an.State)
+			seen[an.State] = true
+		}
+	}
+	if asset.PreviewGroup == preview.NodeGroupStockpiles {
+		for _, state := range []string{"add", "remove"} {
+			if _, ok := asset.Duration(state); ok && !seen[state] {
+				out = append(out, state)
+				seen[state] = true
+			}
+		}
+	}
+	return out
+}
+
+// previewStateValue resolves the node/stockpile state selected in the panel.
+// Empty/unknown selections fall back to the stable full state; "auto" is
+// preserved as the auto-cycle request.
+func (a *valleyApp) previewStateValue() string {
+	asset, ok := a.previewNodeAssetValue()
+	allowed := []string(nil)
+	if ok {
+		allowed = a.previewNodeStates(asset)
+	}
+	if a.previewNodeState != nil {
+		if v := a.previewNodeState.GetUntracked(); v == previewStateAuto {
+			return v
+		} else if v != "" {
+			for _, state := range allowed {
+				if state == v {
+					return v
+				}
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		return previewStateFull
+	}
+	for _, state := range allowed {
+		if state == previewStateFull {
+			return previewStateFull
+		}
+	}
+	return allowed[0]
+}
+
+// previewNodeCurrentStateValue returns the state name shown in the panel.
+// Explicit selections use their own name; Auto resolves the nearest anchor to
+// the currently sampled state progress so the label follows the loop.
+func (a *valleyApp) previewNodeCurrentStateValue() string {
+	state := a.previewStateValue()
+	if state != previewStateAuto {
+		return state
+	}
+	asset, ok := a.previewNodeAssetValue()
+	if !ok {
+		return previewStateFull
+	}
+	progress := preview.StateProgress(asset, previewStateAuto, a.previewSeconds())
+	best := previewStateFull
+	bestDiff := float32(2)
+	for _, anchor := range asset.Anchors {
+		diff := anchor.Progress - progress
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff < bestDiff {
+			bestDiff = diff
+			best = anchor.State
+		}
+	}
+	return best
+}
+
+// previewStateLabelKey maps a state value to its localized label key.
+func previewStateLabelKey(state string) string {
+	switch state {
+	case previewStateAuto:
+		return "preview.state.auto"
+	case "grow", "full", "depleted", "regrow", "empty", "half", "add", "remove":
+		return "preview.state." + state
+	default:
+		return "preview.state.full"
+	}
+}
+
+// previewMotionValue returns the in-place/move selection for moving clips.
+func (a *valleyApp) previewMotionValue() string {
+	if a.previewMotion != nil && a.previewMotion.GetUntracked() == previewMotionMove {
+		return previewMotionMove
+	}
+	return previewMotionInPlace
+}
+
+// previewActionModel resolves the character/livestock/prey actor model that
+// owns the action row for the current category. Other categories have none.
+func (a *valleyApp) previewActionModel() *character.Model {
+	if a.previewCategoryValue() == previewCategoryNodes {
+		if asset, ok := a.previewNodeAssetValue(); ok && asset.Actor != nil {
+			return asset.Actor.Model
+		}
+		return nil
+	}
+	return a.previewResidentModel(a.previewAssetValue())
+}
+
+// previewMotionApplies reports whether the in-place/move switch is relevant
+// for the current selection: the selected action is a moving loop, or Auto is
+// active and the action list contains one. Nodes show it only for a visible
+// prey actor in the full state.
+func (a *valleyApp) previewMotionApplies() bool {
+	switch a.previewCategoryValue() {
+	case previewCategoryResidents, previewCategoryLivestock:
+	case previewCategoryNodes:
+		asset, ok := a.previewNodeAssetValue()
+		if !ok || asset.Actor == nil || a.previewStateValue() != previewStateFull {
+			return false
+		}
+	default:
+		return false
+	}
+	model := a.previewActionModel()
+	if model == nil {
+		return false
+	}
+	selected := a.previewResidentActionValue()
+	if selected != previewClipAuto {
+		clip, ok := model.Clips[animation.ClipID(selected)]
+		return ok && clip.Loop && clip.RootSpeed > 0
+	}
+	for _, id := range a.previewResidentActions() {
+		if clip, ok := model.Clips[id]; ok && clip.Loop && clip.RootSpeed > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// previewNodeActionVisible reports whether the embedded prey actor's
+// idle/startle/run switch is shown: only when the habitat is in its full state.
+func (a *valleyApp) previewNodeActionVisible() bool {
+	asset, ok := a.previewNodeAssetValue()
+	return ok && asset.Actor != nil && a.previewStateValue() == previewStateFull
+}
+
 // previewAssetIDs returns the selectable assets for the current preview
 // category. sample/mixed/cottage have no asset stepper and return none.
 func (a *valleyApp) previewAssetIDs() []string {
@@ -202,6 +420,8 @@ func (a *valleyApp) previewAssetIDs() []string {
 		return a.previewItemAssetIDs()
 	case previewCategoryLivestock:
 		return a.previewLivestockIDs()
+	case previewCategoryNodes:
+		return preview.NodeAssetIDs(a.themeKit(), a.previewNodeGroupValue())
 	default:
 		return nil
 	}
@@ -368,11 +588,11 @@ func (a *valleyApp) jumpPreviewItemGroup(group string) {
 // auto/pause controls (residents, items and livestock).
 func (a *valleyApp) previewPauseApplies() bool {
 	c := a.previewCategoryValue()
-	return c == previewCategoryResidents || c == previewCategoryItems || c == previewCategoryLivestock
+	return c == previewCategoryResidents || c == previewCategoryItems || c == previewCategoryLivestock || c == previewCategoryNodes
 }
 
 func (a *valleyApp) previewResidentActions() []animation.ClipID {
-	m := a.previewResidentModel(a.previewAssetValue())
+	m := a.previewActionModel()
 	if m == nil {
 		return nil
 	}
@@ -399,7 +619,7 @@ func (a *valleyApp) previewResidentCurrentClip() string {
 	if action != previewClipAuto {
 		return action
 	}
-	m := a.previewResidentModel(a.previewAssetValue())
+	m := a.previewActionModel()
 	if m != nil {
 		if clip, _ := character.AutoClipAt(m, a.previewSeconds()); clip != "" {
 			return string(clip)
@@ -425,6 +645,15 @@ func (a *valleyApp) resetPreviewAssetSelection() {
 	}
 	if a.previewResidentAction != nil && a.previewResidentAction.GetUntracked() != previewClipAuto {
 		a.previewResidentAction.Set(previewClipAuto)
+	}
+	if a.previewNodeGroup != nil && a.previewNodeGroup.GetUntracked() != preview.NodeGroupResources {
+		a.previewNodeGroup.Set(preview.NodeGroupResources)
+	}
+	if a.previewNodeState != nil && a.previewNodeState.GetUntracked() != "" {
+		a.previewNodeState.Set("")
+	}
+	if a.previewMotion != nil && a.previewMotion.GetUntracked() != preview.MotionInPlace {
+		a.previewMotion.Set(preview.MotionInPlace)
 	}
 	if a.previewPaused != nil && a.previewPaused.GetUntracked() {
 		a.previewPaused.Set(false)
@@ -463,6 +692,21 @@ func (a *valleyApp) stepPreviewAsset(delta int) {
 	// Livestock species use per-animal framing; switching species also resets
 	// any manual zoom/pan so the new animal is centered.
 	if a.previewCategoryValue() == previewCategoryLivestock {
+		a.resetPreviewCamera()
+	}
+	// Node/stockpile assets have different sizes and state sets. A new asset
+	// starts at its default full state with automatic action and in-place
+	// motion, and its bounds-based framing is recomputed.
+	if a.previewCategoryValue() == previewCategoryNodes {
+		if a.previewNodeState != nil && a.previewNodeState.GetUntracked() != "" {
+			a.previewNodeState.Set("")
+		}
+		if a.previewResidentAction != nil && a.previewResidentAction.GetUntracked() != previewClipAuto {
+			a.previewResidentAction.Set(previewClipAuto)
+		}
+		if a.previewMotion != nil && a.previewMotion.GetUntracked() != preview.MotionInPlace {
+			a.previewMotion.Set(preview.MotionInPlace)
+		}
 		a.resetPreviewCamera()
 	}
 	// A category may share action IDs across some assets only (livestock:
@@ -535,6 +779,104 @@ func (a *valleyApp) stepPreviewResidentAction(delta int) {
 	a.setPreviewResidentAction(string(actions[next]))
 }
 
+// setPreviewNodeGroup switches between the resources and stockpiles groups.
+// A different group resets to its first asset (empty selection), the default
+// full state, automatic action and in-place motion, and recomputes framing.
+func (a *valleyApp) setPreviewNodeGroup(group string) {
+	if group != preview.NodeGroupResources && group != preview.NodeGroupStockpiles {
+		return
+	}
+	if a.previewNodeGroupValue() == group {
+		return
+	}
+	if a.previewNodeGroup != nil {
+		a.previewNodeGroup.Set(group)
+	}
+	if a.previewAsset != nil && a.previewAsset.GetUntracked() != "" {
+		a.previewAsset.Set("")
+	}
+	if a.previewNodeState != nil && a.previewNodeState.GetUntracked() != "" {
+		a.previewNodeState.Set("")
+	}
+	if a.previewResidentAction != nil && a.previewResidentAction.GetUntracked() != previewClipAuto {
+		a.previewResidentAction.Set(previewClipAuto)
+	}
+	if a.previewMotion != nil && a.previewMotion.GetUntracked() != preview.MotionInPlace {
+		a.previewMotion.Set(preview.MotionInPlace)
+	}
+	a.resetPreviewClock()
+	a.resetPreviewCamera()
+	log.Printf("preview node group: %s", group)
+}
+
+// setPreviewState selects an explicit node/stockpile state or auto cycling.
+// Unknown or unavailable states fall back to full. The preview clock restarts
+// so the chosen state/transition begins deterministically.
+func (a *valleyApp) setPreviewState(state string) {
+	valid := state == previewStateAuto
+	if asset, ok := a.previewNodeAssetValue(); ok {
+		for _, allowed := range a.previewNodeStates(asset) {
+			if allowed == state {
+				valid = true
+				break
+			}
+		}
+	}
+	if !valid {
+		state = previewStateFull
+	}
+	if a.previewNodeState != nil {
+		a.previewNodeState.Set(state)
+	}
+	a.resetPreviewClock()
+	log.Printf("preview node state: %s", state)
+}
+
+// stepPreviewState cycles through the explicit states of the selected asset
+// (anchors plus stockpile add/remove steps). Auto is selected by its button.
+func (a *valleyApp) stepPreviewState(delta int) {
+	asset, ok := a.previewNodeAssetValue()
+	if !ok {
+		return
+	}
+	states := a.previewNodeStates(asset)
+	if len(states) == 0 {
+		return
+	}
+	cur := a.previewStateValue()
+	index := -1
+	for i, state := range states {
+		if state == cur {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		if delta >= 0 {
+			index = -1
+		} else {
+			index = 0
+		}
+	}
+	next := (index + delta) % len(states)
+	if next < 0 {
+		next += len(states)
+	}
+	a.setPreviewState(states[next])
+}
+
+// setPreviewMotion selects in-place or closed-path movement for actors whose
+// selected clip is a registered moving loop.
+func (a *valleyApp) setPreviewMotion(mode string) {
+	if mode != previewMotionMove {
+		mode = previewMotionInPlace
+	}
+	if a.previewMotion != nil {
+		a.previewMotion.Set(mode)
+	}
+	log.Printf("preview motion: %s", mode)
+}
+
 func (a *valleyApp) togglePreviewPause() {
 	if a.previewPaused == nil {
 		return
@@ -580,7 +922,7 @@ func (a *valleyApp) clampPreviewCamera() {
 
 func (a *valleyApp) setPreviewCategory(category string) {
 	switch category {
-	case previewCategoryMixed, previewCategoryCottage, previewCategorySample, previewCategoryResidents, previewCategoryItems, previewCategoryLivestock:
+	case previewCategoryMixed, previewCategoryCottage, previewCategorySample, previewCategoryResidents, previewCategoryItems, previewCategoryLivestock, previewCategoryNodes:
 	default:
 		category = previewCategoryMixed
 	}
@@ -663,6 +1005,7 @@ func (a *valleyApp) previewAnimState() render.PreviewAnimState {
 		state.Clip = a.previewResidentActionValue()
 		state.Asset = a.previewAssetValue()
 		state.Paused = a.previewPausedValue()
+		state.Motion = a.previewMotionValue()
 	}
 	if a.previewCategoryValue() == previewCategoryItems {
 		// The items preview always auto-plays the single resolved use/display
@@ -677,6 +1020,17 @@ func (a *valleyApp) previewAnimState() render.PreviewAnimState {
 		state.Clip = a.previewResidentActionValue()
 		state.Asset = a.previewAssetValue()
 		state.Paused = a.previewPausedValue()
+		state.Motion = a.previewMotionValue()
+	}
+	if a.previewCategoryValue() == previewCategoryNodes {
+		state.Asset = a.previewAssetValue()
+		state.Paused = a.previewPausedValue()
+		state.State = a.previewStateValue()
+		state.Motion = a.previewMotionValue()
+		state.Clip = previewClipAuto
+		if asset, ok := a.previewNodeAssetValue(); ok && asset.Actor != nil {
+			state.Clip = a.previewResidentActionValue()
+		}
 	}
 	return state
 }
@@ -729,7 +1083,7 @@ func previewClipLabelKey(clip string) string {
 	// 0.3.1 livestock clips (graze/peck/startle/rest) share the
 	// preview.action.<clip> name convention but are not resident actions.
 	switch animation.ClipID(clip) {
-	case character.ClipGraze, character.ClipPeck, character.ClipStartle, character.ClipRest:
+	case character.ClipGraze, character.ClipPeck, character.ClipStartle, character.ClipRest, character.ClipRun:
 		return "preview.action." + clip
 	}
 	return "preview.action.auto"
@@ -998,6 +1352,8 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 							return localized("preview.subtitle.items")
 						case previewCategoryLivestock:
 							return localized("preview.subtitle.livestock")
+						case previewCategoryNodes:
+							return localized("preview.subtitle.nodes")
 						}
 					}
 					return localized("preview.subtitle")
@@ -1028,6 +1384,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				{previewCategoryResidents, "preview.cat.residents"},
 				{previewCategoryItems, "preview.cat.items"},
 				{previewCategoryLivestock, "preview.cat.livestock"},
+				{previewCategoryNodes, "preview.cat.nodes"},
 			}
 			tabRow := core.Dynamic(func(cx *core.Scope) core.Node {
 				current := previewCategoryMixed
@@ -1292,6 +1649,48 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 					},
 				}
 			}
+			// Motion switch: shown only when the selected action (or the
+			// Auto clip list) contains a registered moving loop. It reads only
+			// selection signals, never the per-frame clock.
+			motionRow := func() core.Show {
+				return core.Show{
+					When: func() bool {
+						// Low-frequency selection signals only; the row mounts
+						// when a moving clip (or an Auto list with one) is active.
+						if a.previewCategory != nil {
+							_ = a.previewCategory.Get()
+						}
+						if a.previewAsset != nil {
+							_ = a.previewAsset.Get()
+						}
+						if a.previewNodeGroup != nil {
+							_ = a.previewNodeGroup.Get()
+						}
+						if a.previewNodeState != nil {
+							_ = a.previewNodeState.Get()
+						}
+						if a.previewResidentAction != nil {
+							_ = a.previewResidentAction.Get()
+						}
+						return a.previewMotionApplies()
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							TestID: "preview-motion-row",
+							Style:  residentRowStyle,
+							Children: []core.Node{
+								residentRowLabel("preview.motion"),
+								stateButton(previewStateDef{id: "preview-motion-inplace", labelKey: "preview.motion.inplace"},
+									func() bool { return a.previewMotionValue() == previewMotionInPlace },
+									func() { a.setPreviewMotion(previewMotionInPlace) }),
+								stateButton(previewStateDef{id: "preview-motion-move", labelKey: "preview.motion.move"},
+									func() bool { return a.previewMotionValue() == previewMotionMove },
+									func() { a.setPreviewMotion(previewMotionMove) }),
+							},
+						}
+					},
+				}
+			}
 			characterControls := func(containerID, assetRowID, actionRowID, currentActionID, assetLabelKey, actionLabelKey, category string) core.Show {
 				return core.Show{
 					When: func() bool {
@@ -1369,7 +1768,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 						return core.View{
 							TestID:   containerID,
 							Style:    core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
-							Children: []core.Node{assetRow, actionRow},
+							Children: []core.Node{assetRow, actionRow, motionRow()},
 						}
 					},
 				}
@@ -1380,6 +1779,199 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 			livestockControls := characterControls(
 				"preview-livestock-controls", "preview-livestock-asset-row", "preview-livestock-action-row",
 				"preview-livestock-current-action", "preview.livestock.asset", "preview.livestock.action", previewCategoryLivestock)
+
+			// Nodes/stockpiles preview (0.3.1 steps 10–14 assets): one resource
+			// node, prey habitat or stockpile; the resources group has node and
+			// prey assets, the stockpiles group has the eight layered piles.
+			// Controls are built once per category mount; labels, selected
+			// styles and current text resolve through low-frequency signals.
+			nodesControls := core.Show{
+				When: func() bool {
+					return a.previewCategory != nil && a.previewCategory.Get() == previewCategoryNodes
+				},
+				Then: func(*core.Scope) core.Node {
+					selectedNodeGroup := func() string {
+						if a.previewNodeGroup != nil {
+							_ = a.previewNodeGroup.Get()
+						}
+						return a.previewNodeGroupValue()
+					}
+					selectedNodeState := func() string {
+						if a.previewNodeState != nil {
+							_ = a.previewNodeState.Get()
+						}
+						return a.previewStateValue()
+					}
+					selectedNodePaused := func() bool {
+						return a.previewPaused != nil && a.previewPaused.Get()
+					}
+					selectedNodeAction := func() string {
+						if a.previewResidentAction != nil {
+							_ = a.previewResidentAction.Get()
+						}
+						return a.previewResidentActionValue()
+					}
+					currentNodeAssetText := func() string {
+						if a.previewAsset != nil {
+							_ = a.previewAsset.Get()
+						}
+						if a.previewNodeGroup != nil {
+							_ = a.previewNodeGroup.Get()
+						}
+						id := a.previewAssetValue()
+						key := "preview.asset." + id
+						if asset, ok := a.previewNodeAssetValue(); ok && asset.NameKey != "" {
+							key = asset.NameKey
+						}
+						return localized(key)
+					}
+					currentNodeStateText := func() string {
+						if a.previewNodeState != nil {
+							_ = a.previewNodeState.Get()
+						}
+						if a.previewAsset != nil {
+							_ = a.previewAsset.Get()
+						}
+						if a.previewNodeGroup != nil {
+							_ = a.previewNodeGroup.Get()
+						}
+						state := a.previewStateValue()
+						if state == previewStateAuto {
+							_ = a.frame.Get()
+							state = a.previewNodeCurrentStateValue()
+						}
+						return localized(previewStateLabelKey(state))
+					}
+					currentNodeActionText := func() string {
+						if a.previewResidentAction != nil {
+							_ = a.previewResidentAction.Get()
+						}
+						action := a.previewResidentActionValue()
+						if action == previewClipAuto {
+							_ = a.frame.Get()
+							action = a.previewResidentCurrentClip()
+						}
+						return localized(previewClipLabelKey(action))
+					}
+					valueText := func(testID string, content func() string) core.Node {
+						return core.Text{
+							TestID:      testID,
+							ContentFunc: content,
+							Style: core.Style{
+								Color:      core.RGB(0xfad99b),
+								FontSize:   sz(10.5),
+								FontWeight: core.FontWeightMedium,
+							},
+						}
+					}
+					groupRow := core.View{
+						TestID: "preview-node-group-row",
+						Style:  residentRowStyle,
+						Children: []core.Node{
+							residentRowLabel("preview.node.group"),
+							stateButton(previewStateDef{id: "preview-group-resources", labelKey: "preview.group.resources"},
+								func() bool { return selectedNodeGroup() == preview.NodeGroupResources },
+								func() { a.setPreviewNodeGroup(preview.NodeGroupResources) }),
+							stateButton(previewStateDef{id: "preview-group-stockpiles", labelKey: "preview.group.stockpiles"},
+								func() bool { return selectedNodeGroup() == preview.NodeGroupStockpiles },
+								func() { a.setPreviewNodeGroup(preview.NodeGroupStockpiles) }),
+						},
+					}
+					assetRow := core.View{
+						TestID: "preview-node-asset-row",
+						Style:  residentRowStyle,
+						Children: []core.Node{
+							residentRowLabel("preview.node.asset"),
+							stateButton(previewStateDef{id: "preview-asset-prev", labelKey: "preview.prev"}, nil, func() {
+								a.stepPreviewAsset(-1)
+							}),
+							valueText("preview-current-asset", currentNodeAssetText),
+							stateButton(previewStateDef{id: "preview-asset-next", labelKey: "preview.next"}, nil, func() {
+								a.stepPreviewAsset(1)
+							}),
+						},
+					}
+					stateRow := core.View{
+						TestID: "preview-node-state-row",
+						Style:  residentRowStyle,
+						Children: []core.Node{
+							residentRowLabel("preview.node.state"),
+							stateButton(previewStateDef{id: "preview-state-prev", labelKey: "preview.prev"}, nil, func() {
+								a.stepPreviewState(-1)
+							}),
+							valueText("preview-node-current-state", currentNodeStateText),
+							stateButton(previewStateDef{id: "preview-state-next", labelKey: "preview.next"}, nil, func() {
+								a.stepPreviewState(1)
+							}),
+							stateButton(previewStateDef{id: "preview-state-auto", labelKey: "preview.state.auto"},
+								func() bool { return selectedNodeState() == previewStateAuto },
+								func() { a.setPreviewState(previewStateAuto) }),
+							base.Button{
+								TestID: "preview-state-pause",
+								LabelFunc: func() string {
+									if selectedNodePaused() {
+										return localized("preview.resume")
+									}
+									return localized("preview.pause")
+								},
+								Selected:  selectedNodePaused,
+								OnPress:   func(core.PressEvent) { a.togglePreviewPause() },
+								StyleFunc: func() core.Style { return stateStyle(selectedNodePaused()) },
+								Children: []core.Node{core.Text{
+									ContentFunc: func() string {
+										if selectedNodePaused() {
+											return localized("preview.resume")
+										}
+										return localized("preview.pause")
+									},
+									StyleFunc: func() core.Style { return stateTextStyle(selectedNodePaused()) },
+								}},
+							},
+						},
+					}
+					actionRow := core.Show{
+						When: func() bool {
+							if a.previewAsset != nil {
+								_ = a.previewAsset.Get()
+							}
+							if a.previewNodeGroup != nil {
+								_ = a.previewNodeGroup.Get()
+							}
+							if a.previewNodeState != nil {
+								_ = a.previewNodeState.Get()
+							}
+							return a.previewNodeActionVisible()
+						},
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "preview-node-action-row",
+								Style:  residentRowStyle,
+								Children: []core.Node{
+									residentRowLabel("preview.node.action"),
+									stateButton(previewStateDef{id: "preview-state-idle", labelKey: "preview.action.idle"},
+										func() bool { return selectedNodeAction() == previewClipIdle },
+										func() { a.setPreviewResidentAction(previewClipIdle) }),
+									stateButton(previewStateDef{id: "preview-state-startle", labelKey: "preview.action.startle"},
+										func() bool { return selectedNodeAction() == previewClipStartle },
+										func() { a.setPreviewResidentAction(previewClipStartle) }),
+									stateButton(previewStateDef{id: "preview-state-run", labelKey: "preview.action.run"},
+										func() bool { return selectedNodeAction() == previewClipRun },
+										func() { a.setPreviewResidentAction(previewClipRun) }),
+									stateButton(previewStateDef{id: "preview-node-action-auto", labelKey: "preview.action.auto"},
+										func() bool { return selectedNodeAction() == previewClipAuto },
+										func() { a.setPreviewResidentAction(previewClipAuto) }),
+									valueText("preview-node-current-action", currentNodeActionText),
+								},
+							}
+						},
+					}
+					return core.View{
+						TestID:   "preview-node-controls",
+						Style:    core.Style{Direction: core.Column, AlignItems: core.AlignStart, Gap: pt(4), MaxWidth: core.Pt(pt(640))},
+						Children: []core.Node{groupRow, assetRow, stateRow, actionRow, motionRow()},
+					}
+				},
+			}
 
 			// Item preview (0.3.1 steps 7/8 assets): one tool or item on the
 			// fixed resident-start-a. Tools play their registered use clip,
@@ -1568,7 +2160,7 @@ func (a *valleyApp) assetsPreviewView() core.Node {
 				},
 				Children: []core.Node{back, subtitle},
 			}
-			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, sampleControls, residentControls, itemControls, livestockControls, hint)
+			hudCard := ui.HoverCard("preview-hud", a.Hud.OnHover, hudStyle, topRow, tabRow, sampleControls, residentControls, itemControls, livestockControls, nodesControls, hint)
 
 			seasonPanel := core.Show{
 				When: func() bool {

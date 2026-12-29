@@ -127,6 +127,86 @@ func TestPreviewSampleControlsKeepButtonIdentityAcrossFrames(t *testing.T) {
 	}
 }
 
+// TestPreviewNodeControlsKeepButtonIdentityAcrossFrames guards the nodes
+// category's state/action auto labels: only leaf texts subscribe to the frame
+// clock, so the state stepper, Auto/Pause and prey action buttons keep their
+// NodeIDs and a press spanning frames still reaches OnPress.
+func TestPreviewNodeControlsKeepButtonIdentityAcrossFrames(t *testing.T) {
+	disableRender(t)
+	app, a := startValleyWithArgs(t, nil, nsgotest.Size(1280, 720), nsgotest.Locale("en-US"))
+	app.Press("id:title-preview")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:preview-cat-nodes")
+	app.Advance(32 * time.Millisecond)
+
+	// Stockpile state auto: the current-state leaf follows the sampled state,
+	// while state/asset/group controls stay mounted.
+	app.Press("id:preview-group-stockpiles")
+	app.Advance(32 * time.Millisecond)
+	app.Press("id:preview-state-auto")
+	app.Advance(32 * time.Millisecond)
+	if got := a.previewAnimState().State; got != previewStateAuto {
+		t.Fatalf("stockpile auto state = %q", got)
+	}
+	ids := map[string]uint32{}
+	for _, id := range []string{
+		"preview-group-resources", "preview-group-stockpiles",
+		"preview-asset-prev", "preview-asset-next", "preview-current-asset",
+		"preview-state-prev", "preview-state-next", "preview-state-auto", "preview-state-pause",
+		"preview-node-current-state",
+	} {
+		ids[id] = uint32(app.Find("id:" + id).ID)
+	}
+	a.previewClockStart = a.elapsed - 900*time.Millisecond
+	a.frame.Update(func(n uint64) uint64 { return n + 1 })
+	app.Advance(64 * time.Millisecond)
+	for id, want := range ids {
+		if got := uint32(app.Find("id:" + id).ID); got != want {
+			t.Fatalf("state AUTO rebuilt %s (id %d -> %d)", id, want, got)
+		}
+	}
+	if got := app.Find("id:preview-node-current-state").Text; got == "" {
+		t.Fatal("stockpile auto state label is empty")
+	}
+
+	// Prey action auto: navigate to the last resource (boar) with the asset
+	// stepper; its current-action leaf follows Auto idle→startle→run, while the
+	// action buttons and motion row keep their identities.
+	app.Press("id:preview-group-resources")
+	app.Advance(32 * time.Millisecond)
+	for i := 0; i < 10; i++ {
+		app.Press("id:preview-asset-next")
+		app.Advance(16 * time.Millisecond)
+	}
+	if got := a.previewAssetValue(); got != "resource-game-boar" {
+		t.Fatalf("boar asset after stepping = %q", got)
+	}
+	app.Find("id:preview-node-action-row")
+	actionIDs := map[string]uint32{}
+	for _, id := range []string{
+		"preview-state-idle", "preview-state-startle", "preview-state-run",
+		"preview-node-action-auto", "preview-node-current-action",
+		"preview-motion-row", "preview-motion-inplace", "preview-motion-move",
+	} {
+		actionIDs[id] = uint32(app.Find("id:" + id).ID)
+	}
+	a.previewClockStart = a.elapsed - 1800*time.Millisecond
+	a.frame.Update(func(n uint64) uint64 { return n + 1 })
+	app.Advance(64 * time.Millisecond)
+	for id, want := range actionIDs {
+		if got := uint32(app.Find("id:" + id).ID); got != want {
+			t.Fatalf("action AUTO rebuilt %s (id %d -> %d)", id, want, got)
+		}
+	}
+	// A real headless press on a node control still reaches OnPress after the
+	// automatic label updates.
+	app.Press("id:preview-state-run")
+	app.Advance(16 * time.Millisecond)
+	if got := a.previewAnimState().Clip; got != "run" {
+		t.Fatalf("run press after frame updates = %q", got)
+	}
+}
+
 // TestPreviewNativeMouseClicksTakeEffect exercises real pointer press/release
 // events that span frames. It is opt-in because the default headless engine
 // cannot turn raw mouse down/up into the platform's press sequence. Run it
@@ -167,5 +247,33 @@ func TestPreviewNativeMouseClicksTakeEffect(t *testing.T) {
 	rawClick("preview-focus-resident")
 	if got := a.previewCam.Dist; got > 6 {
 		t.Fatalf("raw click on resident closeup: camera dist = %v, want closeup", got)
+	}
+
+	// Nodes/stockpiles category: group, state and asset controls must also
+	// accept native cross-frame mouse clicks.
+	rawClick("preview-cat-nodes")
+	if !app.Exists("id:preview-node-controls") {
+		t.Fatal("raw click did not switch to nodes category")
+	}
+	rawClick("preview-group-stockpiles")
+	if got := a.previewAssetValue(); got != "stock-log-pile" {
+		t.Fatalf("raw group click asset = %q, want stock-log-pile", got)
+	}
+	rawClick("preview-state-auto")
+	if got := a.previewAnimState().State; got != previewStateAuto {
+		t.Fatalf("raw state auto click = %q", got)
+	}
+	rawClick("preview-asset-next")
+	if got := a.previewAssetValue(); got != "stock-plank-pile" {
+		t.Fatalf("raw asset next click = %q, want stock-plank-pile", got)
+	}
+	rawClick("preview-group-resources")
+	rawClick("preview-asset-next")
+	if got := a.previewAssetValue(); got != "resource-berry-bush" {
+		t.Fatalf("raw resource asset next click = %q, want resource-berry-bush", got)
+	}
+	rawClick("preview-state-next")
+	if got := a.previewAnimState().State; got != "depleted" {
+		t.Fatalf("raw node state next click = %q, want depleted", got)
 	}
 }

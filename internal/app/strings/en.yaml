@@ -82,6 +82,7 @@ strings:
   preview.subtitle.residents: "Resident variants · 28 actions (0.3.1 preview)"
   preview.subtitle.items: "Tools · items · hand/back carry (0.3.1 preview)"
   preview.subtitle.livestock: "Livestock · dairy / beef / sheep / pig / hen / rooster · 5 actions"
+  preview.subtitle.nodes: "Resource nodes · prey habitats · stockpiles · states & idle (0.3.1 preview)"
   preview.hint: Left-drag orbit · Right-drag pan · Wheel zoom · Esc back
   preview.back: Back
   preview.cat.mixed: Mixed
@@ -90,6 +91,7 @@ strings:
   preview.cat.residents: Residents
   preview.cat.items: Tools & Items
   preview.cat.livestock: Livestock
+  preview.cat.nodes: Resource Nodes
   preview.random: Shuffle
   preview.sample.action: Action
   preview.sample.building: Building
@@ -128,6 +130,7 @@ strings:
   preview.action.peck: Peck
   preview.action.startle: Startle
   preview.action.rest: Rest
+  preview.action.run: Run
   preview.resident.asset: Variant
   preview.resident.action: Action
   preview.livestock.asset: Species
@@ -140,6 +143,24 @@ strings:
   preview.item.action: Action
   preview.mount.hand: Hand
   preview.mount.back: Back
+  preview.node.group: Group
+  preview.node.asset: Asset
+  preview.node.state: State
+  preview.node.action: Action
+  preview.group.resources: Resource Nodes
+  preview.group.stockpiles: Stockpiles
+  preview.state.auto: Auto
+  preview.state.grow: Grow
+  preview.state.full: Full
+  preview.state.depleted: Depleted
+  preview.state.regrow: Regrow
+  preview.state.empty: Empty
+  preview.state.half: Half
+  preview.state.add: Add
+  preview.state.remove: Remove
+  preview.motion: Movement
+  preview.motion.inplace: In Place
+  preview.motion.move: Move
   preview.prev: Prev
   preview.next: Next
   preview.pause: Pause
@@ -170,6 +191,25 @@ strings:
   preview.asset.animal-pig: Pig
   preview.asset.animal-chicken: Hen
   preview.asset.animal-rooster: Rooster
+  preview.asset.resource-tree-broadleaf: Broadleaf Tree Node
+  preview.asset.resource-berry-bush: Berry Bush
+  preview.asset.resource-mushroom-patch: Mushroom Patch
+  preview.asset.resource-herb-patch: Herb Patch
+  preview.asset.resource-fishing-spot: Fishing Spot
+  preview.asset.resource-ground-branches: Ground Branches
+  preview.asset.resource-rubble-pile: Rubble Pile
+  preview.asset.resource-beehive: Beehive
+  preview.asset.resource-game-rabbit: Rabbit Habitat
+  preview.asset.resource-game-deer: Deer Habitat
+  preview.asset.resource-game-boar: Boar Habitat
+  preview.asset.stock-log-pile: Log Pile
+  preview.asset.stock-plank-pile: Plank Pile
+  preview.asset.stock-stone-pile: Stone Pile
+  preview.asset.stock-grain-sacks: Grain Sack Pile
+  preview.asset.stock-fodder-pile: Fodder Pile
+  preview.asset.stock-wool-cloth: "Wool & Cloth Pile"
+  preview.asset.stock-tool-rack: Tool Rack
+  preview.asset.stock-barrel: Ale Barrel
   preview.asset.item-axe-crude: Crude Axe
   preview.asset.item-axe-upgraded: Upgraded Axe
   preview.asset.item-pickaxe-crude: Crude Pickaxe

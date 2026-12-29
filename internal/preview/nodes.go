@@ -3,6 +3,7 @@ package preview
 import (
 	"sort"
 
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 	"valleyhaven/internal/animation"
 	"valleyhaven/internal/character"
 	"valleyhaven/internal/theme/kit"
@@ -119,6 +120,77 @@ func nodePreviewAsset(bundle kit.Bundle, assetID string) kit.StateAsset {
 		return a
 	}
 	return kit.StateAsset{}
+}
+
+// NodeAsset returns the exact state asset for an ID from either nodes group,
+// without applying the unknown-ID fallback. The app uses it for labels and
+// framing after it has resolved the selected ID from NodeAssetIDs.
+func NodeAsset(bundle kit.Bundle, assetID string) (kit.StateAsset, bool) {
+	if assetID == "" {
+		return kit.StateAsset{}, false
+	}
+	for _, group := range NodeGroups() {
+		if a, ok := stateSetForGroup(bundle, group).Find(assetID); ok && a.ID != "" {
+			return a, true
+		}
+	}
+	for _, group := range NodeGroups() {
+		if a, ok := stateSetForGroup(kit.Bundle{}, group).Find(assetID); ok && a.ID != "" {
+			return a, true
+		}
+	}
+	return kit.StateAsset{}, false
+}
+
+// NodeAssetExtent returns the axis-aligned rest extent of a state asset's
+// stage meshes plus its embedded prey actor in metres (width X, height Y,
+// depth Z). It is used for bounds-based preview camera framing and stays
+// independent of animation state, so switching states never changes framing.
+func NodeAssetExtent(bundle kit.Bundle, assetID string) (width, height, depth float32) {
+	asset, ok := NodeAsset(bundle, assetID)
+	if !ok {
+		return 0, 0, 0
+	}
+	lo := math3d.Vec3{X: 1e9, Y: 1e9, Z: 1e9}
+	hi := math3d.Vec3{X: -1e9, Y: -1e9, Z: -1e9}
+	seen := false
+	include := func(pos math3d.Vec3) {
+		seen = true
+		lo.X, lo.Y, lo.Z = min(lo.X, pos.X), min(lo.Y, pos.Y), min(lo.Z, pos.Z)
+		hi.X, hi.Y, hi.Z = max(hi.X, pos.X), max(hi.Y, pos.Y), max(hi.Z, pos.Z)
+	}
+	for _, part := range asset.Parts {
+		if part.Mesh == nil {
+			continue
+		}
+		for _, v := range part.Mesh.Vertices {
+			include(v.Pos)
+		}
+	}
+	if asset.Actor != nil && asset.Actor.Model != nil {
+		model := asset.Actor.Model
+		for _, part := range model.Parts {
+			if part.Mesh == nil {
+				continue
+			}
+			base := math3d.Vec3{}
+			for cur := part.ID; cur != ""; {
+				p, ok := model.Part(cur)
+				if !ok {
+					break
+				}
+				base = base.Add(math3d.Vec3{X: p.Rest.Pos.X, Y: p.Rest.Pos.Y, Z: p.Rest.Pos.Z})
+				cur = p.Parent
+			}
+			for _, v := range part.Mesh.Vertices {
+				include(base.Add(v.Pos))
+			}
+		}
+	}
+	if !seen {
+		return 0, 0, 0
+	}
+	return max(0, hi.X-lo.X), max(0, hi.Y-lo.Y), max(0, hi.Z-lo.Z)
 }
 
 // orderedPreviewClips returns preferred clip IDs that exist on the model,

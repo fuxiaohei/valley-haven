@@ -35,6 +35,7 @@ import (
 	"valleyhaven/internal/build"
 	"valleyhaven/internal/environment"
 	"valleyhaven/internal/mapgen"
+	"valleyhaven/internal/preview"
 	"valleyhaven/internal/render"
 	"valleyhaven/internal/render/camera"
 	"valleyhaven/internal/theme"
@@ -141,6 +142,9 @@ func root(cx *core.Scope, cfg Config, ready func(*valleyApp)) core.Node {
 	a.previewAsset = core.NewSignal(cx, "")
 	a.previewResidentAction = core.NewSignal(cx, previewClipAuto)
 	a.previewMount = core.NewSignal(cx, "")
+	a.previewNodeGroup = core.NewSignal(cx, preview.NodeGroupResources)
+	a.previewNodeState = core.NewSignal(cx, "")
+	a.previewMotion = core.NewSignal(cx, preview.MotionInPlace)
 	a.previewPaused = core.NewSignal(cx, false)
 	a.NewGame = newgame.NewController(cx, &newGameHost{a: a})
 	a.Place = placement.NewController(cx, &placementHost{a: a})
@@ -330,6 +334,9 @@ type valleyApp struct {
 	previewAsset          *core.Signal[string]
 	previewResidentAction *core.Signal[string]
 	previewMount          *core.Signal[string]
+	previewNodeGroup      *core.Signal[string]
+	previewNodeState      *core.Signal[string]
+	previewMotion         *core.Signal[string]
 	previewPaused         *core.Signal[bool]
 	previewClockStart     time.Duration
 	previewPauseStarted   time.Duration
